@@ -39,8 +39,16 @@ final class SafeTransfer {
     static boolean receiptOk(byte[] receipt){
         if(receipt==null||receipt.length>1048576)return false;
         String text=new String(receipt,StandardCharsets.UTF_8);
-        Set<String> lines=new HashSet<>();
-        for(String line:text.split("\\r?\\n"))lines.add(line.trim());
-        return lines.contains("A7M3_RAM_INSTALLED")&&lines.contains("A7M3_RAM_PERSISTENT_UNCHANGED")&&lines.contains("A7M3_RAM_USB_DONE");
+        String pre=null,post=null;int state=0;
+        for(String raw:text.split("\\r?\\n")){
+            String line=raw.trim();
+            if(line.startsWith("A7M3_RAM_REFUSED")||line.startsWith("A7M3_RAM_GUARD_REFUSED")||line.startsWith("A7M3_RAM_VERIFY_FAILED")||line.equals("A7M3_RAM_PERSISTENT_CHANGED")||line.equals("A7M3_RAM_LOCKED"))return false;
+            if(line.startsWith("A7M3_RAM_PRE ")){if(pre!=null)return false;pre=line.substring(13);}
+            if(line.equals("A7M3_RAM_INSTALLED")){if(state!=0||pre==null)return false;state=1;}
+            if(line.startsWith("A7M3_RAM_POST ")){if(state!=1||post!=null)return false;post=line.substring(14);}
+            if(line.equals("A7M3_RAM_PERSISTENT_UNCHANGED")){if(state!=1||post==null||!post.equals(pre))return false;state=2;}
+            if(line.equals("A7M3_RAM_USB_DONE")){if(state!=2)return false;state=3;}
+        }
+        return state==3&&pre!=null&&pre.matches("preload=(absent|[0-9a-f]{64}) setting_manifest=[0-9a-f]{64}");
     }
 }
