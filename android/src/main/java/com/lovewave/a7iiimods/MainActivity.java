@@ -63,7 +63,7 @@ public final class MainActivity extends Activity {
         LinearLayout words=column();LinearLayout.LayoutParams wp=new LinearLayout.LayoutParams(0,-2,1);wp.leftMargin=dp(14);hero.addView(words,wp);
         words.addView(kicker("LOVEWAVE / CAMERA TOOLS"));
         words.addView(heading("A7 III MODS",27));
-        words.addView(label("RAM installer  •  v0.3.3 Safety Alpha",12,MUTED));
+        words.addView(label("RAM installer  •  v0.4.0 Safety Alpha",12,MUTED));
         add(root,hero,20);
 
         LinearLayout camera=panel();
@@ -118,19 +118,19 @@ public final class MainActivity extends Activity {
                 }else{
                     boolean probe=choice==2;
                     new AlertDialog.Builder(this).setTitle(probe?"Temporary file readback — diagnostic only":"USB driver detach — diagnostic only")
-                        .setMessage("Confirm both SD slots are empty, no camera storage is mounted or in use, and the camera battery was removed for 10–15 seconds before reconnecting. Android may detach its storage driver. "+(probe?"This test mounts the existing temporary service area, writes a random 20 KiB non-executable file, reads it back, and attempts deletion and unmount. No loader, mod pack or activation marker is sent.":"No files are uploaded.")+" Installation remains locked even if the test passes.")
+                        .setMessage("Confirm both SD slots are empty, no camera storage is mounted or in use, and the camera battery was removed for 10–15 seconds before reconnecting. Android may detach its storage driver. "+(probe?"This test mounts the existing temporary service area, writes a random 20 KiB non-executable file, reads it back, and attempts deletion and unmount. No loader, mod pack or activation marker is sent.":"No files are uploaded.")+(probe?" A complete pass enables one experimental RAM install after another battery reset.":" Installation remains locked."))
                         .setNegativeButton("Cancel",null).setPositiveButton("Confirm diagnostic",(d,w)->begin(true,true,probe)).show();
                 }
             }).setNegativeButton("Cancel",null).show());
         install.setOnClickListener(v->new AlertDialog.Builder(this)
             .setTitle("Load experimental mods?")
-            .setMessage("The camera will reconnect in service mode. Allow both USB permission prompts. Do not disconnect USB or switch off during transfer. This is an untested Android port. No flash commands are exposed.")
-            .setNegativeButton("Cancel",null).setPositiveButton("Load RAM pack",(d,w)->begin(false)).show());
+            .setMessage("FIRST EXPERIMENTAL ANDROID RAM INSTALL. Confirm this is the same ILCE-7M3 firmware 4.04 tested above, battery has been removed for 10–15 seconds and reinserted, both SD slots are empty, and no camera storage is mounted. Android may detach its Mass Storage driver. The loader executes before TAR readback; a failure may freeze the camera. Do not unplug, switch off, or force-close the app during transfer. No automatic retries.")
+            .setNegativeButton("Cancel",null).setPositiveButton("Accept risk • load RAM",(d,w)->begin(false,true,false)).show());
         copy.setOnClickListener(v->{((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("A7 III MODS log",history.toString()));Toast.makeText(this,"Log copied",Toast.LENGTH_SHORT).show();});
         IntentFilter filter=new IntentFilter(PERMISSION);filter.addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED);filter.addAction(UsbManager.ACTION_USB_DEVICE_DETACHED);
         if(Build.VERSION.SDK_INT>=33) registerReceiver(receiver,filter,Context.RECEIVER_NOT_EXPORTED);else registerReceiver(receiver,filter);
         receiverRegistered=true;
-        diagnosticPassed=getPreferences(MODE_PRIVATE).getBoolean("diag_passed",false);
+        diagnosticPassed=false; // Fresh readback required in this app session; never restore an old installation permit.
         if(getPreferences(MODE_PRIVATE).getBoolean(RECOVERY,false)){diagnosticPassed=false;append("Previous operation may have been interrupted. Battery removal and a fresh diagnostic are required.");}
         refresh();
     }
@@ -182,7 +182,7 @@ public final class MainActivity extends Activity {
         install.setEnabled(ready&&diagnosticPassed&&!getPreferences(MODE_PRIVATE).getBoolean(RECOVERY,false));
         diagnostic.setEnabled(ready);scan.setEnabled(!busy);confirm.setEnabled(!busy);coldReset.setEnabled(!busy);
         boolean locked=getPreferences(MODE_PRIVATE).getBoolean(RECOVERY,false);
-        gate.setText(busy?"Operation active • keep the cable connected":locked?"Recovery required • cold reset and pass a fresh diagnostic":diagnosticPassed?"Diagnostic passed • confirm a fresh cold reset before loading":"Installation locked • pass service-mode diagnostic first");gate.setTextColor(!busy&&!locked&&diagnosticPassed?GREEN:AMBER);
+        gate.setText(busy?"Operation active • keep the cable connected":locked?"Recovery required • cold reset and pass a fresh readback test":diagnosticPassed?"Readback passed • cold reset same camera before one RAM install":"Installation locked • pass temporary file readback first");gate.setTextColor(!busy&&!locked&&diagnosticPassed?GREEN:AMBER);
     }
     void permission(UsbDevice d)throws Exception{
         if(manager.hasPermission(d))return;
@@ -220,7 +220,8 @@ public final class MainActivity extends Activity {
     void begin(boolean diagnosticOnly){begin(diagnosticOnly,false);}
     void begin(boolean diagnosticOnly,boolean allowDetach){begin(diagnosticOnly,allowDetach,false);}
     void begin(boolean diagnosticOnly,boolean allowDetach,boolean probe){
-        if((allowDetach||probe)&&!diagnosticOnly)return;
+        if(probe&&!diagnosticOnly)return;
+        if(!diagnosticOnly&&!allowDetach)return;
         if(busy||!confirm.isChecked()||!coldReset.isChecked()||!packOk||(!diagnosticOnly&&(!diagnosticPassed||getPreferences(MODE_PRIVATE).getBoolean(RECOVERY,false))))return;
         // Persistent interlock survives process death; never auto-retry a transfer.
         if(!getPreferences(MODE_PRIVATE).edit().putBoolean(RECOVERY,true).putBoolean("diag_passed",false).commit()){status.setText("Cannot save recovery interlock; operation refused");return;}
@@ -263,6 +264,7 @@ public final class MainActivity extends Activity {
                             stage("Temporary file byte-for-byte verified",75);
                         }else if(!diagnosticOnly){
                         mounted=true;link.command(0x4002,new byte[]{0,0});
+                        stage("Uploading executable RAM bootstrap",28);
                         libAttempt=true;link.upload("/tmp/jiritsu/libJit.so",p.lib);
                         link.path("/tmp/jiritsu/libJit.so");link.command(0x4012,new byte[]{0});libAttempt=false;
                         Thread.sleep(1500);
@@ -271,6 +273,7 @@ public final class MainActivity extends Activity {
                             public byte[] readFile(String path)throws Exception{link.path(path);return link.command(0x4011,new byte[]{0,(byte)255,0});}
                             public void progress(int done,int total){stage("Verified camera chunk "+done+"/"+total,30+55*done/total);}
                         },p.tar);
+                        stage("Activation marker sent • awaiting receipt",90);
                         Thread.sleep(3000);
                         try{
                             link.path(SafeTransfer.PREFIX+"receipt");
@@ -290,21 +293,19 @@ public final class MainActivity extends Activity {
                         append(stopAck?"Service stop control acknowledged":"Service stop control not acknowledged; checking USB return after closing interface.");
                     }
                 }
-                if(diagnosticOnly){
+                {
                     boolean returned=awaitMassStorageReturn();
                     append(returned?"USB return verified: 054C:0C02 present, 054C:0336 absent":"USB return not verified: Mass Storage did not return stably within 15 seconds");
                     clean=clean&&returned;
-                }else if(!stopAck){
-                    clean=false;
                 }
-                if(diagnosticOnly&&clean&&allowDetach){
-                    stage(probe?"Temporary file readback passed • installation locked":"USB detach diagnostic passed • installation locked",100);
-                    append("No mod files uploaded. Recovery lock remains set. Remove battery for 10–15 seconds and share this log before further testing.");
-                }else if(diagnosticOnly&&clean){
-                    if(!getPreferences(MODE_PRIVATE).edit().putBoolean(RECOVERY,false).putBoolean("diag_passed",true).commit())throw new IOException("Could not save diagnostic result");
+                if(diagnosticOnly&&clean&&probe){
+                    if(!getPreferences(MODE_PRIVATE).edit().putBoolean(RECOVERY,false).putBoolean("diag_passed",false).commit())throw new IOException("Could not save diagnostic result");
                     runOnUiThread(()->diagnosticPassed=true);
-                    stage("Diagnostic passed • no mod payload sent",100);
-                    append("Remove battery for 10–15 seconds and reconnect before installation. Confirm the checklist again.");
+                    stage("Readback passed • one RAM install available",100);
+                    append("No mod files uploaded. Cold-reset the same camera by removing the battery for 10–15 seconds; reconnect and confirm the checklist. Permit is single-use and valid only in this app session.");
+                }else if(diagnosticOnly&&clean){
+                    stage("USB diagnostic passed • installation locked",100);
+                    append("No mod files uploaded. Pass a fresh temporary file readback to enable one experimental RAM install.");
                 }else if(!diagnosticOnly&&clean&&SafeTransfer.receiptOk(receipt)){
                     stage("Verified install receipt received",100);
                     append("Check MENU tab 7 manually. Battery removal and a fresh diagnostic are required before another installation.");
