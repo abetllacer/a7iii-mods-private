@@ -30,7 +30,7 @@ public final class MainActivity extends Activity {
     // One explicit Apply action authorizes one transfer and at most one receipt-only follow-up.
     boolean autoVerify=false, sawDisconnect=false;
     final Handler ui=new Handler(Looper.getMainLooper());
-    final Runnable reconnectTimeout=()->{if(autoVerify&&!busy){autoVerify=false;sawDisconnect=false;stage("Payload delivered • installation verification pending",100);if(live())refresh();}};
+    final Runnable reconnectTimeout=()->{if(autoVerify&&!this.busy){autoVerify=false;sawDisconnect=false;stage("Payload delivered • installation verification pending",100);if(live())refresh();}};
     static final int BG=0xff10111b, PANEL=0xff1b1d2b, BORDER=0xff35384a, GOLD=0xffe8c98e, INK=0xfff7f4ef, MUTED=0xffabb1c4, GREEN=0xff89d6ad, AMBER=0xffffcc82;
     static final String PENDING="activation_pending";
     static final String LOG_ARCHIVE="operation_history_v1";
@@ -81,7 +81,7 @@ public final class MainActivity extends Activity {
         TextView title=heading("A7 III MODS",28);title.setGravity(Gravity.CENTER);add(root,title,4);
         TextView version=label("Firmware 4.04 · v0.7.0",13,MUTED);version.setGravity(Gravity.CENTER);add(root,version,24);
         cameraLine=heading("Checking USB…",17);cameraLine.setGravity(Gravity.CENTER);add(root,cameraLine,16);
-        TextView prep=label("Use a charged, cold-reset ILCE-7M3 (battery out 10–15s), empty SD slots, Bluetooth off and Mass Storage USB. Storage must be unmounted. Apply starts an experimental RAM install.",12,MUTED);prep.setGravity(Gravity.CENTER);add(root,prep,16);
+        TextView prep=label("Use a charged, cold-reset ILCE-7M3 (battery out 10–15s), empty SD slots, Bluetooth off and Mass Storage USB. Storage must be unmounted. Tap Apply Mods only after confirming these requirements. Experimental RAM install.",12,MUTED);prep.setGravity(Gravity.CENTER);add(root,prep,16);
         install=button("Apply Mods",true);add(root,install,22);
         LinearLayout progressHeader=row();progressHeader.setGravity(Gravity.CENTER_VERTICAL);
         status=label("Ready",15,INK);progressHeader.addView(status,new LinearLayout.LayoutParams(0,-2,1));
@@ -105,7 +105,7 @@ public final class MainActivity extends Activity {
         String last=getPreferences(MODE_PRIVATE).getString(LAST_STATUS,"Idle • no transfer started");
         status.setText(shortStatus(last));renderSummary(last);
         if(getPreferences(MODE_PRIVATE).getBoolean(PENDING,false)){status.setText("Verification pending");resultSummary.setText("Tap Apply Mods to finish verification without reinstalling.");resultSummary.setVisibility(View.VISIBLE);append("Previous activation may have been sent. Apply Mods resumes receipt-only verification unless you explicitly confirm a fresh cold reset.");}
-        else if(getPreferences(MODE_PRIVATE).getBoolean(RECOVERY,false)){append("Recovery lock active. Cold reset and fresh readback required before another installation.");}
+        else if(getPreferences(MODE_PRIVATE).getBoolean(RECOVERY,false)){append("Recovery lock active. Cold reset required before another installation.");}
         refresh();
     }
     int dp(int n){return (int)(n*getResources().getDisplayMetrics().density+0.5f);}
@@ -235,7 +235,7 @@ public final class MainActivity extends Activity {
         autoVerify=true;sawDisconnect=!connectedNow();
         ui.removeCallbacks(reconnectTimeout);ui.postDelayed(reconnectTimeout,5*60*1000L);
         refreshButtons();
-        Toast.makeText(this,"Mod files sent. Disconnect USB to use MODS.",Toast.LENGTH_LONG).show();
+        // Transfer complete is shown inline; success toast is reserved for a verified receipt.
     }
     void permission(UsbDevice d)throws Exception{
         if(manager.hasPermission(d))return;
@@ -367,13 +367,13 @@ public final class MainActivity extends Activity {
                 }else if(!diagnosticOnly&&clean&&SafeTransfer.receiptOk(receipt)){
                     getPreferences(MODE_PRIVATE).edit().putBoolean(PENDING,false).commit();
                     stage("Verified install receipt received",100);
-                    append("Check MENU tab 7 manually. Battery removal and a fresh diagnostic are required before another installation.");
+                    append("Check MENU tab 7 manually. Battery removal is required before another installation.");
                 }else if(!diagnosticOnly&&getPreferences(MODE_PRIVATE).getBoolean(PENDING,false)&&clean){
                     nextReceipt=true;stage("Payload delivered • installation verification pending",100);
                     append("Disconnect USB after transfer stops; keep battery inserted. Let camera return to shooting mode and check MODS tab 7. Reconnect to finish receipt verification. Do not reinstall.");
                 }else{
                     stage("Outcome unverified • recovery required",100);
-                    append("Do not retry. Disconnect after transfer stops, switch off and remove battery for 10–15 seconds. Run a fresh diagnostic.");
+                    append("Do not retry. Disconnect after transfer stops, switch off and remove battery for 10–15 seconds. Confirm stock operation before another attempt.");
                 }
             }catch(Exception e){stage("Stopped: "+e.getMessage(),0);append("Do not retry automatically. If camera is unresponsive, disconnect only after transfer has stopped, switch off and remove battery for 10–15 seconds.");}
             finally{if(wake!=null&&wake.isHeld())wake.release();final boolean receiptNext=nextReceipt;runOnUiThread(()->{busy=false;safetyConfirmed=false;resetConfirmed=false;if(!live())return;refresh();if(receiptNext)waitForReceiptReconnect();});}
