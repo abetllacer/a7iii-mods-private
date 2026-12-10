@@ -24,9 +24,11 @@ public final class MainActivity extends Activity {
     static final int VID=0x054c, MASS=0x0c02, SERVICE=0x0336, TIMEOUT=5000;
     static final String PERMISSION="com.lovewave.a7iiimods.USB_PERMISSION";
     UsbManager manager;
-    TextView status, log, details, percent, gate, cameraLine;
+    TextView status, log, details, percent, gate, cameraLine, resultSummary;
+    LinearLayout advanced;
+    Button showDetails;
     static final int BG=0xff10111b, PANEL=0xff1b1d2b, BORDER=0xff35384a, GOLD=0xffe8c98e, INK=0xfff7f4ef, MUTED=0xffabb1c4, GREEN=0xff89d6ad, AMBER=0xffffcc82;
-    Button scan, diagnostic, install, copy, verifyReceipt, exportLog, recoveryCheck;
+    Button scan, install, copy, verifyReceipt, exportLog, recoveryCheck;
     static final String PENDING="activation_pending";
     static final String LOG_ARCHIVE="operation_history_v1";
     static final int LOG_CAP=96000;
@@ -67,7 +69,7 @@ public final class MainActivity extends Activity {
         LinearLayout words=column();LinearLayout.LayoutParams wp=new LinearLayout.LayoutParams(0,-2,1);wp.leftMargin=dp(14);hero.addView(words,wp);
         words.addView(kicker("LOVEWAVE / CAMERA TOOLS"));
         words.addView(heading("A7 III MODS",27));
-        words.addView(label("RAM installer  •  v0.5.0 Release Candidate",12,MUTED));
+        words.addView(label("RAM installer  •  v0.5.1 Release Candidate",12,MUTED));
         add(root,hero,20);
 
         LinearLayout camera=panel();
@@ -89,40 +91,38 @@ public final class MainActivity extends Activity {
         View line=new View(this);line.setBackgroundColor(BORDER);checks.addView(line,new LinearLayout.LayoutParams(-1,dp(1)));
         add(checks,coldReset,0);add(root,checks,12);
         LinearLayout actions=panel();
-        actions.addView(kicker("03  /  DIAGNOSTIC & INSTALL"));
+        actions.addView(kicker("03  /  INSTALL MODS"));
         gate=label("",13,AMBER);gate.setLineSpacing(dp(2),1);add(actions,gate,10);
-        diagnostic=button("1  •  Run safety readback",false);add(actions,diagnostic,2);
-        add(actions,label("Test file only. Then cold-reset the same camera.",12,MUTED),8);
-        install=button("2  •  Load MODS into RAM",true);add(actions,install,8);
-        verifyReceipt=button("3  •  Verify installation receipt",false);add(actions,verifyReceipt,2);
-        add(actions,label("After MODS appears, reconnect without removing battery. Reads receipt only.",12,MUTED),8);
-        recoveryCheck=button("Record stock recovery check",false);add(actions,recoveryCheck,0);
+        install=button("Install MODS",true);add(actions,install,8);
+        verifyReceipt=button("Verify Installation",false);add(actions,verifyReceipt,2);
+        add(actions,label("After MODS appears, reconnect USB with the battery still inserted.",12,MUTED),0);
         add(root,actions,14);
 
         LinearLayout transfer=panel();
         LinearLayout progressHeader=row();progressHeader.setGravity(Gravity.CENTER_VERTICAL);
-        TextView transferTitle=heading("Transfer status",17);progressHeader.addView(transferTitle,new LinearLayout.LayoutParams(0,-2,1));
+        TextView transferTitle=heading("Status",17);progressHeader.addView(transferTitle,new LinearLayout.LayoutParams(0,-2,1));
         percent=heading("0%",18);percent.setTextColor(GOLD);progressHeader.addView(percent);transfer.addView(progressHeader);
         status=label("Idle • no transfer started",14,MUTED);add(transfer,status,8);
         progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setMax(100);
         progress.setProgressTintList(ColorStateList.valueOf(GOLD));progress.setProgressBackgroundTintList(ColorStateList.valueOf(BORDER));
-        LinearLayout.LayoutParams pp=new LinearLayout.LayoutParams(-1,dp(12));pp.bottomMargin=dp(3);transfer.addView(progress,pp);add(root,transfer,14);
+        LinearLayout.LayoutParams pp=new LinearLayout.LayoutParams(-1,dp(12));pp.bottomMargin=dp(3);transfer.addView(progress,pp);
+        resultSummary=label("",13,MUTED);resultSummary.setLineSpacing(dp(3),1);transfer.addView(resultSummary);add(root,transfer,14);
 
+        showDetails=button("Show technical details",false);add(root,showDetails,8);
+        advanced=column();advanced.setVisibility(View.GONE);add(root,advanced,12);
+        showDetails.setOnClickListener(v->{boolean visible=advanced.getVisibility()==View.VISIBLE;advanced.setVisibility(visible?View.GONE:View.VISIBLE);showDetails.setText(visible?"Show technical details":"Hide technical details");});
         LinearLayout logs=panel();LinearLayout logHeader=row();logHeader.setGravity(Gravity.CENTER_VERTICAL);
         logHeader.addView(heading("Transfer log",17),new LinearLayout.LayoutParams(0,-2,1));
         copy=button("Copy log",false);copy.setTextSize(12);logHeader.addView(copy,new LinearLayout.LayoutParams(dp(94),dp(44)));add(logs,logHeader,8);
         log=label("No activity yet.",12,MUTED);log.setTypeface(Typeface.MONOSPACE);log.setTextIsSelectable(true);log.setLineSpacing(dp(3),1);
-        log.setPadding(dp(12),dp(12),dp(12),dp(12));log.setBackground(shape(0xff12141e,BORDER,10));logs.addView(log,new LinearLayout.LayoutParams(-1,-2));add(root,logs,14);
-        exportLog=button("Share installation history",false);add(root,exportLog,12);
-        add(root,label("RAM ONLY  •  v0.4.0 USER-TESTED  •  v0.5.0 EXPERIMENTAL",10,MUTED),0);
+        log.setPadding(dp(12),dp(12),dp(12),dp(12));log.setBackground(shape(0xff12141e,BORDER,10));logs.addView(log,new LinearLayout.LayoutParams(-1,-2));add(advanced,logs,12);
+        exportLog=button("Share installation history",false);add(advanced,exportLog,8);
+        recoveryCheck=button("Record stock recovery check",false);add(advanced,recoveryCheck,0);
+        add(root,label("RAM ONLY  •  v0.5.0 RECEIPT VERIFIED ON CAMERA",10,MUTED),0);
         setContentView(viewport);
         scan.setOnClickListener(v->refresh());
         confirm.setOnCheckedChangeListener((v,checked)->refreshButtons());
         coldReset.setOnCheckedChangeListener((v,checked)->refreshButtons());
-        diagnostic.setOnClickListener(v->new AlertDialog.Builder(this)
-            .setTitle("Safety readback")
-            .setMessage("Both SD slots must be empty, no camera storage mounted or in use, and battery removed for 10–15 seconds before reconnecting. Android may detach its storage driver. This tests a random 20 KiB non-executable file, verifies every byte, deletes it and unmounts. A complete pass allows one RAM install after another battery reset.")
-            .setNegativeButton("Cancel",null).setPositiveButton("Run readback",(d,w)->begin(true,true,true)).show());
         verifyReceipt.setOnClickListener(v->new AlertDialog.Builder(this)
             .setTitle("Verify installed mods without reinstalling")
             .setMessage("Wait until the camera is responsive and the MODS menu appears. Keep its battery inserted. Verify the same ILCE-7M3 firmware 4.04, Bluetooth OFF, Mass Storage, both SD slots empty and no mounted camera storage. This changes USB service mode and reads only the existing receipt, then unmounts. No executable, TAR, marker or delete command is sent. USB mode transition still has risk.")
@@ -136,10 +136,17 @@ public final class MainActivity extends Activity {
             Intent send=new Intent(Intent.ACTION_SEND);send.setType("text/plain");send.putExtra(Intent.EXTRA_SUBJECT,"A7 III MODS installation history");send.putExtra(Intent.EXTRA_TEXT,archive);
             startActivity(Intent.createChooser(send,"Share installation history"));
         });
-        install.setOnClickListener(v->new AlertDialog.Builder(this)
-            .setTitle("Load experimental mods?")
-            .setMessage("EXPERIMENTAL RAM INSTALL. Confirm this is the same ILCE-7M3 firmware 4.04 tested above, battery has been removed for 10–15 seconds and reinserted, both SD slots are empty, and no camera storage is mounted. Android may detach its Mass Storage driver. The loader executes before TAR readback; a failure may freeze the camera. Do not unplug, switch off, or force-close the app during transfer. No automatic retries.")
-            .setNegativeButton("Cancel",null).setPositiveButton("Accept risk • load RAM",(d,w)->begin(false,true,false)).show());
+        install.setOnClickListener(v->{
+            if(!diagnosticPassed){
+                new AlertDialog.Builder(this).setTitle("Install MODS • safety check")
+                    .setMessage("Confirm both SD slots are empty and no camera storage is mounted. The app first tests a temporary 20 KiB file, then asks you to cold-reset the camera. Android may detach the storage driver. No mods are loaded during this check.")
+                    .setNegativeButton("Cancel",null).setPositiveButton("Start safety check",(d,w)->begin(true,true,true)).show();
+            }else{
+                new AlertDialog.Builder(this).setTitle("Ready to install MODS")
+                    .setMessage("Confirm the same ILCE-7M3 firmware 4.04 was cold-reset by removing the battery for 10–15 seconds, both SD slots are empty and no camera storage is mounted. The RAM bootstrap runs before full archive verification. This is experimental and a failure may freeze the camera. Keep USB attached and the app open. No automatic retries.")
+                    .setNegativeButton("Cancel",null).setPositiveButton("Load MODS",(d,w)->begin(false,true,false)).show();
+            }
+        });
         copy.setOnClickListener(v->{((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("A7 III MODS log",history.toString()));Toast.makeText(this,"Log copied",Toast.LENGTH_SHORT).show();});
         IntentFilter filter=new IntentFilter(PERMISSION);filter.addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED);filter.addAction(UsbManager.ACTION_USB_DEVICE_DETACHED);
         if(Build.VERSION.SDK_INT>=33) registerReceiver(receiver,filter,Context.RECEIVER_NOT_EXPORTED);else registerReceiver(receiver,filter);
@@ -147,7 +154,8 @@ public final class MainActivity extends Activity {
         diagnosticPassed=false; // Never restore an old installation permit.
         String saved=getPreferences(MODE_PRIVATE).getString(LOG_ARCHIVE,"");
         if(!saved.isEmpty()){history.append(saved.substring(Math.max(0,saved.length()-12000)));log.setText(history.toString());}
-        status.setText(getPreferences(MODE_PRIVATE).getString(LAST_STATUS,"Idle • no transfer started"));
+        String last=getPreferences(MODE_PRIVATE).getString(LAST_STATUS,"Idle • no transfer started");
+        status.setText(shortStatus(last));renderSummary(last);
         if(getPreferences(MODE_PRIVATE).getBoolean(PENDING,false)){append("Previous activation sent. If MODS is visible, use receipt verification before battery removal. Installation locked.");}
         else if(getPreferences(MODE_PRIVATE).getBoolean(RECOVERY,false)){append("Recovery lock active. Cold reset and fresh readback required before another installation.");}
         refresh();
@@ -173,7 +181,33 @@ public final class MainActivity extends Activity {
     }
     void append(String s){runOnUiThread(()->{history.append(s).append('\n');if(history.length()>16000)history.delete(0,history.length()-16000);log.setText(history.toString());
         android.content.SharedPreferences p=getPreferences(MODE_PRIVATE);String old=p.getString(LOG_ARCHIVE,"")+s+"\n";if(old.length()>LOG_CAP)old=old.substring(old.length()-LOG_CAP);p.edit().putString(LOG_ARCHIVE,old).apply();});}
-    void stage(String s,int pct){runOnUiThread(()->{status.setText(s);progress.setProgress(pct);percent.setText(pct+"%");getPreferences(MODE_PRIVATE).edit().putString(LAST_STATUS,s).apply();});append(s);}
+    String shortStatus(String s){
+        if(s.startsWith("Installation receipt verified")||s.startsWith("Verified install receipt"))return "MODS installed";
+        if(s.startsWith("Payload delivered"))return "MODS sent • check camera";
+        if(s.startsWith("Readback passed"))return "Safety check passed";
+        if(s.startsWith("Verified camera chunk "))return "Checking mod files "+s.substring("Verified camera chunk ".length());
+        if(s.startsWith("Activation marker sent"))return "Starting MODS";
+        if(s.startsWith("Uploading executable"))return "Loading RAM installer";
+        if(s.startsWith("Reading existing"))return "Checking installation";
+        if(s.startsWith("Stopped:")||s.startsWith("Receipt verification stopped:"))return "Stopped safely • see details";
+        return s;
+    }
+    void renderSummary(String s){
+        String message="";
+        int color=MUTED;
+        if(s.startsWith("Installation receipt verified")||s.startsWith("Verified install receipt")){
+            message="✓ RAM hooks installed\n✓ Loader reports settings unchanged\n✓ USB returned to Mass Storage\nCold-reset to remove RAM mods. Not a full-flash audit.";color=GREEN;
+        }else if(s.startsWith("Payload delivered")){
+            message="✓ Mod files verified and delivered\nDisconnect USB, keep battery inserted and check MODS tab 7. Reconnect, then Verify Installation.";
+        }else if(s.startsWith("Readback passed")){
+            message="✓ Temporary file integrity verified\nCold-reset the same camera, reconnect and confirm the checklist to continue.";color=GREEN;
+        }else if(s.startsWith("Stopped:")||s.startsWith("Receipt verification stopped:")||s.startsWith("Outcome unverified")||s.startsWith("Receipt incomplete")){
+            message="Do not retry automatically. Open technical details for the reason and recovery instructions.";color=AMBER;
+        }
+        resultSummary.setText(message);resultSummary.setTextColor(color);resultSummary.setVisibility(message.isEmpty()?View.GONE:View.VISIBLE);
+        status.setTextColor(color==GREEN?GREEN:color==AMBER?AMBER:INK);
+    }
+    void stage(String s,int pct){runOnUiThread(()->{status.setText(shortStatus(s));renderSummary(s);progress.setProgress(pct);percent.setText(pct+"%");getPreferences(MODE_PRIVATE).edit().putString(LAST_STATUS,s).apply();});append(s);}
     UsbDevice find(int pid)throws IOException{
         UsbDevice selected=null;int sony=0;
         for(UsbDevice d:manager.getDeviceList().values()) if(d.getVendorId()==VID){
@@ -198,10 +232,12 @@ public final class MainActivity extends Activity {
         boolean connected=false;
         try{connected=find(MASS)!=null;}catch(Exception ignored){}
         boolean ready=!busy&&packOk&&connected&&confirm.isChecked()&&coldReset.isChecked();
-        install.setEnabled(ready&&diagnosticPassed&&!getPreferences(MODE_PRIVATE).getBoolean(RECOVERY,false));
-        diagnostic.setEnabled(ready);verifyReceipt.setEnabled(!busy&&connected&&packOk&&confirm.isChecked());recoveryCheck.setEnabled(!busy);exportLog.setEnabled(!busy);scan.setEnabled(!busy);confirm.setEnabled(!busy);coldReset.setEnabled(!busy);
         boolean locked=getPreferences(MODE_PRIVATE).getBoolean(RECOVERY,false);
-        gate.setText(busy?"Operation active • keep the cable connected":getPreferences(MODE_PRIVATE).getBoolean(PENDING,false)?"Activation sent • verify receipt before battery removal":locked?"Recovery required • cold reset and pass a fresh readback test":diagnosticPassed?"Readback passed • cold reset same camera before one RAM install":"Installation locked • pass temporary file readback first");gate.setTextColor(!busy&&!locked&&diagnosticPassed?GREEN:AMBER);
+        boolean pending=getPreferences(MODE_PRIVATE).getBoolean(PENDING,false);
+        install.setText(diagnosticPassed?"Install MODS • ready":"Install MODS");
+        install.setEnabled(ready&&(!diagnosticPassed||!locked));
+        verifyReceipt.setEnabled(!busy&&connected&&packOk&&confirm.isChecked());recoveryCheck.setEnabled(!busy);exportLog.setEnabled(!busy);scan.setEnabled(!busy);confirm.setEnabled(!busy);coldReset.setEnabled(!busy);
+        gate.setText(busy?"Keep the USB cable connected":pending?"Check MODS, then verify without removing the battery":diagnosticPassed?"Cold-reset, reconnect and confirm the checklist to install":locked?"Cold-reset before starting another installation":"Install MODS starts with a safety check.");gate.setTextColor(!busy&&!locked&&diagnosticPassed?GREEN:AMBER);
     }
     void permission(UsbDevice d)throws Exception{
         if(manager.hasPermission(d))return;
