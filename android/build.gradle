@@ -1,0 +1,22 @@
+plugins { id 'com.android.application' version '8.9.2' }
+android {
+    namespace 'com.lovewave.a7iiimods'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'com.lovewave.a7iiimods'
+        minSdk 28
+        targetSdk 35
+        versionCode 1
+        versionName '0.1.0-alpha'
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    sourceSets.main.assets.srcDir(layout.buildDirectory.dir('generated/modAssets'))
+}
+tasks.register('prepareModAssets', Exec) {
+    workingDir projectDir
+    commandLine 'python3', 'prepare_assets.py', layout.buildDirectory.dir('generated/modAssets').get().asFile.absolutePath
+}
+tasks.named('preBuild').configure { dependsOn 'prepareModAssets' }
