@@ -18,13 +18,18 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.11.1'
+      - name: Simulate interrupted transfers
+        run: |
+          mkdir -p /tmp/a7iii-safety-test
+          javac -d /tmp/a7iii-safety-test android/src/main/java/com/lovewave/a7iiimods/SafeTransfer.java android/tests/SafeTransferTest.java
+          java -cp /tmp/a7iii-safety-test com.lovewave.a7iiimods.SafeTransferTest
       - name: Build debug APK
         working-directory: android
         run: gradle assembleDebug --no-daemon
       - name: Upload private debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: A7III-MODS-Android-alpha
+          name: A7III-MODS-Android-safety-alpha
           path: android/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 7
