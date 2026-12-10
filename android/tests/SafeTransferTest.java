@@ -44,7 +44,13 @@ public final class SafeTransferTest {
         try{SafeTransfer.stageAndActivate(finalFail,PACK);throw new AssertionError("activation timeout not propagated");}
         catch(IOException expected){}
         require(finalFail.activationAttempts==1,"activation must not retry");
-        String receipt="A7M3_RAM_INSTALLED\nA7M3_RAM_PERSISTENT_UNCHANGED\nA7M3_RAM_USB_DONE\n";
+        String manifest="preload=absent setting_manifest="+"a".repeat(64);
+        String receipt="A7M3_RAM_LAUNCH_START pid=854 kit=/tmp_bt/kit\nA7M3_RAM_PRE "+manifest+"\nA7M3_RAM_INSTALLED\nA7M3_RAM_POST "+manifest+"\nA7M3_RAM_PERSISTENT_UNCHANGED\nA7M3_RAM_USB_DONE\n";
+        require(!SafeTransfer.receiptOk(("A7M3_RAM_LAUNCH_START pid=854 kit=/tmp_bt/kit\nA7M3_RAM_PRE "+manifest+"\n").getBytes(StandardCharsets.UTF_8)),"early receipt accepted");
+        require(!SafeTransfer.receiptOk(receipt.replace("A7M3_RAM_POST "+manifest,"A7M3_RAM_POST "+manifest.replace("a".repeat(64),"b".repeat(64))).getBytes(StandardCharsets.UTF_8)),"changed persistent state accepted");
+        require(!SafeTransfer.receiptOk((receipt+"A7M3_RAM_PERSISTENT_CHANGED\n").getBytes(StandardCharsets.UTF_8)),"explicit persistent change accepted");
+        require(!SafeTransfer.receiptOk(receipt.replace("A7M3_RAM_INSTALLED\n","").getBytes(StandardCharsets.UTF_8)),"missing install marker accepted");
+        require(!SafeTransfer.receiptOk(receipt.replace("A7M3_RAM_USB_DONE\n","").getBytes(StandardCharsets.UTF_8)),"missing done marker accepted");
         require(SafeTransfer.receiptOk(receipt.getBytes(StandardCharsets.UTF_8)),"valid receipt");
         require(!SafeTransfer.receiptOk("A7M3_RAM_USB_DONE".getBytes(StandardCharsets.UTF_8)),"incomplete receipt accepted");
         require(!SafeTransfer.receiptOk(receipt.replace("A7M3_RAM_INSTALLED","NOT_A7M3_RAM_INSTALLED").getBytes(StandardCharsets.UTF_8)),"false receipt accepted");
