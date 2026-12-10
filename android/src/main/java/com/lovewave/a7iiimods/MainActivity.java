@@ -100,7 +100,7 @@ public final class MainActivity extends Activity {
 
         LinearLayout transfer=panel();
         LinearLayout progressHeader=row();progressHeader.setGravity(Gravity.CENTER_VERTICAL);
-        TextView transferTitle=heading("Status",17);progressHeader.addView(transferTitle,new LinearLayout.LayoutParams(0,-2,1));
+        TextView transferTitle=heading("Last operation",17);progressHeader.addView(transferTitle,new LinearLayout.LayoutParams(0,-2,1));
         percent=heading("0%",18);percent.setTextColor(GOLD);progressHeader.addView(percent);transfer.addView(progressHeader);
         status=label("Idle • no transfer started",14,MUTED);add(transfer,status,8);
         progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setMax(100);
@@ -182,14 +182,14 @@ public final class MainActivity extends Activity {
     void append(String s){runOnUiThread(()->{history.append(s).append('\n');if(history.length()>16000)history.delete(0,history.length()-16000);log.setText(history.toString());
         android.content.SharedPreferences p=getPreferences(MODE_PRIVATE);String old=p.getString(LOG_ARCHIVE,"")+s+"\n";if(old.length()>LOG_CAP)old=old.substring(old.length()-LOG_CAP);p.edit().putString(LOG_ARCHIVE,old).apply();});}
     String shortStatus(String s){
-        if(s.startsWith("Installation receipt verified")||s.startsWith("Verified install receipt"))return "MODS installed";
+        if(s.startsWith("Installation receipt verified")||s.startsWith("Verified install receipt"))return "Installation verified";
         if(s.startsWith("Payload delivered"))return "MODS sent • check camera";
         if(s.startsWith("Readback passed"))return "Safety check passed";
         if(s.startsWith("Verified camera chunk "))return "Checking mod files "+s.substring("Verified camera chunk ".length());
         if(s.startsWith("Activation marker sent"))return "Starting MODS";
         if(s.startsWith("Uploading executable"))return "Loading RAM installer";
         if(s.startsWith("Reading existing"))return "Checking installation";
-        if(s.startsWith("Stopped:")||s.startsWith("Receipt verification stopped:"))return "Stopped safely • see details";
+        if(s.startsWith("Stopped:")||s.startsWith("Receipt verification stopped:"))return "Operation stopped • see details";
         return s;
     }
     void renderSummary(String s){
