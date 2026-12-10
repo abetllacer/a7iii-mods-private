@@ -18,7 +18,6 @@ import java.nio.*;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.*;
-import org.json.*;
 
 public final class MainActivity extends Activity {
     static final int VID=0x054c, MASS=0x0c02, SERVICE=0x0336, TIMEOUT=5000;
@@ -86,7 +85,7 @@ public final class MainActivity extends Activity {
         if(!saved.isEmpty()){history.append(saved.substring(Math.max(0,saved.length()-12000)));log.setText(history.toString());}
         String last=getPreferences(MODE_PRIVATE).getString(LAST_STATUS,"Idle • no transfer started");
         status.setText(shortStatus(last));renderSummary(last);
-        if(getPreferences(MODE_PRIVATE).getBoolean(PENDING,false)){append("Previous activation may have been sent. Apply Mods resumes receipt-only verification unless you explicitly confirm a fresh cold reset.");}
+        if(getPreferences(MODE_PRIVATE).getBoolean(PENDING,false)){status.setText("Verification pending");resultSummary.setText("Tap Apply Mods to finish verification without reinstalling.");resultSummary.setVisibility(View.VISIBLE);append("Previous activation may have been sent. Apply Mods resumes receipt-only verification unless you explicitly confirm a fresh cold reset.");}
         else if(getPreferences(MODE_PRIVATE).getBoolean(RECOVERY,false)){append("Recovery lock active. Cold reset and fresh readback required before another installation.");}
         refresh();
     }
@@ -118,14 +117,14 @@ public final class MainActivity extends Activity {
         if(s.startsWith("Activation marker sent"))return "Starting MODS";
         if(s.startsWith("Uploading executable"))return "Loading RAM installer";
         if(s.startsWith("Reading existing"))return "Checking installation";
-        if(s.startsWith("Stopped:")||s.startsWith("Receipt verification stopped:"))return "Operation stopped • see details";
+        if(s.startsWith("Stopped:")||s.startsWith("Receipt verification stopped:"))return "Operation stopped • see log";
         return s;
     }
     void renderSummary(String s){
         String message="";
         int color=MUTED;
         if(s.startsWith("Installation receipt verified")||s.startsWith("Verified install receipt")){
-            message="Mods applied. Loader reports settings unchanged. Battery removal returns RAM mods to stock; not a full-flash audit.";color=GREEN;
+            message="Mods applied. Loader reports settings unchanged. Battery removal is expected to restore stock; not a full-flash audit.";color=GREEN;
         }else if(s.startsWith("Payload delivered")){
             message="Mod files delivered. Keep battery inserted; return to shooting mode and reconnect USB to finish verification.";
         }else if(s.startsWith("Readback passed")){
@@ -205,7 +204,7 @@ public final class MainActivity extends Activity {
     }
     void promptReceipt(boolean allowFresh){
         AlertDialog.Builder builder=new AlertDialog.Builder(this).setTitle("Finish installation")
-            .setMessage("Disconnect USB, keep the battery inserted and let the camera return to shooting mode. When MODS appears and the camera is responsive, reconnect USB (same camera, SD slots empty, no mounted storage). Continue to read the existing receipt only. No mod files are uploaded.")
+            .setMessage("Disconnect USB, keep the battery inserted and let the camera return to shooting mode. When MODS appears and the camera is responsive, reconnect the same ILCE-7M3 firmware 4.04 with Bluetooth OFF, USB Mass Storage, SD slots empty and no mounted storage. Continue to read the existing receipt only. No mod files are uploaded.")
             .setNegativeButton("Later",null).setPositiveButton("Reconnected · finish",(d,w)->{
                 if(!connectedNow()){stage("Reconnect camera and tap Apply Mods",0);return;}
                 safetyConfirmed=true;readReceiptOnly();
