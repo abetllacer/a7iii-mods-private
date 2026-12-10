@@ -63,7 +63,7 @@ public final class MainActivity extends Activity {
         LinearLayout words=column();LinearLayout.LayoutParams wp=new LinearLayout.LayoutParams(0,-2,1);wp.leftMargin=dp(14);hero.addView(words,wp);
         words.addView(kicker("LOVEWAVE / CAMERA TOOLS"));
         words.addView(heading("A7 III MODS",27));
-        words.addView(label("RAM installer  •  v0.3.1 Safety Alpha",12,MUTED));
+        words.addView(label("RAM installer  •  v0.3.2 Safety Alpha",12,MUTED));
         add(root,hero,20);
 
         LinearLayout camera=panel();
@@ -190,6 +190,20 @@ public final class MainActivity extends Activity {
         for(int i=0;i<60;i++){Thread.sleep(500);UsbDevice d=find(SERVICE);if(d!=null){Thread.sleep(2000);UsbDevice again=find(SERVICE);if(again!=null)return again;}}
         throw new IOException("Camera did not re-enumerate as 054C:0336");
     }
+    // Observe only: never open, claim, authenticate, or retry the stop command here.
+    boolean awaitMassStorageReturn() throws Exception {
+        long deadline=SystemClock.elapsedRealtime()+15000;
+        int stable=0;
+        while(SystemClock.elapsedRealtime()<deadline){
+            UsbDevice mass=find(MASS);
+            UsbDevice service=find(SERVICE);
+            if(mass!=null&&service==null){
+                if(++stable>=3)return true;
+            }else stable=0;
+            Thread.sleep(500);
+        }
+        return false;
+    }
     void begin(boolean diagnosticOnly){begin(diagnosticOnly,false);}
     void begin(boolean diagnosticOnly,boolean allowDetach){
         if(allowDetach&&!diagnosticOnly)return;
@@ -211,7 +225,7 @@ public final class MainActivity extends Activity {
                 }
                 stage("Waiting for service-mode camera",15);
                 UsbDevice svc=awaitService();append("Service USB detected • 054C:0336");permission(svc);
-                boolean clean=true;byte[] receipt=null;
+                boolean clean=true;boolean stopAck=false;byte[] receipt=null;
                 try(Link link=new Link(manager,svc)){
                     boolean mounted=false, libAttempt=false;
                     try{
@@ -237,8 +251,16 @@ public final class MainActivity extends Activity {
                         if(libAttempt&&link.healthy)try{link.path("/tmp/jiritsu/libJit.so");link.command(0x4012,new byte[]{0});}catch(Exception ex){clean=false;append("Cleanup delete failed: "+ex.getMessage());}
                         if(mounted&&link.healthy)try{link.command(0x4002,new byte[]{0,1});}catch(Exception ex){clean=false;append("Unmount failed: "+ex.getMessage());}
                         if(!link.healthy){clean=false;append("USB stream uncertain: no more file commands attempted.");}
-                        if(!link.stop()){clean=false;append("Service stop not acknowledged; camera may have disconnected.");}
+                        stopAck=link.stop();
+                        append(stopAck?"Service stop control acknowledged":"Service stop control not acknowledged; checking USB return after closing interface.");
                     }
+                }
+                if(diagnosticOnly){
+                    boolean returned=awaitMassStorageReturn();
+                    append(returned?"USB return verified: 054C:0C02 present, 054C:0336 absent":"USB return not verified: Mass Storage did not return stably within 15 seconds");
+                    clean=clean&&returned;
+                }else if(!stopAck){
+                    clean=false;
                 }
                 if(diagnosticOnly&&clean&&allowDetach){
                     stage("USB detach diagnostic passed • installation locked",100);
