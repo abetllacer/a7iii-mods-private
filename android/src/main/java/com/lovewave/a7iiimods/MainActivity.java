@@ -6,6 +6,11 @@ import android.content.res.AssetManager;
 import android.hardware.usb.*;
 import android.os.*;
 import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
+import android.graphics.drawable.StateListDrawable;
+import android.content.res.ColorStateList;
 import android.view.*;
 import android.widget.*;
 import java.io.*;
@@ -19,7 +24,8 @@ public final class MainActivity extends Activity {
     static final int VID=0x054c, MASS=0x0c02, SERVICE=0x0336, TIMEOUT=5000;
     static final String PERMISSION="com.lovewave.a7iiimods.USB_PERMISSION";
     UsbManager manager;
-    TextView status, log, details;
+    TextView status, log, details, percent, gate, cameraLine;
+    static final int BG=0xff10111b, PANEL=0xff1b1d2b, BORDER=0xff35384a, GOLD=0xffe8c98e, INK=0xfff7f4ef, MUTED=0xffabb1c4, GREEN=0xff89d6ad, AMBER=0xffffcc82;
     Button scan, diagnostic, install, copy;
     CheckBox coldReset;
     PowerManager.WakeLock wake;
@@ -43,29 +49,62 @@ public final class MainActivity extends Activity {
         super.onCreate(b);
         manager=(UsbManager)getSystemService(USB_SERVICE);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        LinearLayout root=new LinearLayout(this); root.setOrientation(1);
-        root.setPadding(dp(22),dp(24),dp(22),dp(18)); root.setBackgroundColor(0xff101217);
-        if(Build.VERSION.SDK_INT>=30) root.setOnApplyWindowInsetsListener((v,insets)->{
-            android.graphics.Insets a=insets.getInsets(WindowInsets.Type.systemBars());
-            v.setPadding(dp(22)+a.left,dp(18)+a.top,dp(22)+a.right,dp(14)+a.bottom); return insets;
+        ScrollView viewport=new ScrollView(this);viewport.setFillViewport(true);viewport.setBackgroundColor(BG);
+        viewport.setClipToPadding(false);
+        if(Build.VERSION.SDK_INT>=30) viewport.setOnApplyWindowInsetsListener((v,insets)->{
+            android.graphics.Insets i=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
+            v.setPadding(i.left,i.top,i.right,i.bottom);return insets;
         });
-        TextView brand=label("LOVEWAVE  /  CAMERA TOOLS",12,0xffa8b6cf);root.addView(brand);
-        root.addView(label("A7 III MODS",30,Color.WHITE));
-        root.addView(label("USB RAM installer • 0.2 safety alpha",15,0xffa8b6cf));
-        status=label("Checking USB…",18,0xffe8c98e);root.addView(status);
-        details=label("",14,0xffccd1dc);root.addView(details);
-        scan=button("Check camera / pack");root.addView(scan);
-        diagnostic=button("Test service mode (no mod payload)");root.addView(diagnostic);
-        coldReset=new CheckBox(this);coldReset.setTextColor(Color.WHITE);coldReset.setText("I removed the camera battery for 10–15 seconds, reinserted it and disconnected all SD cards before this operation.");root.addView(coldReset);
-        confirm=new CheckBox(this);confirm.setTextColor(Color.WHITE);
-        confirm.setText("I verified ILCE-7M3 firmware 4.04, Bluetooth OFF, Mass Storage USB, and sufficient camera battery.");root.addView(confirm);
-        install=button("Load MODS into RAM");root.addView(install);
-        progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setMax(100);root.addView(progress);
-        root.addView(label("TRANSFER LOG",12,0xffa8b6cf));
-        ScrollView scroll=new ScrollView(this);log=label("",12,0xffd6dae5);log.setTextIsSelectable(true);scroll.addView(log);
-        root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
-        copy=button("Copy log");root.addView(copy);
-        setContentView(root);
+        LinearLayout root=column();root.setPadding(dp(20),dp(20),dp(20),dp(24));viewport.addView(root,new ScrollView.LayoutParams(-1,-2));
+
+        LinearLayout hero=row();hero.setGravity(Gravity.CENTER_VERTICAL);
+        ImageView icon=new ImageView(this);icon.setImageResource(R.drawable.ic_launcher);icon.setContentDescription("A7 III MODS icon");
+        hero.addView(icon,new LinearLayout.LayoutParams(dp(72),dp(72)));
+        LinearLayout words=column();LinearLayout.LayoutParams wp=new LinearLayout.LayoutParams(0,-2,1);wp.leftMargin=dp(14);hero.addView(words,wp);
+        words.addView(kicker("LOVEWAVE / CAMERA TOOLS"));
+        words.addView(heading("A7 III MODS",27));
+        words.addView(label("RAM installer  •  v0.3 Safety Alpha",12,MUTED));
+        add(root,hero,20);
+
+        LinearLayout camera=panel();
+        camera.addView(kicker("01  /  CAMERA CONNECTION"));
+        cameraLine=heading("Checking USB…",19);camera.addView(cameraLine);
+        camera.addView(label("Sony ILCE-7M3  •  FW 4.04 only",13,MUTED));
+        scan=button("Check camera / pack",false);add(camera,scan,0);add(root,camera,12);
+        LinearLayout pack=panel();pack.addView(kicker("02  /  BUILT-IN MOD PACK"));
+        details=label("Verifying pack…",14,INK);details.setLineSpacing(dp(3),1);pack.addView(details);add(root,pack,18);
+
+        root.addView(heading("Safety checklist",20));
+        add(root,label("Required before each operation. Verify on the camera itself.",13,MUTED),10);
+        LinearLayout checks=panel();
+        confirm=check("I verified ILCE-7M3 firmware 4.04, Bluetooth OFF, Mass Storage USB, and sufficient camera battery.");
+        coldReset=check("I removed the camera battery for 10–15 seconds, reinserted it and disconnected all SD cards before this operation.");
+        add(checks,confirm,12);
+        View line=new View(this);line.setBackgroundColor(BORDER);checks.addView(line,new LinearLayout.LayoutParams(-1,dp(1)));
+        add(checks,coldReset,0);add(root,checks,12);
+        LinearLayout actions=panel();
+        actions.addView(kicker("03  /  DIAGNOSTIC & INSTALL"));
+        gate=label("",13,AMBER);gate.setLineSpacing(dp(2),1);add(actions,gate,10);
+        diagnostic=button("Test service mode",false);add(actions,diagnostic,2);
+        add(actions,label("No mod files uploaded during this test.",12,MUTED),8);
+        install=button("Load MODS into RAM",true);add(actions,install,0);add(root,actions,14);
+
+        LinearLayout transfer=panel();
+        LinearLayout progressHeader=row();progressHeader.setGravity(Gravity.CENTER_VERTICAL);
+        TextView transferTitle=heading("Transfer status",17);progressHeader.addView(transferTitle,new LinearLayout.LayoutParams(0,-2,1));
+        percent=heading("0%",18);percent.setTextColor(GOLD);progressHeader.addView(percent);transfer.addView(progressHeader);
+        status=label("Idle • no transfer started",14,MUTED);add(transfer,status,8);
+        progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setMax(100);
+        progress.setProgressTintList(ColorStateList.valueOf(GOLD));progress.setProgressBackgroundTintList(ColorStateList.valueOf(BORDER));
+        LinearLayout.LayoutParams pp=new LinearLayout.LayoutParams(-1,dp(12));pp.bottomMargin=dp(3);transfer.addView(progress,pp);add(root,transfer,14);
+
+        LinearLayout logs=panel();LinearLayout logHeader=row();logHeader.setGravity(Gravity.CENTER_VERTICAL);
+        logHeader.addView(heading("Transfer log",17),new LinearLayout.LayoutParams(0,-2,1));
+        copy=button("Copy log",false);copy.setTextSize(12);logHeader.addView(copy,new LinearLayout.LayoutParams(dp(94),dp(44)));add(logs,logHeader,8);
+        log=label("No activity yet.",12,MUTED);log.setTypeface(Typeface.MONOSPACE);log.setTextIsSelectable(true);log.setLineSpacing(dp(3),1);
+        log.setPadding(dp(12),dp(12),dp(12),dp(12));log.setBackground(shape(0xff12141e,BORDER,10));logs.addView(log,new LinearLayout.LayoutParams(-1,-2));add(root,logs,14);
+        add(root,label("EXPERIMENTAL  •  RAM ONLY  •  NOT HARDWARE VALIDATED",10,MUTED),0);
+        setContentView(viewport);
         scan.setOnClickListener(v->refresh());
         confirm.setOnCheckedChangeListener((v,checked)->refreshButtons());
         coldReset.setOnCheckedChangeListener((v,checked)->refreshButtons());
@@ -83,10 +122,26 @@ public final class MainActivity extends Activity {
         refresh();
     }
     int dp(int n){return (int)(n*getResources().getDisplayMetrics().density+0.5f);}
-    TextView label(String s,int size,int color){TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(color);t.setPadding(0,dp(5),0,dp(5));return t;}
-    Button button(String s){Button b=new Button(this);b.setText(s);b.setAllCaps(false);return b;}
+    LinearLayout column(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);return l;}
+    LinearLayout row(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.HORIZONTAL);return l;}
+    GradientDrawable shape(int fill,int stroke,int radius){GradientDrawable bg=new GradientDrawable();bg.setColor(fill);bg.setCornerRadius(dp(radius));if(stroke!=0)bg.setStroke(dp(1),stroke);return bg;}
+    LinearLayout panel(){LinearLayout l=column();l.setBackground(shape(PANEL,BORDER,18));l.setPadding(dp(16),dp(14),dp(16),dp(14));return l;}
+    void add(LinearLayout l,View v,int bottom){LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.bottomMargin=dp(bottom);l.addView(v,p);}
+    TextView label(String s,int size,int color){TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(color);t.setPadding(0,dp(3),0,dp(3));return t;}
+    TextView heading(String s,int size){TextView t=label(s,size,INK);t.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));return t;}
+    TextView kicker(String s){TextView t=label(s,11,GOLD);t.setLetterSpacing(.10f);t.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));return t;}
+    CheckBox check(String s){CheckBox b=new CheckBox(this);b.setText(s);b.setTextColor(INK);b.setTextSize(14);b.setPadding(dp(2),dp(8),dp(2),dp(8));b.setMinHeight(dp(56));b.setButtonTintList(new ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{android.R.attr.state_checked},new int[]{}},new int[]{0xff666879,GOLD,MUTED}));return b;}
+    Button button(String s,boolean primary){
+        Button b=new Button(this);b.setText(s);b.setAllCaps(false);b.setTextSize(14);b.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));b.setMinHeight(dp(48));b.setMinimumHeight(dp(48));b.setPadding(dp(12),dp(11),dp(12),dp(11));
+        StateListDrawable states=new StateListDrawable();
+        states.addState(new int[]{-android.R.attr.state_enabled},shape(0xff282b38,0xff3b3d4c,12));
+        states.addState(new int[]{},shape(primary?GOLD:0xff222535,primary?GOLD:0xff57536a,12));
+        b.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33ffffff),states,null));
+        b.setTextColor(new ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},new int[]{0xff9296a6,primary?BG:INK}));
+        b.setStateListAnimator(null);return b;
+    }
     void append(String s){runOnUiThread(()->{history.append(s).append('\n');log.setText(history.toString());});}
-    void stage(String s,int pct){runOnUiThread(()->{status.setText(s);progress.setProgress(pct);});append(s);}
+    void stage(String s,int pct){runOnUiThread(()->{status.setText(s);progress.setProgress(pct);percent.setText(pct+"%");});append(s);}
     UsbDevice find(int pid)throws IOException{
         UsbDevice selected=null;int sony=0;
         for(UsbDevice d:manager.getDeviceList().values()) if(d.getVendorId()==VID){
@@ -101,10 +156,10 @@ public final class MainActivity extends Activity {
         packOk=false;
         try{
             Pack p=Pack.load(getAssets());
-            packOk=true;details.setText("Built-in pack: "+p.tar.length+" bytes • SHA-256 verified\nFirmware 4.04 only. Camera model/firmware must be checked manually.");
+            packOk=true;details.setText("SHA-256 verified  •  "+String.format(Locale.US,"%.1f KiB",(p.tar.length+p.lib.length)/1024.0)+"\nMLV2.TAR + libJit.so");details.setTextColor(GREEN);
             UsbDevice d=find(MASS);
-            status.setText(d!=null?"Camera USB detected • 054C:0C02":find(SERVICE)!=null?"Service mode detected; cold restart camera first.":"Connect camera in Mass Storage via USB-C data cable.");
-        }catch(Exception e){status.setText("Check failed: "+e.getMessage());}
+            cameraLine.setText(d!=null?"USB detected  •  054C:0C02":find(SERVICE)!=null?"Service mode • cold reset first":"Camera not connected");cameraLine.setTextColor(d!=null?GREEN:AMBER);
+        }catch(Exception e){cameraLine.setText("Check failed");cameraLine.setTextColor(AMBER);details.setText(e.getMessage());details.setTextColor(AMBER);}
         refreshButtons();
     }
     void refreshButtons(){
@@ -113,6 +168,8 @@ public final class MainActivity extends Activity {
         boolean ready=!busy&&packOk&&connected&&confirm.isChecked()&&coldReset.isChecked();
         install.setEnabled(ready&&diagnosticPassed&&!getPreferences(MODE_PRIVATE).getBoolean(RECOVERY,false));
         diagnostic.setEnabled(ready);scan.setEnabled(!busy);confirm.setEnabled(!busy);coldReset.setEnabled(!busy);
+        boolean locked=getPreferences(MODE_PRIVATE).getBoolean(RECOVERY,false);
+        gate.setText(busy?"Operation active • keep the cable connected":locked?"Recovery required • cold reset and pass a fresh diagnostic":diagnosticPassed?"Diagnostic passed • confirm a fresh cold reset before loading":"Installation locked • pass service-mode diagnostic first");gate.setTextColor(!busy&&!locked&&diagnosticPassed?GREEN:AMBER);
     }
     void permission(UsbDevice d)throws Exception{
         if(manager.hasPermission(d))return;
