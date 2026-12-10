@@ -63,7 +63,7 @@ public final class MainActivity extends Activity {
         LinearLayout words=column();LinearLayout.LayoutParams wp=new LinearLayout.LayoutParams(0,-2,1);wp.leftMargin=dp(14);hero.addView(words,wp);
         words.addView(kicker("LOVEWAVE / CAMERA TOOLS"));
         words.addView(heading("A7 III MODS",27));
-        words.addView(label("RAM installer  •  v0.3 Safety Alpha",12,MUTED));
+        words.addView(label("RAM installer  •  v0.3.1 Safety Alpha",12,MUTED));
         add(root,hero,20);
 
         LinearLayout camera=panel();
@@ -108,7 +108,7 @@ public final class MainActivity extends Activity {
         scan.setOnClickListener(v->refresh());
         confirm.setOnCheckedChangeListener((v,checked)->refreshButtons());
         coldReset.setOnCheckedChangeListener((v,checked)->refreshButtons());
-        diagnostic.setOnClickListener(v->new AlertDialog.Builder(this).setTitle("USB diagnostic").setMessage("This changes USB service mode and authenticates, but sends no mod files and mounts nothing. Keep the cable connected. It can still leave the camera in service mode if interrupted.").setNegativeButton("Cancel",null).setPositiveButton("Test",(d,w)->begin(true)).show());
+        diagnostic.setOnClickListener(v->new AlertDialog.Builder(this).setTitle("USB diagnostic").setMessage("Standard test changes USB service mode and authenticates, but sends no mod files and mounts nothing. Keep the cable connected. If Android refuses the interface, use the optional detach diagnostic only after ejecting any mounted camera storage and removing both SD cards.").setNegativeButton("Cancel",null).setPositiveButton("Standard test",(d,w)->begin(true)).setNeutralButton("USB detach test",(d,w)->new AlertDialog.Builder(this).setTitle("USB driver detach — diagnostic only").setMessage("Android may disconnect its storage driver. Confirm both SD slots are empty, no camera storage is mounted or in use, and the camera battery was removed for 10–15 seconds before reconnecting. This test will NOT send a mod payload, and will NOT unlock installation even if it passes.").setNegativeButton("Cancel",null).setPositiveButton("Confirm diagnostic",(a,b2)->begin(true,true)).show()).show());
         install.setOnClickListener(v->new AlertDialog.Builder(this)
             .setTitle("Load experimental mods?")
             .setMessage("The camera will reconnect in service mode. Allow both USB permission prompts. Do not disconnect USB or switch off during transfer. This is an untested Android port. No flash commands are exposed.")
@@ -190,7 +190,9 @@ public final class MainActivity extends Activity {
         for(int i=0;i<60;i++){Thread.sleep(500);UsbDevice d=find(SERVICE);if(d!=null){Thread.sleep(2000);UsbDevice again=find(SERVICE);if(again!=null)return again;}}
         throw new IOException("Camera did not re-enumerate as 054C:0336");
     }
-    void begin(boolean diagnosticOnly){
+    void begin(boolean diagnosticOnly){begin(diagnosticOnly,false);}
+    void begin(boolean diagnosticOnly,boolean allowDetach){
+        if(allowDetach&&!diagnosticOnly)return;
         if(busy||!confirm.isChecked()||!coldReset.isChecked()||!packOk||(!diagnosticOnly&&(!diagnosticPassed||getPreferences(MODE_PRIVATE).getBoolean(RECOVERY,false))))return;
         // Persistent interlock survives process death; never auto-retry a transfer.
         if(!getPreferences(MODE_PRIVATE).edit().putBoolean(RECOVERY,true).putBoolean("diag_passed",false).commit()){status.setText("Cannot save recovery interlock; operation refused");return;}
@@ -203,11 +205,12 @@ public final class MainActivity extends Activity {
                 UsbDevice d=find(MASS);
                 if(d==null)throw new IOException("Mass Storage camera not connected");
                 stage("Requesting Mass Storage permission",5);permission(d);
-                try(Link entry=new Link(manager,d)){
-                    try{entry.start();entry.authenticate(p);}finally{entry.stop();}
+                try(Link entry=new Link(manager,d,allowDetach)){
+                    append("Mass Storage interface claimed"+(entry.detachedDriver?" (forced kernel detach requested)":" (standard)"));
+                    try{entry.start();entry.authenticate(p);append("Mass Storage authentication passed");}finally{entry.stop();}
                 }
                 stage("Waiting for service-mode camera",15);
-                UsbDevice svc=awaitService();permission(svc);
+                UsbDevice svc=awaitService();append("Service USB detected • 054C:0336");permission(svc);
                 boolean clean=true;byte[] receipt=null;
                 try(Link link=new Link(manager,svc)){
                     boolean mounted=false, libAttempt=false;
@@ -237,7 +240,10 @@ public final class MainActivity extends Activity {
                         if(!link.stop()){clean=false;append("Service stop not acknowledged; camera may have disconnected.");}
                     }
                 }
-                if(diagnosticOnly&&clean){
+                if(diagnosticOnly&&clean&&allowDetach){
+                    stage("USB detach diagnostic passed • installation locked",100);
+                    append("No mod files uploaded. Recovery lock remains set. Remove battery for 10–15 seconds and share this log before further testing.");
+                }else if(diagnosticOnly&&clean){
                     if(!getPreferences(MODE_PRIVATE).edit().putBoolean(RECOVERY,false).putBoolean("diag_passed",true).commit())throw new IOException("Could not save diagnostic result");
                     runOnUiThread(()->diagnosticPassed=true);
                     stage("Diagnostic passed • no mod payload sent",100);
@@ -284,7 +290,9 @@ public final class MainActivity extends Activity {
     // Upstream: ma1co/sony-pmca-re (MIT); existing repository notices apply.
     static final class Link implements AutoCloseable{
         final UsbDeviceConnection conn;final UsbInterface intf;final UsbEndpoint in,out;final int pid;int sequence=1;boolean healthy=true;
-        Link(UsbManager m,UsbDevice d)throws IOException{
+        boolean detachedDriver=false;
+        Link(UsbManager m,UsbDevice d)throws IOException{this(m,d,false);}
+        Link(UsbManager m,UsbDevice d,boolean allowDetach)throws IOException{
             pid=d.getProductId();
             if(d.getVendorId()!=VID||(pid!=MASS&&pid!=SERVICE)||d.getInterfaceCount()==0)throw new IOException("Unexpected USB device");
             intf=d.getInterface(0);UsbEndpoint i=null,o=null;
@@ -292,7 +300,11 @@ public final class MainActivity extends Activity {
             if(i==null||o==null)throw new IOException("Missing bulk endpoints");
             in=i;out=o;conn=m.openDevice(d);
             if(conn==null)throw new IOException("Unable to open USB device");
-            if(!conn.claimInterface(intf,false)){conn.close();throw new IOException("Cannot claim interface 0 without force; unplug and remove SD cards. No forced kernel detach");}
+            if(!conn.claimInterface(intf,false)){
+                if(!allowDetach||pid!=MASS){conn.close();throw new IOException("Cannot claim interface 0 without force. Standard mode does not detach the kernel driver.");}
+                if(!conn.claimInterface(intf,true)){conn.close();throw new IOException("USB detach diagnostic: Android refused forced interface claim");}
+                detachedDriver=true;
+            }
         }
         void write(byte[] data)throws IOException{
             int n=conn.bulkTransfer(out,data,data.length,TIMEOUT);
