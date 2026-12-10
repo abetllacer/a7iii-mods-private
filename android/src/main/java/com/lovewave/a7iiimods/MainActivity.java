@@ -63,7 +63,7 @@ public final class MainActivity extends Activity {
         LinearLayout words=column();LinearLayout.LayoutParams wp=new LinearLayout.LayoutParams(0,-2,1);wp.leftMargin=dp(14);hero.addView(words,wp);
         words.addView(kicker("LOVEWAVE / CAMERA TOOLS"));
         words.addView(heading("A7 III MODS",27));
-        words.addView(label("RAM installer  •  v0.3.2 Safety Alpha",12,MUTED));
+        words.addView(label("RAM installer  •  v0.3.3 Safety Alpha",12,MUTED));
         add(root,hero,20);
 
         LinearLayout camera=panel();
@@ -108,7 +108,20 @@ public final class MainActivity extends Activity {
         scan.setOnClickListener(v->refresh());
         confirm.setOnCheckedChangeListener((v,checked)->refreshButtons());
         coldReset.setOnCheckedChangeListener((v,checked)->refreshButtons());
-        diagnostic.setOnClickListener(v->new AlertDialog.Builder(this).setTitle("USB diagnostic").setMessage("Standard test changes USB service mode and authenticates, but sends no mod files and mounts nothing. Keep the cable connected. If Android refuses the interface, use the optional detach diagnostic only after ejecting any mounted camera storage and removing both SD cards.").setNegativeButton("Cancel",null).setPositiveButton("Standard test",(d,w)->begin(true)).setNeutralButton("USB detach test",(d,w)->new AlertDialog.Builder(this).setTitle("USB driver detach — diagnostic only").setMessage("Android may disconnect its storage driver. Confirm both SD slots are empty, no camera storage is mounted or in use, and the camera battery was removed for 10–15 seconds before reconnecting. This test will NOT send a mod payload, and will NOT unlock installation even if it passes.").setNegativeButton("Cancel",null).setPositiveButton("Confirm diagnostic",(a,b2)->begin(true,true)).show()).show());
+        diagnostic.setOnClickListener(v->new AlertDialog.Builder(this)
+            .setTitle("Choose diagnostic")
+            .setItems(new String[]{"Standard USB test","USB detach test","Temporary file readback test"},(dialog,choice)->{
+                if(choice==0){
+                    new AlertDialog.Builder(this).setTitle("Standard USB test")
+                        .setMessage("Authenticates and returns to Mass Storage without mounting or uploading files.")
+                        .setNegativeButton("Cancel",null).setPositiveButton("Test",(d,w)->begin(true)).show();
+                }else{
+                    boolean probe=choice==2;
+                    new AlertDialog.Builder(this).setTitle(probe?"Temporary file readback — diagnostic only":"USB driver detach — diagnostic only")
+                        .setMessage("Confirm both SD slots are empty, no camera storage is mounted or in use, and the camera battery was removed for 10–15 seconds before reconnecting. Android may detach its storage driver. "+(probe?"This test mounts the existing temporary service area, writes a random 20 KiB non-executable file, reads it back, and attempts deletion and unmount. No loader, mod pack or activation marker is sent.":"No files are uploaded.")+" Installation remains locked even if the test passes.")
+                        .setNegativeButton("Cancel",null).setPositiveButton("Confirm diagnostic",(d,w)->begin(true,true,probe)).show();
+                }
+            }).setNegativeButton("Cancel",null).show());
         install.setOnClickListener(v->new AlertDialog.Builder(this)
             .setTitle("Load experimental mods?")
             .setMessage("The camera will reconnect in service mode. Allow both USB permission prompts. Do not disconnect USB or switch off during transfer. This is an untested Android port. No flash commands are exposed.")
@@ -205,8 +218,9 @@ public final class MainActivity extends Activity {
         return false;
     }
     void begin(boolean diagnosticOnly){begin(diagnosticOnly,false);}
-    void begin(boolean diagnosticOnly,boolean allowDetach){
-        if(allowDetach&&!diagnosticOnly)return;
+    void begin(boolean diagnosticOnly,boolean allowDetach){begin(diagnosticOnly,allowDetach,false);}
+    void begin(boolean diagnosticOnly,boolean allowDetach,boolean probe){
+        if((allowDetach||probe)&&!diagnosticOnly)return;
         if(busy||!confirm.isChecked()||!coldReset.isChecked()||!packOk||(!diagnosticOnly&&(!diagnosticPassed||getPreferences(MODE_PRIVATE).getBoolean(RECOVERY,false))))return;
         // Persistent interlock survives process death; never auto-retry a transfer.
         if(!getPreferences(MODE_PRIVATE).edit().putBoolean(RECOVERY,true).putBoolean("diag_passed",false).commit()){status.setText("Cannot save recovery interlock; operation refused");return;}
@@ -227,10 +241,27 @@ public final class MainActivity extends Activity {
                 UsbDevice svc=awaitService();append("Service USB detected • 054C:0336");permission(svc);
                 boolean clean=true;boolean stopAck=false;byte[] receipt=null;
                 try(Link link=new Link(manager,svc)){
-                    boolean mounted=false, libAttempt=false;
+                    boolean mounted=false, libAttempt=false, probeAttempt=false;
+                    String probePath=null;
                     try{
                         link.start();link.authenticate(p);stage("Service authenticated",25);
-                        if(!diagnosticOnly){
+                        if(probe){
+                            java.security.SecureRandom random=new java.security.SecureRandom();
+                            byte[] suffix=new byte[8];random.nextBytes(suffix);
+                            probePath="/tmp/jiritsu/lwprobe_"+hex(suffix)+".bin";
+                            byte[] testData=new byte[20480];random.nextBytes(testData);
+                            stage("Mounting temporary service area",35);
+                            mounted=true;link.command(0x4002,new byte[]{0,0});
+                            probeAttempt=true;link.upload(probePath,testData);
+                            stage("Temporary 20 KiB file uploaded",55);
+                            link.path(probePath);
+                            byte[] received=link.command(0x4011,new byte[]{0,(byte)255,0});
+                            append("Readback length: "+received.length+" / "+testData.length);
+                            append("Sent SHA-256: "+hex(MessageDigest.getInstance("SHA-256").digest(testData)));
+                            append("Read SHA-256: "+hex(MessageDigest.getInstance("SHA-256").digest(received)));
+                            if(!MessageDigest.isEqual(testData,received))throw new IOException("Temporary file readback mismatch");
+                            stage("Temporary file byte-for-byte verified",75);
+                        }else if(!diagnosticOnly){
                         mounted=true;link.command(0x4002,new byte[]{0,0});
                         libAttempt=true;link.upload("/tmp/jiritsu/libJit.so",p.lib);
                         link.path("/tmp/jiritsu/libJit.so");link.command(0x4012,new byte[]{0});libAttempt=false;
@@ -248,8 +279,12 @@ public final class MainActivity extends Activity {
                         }catch(Exception ex){append("Receipt unavailable: "+ex.getMessage());}
                         }
                     }finally{
+                        if(probeAttempt&&link.healthy)try{
+                            link.path(probePath);link.command(0x4012,new byte[]{0});
+                            append("Temporary file deletion acknowledged");
+                        }catch(Exception ex){clean=false;append("Temporary file deletion not confirmed: "+ex.getMessage());}
                         if(libAttempt&&link.healthy)try{link.path("/tmp/jiritsu/libJit.so");link.command(0x4012,new byte[]{0});}catch(Exception ex){clean=false;append("Cleanup delete failed: "+ex.getMessage());}
-                        if(mounted&&link.healthy)try{link.command(0x4002,new byte[]{0,1});}catch(Exception ex){clean=false;append("Unmount failed: "+ex.getMessage());}
+                        if(mounted&&link.healthy)try{link.command(0x4002,new byte[]{0,1});if(probe)append("Temporary service area unmount acknowledged");}catch(Exception ex){clean=false;append("Unmount failed: "+ex.getMessage());}
                         if(!link.healthy){clean=false;append("USB stream uncertain: no more file commands attempted.");}
                         stopAck=link.stop();
                         append(stopAck?"Service stop control acknowledged":"Service stop control not acknowledged; checking USB return after closing interface.");
@@ -263,7 +298,7 @@ public final class MainActivity extends Activity {
                     clean=false;
                 }
                 if(diagnosticOnly&&clean&&allowDetach){
-                    stage("USB detach diagnostic passed • installation locked",100);
+                    stage(probe?"Temporary file readback passed • installation locked":"USB detach diagnostic passed • installation locked",100);
                     append("No mod files uploaded. Recovery lock remains set. Remove battery for 10–15 seconds and share this log before further testing.");
                 }else if(diagnosticOnly&&clean){
                     if(!getPreferences(MODE_PRIVATE).edit().putBoolean(RECOVERY,false).putBoolean("diag_passed",true).commit())throw new IOException("Could not save diagnostic result");
@@ -383,7 +418,7 @@ public final class MainActivity extends Activity {
             return Arrays.copyOfRange(data,4,data.length);
         }
         void path(String p)throws IOException{
-            if(!p.equals("/tmp/jiritsu/libJit.so")&&!p.matches("/tmp/jiritsu/\\.\\./\\.\\./tmp_bt/mlv2/(p[0-9]{3}|usb_ready|receipt)"))throw new IOException("Unexpected remote path");
+            if(!p.equals("/tmp/jiritsu/libJit.so")&&!p.matches("/tmp/jiritsu/lwprobe_[0-9a-f]{16}[.]bin")&&!p.matches("/tmp/jiritsu/\\.\\./\\.\\./tmp_bt/mlv2/(p[0-9]{3}|usb_ready|receipt)"))throw new IOException("Unexpected remote path");
             command(0x400f,join(new byte[]{0},join(p.getBytes(StandardCharsets.US_ASCII),new byte[]{0})));
         }
         void upload(String p,byte[] data)throws IOException{path(p);command(0x4010,join(new byte[]{0,(byte)255,0},data));}
