@@ -20,7 +20,11 @@ public final class MainActivity extends Activity {
     static final String PERMISSION="com.lovewave.a7iiimods.USB_PERMISSION";
     UsbManager manager;
     TextView status, log, details;
-    Button scan, install, copy;
+    Button scan, diagnostic, install, copy;
+    CheckBox coldReset;
+    PowerManager.WakeLock wake;
+    boolean diagnosticPassed=false;
+    static final String RECOVERY="recovery_required";
     CheckBox confirm;
     ProgressBar progress;
     volatile boolean busy=false;
@@ -47,10 +51,12 @@ public final class MainActivity extends Activity {
         });
         TextView brand=label("LOVEWAVE  /  CAMERA TOOLS",12,0xffa8b6cf);root.addView(brand);
         root.addView(label("A7 III MODS",30,Color.WHITE));
-        root.addView(label("USB RAM installer • 0.1 alpha",15,0xffa8b6cf));
+        root.addView(label("USB RAM installer • 0.2 safety alpha",15,0xffa8b6cf));
         status=label("Checking USB…",18,0xffe8c98e);root.addView(status);
         details=label("",14,0xffccd1dc);root.addView(details);
         scan=button("Check camera / pack");root.addView(scan);
+        diagnostic=button("Test service mode (no mod payload)");root.addView(diagnostic);
+        coldReset=new CheckBox(this);coldReset.setTextColor(Color.WHITE);coldReset.setText("I removed the camera battery for 10–15 seconds, reinserted it and disconnected all SD cards before this operation.");root.addView(coldReset);
         confirm=new CheckBox(this);confirm.setTextColor(Color.WHITE);
         confirm.setText("I verified ILCE-7M3 firmware 4.04, Bluetooth OFF, Mass Storage USB, and sufficient camera battery.");root.addView(confirm);
         install=button("Load MODS into RAM");root.addView(install);
@@ -62,14 +68,19 @@ public final class MainActivity extends Activity {
         setContentView(root);
         scan.setOnClickListener(v->refresh());
         confirm.setOnCheckedChangeListener((v,checked)->refreshButtons());
+        coldReset.setOnCheckedChangeListener((v,checked)->refreshButtons());
+        diagnostic.setOnClickListener(v->new AlertDialog.Builder(this).setTitle("USB diagnostic").setMessage("This changes USB service mode and authenticates, but sends no mod files and mounts nothing. Keep the cable connected. It can still leave the camera in service mode if interrupted.").setNegativeButton("Cancel",null).setPositiveButton("Test",(d,w)->begin(true)).show());
         install.setOnClickListener(v->new AlertDialog.Builder(this)
             .setTitle("Load experimental mods?")
             .setMessage("The camera will reconnect in service mode. Allow both USB permission prompts. Do not disconnect USB or switch off during transfer. This is an untested Android port. No flash commands are exposed.")
-            .setNegativeButton("Cancel",null).setPositiveButton("Load RAM pack",(d,w)->begin()).show());
+            .setNegativeButton("Cancel",null).setPositiveButton("Load RAM pack",(d,w)->begin(false)).show());
         copy.setOnClickListener(v->{((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("A7 III MODS log",history.toString()));Toast.makeText(this,"Log copied",Toast.LENGTH_SHORT).show();});
         IntentFilter filter=new IntentFilter(PERMISSION);filter.addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED);filter.addAction(UsbManager.ACTION_USB_DEVICE_DETACHED);
         if(Build.VERSION.SDK_INT>=33) registerReceiver(receiver,filter,Context.RECEIVER_NOT_EXPORTED);else registerReceiver(receiver,filter);
-        receiverRegistered=true;refresh();
+        receiverRegistered=true;
+        diagnosticPassed=getPreferences(MODE_PRIVATE).getBoolean("diag_passed",false);
+        if(getPreferences(MODE_PRIVATE).getBoolean(RECOVERY,false)){diagnosticPassed=false;append("Previous operation may have been interrupted. Battery removal and a fresh diagnostic are required.");}
+        refresh();
     }
     int dp(int n){return (int)(n*getResources().getDisplayMetrics().density+0.5f);}
     TextView label(String s,int size,int color){TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(color);t.setPadding(0,dp(5),0,dp(5));return t;}
@@ -99,8 +110,9 @@ public final class MainActivity extends Activity {
     void refreshButtons(){
         boolean connected=false;
         try{connected=find(MASS)!=null;}catch(Exception ignored){}
-        install.setEnabled(!busy&&packOk&&connected&&confirm.isChecked());
-        scan.setEnabled(!busy);confirm.setEnabled(!busy);
+        boolean ready=!busy&&packOk&&connected&&confirm.isChecked()&&coldReset.isChecked();
+        install.setEnabled(ready&&diagnosticPassed&&!getPreferences(MODE_PRIVATE).getBoolean(RECOVERY,false));
+        diagnostic.setEnabled(ready);scan.setEnabled(!busy);confirm.setEnabled(!busy);coldReset.setEnabled(!busy);
     }
     void permission(UsbDevice d)throws Exception{
         if(manager.hasPermission(d))return;
@@ -121,9 +133,13 @@ public final class MainActivity extends Activity {
         for(int i=0;i<60;i++){Thread.sleep(500);UsbDevice d=find(SERVICE);if(d!=null){Thread.sleep(2000);UsbDevice again=find(SERVICE);if(again!=null)return again;}}
         throw new IOException("Camera did not re-enumerate as 054C:0336");
     }
-    void begin(){
-        if(busy||!confirm.isChecked()||!packOk)return;
+    void begin(boolean diagnosticOnly){
+        if(busy||!confirm.isChecked()||!coldReset.isChecked()||!packOk||(!diagnosticOnly&&(!diagnosticPassed||getPreferences(MODE_PRIVATE).getBoolean(RECOVERY,false))))return;
+        // Persistent interlock survives process death; never auto-retry a transfer.
+        if(!getPreferences(MODE_PRIVATE).edit().putBoolean(RECOVERY,true).putBoolean("diag_passed",false).commit()){status.setText("Cannot save recovery interlock; operation refused");return;}
+        diagnosticPassed=false;
         busy=true;history.setLength(0);log.setText("");refreshButtons();
+        wake=((PowerManager)getSystemService(POWER_SERVICE)).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"A7IIIMods:Transfer");wake.setReferenceCounted(false);wake.acquire(10*60*1000L);
         new Thread(()->{
             try{
                 Pack p=Pack.load(getAssets());
@@ -135,39 +151,49 @@ public final class MainActivity extends Activity {
                 }
                 stage("Waiting for service-mode camera",15);
                 UsbDevice svc=awaitService();permission(svc);
-                boolean clean=true;String receipt=null;
+                boolean clean=true;byte[] receipt=null;
                 try(Link link=new Link(manager,svc)){
                     boolean mounted=false, libAttempt=false;
                     try{
                         link.start();link.authenticate(p);stage("Service authenticated",25);
-                        link.command(0x4002,new byte[]{0,0});mounted=true;
+                        if(!diagnosticOnly){
+                        mounted=true;link.command(0x4002,new byte[]{0,0});
                         libAttempt=true;link.upload("/tmp/jiritsu/libJit.so",p.lib);
                         link.path("/tmp/jiritsu/libJit.so");link.command(0x4012,new byte[]{0});libAttempt=false;
                         Thread.sleep(1500);
-                        int count=(p.tar.length+20479)/20480;
-                        for(int n=0;n<count;n++){
-                            link.upload(String.format(Locale.US,"/tmp/jiritsu/../../tmp_bt/mlv2/p%03d",n),Arrays.copyOfRange(p.tar,n*20480,Math.min(p.tar.length,(n+1)*20480)));
-                            stage("Uploading chunk "+(n+1)+"/"+count,30+55*(n+1)/count);
-                        }
-                        link.upload("/tmp/jiritsu/../../tmp_bt/mlv2/usb_ready",new byte[]{'o','k',10});
+                        SafeTransfer.stageAndActivate(new SafeTransfer.Io(){
+                            public void upload(String path,byte[] data)throws Exception{link.upload(path,data);}
+                            public byte[] readFile(String path)throws Exception{link.path(path);return link.command(0x4011,new byte[]{0,(byte)255,0});}
+                            public void progress(int done,int total){stage("Verified camera chunk "+done+"/"+total,30+55*done/total);}
+                        },p.tar);
                         Thread.sleep(3000);
                         try{
-                            link.path("/tmp/jiritsu/../../tmp_bt/mlv2/receipt");
-                            receipt=new String(link.command(0x4011,new byte[]{0,(byte)255,0}),StandardCharsets.UTF_8);
-                            append("Camera receipt: "+receipt);
+                            link.path(SafeTransfer.PREFIX+"receipt");
+                            receipt=link.command(0x4011,new byte[]{0,(byte)255,0});
+                            append("Camera receipt: "+new String(receipt,StandardCharsets.UTF_8));
                         }catch(Exception ex){append("Receipt unavailable: "+ex.getMessage());}
+                        }
                     }finally{
-                        if(libAttempt)try{link.path("/tmp/jiritsu/libJit.so");link.command(0x4012,new byte[]{0});}catch(Exception ex){clean=false;append("Cleanup delete failed: "+ex.getMessage());}
-                        if(mounted)try{link.command(0x4002,new byte[]{0,1});}catch(Exception ex){clean=false;append("Unmount failed: "+ex.getMessage());}
+                        if(libAttempt&&link.healthy)try{link.path("/tmp/jiritsu/libJit.so");link.command(0x4012,new byte[]{0});}catch(Exception ex){clean=false;append("Cleanup delete failed: "+ex.getMessage());}
+                        if(mounted&&link.healthy)try{link.command(0x4002,new byte[]{0,1});}catch(Exception ex){clean=false;append("Unmount failed: "+ex.getMessage());}
+                        if(!link.healthy){clean=false;append("USB stream uncertain: no more file commands attempted.");}
                         if(!link.stop()){clean=false;append("Service stop not acknowledged; camera may have disconnected.");}
                     }
                 }
-                if(!clean)stage("Transfer ended; cleanup not confirmed",100);
-                else if(receipt==null||receipt.trim().isEmpty())stage("Transfer sent; installation unverified",100);
-                else stage("Transfer sent; receipt received",100);
-                append("Check MENU tab 7 manually. If unexpected behavior occurs, switch off and remove battery for 10–15 s. Do not repeat until stock state is restored.");
+                if(diagnosticOnly&&clean){
+                    if(!getPreferences(MODE_PRIVATE).edit().putBoolean(RECOVERY,false).putBoolean("diag_passed",true).commit())throw new IOException("Could not save diagnostic result");
+                    runOnUiThread(()->diagnosticPassed=true);
+                    stage("Diagnostic passed • no mod payload sent",100);
+                    append("Remove battery for 10–15 seconds and reconnect before installation. Confirm the checklist again.");
+                }else if(!diagnosticOnly&&clean&&SafeTransfer.receiptOk(receipt)){
+                    stage("Verified install receipt received",100);
+                    append("Check MENU tab 7 manually. Battery removal and a fresh diagnostic are required before another installation.");
+                }else{
+                    stage("Outcome unverified • recovery required",100);
+                    append("Do not retry. Disconnect after transfer stops, switch off and remove battery for 10–15 seconds. Run a fresh diagnostic.");
+                }
             }catch(Exception e){stage("Stopped: "+e.getMessage(),0);append("Do not retry automatically. If camera is unresponsive, disconnect only after transfer has stopped, switch off and remove battery for 10–15 seconds.");}
-            finally{runOnUiThread(()->{busy=false;confirm.setChecked(false);refreshButtons();});}
+            finally{if(wake!=null&&wake.isHeld())wake.release();runOnUiThread(()->{busy=false;confirm.setChecked(false);coldReset.setChecked(false);refreshButtons();});}
         },"camera-usb").start();
     }
     @Override public void onBackPressed(){if(!busy)super.onBackPressed();else Toast.makeText(this,"Transfer in progress",Toast.LENGTH_SHORT).show();}
@@ -200,7 +226,7 @@ public final class MainActivity extends Activity {
     // Sony-PMCA-RE protocol, ported from pmca/usb/sony.py, crypto.py and generic/libusb.py.
     // Upstream: ma1co/sony-pmca-re (MIT); existing repository notices apply.
     static final class Link implements AutoCloseable{
-        final UsbDeviceConnection conn;final UsbInterface intf;final UsbEndpoint in,out;final int pid;int sequence=1;
+        final UsbDeviceConnection conn;final UsbInterface intf;final UsbEndpoint in,out;final int pid;int sequence=1;boolean healthy=true;
         Link(UsbManager m,UsbDevice d)throws IOException{
             pid=d.getProductId();
             if(d.getVendorId()!=VID||(pid!=MASS&&pid!=SERVICE)||d.getInterfaceCount()==0)throw new IOException("Unexpected USB device");
@@ -209,7 +235,7 @@ public final class MainActivity extends Activity {
             if(i==null||o==null)throw new IOException("Missing bulk endpoints");
             in=i;out=o;conn=m.openDevice(d);
             if(conn==null)throw new IOException("Unable to open USB device");
-            if(!conn.claimInterface(intf,true)){conn.close();throw new IOException("Cannot claim interface 0; Android may be using storage");}
+            if(!conn.claimInterface(intf,false)){conn.close();throw new IOException("Cannot claim interface 0 without force; unplug and remove SD cards. No forced kernel detach");}
         }
         void write(byte[] data)throws IOException{
             int n=conn.bulkTransfer(out,data,data.length,TIMEOUT);
@@ -241,6 +267,11 @@ public final class MainActivity extends Activity {
             if(ret(result)!=6||result[4]!=1)throw new IOException("Service authentication failed");
         }
         byte[] command(int code,byte[] body)throws IOException{
+            if(!healthy)throw new IOException("USB stream state uncertain; refusing commands");
+            try{return commandInternal(code,body);}catch(DeviceStatus e){throw e;}catch(IOException|RuntimeException e){healthy=false;throw e;}
+        }
+        static final class DeviceStatus extends IOException{DeviceStatus(String s){super(s);}}
+        byte[] commandInternal(int code,byte[] body)throws IOException{
             if(pid!=SERVICE)throw new IOException("Commands require service mode");
             if(code!=0x4002&&code!=0x400f&&code!=0x4010&&code!=0x4011&&code!=0x4012)throw new IOException("Disallowed command");
             byte[] packet=le(4+body.length).putShort((short)0x1001).putShort((short)code).put(body).array();
@@ -257,7 +288,7 @@ public final class MainActivity extends Activity {
             byte[] data=received.toByteArray();
             if(response!=0||data.length<4)throw new IOException("Senser envelope error "+response);
             int status=readLE(data).getInt();
-            if(status!=0)throw new IOException(String.format(Locale.US,"Jiritsu %04x failed: %08x",code,status));
+            if(status!=0)throw new DeviceStatus(String.format(Locale.US,"Jiritsu %04x failed: %08x",code,status));
             return Arrays.copyOfRange(data,4,data.length);
         }
         void path(String p)throws IOException{
