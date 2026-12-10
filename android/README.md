@@ -1,6 +1,9 @@
-# A7 III MODS — Android v0.5.0 release candidate
+# A7 III MODS — Android v0.5.1 release candidate
 
 Private, experimental, RAM-only installer for ILCE-7M3 firmware 4.04 (NTSC pack). Model and firmware are manually verified; USB IDs do not prove them. The camera payload and USB transport are unchanged from v0.4.0, preserved in branch android-v0.4.0-hardware-validated (commit 1d34582ab9d80685e1e5156e8830f4bd06f12510). On December 11, 2026, the user physically verified rootless USB entry, 14/14 TAR chunk readbacks, launch start, return to Mass Storage, visible MODS tab and working mod features. Individual feature results were not enumerated; final receipt and battery-pull recovery were not yet reported for that Android run. v0.5.0 itself is not yet hardware validated.
+
+## v0.5.1 interface
+The primary Install MODS button guides the existing safety readback and RAM installation steps without exposing separate diagnostic controls. Cold battery reset between the steps is retained. Verify Installation is a separate receipt-only action because the camera must return to normal shooting mode before its receipt can complete. The default screen presents a short last-operation result; Show technical details reveals raw logs, copy/share and manual recovery record. On December 11, 2026 the user provided a full v0.5.0 receipt with all 178 threads resumed, successful RAM hook installation, matching pre/post settings-manifest hashes and all completion markers. This confirms the loader-reported settings checks, not a full NAND audit. The v0.5.1 UI requires physical testing; battery-reset recovery still needs a reported observation.
 
 ## Guided workflow
 1. Confirm charged battery, FW 4.04, Bluetooth OFF, USB Mass Storage, both SD slots empty, camera storage unmounted. Cold reset by removing battery 10–15 seconds; reconnect.
