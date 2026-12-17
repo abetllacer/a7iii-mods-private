@@ -1,3 +1,15 @@
+# Android installer — stable and Cinema test builds
+
+The builder now supports two explicitly selected payloads. The stable pack remains the original v0.7.0 release candidate; the Cinema test pack is v0.8.0-cinema-rc1, sourced byte-for-byte from [cinema-update at 50c8e595](https://github.com/abetllacer/a7iii-mods-private/tree/50c8e595a2e94f0c816d4278a8271e454b7f70a6/experimental/cinema_update). Cinema includes the revised GPU post-render red recording frame/social guides and Pro 422 Advanced. The latest GPU implementation is experimental; do not infer camera validation from an older HUD report. Auto shutter and display-only custom LUT monitoring are not in the pack.
+
+Build from android/:
+- Stable: `gradle assembleDebug -PmodPack=stable` (default).
+- Cinema test: `gradle assembleDebug -PmodPack=cinema`.
+
+CI builds both separately, checks the embedded APK assets against pinned SHA-256 hashes, and publishes clearly named artifacts. Cinema and stable use the same application ID to retain the recovery interlock when updated with the same signing key. Finish receipt verification, disconnect and cold-reset before switching versions. Debug signing may vary across CI runs; if uninstall is required, preserve logs and cold-reset first. Do not install over an active transfer. The experimental payload has not been validated via this Android build on physical hardware. Never combine Pro 422 Advanced and 6K; follow existing power-cycle and 4K restrictions.
+
+Historical v0.7.0 documentation follows (some earlier status statements are historical, not current release claims).
+
 # A7 III MODS — Android v0.7.0 release candidate
 
 Private, experimental, RAM-only installer for ILCE-7M3 firmware 4.04 (NTSC pack). Model and firmware are manually verified; USB IDs do not prove them. The camera payload and USB transport are unchanged from v0.4.0, preserved in branch android-v0.4.0-hardware-validated (commit 1d34582ab9d80685e1e5156e8830f4bd06f12510). On December 11, 2026, the user physically verified rootless USB entry, 14/14 TAR chunk readbacks, launch start, return to Mass Storage, visible MODS tab and working mod features. Individual feature results were not enumerated; final receipt and battery-pull recovery were not yet reported for that Android run. v0.5.0 itself is not yet hardware validated.

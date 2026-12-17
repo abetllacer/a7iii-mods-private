@@ -1,24 +1,30 @@
 plugins { id 'com.android.application' version '8.9.2' }
+def packVariant = providers.gradleProperty('modPack').getOrElse('stable')
+if (!(packVariant in ['stable', 'cinema'])) throw new GradleException('Unknown modPack: ' + packVariant)
+def cinema = packVariant == 'cinema'
 android {
+    buildFeatures { buildConfig true }
     namespace 'com.lovewave.a7iiimods'
     compileSdk 35
     defaultConfig {
         applicationId 'com.lovewave.a7iiimods'
         minSdk 28
         targetSdk 35
-        versionCode 11
-        versionName '0.7.0-rc1'
+        versionCode cinema ? 12 : 11
+        versionName cinema ? '0.8.0-cinema-rc1' : '0.7.0-rc1'
+        buildConfigField 'boolean', 'CINEMA_PACK', cinema ? 'true' : 'false'
+        manifestPlaceholders = [appLabel: cinema ? 'A7 III MODS Cinema TEST' : 'A7 III MODS']
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
     sourceSets.main.res.srcDir(layout.buildDirectory.dir('generated/brandingRes'))
-    sourceSets.main.assets.srcDir(layout.buildDirectory.dir('generated/modAssets'))
+    sourceSets.main.assets.srcDir(layout.buildDirectory.dir('generated/modAssets/' + packVariant))
 }
 tasks.register('prepareModAssets', Exec) {
     workingDir projectDir
-    commandLine 'python3', 'prepare_assets.py', layout.buildDirectory.dir('generated/modAssets').get().asFile.absolutePath
+    commandLine 'python3', 'prepare_assets.py', layout.buildDirectory.dir('generated/modAssets/' + packVariant).get().asFile.absolutePath, '--variant', packVariant
 }
 tasks.named('preBuild').configure { dependsOn 'prepareModAssets' }
 

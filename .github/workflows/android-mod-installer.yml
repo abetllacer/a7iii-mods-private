@@ -1,4 +1,4 @@
-name: Build private Android mod installer
+name: Build Android mod installer (stable and Cinema test)
 on:
   push:
     branches: [android-mod-installer]
@@ -7,6 +7,10 @@ permissions:
   contents: read
 jobs:
   build:
+    strategy:
+      fail-fast: false
+      matrix:
+        pack: [stable, cinema]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -25,11 +29,15 @@ jobs:
           java -cp /tmp/a7iii-safety-test com.lovewave.a7iiimods.SafeTransferTest
       - name: Build debug APK
         working-directory: android
-        run: gradle assembleDebug --no-daemon
-      - name: Upload private debug APK
+        run: gradle assembleDebug --no-daemon -PmodPack=${{ matrix.pack }}
+      - name: Verify embedded APK payload
+        env:
+          PACK: ${{ matrix.pack }}
+        run: python3 android/verify_apk.py "$PACK" android/build/outputs/apk/debug/*.apk
+      - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: A7III-MODS-Android-safety-alpha
+          name: A7III-MODS-Android-${{ matrix.pack }}
           path: android/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 7
