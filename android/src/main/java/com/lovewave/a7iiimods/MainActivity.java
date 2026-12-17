@@ -78,11 +78,11 @@ public final class MainActivity extends Activity {
         });
         LinearLayout root=column();root.setGravity(Gravity.CENTER_VERTICAL|Gravity.CENTER_HORIZONTAL);root.setPadding(dp(24),dp(24),dp(24),dp(24));viewport.addView(root,new ScrollView.LayoutParams(-1,-2));
 
-        TextView title=heading(BuildConfig.CINEMA_PACK?"A7 III CINEMA TEST":"A7 III MODS",28);title.setGravity(Gravity.CENTER);add(root,title,4);
+        TextView title=heading(BuildConfig.CINEMA_PACK?"A7 III CINEMA MODS":"A7 III MODS",28);title.setGravity(Gravity.CENTER);add(root,title,4);
         TextView version=label("Firmware 4.04 · "+BuildConfig.VERSION_NAME,13,MUTED);version.setGravity(Gravity.CENTER);add(root,version,24);
         cameraLine=heading("Checking USB…",17);cameraLine.setGravity(Gravity.CENTER);add(root,cameraLine,16);
-        TextView prep=label("Use a charged, cold-reset ILCE-7M3 (battery out 10–15s), empty SD slots, Bluetooth off and Mass Storage USB. Storage must be unmounted. Tap Apply Mods only after confirming these requirements. Experimental RAM install."+(BuildConfig.CINEMA_PACK?" CINEMA TEST PACK — not a stable release. Finish any previous receipt verification and cold-reset the camera before switching packs. Pro 422 Advanced and 6K are mutually exclusive. Never use 4K with 6K enabled.":"") ,12,MUTED);prep.setGravity(Gravity.CENTER);add(root,prep,16);
-        install=button(BuildConfig.CINEMA_PACK?"Apply Cinema Test Mods":"Apply Mods",true);add(root,install,22);
+        TextView prep=label("Use a charged, cold-reset ILCE-7M3 (battery out 10–15s), empty SD slots, Bluetooth off and Mass Storage USB. Storage must be unmounted. Tap Apply Mods only after confirming these requirements. Experimental RAM install."+(BuildConfig.CINEMA_PACK?" CINEMA PACK — camera-verified features; experimental branch. Finish any previous receipt verification and cold-reset the camera before switching packs. Pro 422 Advanced and 6K are mutually exclusive. Never use 4K with 6K enabled.":"") ,12,MUTED);prep.setGravity(Gravity.CENTER);add(root,prep,16);
+        install=button(BuildConfig.CINEMA_PACK?"Apply Cinema Mods":"Apply Mods",true);add(root,install,22);
         LinearLayout progressHeader=row();progressHeader.setGravity(Gravity.CENTER_VERTICAL);
         status=label("Ready",15,INK);progressHeader.addView(status,new LinearLayout.LayoutParams(0,-2,1));
         percent=label("",13,MUTED);progressHeader.addView(percent);add(root,progressHeader,8);

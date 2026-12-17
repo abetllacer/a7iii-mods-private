@@ -1,12 +1,16 @@
-# Android installer — stable and Cinema test builds
+# Android installer — production and Cinema builds
 
-The builder now supports two explicitly selected payloads. The stable pack remains the original v0.7.0 release candidate; the Cinema test pack is v0.8.0-cinema-rc1, sourced byte-for-byte from [cinema-update at 50c8e595](https://github.com/abetllacer/a7iii-mods-private/tree/50c8e595a2e94f0c816d4278a8271e454b7f70a6/experimental/cinema_update). Cinema includes the revised GPU post-render red recording frame/social guides and Pro 422 Advanced. The latest GPU implementation is experimental; do not infer camera validation from an older HUD report. Auto shutter and display-only custom LUT monitoring are not in the pack.
+The Cinema APK is now **v0.8.1-cinema-rc1 (version code 13)**, packaging the exact [camera-verified Cinema branch snapshot 2cd8b006](https://github.com/abetllacer/a7iii-mods-private/tree/2cd8b0061fb7b97e175c9d14b1d1fa31c5cfa3fc/experimental/cinema_update). The repository README documents camera verification of Cinema HUD (red REC border and 1:1 / 4:5 / 9:16 guides), Pro 422 Advanced, Film Sims 3D and Recipe Lab, including zero-blink GPU rendering. It includes the updated Film Sims 3D ERR 25 DRAM decay fix and OFF cleanup. The owner confirms Cinema is working. The upstream manifest still marks this pack experimental; not every mode, combination or long-duration recording is proven. The new APK's physical USB installation has not independently been tested. Auto shutter and custom display-only LUT monitoring are not included.
 
-Build from android/:
-- Stable: `gradle assembleDebug -PmodPack=stable` (default).
-- Cinema test: `gradle assembleDebug -PmodPack=cinema`.
+The original production APK remains v0.7.0-rc1 with unchanged payload. Build from android/:
+- Production: `gradle assembleDebug -PmodPack=stable` (default).
+- Cinema: `gradle assembleDebug -PmodPack=cinema`.
 
-CI builds both separately, checks the embedded APK assets against pinned SHA-256 hashes, and publishes clearly named artifacts. Cinema and stable use the same application ID to retain the recovery interlock when updated with the same signing key. Finish receipt verification, disconnect and cold-reset before switching versions. Debug signing may vary across CI runs; if uninstall is required, preserve logs and cold-reset first. Do not install over an active transfer. The experimental payload has not been validated via this Android build on physical hardware. Never combine Pro 422 Advanced and 6K; follow existing power-cycle and 4K restrictions.
+Cinema payload SHA-256:
+- MLV2.TAR: `411ea459976689729a910db1ae265bdd95cf2e69fbe152317728412c125c241e`
+- libJit.so: `5db725505ccd8dcbd7a46f673334cd4bbc92b11545b8621afcd59a515ab28cf3`
+
+CI builds both separately, runs transfer safety tests and verifies embedded assets against the pinned payloads. Both variants retain the same application ID and recovery interlock when updated with the same signing key. Finish receipt verification, disconnect and cold-reset before switching packs. CI debug signing can differ between runs; if uninstall is required, preserve logs and cold-reset first. Do not install over an active transfer. Never combine Pro 422 Advanced and 6K; obey existing 4K restrictions and power-cycle requirements. Test on noncritical shoots before relying on Cinema.
 
 Historical v0.7.0 documentation follows (some earlier status statements are historical, not current release claims).
 
