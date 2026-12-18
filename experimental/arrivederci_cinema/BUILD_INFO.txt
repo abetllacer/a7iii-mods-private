@@ -1,0 +1,11 @@
+ISOLATED EXPERIMENTAL Arrivederci Cinema pack (branch feature/arrivederci-live-a7m3).
+MLV2.TAR  143360 B  e1fe78740db415b2e737e24bd7e14ca3fa7385a791f4b0aa01d5645d271a3319
+libJit.so 17116 B  77b22574762d6dc1eb7c84301dcc3e822da9094e260da9296620273aff07d416
+  ArrivederciCinema.mod    Arrivederci Cinema      23504 B  hooks ['0x06b23f9c']
+  Pro422Advanced.mod       Pro 422 Advanced         6220 B  hooks []
+  CinemaHUD.mod            Cinema HUD               5440 B  hooks []
+  Face120p.mod             Face Track 120p          2848 B  hooks []
+  MenuTouchFull.mod        Full Touch Menu          5104 B  hooks ['0x068a6dd8', '0x068a6ee4']
+  NoTvNag.mod              Remove NTSC/PAL Banner   1584 B  hooks []
+  Sixk2430.mod             6K 24p/30p               2200 B  hooks []
+  ModsTabLook.mod          Mods Tab Look            1996 B  hooks ['0x06ad59fe']

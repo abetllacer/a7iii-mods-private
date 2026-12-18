@@ -1,0 +1,61 @@
+{
+  "target": "ILCE-7M3",
+  "firmware": "4.04",
+  "version": "arrivederci-cinema-isolated-experimental",
+  "stable": false,
+  "excluded_color_mods": [
+    "FilmSims3D.mod",
+    "RecipeLab.mod",
+    "ArriCurves.mod"
+  ],
+  "files": {
+    "MLV2.TAR": {
+      "bytes": 143360,
+      "sha256": "e1fe78740db415b2e737e24bd7e14ca3fa7385a791f4b0aa01d5645d271a3319"
+    },
+    "libJit.so": {
+      "bytes": 17116,
+      "sha256": "77b22574762d6dc1eb7c84301dcc3e822da9094e260da9296620273aff07d416"
+    },
+    "ArrivederciCinema.mod": {
+      "display_name": "Arrivederci Cinema",
+      "bytes": 23504,
+      "sha256": "da5ebef1c2e52efda3526e9450b44b0fd62d8284f57e9ad3515503ccfeeec947"
+    },
+    "Pro422Advanced.mod": {
+      "display_name": "Pro 422 Advanced",
+      "bytes": 6220,
+      "sha256": "39aac775fcbbf110e140d17d847c618701a6f788ecfaac84419d8cec0fcab05b"
+    },
+    "CinemaHUD.mod": {
+      "display_name": "Cinema HUD",
+      "bytes": 5440,
+      "sha256": "17125fac69aefb2d88ce825ea817f207701db1e59234d0421656bcda69977afd"
+    },
+    "Face120p.mod": {
+      "display_name": "Face Track 120p",
+      "bytes": 2848,
+      "sha256": "9af3f91dc91a818c59b099782be796d19d581b53e40b88cf14e1b56de060da20"
+    },
+    "MenuTouchFull.mod": {
+      "display_name": "Full Touch Menu",
+      "bytes": 5104,
+      "sha256": "24ec76dc39f1908a4a6500bc75d85c2b412daf92e752d32c4c405a6c3a241b37"
+    },
+    "NoTvNag.mod": {
+      "display_name": "Remove NTSC/PAL Banner",
+      "bytes": 1584,
+      "sha256": "52a0210f1e2cf83dac04d285be5d3d98d6e8d0f925d71a6ef727e5a8d9377f60"
+    },
+    "Sixk2430.mod": {
+      "display_name": "6K 24p/30p",
+      "bytes": 2200,
+      "sha256": "462a18e66b3aaadb75e03833a55775571b13cef08bc7dee64a75bb3d5624cb33"
+    },
+    "ModsTabLook.mod": {
+      "display_name": "Mods Tab Look",
+      "bytes": 1996,
+      "sha256": "d3c6cf786da79235f7ff113e7a4f98d049547d695ecfd6fdbd119a7605c90da7"
+    }
+  }
+}
