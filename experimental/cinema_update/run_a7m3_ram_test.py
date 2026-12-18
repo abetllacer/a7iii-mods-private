@@ -1,5 +1,8 @@
 """Fail-safe USB-to-RAM host runner for the ILCE-7M3 (a7 III) FW 4.04 Mod Loader v2 test (v3).
 
+Upstream: forked from ivica00 / AlphaPrism-dev/prism-research (tools/research/run_a7m3_ram_test.py), MIT License.
+See LICENSES/MIT-prism-research-ivica00.txt.
+
 Stages MLV2.TAR directly over USB into /tmp_bt/mlv2/ (RAM tmpfs) — no SD card needed:
   1. Verifies MLV2.TAR and libJit.so SHA-256 digests before touching USB.
   2. Checks USB PID (accepts only 054C:0C02 Mass Storage or 054C:0336 service mode).
@@ -24,12 +27,12 @@ import time
 
 PINNED_FILES = {
     "MLV2.TAR": (
-        286720,
-        "5fea6c2f49ef12ecc962a4ae885a977e72941c994f329a14f2bd5952d775e642",
+        296960,
+        "5deb0644130093703a35927ca13e199d2ffab49353ce5f2daea993237ffd4ca5",
     ),
     "libJit.so": (
         17116,
-        "67d9352b4c9318197b67f37dda0f635757e9f8d256068f21663a3bdaba0ec912",
+        "00d8b7a341db893fbc0dec993e01d0ab4e691f3e1a262a4fc9b63118f9da5cde",
     ),
 }
 
@@ -332,6 +335,7 @@ FETCH_LOG_PATHS = (
     "/tmp_bt/mods/sixk_2430.log",
     "/tmp_bt/mods/cinema_hud.log",
     "/tmp_bt/mods/pro_422_advanced.log",
+    "/tmp_bt/mods/face_120p.log",
 )
 # GET_FILE2 joins SET_FILE_PATH to the Jiritsu area base (/tmp/jiritsu) without a `..` filter; bionz E0811
 # read /tmp_bt on 4.04 with the relative form `../../tmp_bt/<name>`. The absolute form is the fallback.

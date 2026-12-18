@@ -4,8 +4,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 
 public final class SafeTransferTest {
-    static final byte[] PACK=new byte[286720];
-    static final int N=(PACK.length+SafeTransfer.CHUNK-1)/SafeTransfer.CHUNK;
+    
     static final class Fake implements SafeTransfer.Io {
         Map<String,byte[]> files=new HashMap<>();
         int failAt,corruptAt,ops,activationAttempts;
@@ -25,6 +24,11 @@ public final class SafeTransferTest {
     }
     static void require(boolean b,String msg){if(!b)throw new AssertionError(msg);}
     public static void main(String[] args)throws Exception{
+        for(int size:new int[]{286720,296960}) testPack(size);
+    }
+    static void testPack(int size)throws Exception{
+        byte[] PACK=new byte[size];
+        int N=(PACK.length+SafeTransfer.CHUNK-1)/SafeTransfer.CHUNK;
         new Random(42).nextBytes(PACK);
         Fake normal=new Fake(-1,-1);SafeTransfer.stageAndActivate(normal,PACK);
         require(normal.activated&&normal.activationAttempts==1,"normal activation");

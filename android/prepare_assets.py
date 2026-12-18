@@ -1,10 +1,10 @@
 """Verify and package an explicitly selected repository bundle for Android."""
 import argparse, ast, hashlib, io, json, pathlib, shutil, tarfile
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-CINEMA_SOURCE = "1e46b789f419b3eb5215b2ba5bdc5fa8e3e005a9"
+CINEMA_SOURCE = "ae1f689a1f47c5048db486cf6160ecbce19f4671"
 CINEMA_PINS = {
-    "MLV2.TAR": (286720, "5fea6c2f49ef12ecc962a4ae885a977e72941c994f329a14f2bd5952d775e642"),
-    "libJit.so": (17116, "67d9352b4c9318197b67f37dda0f635757e9f8d256068f21663a3bdaba0ec912"),
+    "MLV2.TAR": (296960, "5deb0644130093703a35927ca13e199d2ffab49353ce5f2daea993237ffd4ca5"),
+    "libJit.so": (17116, "00d8b7a341db893fbc0dec993e01d0ab4e691f3e1a262a4fc9b63118f9da5cde"),
 }
 STABLE_PINS = {
     "MLV2.TAR": (286720, "128439d9861bddefee652d9cb51b3ff8e1d1d81ac9c9a83c304845e88fb9f6d8"),
@@ -41,8 +41,8 @@ def prepare(out, variant):
     if expected["MLV2.TAR"][1].encode("ascii") not in payload["libJit.so"]:
         raise ValueError("Bootstrap does not contain the TAR pin")
     mods = {name for name in manifest["files"] if name.endswith(".mod")}
-    required = {"CinemaHUD.mod", "Pro422Advanced.mod"} if variant == "cinema" else {"Pro422Bitrate.mod"}
-    forbidden = {"Pro422Bitrate.mod"} if variant == "cinema" else {"CinemaHUD.mod", "Pro422Advanced.mod"}
+    required = {"CinemaHUD.mod", "Pro422Advanced.mod", "Face120p.mod"} if variant == "cinema" else {"Pro422Bitrate.mod"}
+    forbidden = {"Pro422Bitrate.mod"} if variant == "cinema" else {"CinemaHUD.mod", "Pro422Advanced.mod", "Face120p.mod"}
     if not required <= mods or forbidden & mods or len(mods) > 16:
         raise ValueError("Unexpected mod inventory")
     with tarfile.open(fileobj=io.BytesIO(payload["MLV2.TAR"]), mode="r:") as tar:
@@ -72,6 +72,12 @@ def prepare(out, variant):
     for source in (ROOT/"pmca"/"LICENSE", ROOT/"LICENSE", ROOT/"LICENSE.md"):
         if source.is_file():
             shutil.copyfile(source, out/("license-"+source.parent.name+"-"+source.name))
+    for name in ("GPL-3.0.txt", "MIT-prism-research-ivica00.txt", "MIT-sony-pmca-re-ma1co.txt"):
+        source = ROOT/"LICENSES"/name
+        if not source.is_file():
+            raise ValueError(f"Required license missing: {name}")
+        shutil.copyfile(source, out/("license-"+name))
+    (out/"credits.txt").write_text("Upstream credits: ivica00 / AlphaPrism-dev/prism-research (MIT); ma1co / Sony-PMCA-RE (MIT); voxivoid / recipe-lab-sony-pmca (GPL-3.0); nolan2628 / ZVE10-Plugin (GPL-3.0). Integration: abetllacer. See bundled license files and repository README.\\n", encoding="utf-8")
     print(f"Verified {variant} pack ({len(mods)} mods), TAR {expected['MLV2.TAR'][1]}")
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()

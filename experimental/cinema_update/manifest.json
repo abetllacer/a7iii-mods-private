@@ -5,12 +5,12 @@
   "stable": false,
   "files": {
     "MLV2.TAR": {
-      "bytes": 286720,
-      "sha256": "5fea6c2f49ef12ecc962a4ae885a977e72941c994f329a14f2bd5952d775e642"
+      "bytes": 296960,
+      "sha256": "5deb0644130093703a35927ca13e199d2ffab49353ce5f2daea993237ffd4ca5"
     },
     "libJit.so": {
       "bytes": 17116,
-      "sha256": "67d9352b4c9318197b67f37dda0f635757e9f8d256068f21663a3bdaba0ec912"
+      "sha256": "00d8b7a341db893fbc0dec993e01d0ab4e691f3e1a262a4fc9b63118f9da5cde"
     },
     "Pro422Advanced.mod": {
       "display_name": "Pro 422 Advanced",
@@ -22,10 +22,15 @@
       "bytes": 5440,
       "sha256": "17125fac69aefb2d88ce825ea817f207701db1e59234d0421656bcda69977afd"
     },
+    "Face120p.mod": {
+      "display_name": "Face Track 120p",
+      "bytes": 2848,
+      "sha256": "9af3f91dc91a818c59b099782be796d19d581b53e40b88cf14e1b56de060da20"
+    },
     "FilmSims3D.mod": {
       "display_name": "Film Sims 3D",
-      "bytes": 159628,
-      "sha256": "3be33bc5436eb6fb8bf10a3f40648b862598bfec1694b50e12f60c78dd65ff28"
+      "bytes": 159564,
+      "sha256": "506401d59edc77f707503285d50a10e0e19b3d6671d2f6957e0dd45f2855a406"
     },
     "RecipeLab.mod": {
       "display_name": "Recipe Lab",

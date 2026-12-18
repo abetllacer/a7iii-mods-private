@@ -1,14 +1,14 @@
 # Android installer — production and Cinema builds
 
-The Cinema APK is now **v0.8.2-cinema-hotfix (version code 14)**, packaging the exact [Cinema snapshot 1e46b789](https://github.com/abetllacer/a7iii-mods-private/tree/1e46b789f419b3eb5215b2ba5bdc5fa8e3e005a9/experimental/cinema_update). The GPU postRender hotfix ([ecd5e5c](https://github.com/abetllacer/a7iii-mods-private/commit/ecd5e5cef7b4055a3e0e8cd58365cb25bf810580)) addresses a camera restart when toggling Cinema HUD OFF by retaining the callback chain until battery removal and forwarding without drawing when disabled. The same fix is included in Film Sims 3D and Recipe Lab. Previous Cinema features are camera-verified according to the repository README and owner; this exact hotfix and its Android installation still require physical retesting. Auto shutter and custom display-only LUT monitoring are not included. The new desktop fetch_camera_logs.py diagnostic is separate from the APK.
+Cinema **v0.8.3-cinema-hotfix (version code 15)** packages [ae1f689a](https://github.com/abetllacer/a7iii-mods-private/tree/ae1f689a1f47c5048db486cf6160ecbce19f4671/experimental/cinema_update): Face Track 120p, updated Film Sims 3D warm-DRAM ERR 25 guard, and the previous GPU callback race fix. Ten mods are included. The repository reports camera verification of Face Track 120p and the revised guard; intermittent Film Sims 3D restarts remain under investigation (#2, #4). Do not rely on Film Sims 3D during critical shoots. The updated APK is not yet physically tested. The larger archive is transferred in 15 chunks rather than 14; host interruption/corruption tests cover both sizes. Both APK variants now include upstream MIT/GPL notices and credits in assets. The original stable payload is unchanged.
 
 The original production APK remains v0.7.0-rc1 with unchanged payload. Build from android/:
 - Production: `gradle assembleDebug -PmodPack=stable` (default).
 - Cinema: `gradle assembleDebug -PmodPack=cinema`.
 
 Cinema payload SHA-256:
-- MLV2.TAR: `5fea6c2f49ef12ecc962a4ae885a977e72941c994f329a14f2bd5952d775e642`
-- libJit.so: `67d9352b4c9318197b67f37dda0f635757e9f8d256068f21663a3bdaba0ec912`
+- MLV2.TAR: `5deb0644130093703a35927ca13e199d2ffab49353ce5f2daea993237ffd4ca5`
+- libJit.so: `00d8b7a341db893fbc0dec993e01d0ab4e691f3e1a262a4fc9b63118f9da5cde`
 
 CI builds both separately, runs transfer safety tests and verifies embedded assets against the pinned payloads. Both variants retain the same application ID and recovery interlock when updated with the same signing key. Finish receipt verification, disconnect and cold-reset before switching packs. CI debug signing can differ between runs; if uninstall is required, preserve logs and cold-reset first. Do not install over an active transfer. Never combine Pro 422 Advanced and 6K; obey existing 4K restrictions and power-cycle requirements. Test on noncritical shoots before relying on Cinema.
 
