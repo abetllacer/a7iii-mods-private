@@ -104,3 +104,26 @@ compare them in Gamma Display Assist Off / S-Log3 and LCD vs EVF.
 - Tests: 16 Unicorn tests pass (3 new: panel dump, stored-table dump, snapshots). Two compiler selects were moved into
   small functions because Unicorn mis-executes a conditional load inside an IT block (real Cortex-A5 is unaffected).
 - Pack: `experimental/lv_probe/` MLV2.TAR `457d3a00…`, libJit.so `2f82f81e…`, LvProbe.mod `7107d8ca…`. Production unchanged.
+
+## Camera run 2 (2026-12-19, log `experimental/lv_probe/camera_logs/20261219_105118`) — v2 results
+
+No freeze, display unchanged, 7 panel dumps, 3 stored-table dumps, 2 frame snapshots (the geometry snapshot never fired:
+the probe's "geometry" index pointed at the wrong register; harmless).
+
+- **Path 1 confirmed for the LCD.** Every LCD panel dump (P1, P3 Off; P4 mode 1; P5, P7 mode 2) is an exact match, all
+  three channels, for Sony's stored table of the active Gamma Display Assist mode in RTOS RAM (Off `0x64632af4`, mode 1
+  `0x6462e046`, mode 2 `0x646329f4`; layout R +0, G +0x50, B +0xa0, 33 x u16, values masked to 11 bits). So the screen
+  table really comes from those RAM tables, and Sony reloads it on mode change and LCD<->EVF switch.
+- **LCD vs EVF:** LCD Mat2 = RGB->YCbCr (0.586/0.113/0.301 ...), EVF Mat2 = identity; Mat1 = identity on both. The EVF
+  tables (P2, P6) differ from every stored table: the EVF has its own source, not found yet.
+- **Order:** Mat2 on the LCD turns RGB into YCbCr, so the tables act on RGB before Mat2. Mat1 identity sits before them.
+- **Tables only shape the lower half:** knots 0..15 carry the curve up to 1024; knots 16..32 stay at the identity
+  (1024..2047). Input 1024 appears to be 100% white, so False Color bands get 16 knots (~6.25% IRE each), not 32.
+- **Path 2 blocked at this buffer:** VPH ch0's live buffer is compressed (64-byte blocks: header bytes then `..f8ff 80..`,
+  then zero padding; 52-66% zero bytes; the decoded images are noise). Software False Color would need another,
+  uncompressed buffer.
+- The stored-table dump read 0xc6 bytes, so B was cut at entry 19 (it ends at +0xe2). Fix if the probe is used again.
+
+**Next for Path 1:** a supervised RAM data-write test (not code): change one stored Off-mode table in RTOS RAM with
+stock-byte verification and read-back, make Sony reload it (LCD<->EVF switch), see the LCD change, restore. Needs the
+owner's go-ahead.

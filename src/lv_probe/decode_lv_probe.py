@@ -147,8 +147,10 @@ def store(d):
             pa = int(p[1], 16)
             raw = b"".join(struct.pack("<I", int(x, 16)) for x in p[2:])
             raw = raw[pa & 3:]
-            vals = list(struct.unpack_from("<99H", raw, 0))
-            cur["t"][int(p[0][1:])] = (vals[0:33], vals[33:66], vals[66:99])
+            n = len(raw) // 2
+            vals = [v & 0x7ff for v in struct.unpack_from("<%dH" % n, raw, 0)]   # hardware keeps 11 bits
+            # getter 0x63a68f8c layout: R at +0, G at +0x50, B at +0xa0 (33 x u16 each)
+            cur["t"][int(p[0][1:])] = (vals[0:33], vals[40:73], vals[80:113])
     return dumps
 
 
@@ -164,7 +166,8 @@ def main():
         print("live table vs stored per-mode tables (exact match = that stored table is on screen):")
         for dm in pdumps:
             live = tuple(dm.get(c + "33") for c in "rgb")
-            hits = [m for sd in sdumps for m, t in sd["t"].items() if tuple(list(x) for x in t) == tuple(live)]
+            hits = [m for sd in sdumps for m, t in sd["t"].items()
+                    if live[0] and t[0] == live[0] and t[1] == live[1] and t[2] == live[2][:len(t[2])]]
             print(f"  {dm['head'][:40]} -> {sorted(set(hits)) or 'no stored table matches'}")
     print(f"images in {outdir}")
 
