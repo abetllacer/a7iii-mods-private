@@ -173,6 +173,8 @@ class Cam:
         self.commit_blocked = False   # Sony never takes a request
         self.noeffect = False         # Sony takes a request but the panel does not change
         self.noeffect_left = 0        # ... for this many more commits only
+        self.apply_delay = 0          # display task applies a taken request this many ms later
+        self.queued = []              # (due ms, mode) taken but not yet applied
         self.commits = 0
         uc.hook_add(UC_HOOK_INTR, self._svc)
         uc.hook_add(UC_HOOK_MEM_WRITE, self._wr, begin=POOL_VA, end=POOL_VA + 0x01000000 - 1)
@@ -265,6 +267,8 @@ class Cam:
             self.set_mode(mid)
             if self.noeffect_left:
                 self.noeffect_left -= 1
+            elif self.apply_delay:
+                self.queued.append((self.now_ms + self.apply_delay, mid))
             elif not self.noeffect and not self.evf:
                 self.panel_program(mid)
         self.poke(DEF_FLAG, b"\0")
@@ -417,6 +421,11 @@ class Cam:
             self.run(cb)
         if sony:
             self.sony_commit()
+            for due, mid in list(self.queued):
+                if due <= t:
+                    self.queued.remove((due, mid))
+                    if not self.noeffect and not self.evf:
+                        self.panel_program(mid)
         return cb
 
     def ticks(self, t0, t1, step=100, sony=True):
@@ -754,7 +763,7 @@ class FalseColorTest(unittest.TestCase):
         self.assertEqual(cam.mode(), 2)
         self.assertEqual(cam.panel_class(), "ours")
 
-    def test_27_request_never_taken_gives_up(self):
+    def test_27_request_never_taken_pauses(self):
         cam = Cam()
         cam.on(0)
         cam.commit_blocked = True
@@ -765,14 +774,43 @@ class FalseColorTest(unittest.TestCase):
         self.assertTrue(cam.is_stock())
         cam.assert_closed(self)
 
-    def test_27b_request_without_effect_gives_up(self):
+    def test_27b_request_without_effect_pauses_until_next_display_switch(self):
+        """Camera test 3: after the EVF, three requests without effect stopped the watcher for the whole session."""
         cam = Cam()
         cam.on(0)
         cam.noeffect = True
-        cam.ticks(100, 5000)
+        cam.ticks(100, 12000)
         self.assertEqual(len(cam.logv("fc_kick")), 3)
         self.assertEqual(cam.logv("fc_kick_noeff"), [1, 2, 3])
-        self.assertEqual(len(cam.logv("fc_kick_giveup")), 1)
+        self.assertEqual(len(cam.logv("fc_kick_pause")), 1)
+        self.assertFalse(cam.logv("fc_kick_giveup"))
+        self.assertEqual(len(cam.logv("fc_app")), 3)
+        self.assertEqual(len(cam.logv("fc_wake")), 6, "one per request + one per miss")
+        cam.ticks(12100, 30000)
+        self.assertEqual(len(cam.logv("fc_kick")), 3, "paused: no requests without Sony activity")
+        cam.noeffect = False
+        cam.sony_reread()                                   # back from the EVF: Sony's display set-up ran
+        cam.ticks(30100, 31000)
+        self.assertEqual(len(cam.logv("fc_kick")), 4)
+        self.assertEqual(cam.panel_class(), "ours")
+
+    def test_27c_waits_for_a_late_apply_before_asking_again(self):
+        cam = Cam()
+        cam.on(0)
+        cam.apply_delay = 1000
+        cam.ticks(100, 3000)
+        self.assertEqual(len(cam.logv("fc_kick")), 1, "no second request while Sony may still apply the first")
+        self.assertFalse(cam.logv("fc_kick_noeff"))
+        self.assertEqual(cam.panel_class(), "ours")
+
+    def test_27d_misses_are_spaced_out(self):
+        cam = Cam()
+        cam.on(0)
+        cam.noeffect = True
+        cam.ticks(100, 12000)
+        k = [l for l in cam.log() if l.startswith(("fc_kick ", "fc_kick_noeff"))]
+        self.assertEqual([l.split()[0] for l in k],
+                         ["fc_kick", "fc_kick_noeff", "fc_kick", "fc_kick_noeff", "fc_kick", "fc_kick_noeff"])
 
     def test_28_off_puts_sonys_picture_back(self):
         cam = Cam()

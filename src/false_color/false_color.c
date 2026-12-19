@@ -89,7 +89,10 @@
 #define FC_SETTLE_MS 150u          /* no re-apply for this long before asking Sony to reprogram */
 #define FC_WAIT_MS   3000u         /* a request Sony has not taken by then counts as without effect */
 #define FC_MAX_KICK  100u
-#define FC_MAX_NOEFF 3u
+#define FC_MAX_NOEFF 3u            /* per display episode: then wait for Sony's next display set-up (re-read) */
+#define FC_EFFECT_MS 1500u         /* after Sony took a request, give its display task this long to apply it */
+#define FC_BACKOFF_MS 1500u        /* wait before the next request after one without effect, doubled each time */
+#define FC_LATCH_FLAG 0x61cu       /* (log only) VPH copy of the received block 0x643991d8: +0x444 flag, +0x448 mode */
 #define FC_MAX_TLOG  160u          /* log lines from the watcher per session */
 
 #define FC_HW_OTHER  0u            /* panel shows something else: viewfinder, transition, unknown */
@@ -447,11 +450,21 @@ static __attribute__((noinline)) uint32_t fc_kick(volatile struct fc_state *s, u
     return sony;
 }
 
-/* Sony's apply context: monitor-LUT change still to apply (byte) << 24 | its mode. Log only. */
+/* Log only. Sony's apply context (change still to apply << 24 | its mode << 16) and the VPH task's copy of the last
+ * received command block (monitor-LUT flag << 8 | its mode): tells "never received" from "received, not applied". */
 static uint32_t fc_app(volatile struct fc_state *s)
 {
     const volatile uint8_t *a = (const volatile uint8_t *)(uintptr_t)(s->app_va + FC_APP_FLAG);
-    return ((uint32_t)a[0] << 24) | (*(const volatile uint32_t *)(uintptr_t)(s->app_va + FC_APP_FLAG + 4u) & 0xffffffu);
+    const volatile uint8_t *l = (const volatile uint8_t *)(uintptr_t)(s->app_va + FC_LATCH_FLAG);
+    return ((uint32_t)a[0] << 24) | ((uint32_t)a[4] << 16) | ((uint32_t)l[0] << 8) | l[4];
+}
+
+/* Log only. The words Sony's commit 0x63a53028 checks: send only if 0x6439a4e0 == 0; wake the display task at once
+ * only if 0x6439a510 == 1 and (0x6439a4f8 == 0 or 0x6439a504 == 0), else the block waits for its next run. */
+static uint32_t fc_wake(volatile struct fc_state *s)
+{
+    const volatile uint8_t *v = (const volatile uint8_t *)(uintptr_t)s->vst_va;
+    return ((uint32_t)v[0x510] << 24) | ((uint32_t)v[0x4f8] << 16) | ((uint32_t)v[0x504] << 8) | v[0x4e0];
 }
 
 /* 1 once Sony took the request: its commit cleared the pending flag and the retry flag. */
@@ -470,6 +483,7 @@ static __attribute__((noinline)) void fc_watch(volatile struct fc_state *s, uint
         s->reapply++;
         s->due_ms = now + FC_SETTLE_MS;
         s->post_ms = 0u;   /* Sony re-read: an earlier request's effect was wiped, not missed */
+        s->noeff = 0u;     /* ... and its display task ran: a new episode, so requests may be tried again */
         fc_tlog(s, "fc_reapply", (n << 16) | (foreign & 0xffffu));
         if (bad) fc_tlog(s, "fc_reapply_bad", bad);
     }
@@ -503,6 +517,8 @@ static __attribute__((noinline)) void fc_watch(volatile struct fc_state *s, uint
                                        *(const volatile uint8_t *)(uintptr_t)(s->def_va + FC_DEF_OFF));
             s->kick_ms = 0u;
             s->noeff++;
+            s->due_ms = now + FC_BACKOFF_MS;
+            if (s->noeff >= FC_MAX_NOEFF) fc_tlog(s, "fc_kick_pause", s->kicks);
         }
         return;
     }
@@ -510,18 +526,25 @@ static __attribute__((noinline)) void fc_watch(volatile struct fc_state *s, uint
     if ((int32_t)(now - s->due_ms) < 0 || s->stable < 1u) return;
     if (!(hw == FC_HW_STOCK || (s->force && hw == FC_HW_OURS))) return;
     if (s->post_ms && hw == FC_HW_STOCK) {
-        /* Sony took the last request but the LCD still shows its stock chroma */
+        /* Sony took the last request but the LCD still shows its stock chroma. Its display task applies a taken
+         * request on its next run, which can come later (camera test 3: judged after 100 ms, three requests in 1 s,
+         * then no more for the session). Wait, then back off; after FC_MAX_NOEFF, wait for Sony's next re-read. */
+        if (now - s->post_ms < FC_EFFECT_MS) return;
         s->post_ms = 0u;
         s->noeff++;
         fc_tlog(s, "fc_kick_noeff", s->noeff);
         fc_tlog(s, "fc_app", fc_app(s));
-        if (s->noeff >= FC_MAX_NOEFF) { fc_tlog(s, "fc_kick_giveup", s->kicks); return; }
+        fc_tlog(s, "fc_wake", fc_wake(s));
+        s->due_ms = now + (FC_BACKOFF_MS << (s->noeff - 1u));
+        if (s->noeff >= FC_MAX_NOEFF) fc_tlog(s, "fc_kick_pause", s->kicks);
+        return;
     }
     uint32_t sony = fc_kick(s, mode);
     s->force = 0u;
     s->kicks++;
     s->kick_ms = now ? now : 1u;
     fc_tlog(s, "fc_kick", (s->kicks << 16) | (sony << 12) | (hw << 8) | (mode & 0xffu));
+    fc_tlog(s, "fc_wake", fc_wake(s));
 }
 
 /* PRH1 hub slot 5: Sony's GraphicsEngine::postRender, every frame. */
