@@ -68,3 +68,22 @@ No freeze, no restart: Linux reads the `0xF344xxxx` VPH pages fine. 24 passes (m
 - `0x27200000` changed only around recording; `0x1d200000` is inside the live-buffer range.
 
 Next: dump raw bytes (a few full lines plus a downscaled thumbnail as a binary file) to settle the pixel format.
+
+## False Color Path 1 — offline verification (2026-12-19, static, av-cam.bin FW 4.04, VA base 0x635C6000)
+
+- **The panel colour tables are loaded in every display mode, Gamma Display Assist Off included.** `0x63d7d1e4` asks the
+  monitor-LUT mode (`0x63a7eca8`, 0..4), fetches that mode's set with per-mode getters, then always writes the hardware in the
+  same order: `0x63d7ed46`, `0x63d7ed2c`, Mat1 `0x63d7f358`, Mat2 `0x63d7ef4a`, RGB 3x33 tables `0x63d7f3f0`, `0x63d7eeb8`, `0x63d7eebc`.
+- **Per-mode RGB getters** copy R/G/B (33 x u16 each, at +0, +0x42, +0x84 of the destination) from stored tables when the
+  flags `0x6468bc88` (global) and `0x6468b586` (Off mode only) are set, else they build identity (0, 64, ..., 1984, 2047):
+  Off `0x63a68f8c` <- `0x64632af4`; mode 1 `0x63a6900c` <- `0x6462e046`; modes 2-4 `0x63a69078/0x63a690e4/0x63a69150`.
+- **Nothing in av-cam writes these tables except one clear at init** (`0x63a5f836`/`0x63a5f872`, call `0x63ad313c`). Every other
+  code reference is a read. So av-cam has no path that saves an edited table back; the Backup.bin load must come through a
+  generic copy (not found statically). Not yet proven: that Linux/Backup never reads RAM back into Backup.bin.
+- **Processing order is NOT proven statically.** Register layout and stock values fit Mat1 (identity) -> RGB tables -> Mat2
+  (LCD: RGB->YCbCr; EVF: identity), which would let Mat1 rows all = luma weights give R=G=B=Y into the tables. Needs a camera read.
+- **RTOS RAM is at PA = VA - 0x60000000** (av-cam loads at 0x035c6000), so the Off-mode table is PA 0x04632af4.
+
+**Next (read-only):** add to probe v2 reads of the live panel registers (Mat1 `0xF3445300..0x5310`, Mat2 `0xF3445340..0x5354`,
+tables `0xF3445400..0x54E0`; page 0xF3445000 is already mapped by the probe) and of the stored tables + flags in RTOS RAM, then
+compare them in Gamma Display Assist Off / S-Log3 and LCD vs EVF.
