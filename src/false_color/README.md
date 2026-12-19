@@ -3,9 +3,10 @@
 `FalseColor.mod`, menu name **False Color**. While ON, the **rear LCD** shows a black-and-white picture with exposure
 bands in colour. It is display-only: recordings, HDMI and the EVF are not changed.
 
-Status (2026-12-19): **v2.3, implemented and offline verified (43 Unicorn tests), not yet camera-tested.**
-- Camera tests 2–3: v2 worked on the LCD.
-- Test 3: after the EVF the watcher gave up for the whole session, so False Color did not come back on the LCD.
+Status (2026-12-19): **v2.4, implemented and offline verified (47 Unicorn tests), not yet camera-tested.**
+- Camera tests 2–4: false colour works on the LCD.
+- Test 3: after the EVF the watcher gave up for the session (fixed in v2.3).
+- Test 4: the first ON was slow, and Atomos needed OFF/ON. v2.4 makes ON and palette changes ask Sony directly.
 - v2.3 changes the retry logic (below). v2.2 added the Atomos palette, v2.1 the OFF retries.
 - v1 showed nothing: its writes worked, but Sony wiped them before the LCD used them (below).
 
@@ -67,6 +68,11 @@ The v2 watcher runs 10 times a second in Sony's render thread, in shared PRH1 hu
   - after a miss, waits 1.5 s, then 3 s, before the next request
   - after 3 misses, pauses until Sony's next display set-up (the next re-read, e.g. an EVF↔LCD switch), then tries
     again. v2.2 stopped for the whole session instead.
+- **ON and palette change (v2.4):** right after writing the tables, the mod asks Sony to redraw the LCD itself, from
+  the menu's thread, and waits up to about 0.7 s, twice at most. This is the same direct request OFF has made since
+  v2.1, which Sony answered in 20–60 ms in 4 of 5 camera runs. Without it, ON relied on the watcher, which runs only
+  when Sony redraws its on-screen icons; in a still standby screen that is rare (test 4: 17 watcher runs in a whole
+  session).
 - **OFF:** the watcher goes out first (slot cleared, 20 ms drain), then Sony's originals go back. If the LCD shows
   false colour, a request puts Sony's picture back at once. v2.1 checks the panel after each request and asks again,
   up to 3 times (OFF blocks at most about 2 s). If the LCD is still in false colour, it logs `fc_off_stuck`: hold the
@@ -183,6 +189,17 @@ by about one knot.
 - **Second session (after recording):** OFF's request was taken in 20 ms, but the LCD stayed in false colour
   (`fc_off_kick 01020014`). v2.1 retries and logs Sony's apply flag (`fc_app`).
 
+## Camera test 4 (2026-12-19, v2.3)
+
+- **Three ON sessions.** In each one the watcher's first request was taken without a redraw.
+- **Session 1:** the colours appeared only after the palette was changed (`fc_cfg`), which forced more requests.
+- **Session 3:** the second request, about 3 s later, worked.
+- **Cause:** the watcher ran only 17 times in session 1 (`fc_stats2 00010011`). Sony calls postRender only when it
+  redraws its OSD, so in a still standby screen the waits are measured in rare ticks.
+- **Wake words:** `fc_wake 01010100` at every request, the working ones included, so Sony's commit never woke the
+  display task at once.
+- **OFF's direct requests** worked (20 ms). v2.4 makes ON and palette changes ask the same way.
+
 ## Camera test 3 (2026-12-19, v2.2 Atomos)
 
 - **Start:** three requests were taken without a redraw. After Sony's next display set-up, the fourth worked.
@@ -222,7 +239,7 @@ by about one knot.
 | `false_color.c` | The mod (exports `fc_life`, `fc_cfg`, `fc_tick_cb`) |
 | `false_color_api.S` | libObj table (RLC1): `GraphicsEngine::sys_getInstance`, postRender (fingerprint only) |
 | `build_false_color.py` | Build (`--install` copies to `components/experimental/` only) |
-| `test_false_color_unicorn.py` | 43 Unicorn tests |
+| `test_false_color_unicorn.py` | 47 Unicorn tests |
 | `atomos_palette_preview.png` | Atomos scale vs this palette, −7 to 109 IRE |
 | `gen_stock_fixture.py`, `stock_fixture.json` | Stock tables and structs from LV Probe run 2 (ch2 knots 19–32 = ch1) |
 | `../../tools/cinema/build_falsecolor_pack.py` | Test pack `experimental/false_color/` (False Color + read-only LV Probe) |
@@ -241,6 +258,7 @@ Log `/tmp_bt/mods/false_color.log` (the watcher writes at most 160 lines per ses
 | `fc_kick_slow` / `fc_kick_noeff` / `fc_kick_pause` | request not taken in 3 s / taken, LCD unchanged after 1.5 s / paused until the next re-read |
 | `fc_wake` | words Sony's commit checks: `0x6439a510`<<24 \| `0x6439a4f8`<<16 \| `0x6439a504`<<8 \| `0x6439a4e0` (sends only if the last is 0; wakes the display task at once only if the first is 1 and one of the middle two is 0) |
 | `fc_off` | restored<<16 \| foreign; then `fc_stats` (requests<<16 \| taken), `fc_stats2` (re-applies<<16 \| ticks) |
+| `fc_on_kick` / `fc_cfg_kick` | direct request at ON / palette change: attempt<<28 \| Sony's change waiting<<26 \| taken<<24 \| panel class<<16 \| ms |
 | `fc_off_kick` | attempt<<28 \| Sony's change waiting<<26 \| taken<<24 \| panel class<<16 \| ms |
 | `fc_off_stuck` | VPH state<<24 \| mode: LCD still in false colour after 3 requests |
 | `fc_app` | Sony's apply context: change still to apply (`0x643990f0`)<<24 \| its mode<<16 \| the display task's copy of the last received block: monitor-LUT flag (`0x6439961c`)<<8 \| its mode |
@@ -249,7 +267,7 @@ Log `/tmp_bt/mods/false_color.log` (the watcher writes at most 160 lines per ses
 
 ## Test results (offline)
 
-`python test_false_color_unicorn.py`: **43 / 43 pass** (2026-12-19).
+`python test_false_color_unicorn.py`: **47 / 47 pass** (2026-12-19).
 
 The model is a physical-memory model whose pages are shared live between maps. It uses:
 - real av-cam code bytes and run-2 stock data
@@ -272,6 +290,8 @@ The tests cover:
 - the watcher runs at most every 100 ms
 - postRender fingerprint or GraphicsEngine missing → fail closed
 - 10 switch cycles mixing LCD and EVF
+- ON asks directly and false colour shows before the first watcher run; not answered → the watcher takes over; no
+  direct request while the EVF shows; a palette change asks directly (no forced watcher request once taken)
 - requests Sony takes but applies late: no second request while it may still apply (1 s late apply → one request)
 - misses are spaced out; after 3 the watcher pauses, makes no request for 18 s, and tries again after the next re-read
 - OFF asks again when Sony took a request without redrawing; gives up after 3 (about 2 s) and logs `fc_off_stuck`

@@ -394,18 +394,30 @@ class Cam:
     def call(self, sym, *args):
         return self.run(MOD_BASE + SYMS["symbols"][sym], *args)
 
-    def on(self, pal=0):
+    def _direct(self, fn, *args, sync=True):
+        """ON / palette change ask Sony directly and sleep while it answers (camera: 20-60 ms). sync=False: Sony takes
+        those requests without redrawing, so the watcher's own requests can be tested. Sim time is put back after."""
+        t0, auto = self.now_ms, self.sony_auto
+        self.sony_auto = True
+        if not sync:
+            self.noeffect_left += 2
+        self.call(fn, *args)
+        if not sync:
+            self.noeffect_left = 0
+        self.sony_auto, self.now_ms = auto, t0
+
+    def on(self, pal=0, sync=False):
         """Loader order: fresh zeroed bss, submenu byte synced, then on()."""
         self.uc.mem_write(self.bss, bytes(self.bss_size))
         self.uc.mem_write(self.bss, bytes([pal]))
-        self.call("fc_life", 1)
+        self._direct("fc_life", 1, sync=sync)
 
     def off(self):
         self.call("fc_life", 0)
 
-    def cfg(self, pal):
+    def cfg(self, pal, sync=False):
         self.uc.mem_write(self.bss, bytes([pal]))
-        self.call("fc_cfg", 2)
+        self._direct("fc_cfg", 2, sync=sync)
 
     def hub_slot(self, slot):
         cb = struct.unpack("<I", self.uc.mem_read(GFXENG_VA + 0x22c, 4))[0]
@@ -482,7 +494,7 @@ class FalseColorTest(unittest.TestCase):
     def test_04_on_writes_chroma_before_tables(self):
         cam = Cam()
         cam.on(0)
-        order = [YC.get(pa, ENTRY.get(pa, ("?",)))[0] for pa, _, _ in cam.writes]
+        order = [YC.get(pa, ENTRY.get(pa, ("?",)))[0] for pa, _, _ in cam.writes if pa in YC or pa in ENTRY]
         self.assertEqual(order[:80], ["y"] * 80)
         self.assertTrue(all(o == "t" for o in order[80:]))
 
@@ -492,7 +504,7 @@ class FalseColorTest(unittest.TestCase):
         cam.writes.clear()
         cam.off()
         self.assertTrue(cam.is_stock())
-        order = [YC.get(pa, ENTRY.get(pa, ("?",)))[0] for pa, _, _ in cam.writes]
+        order = [YC.get(pa, ENTRY.get(pa, ("?",)))[0] for pa, _, _ in cam.writes if pa in YC or pa in ENTRY]
         self.assertEqual(order[-80:], ["y"] * 80, "chroma is restored last")
         self.assertTrue(all(o == "t" for o in order[:-80]))
         v = cam.logv("fc_off")[-1]
@@ -696,11 +708,11 @@ class FalseColorTest(unittest.TestCase):
         cam.writes.clear()
         cam.tick(100)
         self.assertEqual(cam.writes, [], "first tick only observes")
-        self.assertEqual(cam.logv("fc_hw"), [(1 << 28) | (0 << 24) | (5 << 16) | 0])
+        self.assertEqual(cam.logv("fc_hw"), [(1 << 28) | (0 << 24) | (5 << 16) | 2], "2 = ON's direct requests")
         cam.tick(200, sony=False)
         self.assertEqual(cam.writes, [(PEND_ID, 4, 0), (PEND_FLAG, 1, 1), (DEF_FLAG, 1, 1)],
                          "mode word, then flag, then Sony's retry flag")
-        self.assertEqual(cam.logv("fc_kick"), [(1 << 16) | (1 << 8) | 0])
+        self.assertEqual(cam.logv("fc_kick"), [(3 << 16) | (1 << 8) | 0], "request 3 (after ON's two)")
         self.assertTrue(cam.sony_commit())
         self.assertEqual(cam.panel_class(), "ours")
         cam.ticks(300, 2000)
@@ -841,7 +853,10 @@ class FalseColorTest(unittest.TestCase):
         cam = Cam()
         cam.on(0)
         cam.ticks(100, 800)
+        cam.commit_blocked = True            # Sony doesn't take the direct request: the watcher must force one
         cam.cfg(1)
+        cam.commit_blocked = False
+        self.assertEqual((cam.logv("fc_cfg_kick")[0] >> 24) & 1, 0)
         cam.assert_palette(self, 1)
         self.assertEqual(cam.hub_slot(SLOT_FC), (MOD_BASE + SYMS["symbols"]["fc_tick_cb"]) | 1)
         cam.ticks(900, 1500)
@@ -963,6 +978,59 @@ class FalseColorTest(unittest.TestCase):
             cam.assert_palette(self, p)
         cam.off()
         self.assertTrue(cam.is_stock())
+
+
+    def test_38_on_asks_directly_and_shows_at_once(self):
+        """Camera test 4: the watcher ticks only on OSD redraws; ON now asks Sony itself, like OFF."""
+        cam = Cam()
+        cam.on(2, sync=True)
+        self.assertEqual(cam.panel_class(), "ours", "false colour before the first watcher tick")
+        v = cam.logv("fc_on_kick")
+        self.assertEqual(len(v), 1)
+        self.assertEqual((v[0] >> 24) & 1, 1, "taken")
+        self.assertEqual((v[0] >> 16) & 0xff, 2, "panel ours")
+        cam.ticks(100, 2000)
+        self.assertFalse(cam.logv("fc_kick"), "the watcher has nothing to do")
+        cam.sony_auto = True
+        cam.off()
+        self.assertEqual(cam.panel_class(), "stock")
+        self.assertTrue(cam.is_stock())
+        cam.assert_closed(self)
+
+    def test_39_on_direct_request_not_answered_falls_back_to_watcher(self):
+        cam = Cam()
+        cam.commit_blocked = True
+        cam.on(0, sync=True)
+        v = cam.logv("fc_on_kick")
+        self.assertEqual(len(v), 2, "two direct requests")
+        self.assertEqual([(x >> 24) & 1 for x in v], [0, 0], "not taken")
+        self.assertEqual((v[1] >> 26) & 1, 1, "second one finds the first still waiting and leaves it")
+        cam.commit_blocked = False
+        cam.ticks(100, 1500)
+        self.assertEqual(cam.panel_class(), "ours")
+        cam.sony_auto = True
+        cam.off()
+        self.assertTrue(cam.is_stock())
+
+    def test_40_on_with_viewfinder_makes_no_direct_request(self):
+        cam = Cam()
+        cam.sony_reread(evf=True)
+        cam.on(0, sync=True)
+        self.assertFalse(cam.logv("fc_on_kick"))
+        cam.sony_reread(evf=False)
+        cam.ticks(100, 1500)
+        self.assertEqual(cam.panel_class(), "ours")
+
+    def test_41_palette_change_asks_directly(self):
+        cam = Cam()
+        cam.on(0, sync=True)
+        cam.cfg(2, sync=True)
+        cam.assert_palette(self, 2)
+        v = cam.logv("fc_cfg_kick")
+        self.assertEqual(len(v), 1)
+        self.assertEqual((v[0] >> 24) & 1, 1, "taken")
+        cam.ticks(100, 2000)
+        self.assertFalse(cam.logv("fc_kick"), "taken: no forced watcher request")
 
 
 if __name__ == "__main__":

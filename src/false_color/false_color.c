@@ -83,6 +83,7 @@
 #define FC_APP_PG    0x04399000u   /* VPH apply context 0x643984d0: +0xc20 byte = monitor-LUT change to apply, +0xc24 mode */
 #define FC_APP_FLAG  0x0f0u        /* (log only, read by the apply step 0x63a5415a) */
 #define FC_OFF_TRIES 3u            /* OFF: requests to put Sony's picture back before giving up */
+#define FC_ON_TRIES  2u            /* ON / palette change: direct requests before leaving it to the watcher */
 
 #define PR_HUB_SLOT_FC 5u          /* shared PRH1 hub: 0 HUD, 1 Recipe Lab, 2 FS3D, 3 AC, 4 LV Probe, 5 False Color */
 #define FC_TICK_MS   100u
@@ -474,6 +475,37 @@ static uint32_t fc_taken(volatile struct fc_state *s)
            !*(const volatile uint8_t *)(uintptr_t)(s->def_va + FC_DEF_OFF);
 }
 
+/* Ask Sony to reprogram the LCD now and wait for it, from the loader's thread (watcher out). OFF has done this since
+ * v2.1 and Sony answered in 20-60 ms in 4 of 5 camera runs; the watcher only runs when Sony redraws its OSD, which in
+ * a still standby screen is rare (camera test 4: 17 ticks in a whole session), so ON and palette changes now ask
+ * directly too. want = FC_HW_OURS or FC_HW_STOCK; requests only while the panel shows the other LCD class (never the
+ * EVF). force: the panel already shows ours (palette change): one request, success not visible. *took = taken. */
+static __attribute__((noinline)) uint32_t fc_sync(volatile struct fc_state *s, uint32_t want, uint32_t tries,
+                                                  const char *tag, uint32_t force, uint32_t *took)
+{
+    uint32_t mode = fc_mode(s), y2 = 0u, y3 = 0u;
+    uint32_t hw = fc_hw(s, mode, &y2, &y3);
+    uint32_t from = want == FC_HW_OURS ? FC_HW_STOCK : FC_HW_OURS;
+    *took = 0u;
+    for (uint32_t a = 1u; mode < FC_NMODE && a <= tries; a++) {
+        uint32_t forced = force && a == 1u && hw == want;
+        if (hw != from && !forced) break;
+        if (want == FC_HW_OURS && s->kicks >= FC_MAX_KICK) break;
+        uint32_t sony = fc_kick(s, mode);
+        s->kicks++;
+        uint32_t t = 0u;
+        while (!fc_taken(s) && t < 400u) { cs_sleep_ms(20); t += 20u; }
+        uint32_t tk = fc_taken(s);
+        if (tk) { s->kick_ok++; *took = 1u; }
+        hw = fc_hw(s, mode, &y2, &y3);
+        if (forced) { if (tk) { cs_sleep_ms(100); t += 100u; } }
+        else while (tk && hw == from && t < 700u) { cs_sleep_ms(20); t += 20u; hw = fc_hw(s, mode, &y2, &y3); }
+        cs_log(FC_LOG, tag, (a << 28) | (sony << 26) | (tk << 24) | (hw << 16) | (t & 0xffffu));
+        if (forced || hw != from) break;
+    }
+    return hw;
+}
+
 static __attribute__((noinline)) void fc_watch(volatile struct fc_state *s, uint32_t now)
 {
     uint32_t mode = fc_mode(s);
@@ -648,10 +680,14 @@ static void fc_on(void)
     s->gfxeng = (uint32_t)(uintptr_t)get_inst();
     s->pal = pal;
     s->armed = 1u;
+    uint32_t took = 0u;
+    if (s->gfxeng) (void)fc_sync(s, FC_HW_OURS, FC_ON_TRIES, "fc_on_kick", 0u, &took);
+    if (took) s->force = 0u;   /* Sony took a direct request: no forced watcher request over ours */
     if (!s->gfxeng || !fc_hub_in(s)) {
         cs_log(FC_LOG, "fc_hub_err", s->gfxeng);
         uint32_t left = fc_restore_all(s, win);
         if (left) cs_log(FC_LOG, "fc_restore_bad", left);
+        if (s->gfxeng) (void)fc_sync(s, FC_HW_STOCK, FC_OFF_TRIES, "fc_off_kick", 0u, &took);
         s->gfxeng = 0u;
         fc_unmap_all(s);
         fc_fail(s, FC_E_HUB);
@@ -703,17 +739,8 @@ static void fc_off(void)
     /* If the LCD shows our picture, re-apply once more so Sony puts its own picture back now (the RAM copies are
      * Sony's again). Camera test 2: after recording, Sony once took the request without redrawing, so check the
      * panel and ask again, up to FC_OFF_TRIES times. */
-    uint32_t mode = fc_mode(s), y2 = 0u, y3 = 0u;
-    uint32_t hw = fc_hw(s, mode, &y2, &y3);
-    for (uint32_t a = 1u; hw == FC_HW_OURS && mode < FC_NMODE && a <= FC_OFF_TRIES; a++) {
-        uint32_t sony = fc_kick(s, mode);
-        uint32_t t = 0u;
-        while (!fc_taken(s) && t < 400u) { cs_sleep_ms(20); t += 20u; }
-        uint32_t tk = fc_taken(s);
-        hw = fc_hw(s, mode, &y2, &y3);
-        while (tk && hw == FC_HW_OURS && t < 700u) { cs_sleep_ms(20); t += 20u; hw = fc_hw(s, mode, &y2, &y3); }
-        cs_log(FC_LOG, "fc_off_kick", (a << 28) | (sony << 26) | (tk << 24) | (hw << 16) | (t & 0xffffu));
-    }
+    uint32_t mode = fc_mode(s), took = 0u;
+    uint32_t hw = fc_sync(s, FC_HW_STOCK, FC_OFF_TRIES, "fc_off_kick", 0u, &took);
     if (hw == FC_HW_OURS) {
         uint32_t vst = *(const volatile uint32_t *)(uintptr_t)(s->vst_va + FC_VST_OFF);
         cs_log(FC_LOG, "fc_off_stuck", ((vst & 0xffu) << 24) | (mode & 0xffffffu));   /* eye sensor once restores */
@@ -734,12 +761,15 @@ __attribute__((used)) void fc_cfg(int reason)
     uint32_t foreign = 0u, bad = 0u;
     uint32_t n = fc_apply(s, np, &foreign, &bad);
     s->pal = np;
-    s->force = 1u;   /* the LCD may show the old palette: re-apply even though its chroma is already ours */
     s->noeff = 0u;
     s->post_ms = 0u;
-    s->due_ms = cs_now_ms();
     cs_log(FC_LOG, "fc_cfg_done", (n << 16) | (foreign & 0xffffu));
     if (bad) cs_log(FC_LOG, "fc_cfg_bad", bad);
+    uint32_t took = 0u;
+    (void)fc_sync(s, FC_HW_OURS, FC_ON_TRIES, "fc_cfg_kick", 1u, &took);
+    /* the LCD may still show the old palette: if Sony didn't take it, the watcher re-applies even over ours */
+    s->force = took ? 0u : 1u;
+    s->due_ms = cs_now_ms();
     if (!fc_hub_in(s)) cs_log(FC_LOG, "fc_hub_err", s->gfxeng);
 }
 
