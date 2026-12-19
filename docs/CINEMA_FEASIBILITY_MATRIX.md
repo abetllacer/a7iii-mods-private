@@ -47,7 +47,7 @@ Evidence: S static, Src source/upstream, E emulator, P physical (already on reco
 | HUD — power-cycle warning | POSSIBLE | Medium | S | log only | No |
 | HUD — guides (2.39, 2.35, 4:3, 1:1, 4:5, 9:16, thirds, cross) | VERY POSSIBLE | Medium | E | implemented | Yes (T2, one photo) |
 | HUD — waveform | POSSIBLE | Low | — | no | No |
-| HUD — false colour | POSSIBLE | Low | — | no | No |
+| HUD — false colour (LCD, Sony panel tables) | POSSIBLE | Medium | S, P (LV Probe run 2: LCD = stored tables), E (23 tests) | implemented 2026-12-19 (`src/false_color/`, pack `experimental/false_color/`) | Yes (supervised) |
 | HUD — many elements at once | POSSIBLE | Medium | E | implemented | with T1 |
 | **Shutter** — nearest stock, automatic | POSSIBLE | Medium | S, P (interface) | not implemented | No (needs build) |
 | Shutter — exact angle | NOT POSSIBLE | Medium | S + rules | — | No |
