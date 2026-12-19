@@ -1,0 +1,4 @@
+READ-ONLY LV Probe research pack (False Color research). Not a release.
+MLV2.TAR  92160 B  4bf39ce91c0d3730d05f5d3c2703b930b52c7dbe7e199845be04cc5da9f82ec9
+libJit.so 17116 B  5e0bcdae7f84d7a2b79e6fad494ac45dd8605ea7fada379a0da5e7ab74efb83b
+  LvProbe.mod            LV Probe               5036 B  hooks []

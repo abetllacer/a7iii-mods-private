@@ -1,0 +1,21 @@
+{
+  "target": "ILCE-7M3",
+  "firmware": "4.04",
+  "version": "lv-probe-research",
+  "stable": false,
+  "files": {
+    "MLV2.TAR": {
+      "bytes": 92160,
+      "sha256": "4bf39ce91c0d3730d05f5d3c2703b930b52c7dbe7e199845be04cc5da9f82ec9"
+    },
+    "libJit.so": {
+      "bytes": 17116,
+      "sha256": "5e0bcdae7f84d7a2b79e6fad494ac45dd8605ea7fada379a0da5e7ab74efb83b"
+    },
+    "LvProbe.mod": {
+      "display_name": "LV Probe",
+      "bytes": 5036,
+      "sha256": "2e0b2537d7b39cf6504b5f26e799fa64dc5e9b5623a22c088746009e83cd1269"
+    }
+  }
+}

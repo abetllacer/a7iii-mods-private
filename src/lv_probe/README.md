@@ -1,0 +1,49 @@
+# LV Probe — read-only live-view probe for False Color (2026-12-19)
+
+**Question:** which display-input (VPH AIF) channel carries the live picture, at which address, in which pixel
+format, and whether that buffer rotates. That's the missing input for False Color Path 2 (`HANDOFF_20261219.md` §3).
+
+## What it reads (nothing is written)
+All through `/dev/mem` `O_RDONLY|O_SYNC`, `mmap2` `PROT_READ`, so no store can reach any mapped page.
+
+| What | Why it's considered safe to read |
+|---|---|
+| `0xF3441004`, `0xF3440048/050/068/070/460/464`, `0xF3442004`, `0xF3443004` | av-cam 4.04 reads these itself in its display error dump (`0x63a55dc8..0x63a55f92`); it reads `0xF3441004` twice in a row |
+| `0xF3445358` | av-cam read-modify-writes it (`0x63a50c58`) |
+| `+0x20/+0x24/+0x28/+0x2c` of VPH AIF channels `0xF3441200..0xF3441580` (8) | listed in av-cam's AIF channel table at `0x63e33404` (indices 24–31); av-cam reads `+0x20..+0x28` of `0xF3441500` itself |
+| 256 words over 512 KiB at each channel's `+0x20` value | only inside RAM Sony's own `im.elf` maps via `/dev/mem` (`0x01000000..0x30000000`) or the display window the osdbuf probe read safely (`0xfe2a4000..0xfe466000`); 16-byte aligned; anything else is logged as `skip` |
+| The two 5 MiB buffers `im.elf` maps itself (`0x1d200000`, `0x27200000`) | Sony reads them through `/dev/mem` already |
+| Movie OSD plane (read-only) and `isMovieRecording()` | same as Cinema HUD |
+
+Linux has never read a `0xF344xxxx` page in this project before. `im.elf` itself maps `0xf340f000` read-only, so the
+`0xF34xxxxx` block is visible to Linux at the RTOS address, but the VPH page itself is untested. If the bus doesn't
+answer, the camera freezes or restarts; a battery pull recovers it, and nothing is changed.
+
+## When
+Inside Sony's `GraphicsEngine::postRender` through the shared PRH1 hub, **slot 4**, at most every 100 ms. A pass runs
+3 s after the movie live view appears, then every 2 s while no Sony menu is up, 60 passes max (about 2 minutes of
+live view). Zero threads, zero hooks. OFF clears slot 4 and unmaps everything.
+
+## Log (`/tmp_bt/mods/lv_probe.log`, passes 20–39 in `lv_probe2.log`, 40–59 in `lv_probe3.log`)
+- `lvp_on XY` (X = postRender fingerprint, Y = isMovieRecording fingerprint), `lvp_reg`, `lvp_plane PA`, `lvp_busy 0/1`, `lvp_done`, `lvp_off`
+- `pages 1 1 1 1 1 1` register pages mapped
+- `p NN t MS rec R plane PA full|addr|same` one per pass
+- `full`: `r` = the 10 single registers in the table order above, `c0..c7` = each channel's `+0x20 +0x24 +0x28 +0x2c`, then `sN`/`fN` lines with per-byte-lane `mn`/`mx`/`av`, first word `w0` and hash `h` of the first 64 words
+- `addr`: only channel addresses changed (buffer rotation): `a` + the 8 addresses, then hash-only sample lines
+- `same`: hash-only sample lines
+
+Reading it: a live-picture buffer has a changing `h` while the scene moves, `+0x20` inside RAM, and lane stats that
+show the format (UYVY: two lanes near `0x80` with small range, two lanes spanning the picture's luma range).
+
+## Build and offline tests
+```
+re_venv/bin/python build_lv_probe.py --install     # -> components/experimental/LvProbe.mod
+re_venv/bin/python test_lv_probe_unicorn.py        # 13/13
+re_venv/bin/python ../../tools/cinema/build_lvprobe_pack.py   # -> experimental/lv_probe/
+```
+The tests map every register page and RAM window read-only and fail on any store, any read outside the 42 allowed
+registers, any sample outside the allowed windows, any leftover map after OFF, a pass before 3 s or while a menu is
+up, more than 60 passes, or any log file over 14 KB in the worst case (buffer rotating every pass).
+
+Pack: `experimental/lv_probe/` — `MLV2.TAR` `4bf39ce9…` (LvProbe.mod only), `libJit.so` `5e0bcdae…`. The production
+pack and `experimental/cinema_update/` are checked unchanged by the builder.
