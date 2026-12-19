@@ -47,3 +47,24 @@ up, more than 60 passes, or any log file over 14 KB in the worst case (buffer ro
 
 Pack: `experimental/lv_probe/` — `MLV2.TAR` `4bf39ce9…` (LvProbe.mod only), `libJit.so` `5e0bcdae…`. The production
 pack and `experimental/cinema_update/` are checked unchanged by the builder.
+
+## Camera run 1 (2026-12-19, log `experimental/lv_probe/camera_logs/20261219_102333`, not in git)
+No freeze, no restart: Linux reads the `0xF344xxxx` VPH pages fine. 24 passes (menus paused it), `lvp_on 11` (both fingerprints OK).
+
+- **Live picture = VPH AIF channel 0 (`0xF3441200`)**, plus channel 6 (`0xF3441500`) when the read is split in two.
+  `+0x20` = buffer address, `+0x24` = bytes read per line, `+0x28` = bytes skipped per line, `+0x2c` = lines − 1.
+- **The buffer rotates on every pass:** 11 distinct addresses in `0x1c7c1180..0x1e1cc400`, spaced `0x1fa400` = 2,073,600 B
+  (= 1920 × 1080). This region sits inside the 5 MiB area `im.elf` itself maps at `0x1d200000`.
+- Geometry seen:
+  - 4K standby: ch0 only, 1920 B/line, 1080 lines.
+  - 4K recording: ch0 + ch6 at base+0x380, each 1024 B/line read + 896 skipped (stride 1920), 1080 lines (left/right halves, 128 B overlap).
+  - HD 24p: ch0 + ch6 at base+0x740, each 1984 B read + 1856 skipped (stride 3840), 540 lines.
+  - `0xF3440464` follows it: `00f00280` (standby) → `04380400` (4K rec) → `021c07c0` (HD).
+- **Format not settled.** Every byte lane spans 0x00–0xff over 256 samples, with lane means 0x45–0x86. That does not look
+  like UYVY (the chroma lanes would cluster near 0x80), so it's more likely 8-bit luma or another packing. The hash
+  changes every pass, so it is live content.
+- Channels 2/3 read `0xfe138700` / `0xfe1ce700` alternately (1280 B/line = 640 px RGBA4444, 480 and 240 lines): the
+  displayed OSD is double-buffered there, downstream of the `0xfe33a000` plane the mods use.
+- `0x27200000` changed only around recording; `0x1d200000` is inside the live-buffer range.
+
+Next: dump raw bytes (a few full lines plus a downscaled thumbnail as a binary file) to settle the pixel format.
