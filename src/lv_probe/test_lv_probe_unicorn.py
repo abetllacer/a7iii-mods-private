@@ -46,6 +46,15 @@ ALLOWED_REGS = {0xF3441004, 0xF3440048, 0xF3440050, 0xF3440068, 0xF3440070, 0xF3
 CH_BASES = [0xF3441200, 0xF3441280, 0xF3441300, 0xF3441380, 0xF3441400, 0xF3441480, 0xF3441500, 0xF3441580]
 for _b in CH_BASES:
     ALLOWED_REGS |= {_b + 0x20, _b + 0x24, _b + 0x28, _b + 0x2c}
+# v2b panel colour stages (page 0xF3445000): only the documented words, never the gaps between blocks
+PANEL_REGS = [0xF344512C, 0xF3445130, 0xF3445134, 0xF3445138, 0xF3445200, 0xF3445204, 0xF3445208, 0xF344520C,
+              0xF3445300, 0xF3445304, 0xF3445308, 0xF344530C, 0xF3445310,
+              0xF3445340, 0xF3445344, 0xF3445348, 0xF344534C, 0xF3445350, 0xF3445354]
+LUT_REGS = [_lb + 4 * _j for _lb in (0xF3445400, 0xF3445450, 0xF34454A0) for _j in range(17)]
+ALLOWED_REGS |= set(PANEL_REGS) | set(LUT_REGS)
+ST_BASE, ST_LEN, MD_PAGE, MD_PA = 0x0462b000, 0x61000, 0x0439c000, 0x0439c594
+ST_RGB = [0x04632af4, 0x0462e046, 0x046329f4, 0x0462fa1a, 0x0462baca]
+ST_MAT = [0x046303b0, 0x04630d50, 0x046302ce, 0x04631890, 0x046309e6]
 FIXED = [0x1d200000, 0x27200000]
 WIN = 0x80000
 SLOT_LVP = 4
@@ -129,6 +138,7 @@ class Cam:
         self.isrec_calls = 0
         self.log = []
         self.logsize = {}
+        self.fdata = {}
         self.files = {}
         self.next_fd = 10
         self.now_ms = 0
@@ -190,7 +200,7 @@ class Cam:
         else:
             n = length // 4
             data = b"".join(struct.pack("<I", ram_word(pa + 4 * i, self.ram_gen)) for i in range(n)) \
-                if length <= WIN + 0x1000 else bytes(length)
+                if length <= max(WIN + 0x1000, ST_LEN) else bytes(length)
         uc.mem_write(va, bytes(data))
 
     def _svc(self, uc, intno, ud):
@@ -213,6 +223,10 @@ class Cam:
         elif n == 4:
             data = bytes(uc.mem_read(r[1], r[2]))
             fname = self.files[r[0]][0]
+            if self.files[r[0]][3] & 0x200:          # O_TRUNC: file starts empty
+                self.fdata[fname] = b""
+                self.files[r[0]][3] &= ~0x200
+            self.fdata[fname] = self.fdata.get(fname, b"") + data
             if "/lv_probe" in fname and fname.endswith(".log"):
                 self.log.extend(data.decode().splitlines())
                 self.logsize[fname] = self.logsize.get(fname, 0) + len(data)
@@ -295,6 +309,17 @@ class Cam:
                 self.uc.mem_protect(va, ln, UC_PROT_ALL)
                 self.uc.mem_write(va + (pa & 0xfff), struct.pack("<I", val))
                 self.uc.mem_protect(va, ln, UC_PROT_READ)
+
+    def set_mem(self, pa, val):
+        """Change a RAM word inside any current map (the probe keeps the stored-table maps open)."""
+        for va, (mpa, ln) in self.maps.items():
+            if mpa <= pa < mpa + ln and mpa not in REG_PAGES:
+                self.uc.mem_protect(va, ln, UC_PROT_ALL)
+                self.uc.mem_write(va + (pa - mpa), struct.pack("<I", val))
+                self.uc.mem_protect(va, ln, UC_PROT_READ)
+
+    def flines(self, name):
+        return self.fdata.get("/tmp_bt/mods/" + name, b"").decode(errors="replace").splitlines()
 
     def set_osd(self, opaque):
         for va, (pa, ln) in self.maps.items():
@@ -491,6 +516,88 @@ class TestLvProbe(unittest.TestCase):
         for n, sz in c.logsize.items():
             self.assertLess(sz, 14000, f"{n} is {sz} B")
         self.assertTrue(any(l.startswith("a ") and "10800000" in l for l in c.log))
+
+    def test_14_panel_dump_on_change_only_capped(self):
+        regs = {pa: 0x01000000 + i for i, pa in enumerate(PANEL_REGS)}
+        regs.update({pa: 0x00400000 | (64 * (2 * (i % 17))) | ((64 * (2 * (i % 17) + 1)) << 16) for i, pa in enumerate(LUT_REGS)})
+        c = Cam(regs=regs)
+        c.call("lvp_life", 1)
+        c.run(0, 12000)                                   # several passes, panel unchanged
+        P = c.flines("lvpanel.log")
+        self.assertEqual(sum(l.startswith("P ") for l in P), 1, P[:3])
+        y = next(l for l in P if l.startswith("y ")).split()[1:]
+        m = next(l for l in P if l.startswith("m ")).split()[1:]
+        self.assertEqual([int(x, 16) for x in y + m], [regs[pa] for pa in PANEL_REGS])
+        for k, tag in enumerate("rgb"):
+            row = next(l for l in P if l.startswith(tag + " ")).split()[1:]
+            self.assertEqual([int(x, 16) for x in row], [regs[pa] for pa in LUT_REGS[17 * k:17 * k + 17]])
+        t = 12000
+        for k in range(14):                               # LCD<->EVF style changes: one dump each, capped at 10
+            c.set_reg(0xF3445340, 0x100 + k)
+            c.run(t, t + 2000, step=500)
+            t += 2000
+        P = c.flines("lvpanel.log")
+        self.assertEqual(sum(l.startswith("P ") for l in P), 10)
+        self.assertLess(len("\n".join(P)), 9000)
+
+    def test_15_store_dump_read_only_and_mode_change(self):
+        c = Cam()
+        c.call("lvp_life", 1)
+        c.run(0, 6000)
+        S = c.flines("lvstore.log")
+        self.assertEqual(sum(l.startswith("S ") for l in S), 1)
+        self.assertIn("map 11", S[0])
+        self.assertIn("mode %08x" % ram_word(MD_PA), S[0])
+        self.assertIn("f1 %08x" % ram_word(0x0468bc88), S[0])
+        self.assertIn("f2 %08x" % ram_word(0x0468b584), S[0])
+        for i in range(5):
+            t = next(l for l in S if l.startswith("t%d " % i)).split()
+            self.assertEqual(int(t[1], 16), ST_RGB[i])
+            a = ST_RGB[i] & ~3
+            self.assertEqual([int(x, 16) for x in t[2:]], [ram_word(q) for q in range(a, ST_RGB[i] + 0xc6, 4)])
+            x = next(l for l in S if l.startswith("x%d " % i)).split()
+            self.assertEqual(len(x) - 2, len(range(ST_MAT[i] & ~3, ST_MAT[i] + 0x70, 4)))
+        st = [(pa, ln, prot) for pa, ln, prot in c.map_log if pa in (ST_BASE, MD_PAGE)]
+        self.assertEqual(sorted((pa, ln) for pa, ln, _ in st), [(MD_PAGE, 0x1000), (ST_BASE, ST_LEN)])
+        self.assertTrue(all(prot == 1 for _, _, prot in st))
+        t = 6000
+        for mode in (2, 0, 1, 3):                        # Gamma Display Assist changes: dump on change, capped at 3
+            c.set_mem(MD_PA, mode)
+            c.run(t, t + 2000, step=500)
+            t += 2000
+        self.assertEqual(sum(l.startswith("S ") for l in c.flines("lvstore.log")), 3)
+        for f, d in c.fdata.items():
+            if f.endswith("lvstore.log"):
+                self.assertLess(len(d), 14000)
+        c.call("lvp_life", 0)
+        live = [pa for pa, _ in c.maps.values()]
+        self.assertNotIn(ST_BASE, live)
+        self.assertNotIn(MD_PAGE, live)
+
+    def test_16_snapshots_written_with_header(self):
+        c = Cam(regs={0xF3441220: 0x1d000000, 0xF3441224: 0x780, 0xF3441228: 0, 0xF344122c: 1079,
+                      0xF3440464: 0x00f00280})
+        c.call("lvp_life", 1)
+        c.run(0, 6000)
+        self.assertIn("lvp_snap 00000000", c.log)
+        for part in range(4):
+            d = c.fdata.get("/tmp_bt/mods/lvt0%d.bin" % part)
+            self.assertIsNotNone(d, part)
+            self.assertEqual(d[:4], b"LVT2")
+            w = struct.unpack_from("<16I", d, 0)
+            self.assertEqual((w[1], w[2], w[3], w[4], w[6], w[11]), (0, part, 0x1d000000, 0x780, 1080, 0x780))
+            exp = 64 + (18 * 96 * 8 if part < 3 else 3 * 0x780)
+            self.assertEqual(len(d), exp)
+            self.assertLess(len(d), 14000)
+        c.rec = 1
+        c.run(6000, 9000)
+        self.assertIn("lvp_snap 00000100", c.log)
+        c.set_reg(0xF3440464, 0x021c07c0)                 # geometry change (e.g. 4K -> HD)
+        c.run(9000, 12000)
+        self.assertIn("lvp_snap 00000200", c.log)
+        snaps = [l for l in c.log if l.startswith("lvp_snap")]
+        c.run(12000, 20000)
+        self.assertEqual([l for l in c.log if l.startswith("lvp_snap")], snaps)   # never more than 3
 
     def test_12_addr_ok_bounds(self):
         c = Cam()

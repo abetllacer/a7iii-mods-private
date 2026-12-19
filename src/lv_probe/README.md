@@ -87,3 +87,20 @@ Next: dump raw bytes (a few full lines plus a downscaled thumbnail as a binary f
 **Next (read-only):** add to probe v2 reads of the live panel registers (Mat1 `0xF3445300..0x5310`, Mat2 `0xF3445340..0x5354`,
 tables `0xF3445400..0x54E0`; page 0xF3445000 is already mapped by the probe) and of the stored tables + flags in RTOS RAM, then
 compare them in Gamma Display Assist Off / S-Log3 and LCD vs EVF.
+
+## v2 (2026-12-19): frame snapshots + panel colour-table check (read-only)
+
+- **Frame snapshots** `lvtKP.bin` (K 0 = first pass, 1 = first pass while recording, 2 = first pass after the display
+  geometry `0xF3440464` changes): parts 0-2 = 54 x 96 groups of 8 raw bytes from VPH ch0's live buffer, part 3 = three
+  full lines. Each file < 14 KB, 64-byte `LVT2` header.
+- **Panel colour stages** `lvpanel.log`: on the first pass and whenever they change (max 10 dumps), the documented words of
+  page 0xF3445000 only: Y/C `0x12c..0x138`, control `0x200..0x20c`, Mat1 `0x300..0x310`, Mat2 `0x340..0x354`, R/G/B tables
+  `0x400/0x450/0x4a0` x 17 words. The gaps between blocks are never read.
+- **Stored tables** `lvstore.log`: mode word `0x0439c594`, flags `0x0468bc88`/`0x0468b586`, and Sony's 5 per-mode RGB
+  tables + matrix structs (PA = av-cam VA - 0x60000000), on the first pass and on each Gamma Display Assist mode change
+  (max 3). Maps PA `0x0462b000` (0x61000 B) and `0x0439c000` (one page), PROT_READ, kept until OFF.
+- **Decoder**: `python3 src/lv_probe/decode_lv_probe.py <camera_logs/...>` writes candidate-format images (luma plane,
+  UYVY, YUYV) to `decoded/` and compares the live panel tables with the stored per-mode tables.
+- Tests: 16 Unicorn tests pass (3 new: panel dump, stored-table dump, snapshots). Two compiler selects were moved into
+  small functions because Unicorn mis-executes a conditional load inside an IT block (real Cortex-A5 is unaffected).
+- Pack: `experimental/lv_probe/` MLV2.TAR `457d3a00…`, libJit.so `2f82f81e…`, LvProbe.mod `7107d8ca…`. Production unchanged.

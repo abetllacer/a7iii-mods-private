@@ -1,5 +1,6 @@
 /* lv_probe.c -> LvProbe.mod ("LV Probe"). Sony A7 III (ILCE-7M3 FW 4.04), SMOD v2 toggle, 0 hooks.
  * EXPERIMENTAL, READ-ONLY research probe for the False Color mod (HANDOFF_20261219.md §3, Path 2).
+ * v2 (2026-12-19): also saves up to 3 raw frame snapshots (thumbnail + 3 full lines) to /tmp_bt/mods/lvtKP.bin.
  *
  * Question it answers: which display-input (VPH AIF) channel carries the live picture, at which address, in
  * which pixel format, and whether that buffer rotates. It draws nothing and writes nothing except its own log.
@@ -45,6 +46,29 @@
 #define LVP_WIN        0x80000u     /* 512 KiB sample window */
 #define LVP_NSAMP      256u         /* one word every 2 KiB */
 
+/* v2 frame snapshots (raw bytes for format analysis on the Mac): 3 snapshots x (3 thumbnail parts + 1 line part).
+ * Thumbnail: 54 rows x 96 groups of 8 consecutive bytes (13,824 B per 18-row part). Lines: 3 full lines. */
+#define LVP_NSNAP      3
+#define LVP_TCOLS      96u
+#define LVP_TROWS      54u
+#define LVP_TPART_ROWS 18u
+#define LVP_TGRP       8u
+#define LVP_NLINES     3u
+#define LVP_LINE_MAX   4096u
+#define LVP_IDX_464    6            /* index of 0xF3440464 in LVP_REGS */
+#define LVP_O_TRUNC    0x241        /* O_WRONLY|O_CREAT|O_TRUNC */
+
+/* v2b: False Color Path 1 check. Read-only dumps of the VPH panel colour stages (page 0xF3445000) and of Sony's stored
+ * per-mode tables in RTOS RAM (PA = av-cam VA - 0x60000000; addresses from the getters 0x63a68b60..0x63a69150). */
+#define LVP_PANEL_LOG  "/tmp_bt/mods/lvpanel.log"
+#define LVP_STORE_LOG  "/tmp_bt/mods/lvstore.log"
+#define LVP_PN_MAX     10u
+#define LVP_ST_MAX     3u
+#define LVP_ST_BASE    0x0462b000u  /* stored tables + flags span */
+#define LVP_ST_LEN     0x00061000u
+#define LVP_MD_PAGE    0x0439c000u  /* monitor-LUT mode word 0x6439c594 */
+#define LVP_MD_OFF     0x594u
+
 extern uint8_t __smod_bss[] __attribute__((visibility("hidden")));
 /* viewUnified2.so API table (RLC1): [0] WrapperSettingUtil::isMovieRecording */
 extern const uint32_t lvp_vu_api[] __attribute__((visibility("hidden")));
@@ -80,6 +104,9 @@ struct lvp_state {
     uint32_t page_va[LVP_NPAGE];
     uint32_t prev[LVP_NREG];
     uint32_t calls;
+    uint32_t snap_done;          /* bit k = snapshot k written */
+    uint32_t snap_geo[LVP_NSNAP]; /* 0xF3440464 value when snapshot k was taken */
+    uint32_t pn_hash, pn_dumps, st_dumps, st_mode, st_va, md_va, st_tried;
 };
 _Static_assert(sizeof(struct lvp_state) <= 448, "lvp_state must fit the BSS");
 #define S ((volatile struct lvp_state *)(__smod_bss))
@@ -174,14 +201,16 @@ static uint32_t own_osd_ro(volatile struct lvp_state *s, uint32_t pa)
  * where the earlier osdbuf probe read safely on this camera (0xfe2a4000..0xfe466000). */
 static uint32_t map_len(uint32_t pa) { return ((pa & 0xfffu) + LVP_WIN + 0xfffu) & ~0xfffu; }
 
-__attribute__((used)) uint32_t lvp_addr_ok(uint32_t pa)
+static uint32_t range_ok(uint32_t pa, uint32_t bytes)
 {
     if (pa & 0xfu) return 0u;
-    uint32_t lo = pa & ~0xfffu, len = map_len(pa);
+    uint32_t lo = pa & ~0xfffu, len = ((pa & 0xfffu) + bytes + 0xfffu) & ~0xfffu;
     if (lo >= 0x01000000u && lo <= 0x30000000u - len) return 1u;
     if (lo >= 0xfe2a4000u && lo <= 0xfe466000u - len) return 1u;
     return 0u;
 }
+
+__attribute__((used)) uint32_t lvp_addr_ok(uint32_t pa) { return range_ok(pa, LVP_WIN); }
 
 static void sample(lvp_buf_t *o, const char *tag, uint32_t idx, uint32_t pa, int brief)
 {
@@ -218,6 +247,191 @@ static void sample(lvp_buf_t *o, const char *tag, uint32_t idx, uint32_t pa, int
     }
     lb_s(o, " h "); lb_hex(o, h, 8);
     lb_nl(o);
+}
+
+
+/* ---------------- v2: raw frame snapshot files ---------------- */
+
+static void put32(uint8_t *b, uint32_t v) { b[0] = (uint8_t)v; b[1] = (uint8_t)(v >> 8); b[2] = (uint8_t)(v >> 16); b[3] = (uint8_t)(v >> 24); }
+
+static const char LVP_SNAP_PATH[] = "/tmp_bt/mods/lvt00.bin";
+
+/* Returns 0 if written, else a small error code (logged). Reads the live buffer read-only, writes only our files. */
+__attribute__((used)) uint32_t lvp_snapshot(uint32_t k, const uint32_t *cur, uint32_t rec, uint32_t now, uint8_t *buf)
+{
+    uint32_t base = cur[LVP_CH0], lb = cur[LVP_CH0 + 1], skip = cur[LVP_CH0 + 2], lines = cur[LVP_CH0 + 3] + 1u;
+    uint32_t stride = lb + skip;
+    if (stride < 256u || stride > 8192u || (stride & 7u) || lines < 16u || lines > 2160u) return 1u;
+    uint32_t bytes = stride * lines;
+    if (bytes > 0x400000u || !range_ok(base, bytes)) return 2u;
+    uint32_t page = base & ~0xfffu, mlen = ((base & 0xfffu) + bytes + 0xfffu) & ~0xfffu;
+    uint32_t va = cs_map_pa(page, mlen, 1 /* PROT_READ */);
+    if (!va) return 3u;
+    const volatile uint8_t *img = (const volatile uint8_t *)(uintptr_t)(va + (base & 0xfffu));
+    char path[sizeof(LVP_SNAP_PATH)];
+    for (uint32_t i = 0; i < sizeof(LVP_SNAP_PATH); i++) path[i] = LVP_SNAP_PATH[i];
+    uint32_t err = 0u;
+    for (uint32_t part = 0; part <= LVP_TROWS / LVP_TPART_ROWS && !err; part++) {
+        int last = part == LVP_TROWS / LVP_TPART_ROWS;          /* part 3 = full lines */
+        path[16] = (char)('0' + k);
+        path[17] = (char)('0' + part);
+        int fd = (int)cs_sc3(CS_NR_OPEN, (long)path, LVP_O_TRUNC, 0644);
+        if (fd < 0) { err = 4u; break; }
+        uint8_t h[64];
+        for (int i = 0; i < 64; i++) h[i] = 0u;
+        put32(h + 0, 0x3254564cu);   /* "LVT2" */
+        put32(h + 4, k); put32(h + 8, part); put32(h + 12, base); put32(h + 16, lb); put32(h + 20, skip);
+        put32(h + 24, lines); put32(h + 28, cur[LVP_CH0 + 24]); put32(h + 32, cur[LVP_IDX_464]); put32(h + 36, now);
+        put32(h + 40, rec); put32(h + 44, stride);
+        if (!last) {
+            put32(h + 48, LVP_TCOLS); put32(h + 52, LVP_TPART_ROWS); put32(h + 56, LVP_TGRP); put32(h + 60, part * LVP_TPART_ROWS);
+        } else {
+            uint32_t ll = stride > LVP_LINE_MAX ? LVP_LINE_MAX : stride;
+            put32(h + 48, ll); put32(h + 52, LVP_NLINES); put32(h + 56, 1u); put32(h + 60, 0u);
+        }
+        cs_sc3(CS_NR_WRITE, fd, (long)h, 64);
+        if (!last) {
+            for (uint32_t r = 0; r < LVP_TPART_ROWS; r++) {
+                uint32_t row = part * LVP_TPART_ROWS + r;
+                uint32_t y = (row * lines) / LVP_TROWS;
+                const volatile uint8_t *line = img + y * stride;
+                for (uint32_t c = 0; c < LVP_TCOLS; c++) {
+                    uint32_t x = ((c * (stride - LVP_TGRP)) / (LVP_TCOLS - 1u)) & ~7u;
+                    const volatile uint32_t *g = (const volatile uint32_t *)(line + x);
+                    put32(buf + c * LVP_TGRP, g[0]);
+                    put32(buf + c * LVP_TGRP + 4, g[1]);
+                }
+                cs_sc3(CS_NR_WRITE, fd, (long)buf, (long)(LVP_TCOLS * LVP_TGRP));
+            }
+        } else {
+            uint32_t ll = stride > LVP_LINE_MAX ? LVP_LINE_MAX : stride;
+            for (uint32_t n = 0; n < LVP_NLINES; n++) {
+                uint32_t y = ((n + 1u) * lines) / (LVP_NLINES + 1u);
+                const volatile uint32_t *src = (const volatile uint32_t *)(img + y * stride);
+                for (uint32_t off = 0; off < ll; off += 1024u) {
+                    uint32_t chunk = ll - off > 1024u ? 1024u : ll - off;
+                    for (uint32_t i = 0; i < chunk / 4u; i++) put32(buf + 4u * i, src[(off / 4u) + i]);
+                    cs_sc3(CS_NR_WRITE, fd, (long)buf, (long)chunk);
+                }
+            }
+        }
+        cs_sc3(CS_NR_CLOSE, fd, 0, 0);
+    }
+    cs_sc3(CS_NR_MUNMAP, (long)va, (long)mlen, 0);
+    return err;
+}
+
+/* ---------------- v2b: panel colour stages + stored tables (read-only) ---------------- */
+/* Offsets in page 0xF3445000. Only the documented words are read; the gaps between the blocks are never touched. */
+static const uint16_t LVP_PN_OFF[] = {
+    0x12c, 0x130, 0x134, 0x138,                                  /* y: Y/C gain/hue matrix (0x63d7ee50) */
+    0x200, 0x204, 0x208, 0x20c,                                  /* y: monitor-LUT control */
+    0x300, 0x304, 0x308, 0x30c, 0x310,                           /* m: Mat1 (0x63d7f358) */
+    0x340, 0x344, 0x348, 0x34c, 0x350, 0x354,                    /* m: Mat2 + offsets (0x63d7ef4a) */
+};
+#define LVP_PN_N  ((int)(sizeof(LVP_PN_OFF) / sizeof(LVP_PN_OFF[0])))
+static const uint16_t LVP_LUT_BASE[3] = { 0x400, 0x450, 0x4a0 };  /* R, G, B: 17 words each (0x63d7f3f0) */
+
+/* stored per-mode tables: RGB 3x33 u16 (0xc6 B) and the 0x70-B matrix struct, modes 0 (Off) .. 4 */
+static const uint32_t LVP_ST_RGB[5] = { 0x04632af4u, 0x0462e046u, 0x046329f4u, 0x0462fa1au, 0x0462bacau };
+static const uint32_t LVP_ST_MAT[5] = { 0x046303b0u, 0x04630d50u, 0x046302ceu, 0x04631890u, 0x046309e6u };
+#define LVP_ST_FLAG1 0x0468bc88u
+#define LVP_ST_FLAG2 0x0468b586u
+
+static void map_store(volatile struct lvp_state *s)
+{
+    s->st_tried = 1u;
+    s->st_va = cs_map_pa(LVP_ST_BASE, LVP_ST_LEN, 1 /* PROT_READ */);
+    s->md_va = cs_map_pa(LVP_MD_PAGE, 0x1000u, 1 /* PROT_READ */);
+}
+
+static uint32_t st_word(volatile struct lvp_state *s, uint32_t pa)   /* pa 4-aligned, inside the span */
+{
+    return s->st_va ? *(const volatile uint32_t *)(uintptr_t)(s->st_va + (pa - LVP_ST_BASE)) : 0xdeadbeefu;
+}
+
+static void st_block(volatile struct lvp_state *s, lvp_buf_t *o, const char *tag, uint32_t i, uint32_t pa, uint32_t bytes)
+{
+    uint32_t a = pa & ~3u, end = pa + bytes;
+    lb_s(o, tag); lb_hex(o, i, 1); lb_s(o, " "); lb_hex(o, pa, 8);
+    for (uint32_t q = a; q < end; q += 4u) { lb_s(o, " "); lb_hex(o, st_word(s, q), 8); }
+    lb_nl(o);
+}
+
+/* noinline: keeps the compiler from merging this select into an IT block right before the cbz below,
+ * a pattern Unicorn mis-executes (real Cortex-A5 is fine; this keeps the offline test meaningful). */
+static __attribute__((noinline)) uint32_t rd32(uint32_t addr) { return *(const volatile uint32_t *)(uintptr_t)addr; }
+static __attribute__((noinline)) uint32_t read_mode(volatile struct lvp_state *s)
+{
+    uint32_t va = s->md_va;
+    if (!va) return 0xffffffffu;
+    return rd32(va + LVP_MD_OFF);
+}
+
+static void lvp_panel(uint32_t now, uint32_t rec, lvp_buf_t *ob)
+{  /* reuses the caller's (already flushed) log buffer to keep the render-thread stack small */
+    volatile struct lvp_state *s = S;
+    if (!s->st_tried) map_store(s);
+    uint32_t va = s->page_va[4];                         /* 0xF3445000 */
+    uint32_t mode = read_mode(s);
+    uint32_t w[LVP_PN_N + 51];
+    if (va) {
+        for (int i = 0; i < LVP_PN_N; i++) w[i] = *(const volatile uint32_t *)(uintptr_t)(va + LVP_PN_OFF[i]);
+        for (int c = 0; c < 3; c++)
+            for (int j = 0; j < 17; j++)
+                w[LVP_PN_N + 17 * c + j] = *(const volatile uint32_t *)(uintptr_t)(va + LVP_LUT_BASE[c] + 4u * (uint32_t)j);
+    } else {
+        for (int i = 0; i < LVP_PN_N + 51; i++) w[i] = 0xdeadbeefu;
+    }
+    uint32_t h = 2166136261u ^ mode;
+    for (int i = 0; i < LVP_PN_N + 51; i++) { h ^= w[i]; h *= 16777619u; }
+    if (h == 0u) h = 1u;
+
+#define o (*ob)
+    o.n = 0;
+    if (h != s->pn_hash && s->pn_dumps < LVP_PN_MAX) {
+        s->pn_hash = h;
+        s->pn_dumps++;
+        o.path = LVP_PANEL_LOG;
+        lb_s(&o, "P "); lb_hex(&o, s->pn_dumps, 1);
+        lb_s(&o, " p "); lb_hex(&o, s->pass, 2);
+        lb_s(&o, " t "); lb_hex(&o, now, 8);
+        lb_s(&o, " rec "); lb_hex(&o, rec, 1);
+        lb_s(&o, " mode "); lb_hex(&o, mode, 8);
+        lb_nl(&o);
+        for (int i = 0; i < LVP_PN_N; i++) {
+            if (i == 0) lb_s(&o, "y"); else if (i == 8) { lb_nl(&o); lb_s(&o, "m"); }
+            lb_s(&o, " "); lb_hex(&o, w[i], 8);
+        }
+        lb_nl(&o);
+        static const char RGB[3] = { 'r', 'g', 'b' };
+        for (int c = 0; c < 3; c++) {
+            char t[2] = { RGB[c], 0 };
+            lb_s(&o, t);
+            for (int j = 0; j < 17; j++) { lb_s(&o, " "); lb_hex(&o, w[LVP_PN_N + 17 * c + j], 8); }
+            lb_nl(&o);
+        }
+        lb_flush(&o);
+    }
+    if ((mode != s->st_mode || s->st_dumps == 0u) && s->st_dumps < LVP_ST_MAX) {
+        s->st_mode = mode;
+        s->st_dumps++;
+        o.path = LVP_STORE_LOG;
+        lb_s(&o, "S "); lb_hex(&o, s->st_dumps, 1);
+        lb_s(&o, " p "); lb_hex(&o, s->pass, 2);
+        lb_s(&o, " mode "); lb_hex(&o, mode, 8);
+        lb_s(&o, " map "); lb_hex(&o, s->st_va ? 1u : 0u, 1); lb_hex(&o, s->md_va ? 1u : 0u, 1);
+        lb_s(&o, " f1 "); lb_hex(&o, st_word(s, LVP_ST_FLAG1), 8);
+        lb_s(&o, " f2 "); lb_hex(&o, st_word(s, LVP_ST_FLAG2 & ~3u), 8);
+        lb_nl(&o);
+        if (s->st_va)
+            for (uint32_t i = 0; i < 5u; i++) {
+                st_block(s, &o, "t", i, LVP_ST_RGB[i], 0xc6u);
+                st_block(s, &o, "x", i, LVP_ST_MAT[i], 0x70u);
+            }
+        lb_flush(&o);
+    }
+#undef o
 }
 
 static void map_pages(volatile struct lvp_state *s, lvp_buf_t *o)
@@ -289,6 +503,23 @@ __attribute__((used)) void lvp_pass(uint32_t now)
     }
     for (int f = 0; f < LVP_NFIX; f++) sample(&o, "f", (uint32_t)f, LVP_FIXED[f], !full);
     lb_flush(&o);
+    lvp_panel(now, rec, &o);
+    o.path = LVP_LOG;
+    /* v2: at most one frame snapshot per pass: 0 = first pass, 1 = first pass while recording,
+     * 2 = first pass whose display geometry (0xF3440464) differs from snapshots 0 and 1 (e.g. after a 4K->HD change). */
+    {
+        int k = -1;
+        uint32_t geo = cur[LVP_IDX_464];
+        if (!(s->snap_done & 1u)) k = 0;
+        else if (rec == 1u && !(s->snap_done & 2u)) k = 1;
+        else if (!(s->snap_done & 4u) && geo != s->snap_geo[0] && (!(s->snap_done & 2u) || geo != s->snap_geo[1])) k = 2;
+        if (k >= 0) {
+            uint32_t e = lvp_snapshot((uint32_t)k, cur, rec, now, (uint8_t *)o.b);
+            s->snap_done |= 1u << k;
+            s->snap_geo[k] = geo;
+            cs_log(LVP_LOG, "lvp_snap", ((uint32_t)k << 8) | e);
+        }
+    }
     for (int i = 0; i < LVP_NREG; i++) s->prev[i] = cur[i];
     s->pass++;
     if (s->pass == LVP_MAX_PASS) cs_log(LVP_LOG, "lvp_done", s->pass);
@@ -340,6 +571,9 @@ static void unmap_all(volatile struct lvp_state *s)
         if (s->osd_va[i]) { cs_sc3(CS_NR_MUNMAP, (long)s->osd_va[i], (long)CS_OSD_BYTES, 0); s->osd_va[i] = 0u; s->osd_pa[i] = 0u; }
     s->plane_va = 0u;
     s->pages_tried = 0u;
+    if (s->st_va) { cs_sc3(CS_NR_MUNMAP, (long)s->st_va, (long)LVP_ST_LEN, 0); s->st_va = 0u; }
+    if (s->md_va) { cs_sc3(CS_NR_MUNMAP, (long)s->md_va, 0x1000, 0); s->md_va = 0u; }
+    s->st_tried = 0u;
 }
 
 __attribute__((used)) void lvp_life(int on)
@@ -361,6 +595,8 @@ __attribute__((used)) void lvp_life(int on)
     s->q_ok = fp_match(lvp_vu_api[0], ISREC_FP);
     s->pass = 0u;
     s->calls = 0u;
+    s->snap_done = 0u;
+    s->pn_hash = s->pn_dumps = s->st_dumps = s->st_mode = 0u;
     s->busy = 0u;
     s->plane_pa = 0u;
     s->last_step_ms = s->last_scan_ms = s->last_pass_ms = 0u;

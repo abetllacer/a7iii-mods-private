@@ -27,12 +27,12 @@ import time
 
 PINNED_FILES = {
     "MLV2.TAR": (
-        92160,
-        "4bf39ce91c0d3730d05f5d3c2703b930b52c7dbe7e199845be04cc5da9f82ec9",
+        102400,
+        "457d3a0084e2e96d691b853169d43a719dce5ef91da31aea5c21e7b4fff94209",
     ),
     "libJit.so": (
         17116,
-        "5e0bcdae7f84d7a2b79e6fad494ac45dd8605ea7fada379a0da5e7ab74efb83b",
+        "2f82f81e29da3533269c4423fa43acacc5f26e8594f62d7e5a26d4a8017972ec",
     ),
 }
 
@@ -336,6 +336,20 @@ FETCH_LOG_PATHS = (
     "/tmp_bt/mods/lv_probe.log",
     "/tmp_bt/mods/lv_probe2.log",
     "/tmp_bt/mods/lv_probe3.log",
+    "/tmp_bt/mods/lvpanel.log",
+    "/tmp_bt/mods/lvstore.log",
+    "/tmp_bt/mods/lvt00.bin",
+    "/tmp_bt/mods/lvt01.bin",
+    "/tmp_bt/mods/lvt02.bin",
+    "/tmp_bt/mods/lvt03.bin",
+    "/tmp_bt/mods/lvt10.bin",
+    "/tmp_bt/mods/lvt11.bin",
+    "/tmp_bt/mods/lvt12.bin",
+    "/tmp_bt/mods/lvt13.bin",
+    "/tmp_bt/mods/lvt20.bin",
+    "/tmp_bt/mods/lvt21.bin",
+    "/tmp_bt/mods/lvt22.bin",
+    "/tmp_bt/mods/lvt23.bin",
 )
 # GET_FILE2 joins SET_FILE_PATH to the Jiritsu area base (/tmp/jiritsu) without a `..` filter; bionz E0811
 # read /tmp_bt on 4.04 with the relative form `../../tmp_bt/<name>`. The absolute form is the fallback.

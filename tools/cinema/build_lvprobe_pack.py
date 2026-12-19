@@ -86,7 +86,11 @@ def main():
     assert runner.count(anchor) == 1
     runner = runner.replace(anchor, anchor + '    "/tmp_bt/mods/lv_probe.log",\n'
                                               '    "/tmp_bt/mods/lv_probe2.log",\n'
-                                              '    "/tmp_bt/mods/lv_probe3.log",\n')
+                                              '    "/tmp_bt/mods/lv_probe3.log",\n'
+                                              '    "/tmp_bt/mods/lvpanel.log",\n'
+                                              '    "/tmp_bt/mods/lvstore.log",\n'
+                                              + "".join(f'    "/tmp_bt/mods/lvt{k}{p}.bin",\n'
+                                                        for k in range(3) for p in range(4)))
     (OUT / "run_a7m3_ram_test.py").write_text(runner)
     (OUT / "BUILD_INFO.txt").write_text(
         "READ-ONLY LV Probe research pack (False Color research). Not a release.\n"
