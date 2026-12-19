@@ -3,7 +3,8 @@
 `FalseColor.mod`, menu name **False Color**. While ON, the **rear LCD** shows a black-and-white picture with exposure
 bands in colour. It is display-only: recordings, HDMI and the EVF are not changed.
 
-Status (2026-12-19): **v2, implemented and offline verified (38 Unicorn tests), not yet camera-verified.**
+Status (2026-12-19): **v2.1, implemented and offline verified (41 Unicorn tests). Camera test 2: v2 worked on the LCD;
+OFF after recording once left the LCD in false colour (fixed in v2.1, not yet re-tested).**
 - v1 ran on the camera once and showed nothing. Its writes worked, but Sony wiped them before the LCD used them (below).
 - v2 adds the fix: a watcher that re-applies the tables, and asks Sony to reprogram the LCD the way a Gamma Disp. Assist
   change does.
@@ -63,7 +64,9 @@ The v2 watcher runs 10 times a second in Sony's render thread, in shared PRH1 hu
   - 100 requests per session
   - gives up after 3 requests that Sony doesn't take within 3 s, or that leave the LCD unchanged
 - **OFF:** the watcher goes out first (slot cleared, 20 ms drain), then Sony's originals go back. If the LCD shows
-  false colour, one more request puts Sony's picture back at once.
+  false colour, a request puts Sony's picture back at once. v2.1 checks the panel after each request and asks again,
+  up to 3 times (OFF blocks at most about 2 s). If the LCD is still in false colour, it logs `fc_off_stuck`: hold the
+  camera to your eye once (or pull the battery) and Sony redraws its own picture.
 - **Palette change:** the tables are rewritten, then one forced request.
 
 Evidence:
@@ -75,10 +78,11 @@ Evidence:
 
 ## Use
 
-1. MODS → **False Color** → Palette **Rec709** (standard picture profiles) or **S-Log3** (PP8/PP9 S-Log3) → ON.
+1. MODS → **False Color** → Palette **Rec709** (standard picture profiles), **S-Log3** (PP8/PP9 S-Log3) or
+   **Spectrum** (fuller monitor-style scale) → ON.
 2. False Color should appear on the LCD within about half a second.
 3. After an EVF↔LCD switch, it should come back within about half a second.
-4. **Turn it off:** MODS → False Color OFF.
+4. **Turn it off:** MODS → False Color OFF. If the LCD stays in false colour, hold the camera to your eye once.
 
 A battery pull always brings Sony's display data back.
 
@@ -99,6 +103,10 @@ across about ±3 %.
 | 15 | 94 | yellow | red |
 | 16–32 | 100 + | red (clipped) | red (S-Log3 clips ≈ 91–94 %) |
 
+**Spectrum** (v2.1, a draft to be matched to the owner's usual monitor), knot by knot: 0 purple, 1 dark blue, 2 blue,
+3 light blue, 4 teal, 5 grey, 6–7 green (18 % grey), 8 grey, 9–10 pink (skin), 11–12 grey, 13 yellow, 14–15 orange,
+16+ red.
+
 The knot↔IRE mapping is unverified. If the pipe uses video range, mid-tones barely move, but yellow and red shift up
 by about one knot.
 
@@ -114,7 +122,7 @@ by about one knot.
 
   | Code | Meaning |
   |---|---|
-  | 1 | Fingerprint of the 14 av-cam code ranges in RTOS RAM, or of libObj's postRender, differs from 4.04 |
+  | 1 | Fingerprint of the 16 av-cam code ranges in RTOS RAM, or of libObj's postRender, differs from 4.04 |
   | 2 | A `/dev/mem` map was refused |
   | 3 | Sony's valid flags (`0x6468bc88`, `0x6468b586`) are clear |
   | 4 | A matrix 1 is not identity (unknown data) |
@@ -128,6 +136,19 @@ by about one knot.
   hold Sony's original or one of the mod's values. Anything else is left alone and counted as foreign.
 - **Display only:** the recorded picture is never touched. The pipe sits after the live-view frame and is separate
   from the encoder and HDMI.
+
+## Camera test 2 (2026-12-19, v2)
+
+- **It worked on the LCD.** The first request was taken in 242 ms and the panel showed our chroma (`fc_hw 2...`).
+- **Back from the EVF:** first Sony's picture (`fc_hw 1`), then false colour again. One request was taken without a
+  redraw (`fc_kick_noeff 1`); the retry worked.
+- **EVF data in the same RAM slots:** while on the EVF, the slots held the EVF's data (`fc_reapply 010b0129`, 297
+  foreign). The panel showed `fbfafafb 0b080b08`, last matrix `81000000`, and no request was made.
+- **Re-reads with no redraw:** Sony re-read the tables several times (recording, menus) without redrawing the LCD,
+  which stayed in false colour. The watcher put the RAM back each time.
+- **Palette change:** the request was taken after 1070 ms (menu open).
+- **Second session (after recording):** OFF's request was taken in 20 ms, but the LCD stayed in false colour
+  (`fc_off_kick 01020014`). v2.1 retries and logs Sony's apply flag (`fc_app`).
 
 ## Known limits
 
@@ -152,7 +173,7 @@ by about one knot.
 | `false_color.c` | The mod (exports `fc_life`, `fc_cfg`, `fc_tick_cb`) |
 | `false_color_api.S` | libObj table (RLC1): `GraphicsEngine::sys_getInstance`, postRender (fingerprint only) |
 | `build_false_color.py` | Build (`--install` copies to `components/experimental/` only) |
-| `test_false_color_unicorn.py` | 38 Unicorn tests |
+| `test_false_color_unicorn.py` | 41 Unicorn tests |
 | `gen_stock_fixture.py`, `stock_fixture.json` | Stock tables and structs from LV Probe run 2 (ch2 knots 19–32 = ch1) |
 | `../../tools/cinema/build_falsecolor_pack.py` | Test pack `experimental/false_color/` (False Color + read-only LV Probe) |
 
@@ -169,13 +190,15 @@ Log `/tmp_bt/mods/false_color.log` (the watcher writes at most 160 lines per ses
 | `fc_kick_taken` | delay ms<<8 \| panel class |
 | `fc_kick_slow` / `fc_kick_noeff` / `fc_kick_giveup` | request not taken in 3 s / taken but the LCD unchanged / stopped |
 | `fc_off` | restored<<16 \| foreign; then `fc_stats` (requests<<16 \| taken), `fc_stats2` (re-applies<<16 \| ticks) |
-| `fc_off_kick` | Sony's change waiting<<28 \| taken<<24 \| panel class<<16 \| wait ms |
+| `fc_off_kick` | attempt<<28 \| Sony's change waiting<<26 \| taken<<24 \| panel class<<16 \| ms |
+| `fc_off_stuck` | VPH state<<24 \| mode: LCD still in false colour after 3 requests |
+| `fc_app` | Sony's apply context: change still to apply (byte `0x643990f0`)<<24 \| its mode |
 | `fc_cfg` / `fc_cfg_done` | after a palette change |
 | `fc_err` | code (table above) |
 
 ## Test results (offline)
 
-`python test_false_color_unicorn.py`: **38 / 38 pass** (2026-12-19).
+`python test_false_color_unicorn.py`: **41 / 41 pass** (2026-12-19).
 
 The model is a physical-memory model whose pages are shared live between maps. It uses:
 - real av-cam code bytes and run-2 stock data
@@ -198,5 +221,7 @@ The tests cover:
 - the watcher runs at most every 100 ms
 - postRender fingerprint or GraphicsEngine missing → fail closed
 - 10 switch cycles mixing LCD and EVF
+- OFF asks again when Sony took a request without redrawing; gives up after 3 (about 2 s) and logs `fc_off_stuck`
+- the Spectrum palette, and switching between all three
 
 Emulation cannot show the picture, or that Sony's real retry loop runs: that needs the camera.

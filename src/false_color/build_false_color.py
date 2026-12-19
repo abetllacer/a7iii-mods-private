@@ -25,7 +25,7 @@ REF_LAYOUT = BIONZ_ROOT / "tools/native_camera/mlv2/reference_layout_ilce7m3.txt
 BAD_RELOCS = {2, 24, 25, 26, 27, 21, 22, 38}
 BSS = 1280       # 8 option bytes (+pad) then struct fc_state (see _Static_assert in false_color.c)
 
-SUBMENU = ["Palette:0:Rec709|S-Log3"]
+SUBMENU = ["Palette:0:Rec709|S-Log3|Spectrum"]
 EXPORTS = ["fc_life", "fc_cfg", "fc_tick_cb", "fc_obj_api", "__smod_bss"]
 
 

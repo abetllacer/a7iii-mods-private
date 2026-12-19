@@ -53,7 +53,7 @@ SLOT_FC = 5
 
 WIN_PA, WIN_LEN = 0x0462b000, 0x8000
 FLAG_PG, MODE_PG, VST_PG = 0x0468b000, 0x0439c000, 0x0439a000
-PEND_PG, DEF_PG, PANEL_PG = 0x04394000, 0x04653000, 0xF3445000
+PEND_PG, DEF_PG, PANEL_PG, APP_PG = 0x04394000, 0x04653000, 0xF3445000, 0x04399000
 MODE_WORD, VST_WORD = MODE_PG + 0x594, VST_PG + 0x500
 PEND_FLAG, PEND_ID, DEF_FLAG = PEND_PG + 0xe68, PEND_PG + 0xe6c, DEF_PG + 0x192
 YC_REG, M2_REG = PANEL_PG + 0x12c, PANEL_PG + 0x340
@@ -67,10 +67,11 @@ LCD_M2, EVF_M2 = 0x0096001d, 0x81000000
 # The spec the C code must implement (false_color.c): chroma bytes zero, matrix 1 untouched, palette colours (G, B, R).
 IDENT = [0x200, 0, 0, 0, 0x200, 0, 0, 0, 0x200]
 COL = [(0, 0, 0), (0, 820, 560), (300, 1023, 0), (820, 60, 60), (470, 760, 1023), (960, 0, 1000),
-       (560, 0, 1023), (0, 0, 1023)]
+       (560, 0, 1023), (0, 0, 1023), (0, 700, 80), (750, 1023, 150), (700, 600, 0)]
 PAL = [
     [1, 2, 0, 0, 0, 0, 3, 3, 0, 4, 0, 0, 0, 0, 0, 5, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7],   # Rec709
     [1, 2, 0, 0, 0, 0, 3, 3, 4, 0, 0, 0, 0, 5, 6, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7],   # S-Log3
+    [1, 8, 2, 9, 10, 0, 3, 3, 0, 4, 4, 0, 0, 5, 6, 6, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7],  # Spectrum
 ]
 ENTRY = {RGB[m] + 0x50 * c + 2 * k: ("t", m, c, k) for m in range(5) for c in range(3) for k in range(33)}
 YC = {MAT[m] + 4 + j: ("y", m, j) for m in range(5) for j in range(16)}
@@ -78,8 +79,9 @@ ALLOWED = set(ENTRY) | set(YC)
 ALLOWED_BYTES = {pa + i for pa in ENTRY for i in (0, 1)} | set(YC)
 # one byte inside each fingerprinted range (same order as FC_FP)
 FP_BYTES = [0x03a68388, 0x03a68f9e, 0x03a531c2, 0x03d7d1e8, 0x03a7ecb0, 0x03a7ef00, 0x03d7d090,
-            0x03a53030, 0x03728c80, 0x03a54ea0, 0x03a554a5, 0x03a555a8, 0x03a5c67a, 0x03d79940]
-KNOWN_PAGES = set(CODE_PAGES) | {WIN_PA, FLAG_PG, MODE_PG, VST_PG, PEND_PG, DEF_PG, PANEL_PG}
+            0x03a53030, 0x03728c80, 0x03a54ea0, 0x03a554a5, 0x03a555a8, 0x03a5c67a, 0x03d79940,
+            0x03a5415a, 0x03a543ed]
+KNOWN_PAGES = set(CODE_PAGES) | {WIN_PA, FLAG_PG, MODE_PG, VST_PG, PEND_PG, DEF_PG, PANEL_PG, APP_PG}
 
 
 def stock_rgb(m, c, k):
@@ -142,7 +144,7 @@ class Cam:
             self.phys[pg] = PAGE.from_buffer_copy(av[off: off + 0x1000])
         for pg in range(WIN_PA, WIN_PA + WIN_LEN, 0x1000):
             self.phys[pg] = PAGE.from_buffer_copy(b"\xa5" * 0x1000)
-        for pg in (FLAG_PG, MODE_PG, VST_PG, PEND_PG, DEF_PG, PANEL_PG):
+        for pg in (FLAG_PG, MODE_PG, VST_PG, PEND_PG, DEF_PG, PANEL_PG, APP_PG):
             self.phys[pg] = PAGE()
         for m in range(5):
             r = FIX["rgb"][str(m)]
@@ -153,7 +155,7 @@ class Cam:
         self.phys[FLAG_PG][0x586] = 1
         self.poke(VST_WORD, struct.pack("<I", 5))
         self.store = {pg: bytes(self.phys[pg]) for pg in range(WIN_PA, WIN_PA + WIN_LEN, 0x1000)}
-        self.stock = {pg: bytes(self.phys[pg]) for pg in self.phys if pg not in (PEND_PG, DEF_PG, PANEL_PG, VST_PG)}
+        self.stock = {pg: bytes(self.phys[pg]) for pg in self.phys if pg not in (PEND_PG, DEF_PG, PANEL_PG, VST_PG, APP_PG)}
         self.evf = False
         self.panel_program(0)
 
@@ -167,6 +169,7 @@ class Cam:
         self.sony_auto = False        # Sony commits whenever the mod sleeps (OFF's wait)
         self.commit_blocked = False   # Sony never takes a request
         self.noeffect = False         # Sony takes a request but the panel does not change
+        self.noeffect_left = 0        # ... for this many more commits only
         self.commits = 0
         uc.hook_add(UC_HOOK_INTR, self._svc)
         uc.hook_add(UC_HOOK_MEM_WRITE, self._wr, begin=POOL_VA, end=POOL_VA + 0x01000000 - 1)
@@ -257,7 +260,9 @@ class Cam:
             mid = self.u32(PEND_ID)
             self.poke(PEND_FLAG, b"\0")
             self.set_mode(mid)
-            if not self.noeffect and not self.evf:
+            if self.noeffect_left:
+                self.noeffect_left -= 1
+            elif not self.noeffect and not self.evf:
                 self.panel_program(mid)
         self.poke(DEF_FLAG, b"\0")
         self.commits += 1
@@ -668,7 +673,7 @@ class FalseColorTest(unittest.TestCase):
         for sl in range(8):
             if sl != SLOT_FC:
                 self.assertEqual(cam.hub_slot(sl), 0)
-        self.assertEqual(len(cam.maps), 6, "win, mode, state, pending, retry, panel held while ON")
+        self.assertEqual(len(cam.maps), 7, "win, mode, state, pending, retry, panel, apply ctx held while ON")
         cam.off()
         cam.assert_closed(self)
         self.assertTrue(cam.is_stock())
@@ -777,8 +782,10 @@ class FalseColorTest(unittest.TestCase):
         self.assertEqual(cam.panel_words(), stock_yc_words(0))
         v = cam.logv("fc_off_kick")
         self.assertEqual(len(v), 1)
-        self.assertEqual((v[0] >> 24) & 0xf, 1, "taken")
+        self.assertEqual(v[0] >> 28, 1, "first attempt")
+        self.assertEqual((v[0] >> 24) & 1, 1, "taken")
         self.assertEqual((v[0] >> 16) & 0xff, 1, "panel stock again")
+        self.assertFalse(cam.logv("fc_off_stuck"))
         cam.assert_closed(self)
 
     def test_28b_off_without_false_colour_on_screen_makes_no_request(self):
@@ -864,6 +871,52 @@ class FalseColorTest(unittest.TestCase):
         self.assertTrue(cam.is_stock())
         self.assertEqual(cam.panel_class(), "stock")
         cam.assert_closed(self)
+
+
+    def test_35_off_asks_again_when_sony_took_it_without_redrawing(self):
+        """Camera test 2: after recording, Sony took the OFF request but the LCD stayed in false colour."""
+        cam = Cam()
+        cam.on(0)
+        cam.ticks(100, 800)
+        cam.sony_auto = True
+        cam.noeffect_left = 1
+        cam.off()
+        v = cam.logv("fc_off_kick")
+        self.assertEqual([x >> 28 for x in v], [1, 2])
+        self.assertEqual((v[0] >> 16) & 0xff, 2, "attempt 1: still ours")
+        self.assertEqual((v[1] >> 16) & 0xff, 1, "attempt 2: Sony's picture")
+        self.assertEqual(cam.panel_class(), "stock")
+        self.assertFalse(cam.logv("fc_off_stuck"))
+        self.assertTrue(cam.is_stock())
+        cam.assert_closed(self)
+
+    def test_36_off_gives_up_after_three_and_says_so(self):
+        cam = Cam()
+        cam.on(0)
+        cam.ticks(100, 800)
+        cam.sony_auto = True
+        cam.noeffect = True
+        t0 = cam.now_ms
+        cam.off()
+        self.assertEqual([x >> 28 for x in cam.logv("fc_off_kick")], [1, 2, 3])
+        self.assertEqual(len(cam.logv("fc_off_stuck")), 1)
+        self.assertLessEqual(cam.now_ms - t0, 3 * 700 + 40, "OFF blocks at most ~2.1 s")
+        self.assertTrue(cam.is_stock(), "RAM is Sony's again; the eye sensor restores the LCD")
+        cam.assert_closed(self)
+        cam.sony_reread()
+        self.assertEqual(cam.panel_class(), "stock")
+
+    def test_37_spectrum_palette(self):
+        cam = Cam()
+        cam.on(2)
+        cam.assert_palette(self, 2)
+        written = [val for pa, size, val in cam.writes if pa in ENTRY]
+        self.assertLessEqual(max(written), 1023)
+        for p in (0, 2, 1, 2):
+            cam.cfg(p)
+            cam.assert_palette(self, p)
+        cam.off()
+        self.assertTrue(cam.is_stock())
 
 
 if __name__ == "__main__":

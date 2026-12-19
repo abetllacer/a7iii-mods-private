@@ -40,7 +40,7 @@
  *      commit through Sony's retry flag (0x64653192 = 1). Sony then reprograms the LCD from RAM. Never while the panel
  *      shows anything else (viewfinder, transition); at most one in flight, 100 per session, 3 without effect.
  * OFF: watcher out first (hub slot cleared + drain), then every entry that still holds one of our values gets Sony's
- *      original back, and one more re-apply puts Sony's picture back on the LCD at once.
+ *      original back, and re-applies (up to 3, each checked on the panel) put Sony's picture back on the LCD at once.
  * CFG: palette change while ON rewrites the entries that hold our values (or Sony's original) and re-applies.
  * Logs: /tmp_bt/mods/false_color.log.
  */
@@ -58,7 +58,7 @@
 #define FC_NM1       9u
 #define FC_NYC       16u
 #define FC_NGAIN     8u
-#define FC_NPAL      2u
+#define FC_NPAL      3u
 #define FC_CH_STEP   0x50u
 #define FC_M1_OFF    0x2au         /* matrix 1 (read-only layout check) */
 #define FC_YC_OFF    0x04u         /* chroma corrector: 8 gains then 8 cross terms */
@@ -80,6 +80,9 @@
 #define FC_PANEL_PG  0xF3445000u   /* panel pipe registers, mapped read-only */
 #define FC_PANEL_YC  0x12cu        /* chroma corrector 0xF344512C..0xF3445138: gains, gains, cross, cross */
 #define FC_PANEL_M2  0x340u        /* last matrix, first word (log only) */
+#define FC_APP_PG    0x04399000u   /* VPH apply context 0x643984d0: +0xc20 byte = monitor-LUT change to apply, +0xc24 mode */
+#define FC_APP_FLAG  0x0f0u        /* (log only, read by the apply step 0x63a5415a) */
+#define FC_OFF_TRIES 3u            /* OFF: requests to put Sony's picture back before giving up */
 
 #define PR_HUB_SLOT_FC 5u          /* shared PRH1 hub: 0 HUD, 1 Recipe Lab, 2 FS3D, 3 AC, 4 LV Probe, 5 False Color */
 #define FC_TICK_MS   100u
@@ -109,7 +112,7 @@ static const uint32_t FC_RGB[FC_NMODE] = { 0x04632af4u, 0x0462e046u, 0x046329f4u
 static const uint32_t FC_MAT[FC_NMODE] = { 0x046303b0u, 0x04630d50u, 0x046302ceu, 0x04631890u, 0x046309e6u };
 
 /* Code the mod relies on, hashed in RTOS RAM: {PA, length, FNV-1a of the av-cam.bin 4.04 bytes}. */
-#define FC_NFP 14u
+#define FC_NFP 16u
 static const uint32_t FC_FP[FC_NFP][3] = {
     { 0x03a68368u, 0x27cu, 0x77f5fa38u },   /* chroma getters, modes 0..4, with literal pools (struct +4..+0x13) */
     { 0x03a68f8cu, 0x230u, 0xa106585cu },   /* 3x33 table getters, modes 0..4, with literal pools */
@@ -125,6 +128,8 @@ static const uint32_t FC_FP[FC_NFP][3] = {
     { 0x03a555a4u, 0x014u, 0x399afeefu },   /* VPH task: receive 0x4a4 bytes into 0x643991d8, then consumer */
     { 0x03a5c678u, 0x00cu, 0x251d7682u },   /* display state reader (0x6439a500) */
     { 0x03d7992cu, 0x09eu, 0x0d62e526u },   /* post-commit clear of the pending flags (incl. +0x444) */
+    { 0x03a54156u, 0x016u, 0x5a745fcfu },   /* apply step: ctx+0xc20 == 1 -> 0x63a7f290(ctx+0xc24) */
+    { 0x03a543ecu, 0x004u, 0xfc0e1c54u },   /* its pool word: apply context 0x643984d0 */
 };
 
 /* libObj.so (RLC1-relocated, false_color_api.S): [0] GraphicsEngine::sys_getInstance, [1] postRender (fingerprint) */
@@ -135,7 +140,7 @@ static const uint8_t POSTRENDER_FP[16] = { 0x90, 0xf8, 0x31, 0x32, 0xb0, 0xb5, 0
 static const uint16_t FC_IDENT[FC_NM1] = { 0x200u, 0u, 0u, 0u, 0x200u, 0u, 0u, 0u, 0x200u };
 
 /* Palette colours in channel order (G, B, R), 1024 = full scale. Index 0 = grey: keep Sony's curve of that mode. */
-static const uint16_t FC_COL[8][3] = {
+static const uint16_t FC_COL[11][3] = {
     {    0u,    0u,    0u },   /* 0 grey (unused) */
     {    0u,  820u,  560u },   /* 1 purple */
     {  300u, 1023u,    0u },   /* 2 blue */
@@ -144,6 +149,9 @@ static const uint16_t FC_COL[8][3] = {
     {  960u,    0u, 1000u },   /* 5 yellow */
     {  560u,    0u, 1023u },   /* 6 orange */
     {    0u,    0u, 1023u },   /* 7 red */
+    {    0u,  700u,   80u },   /* 8 dark blue */
+    {  750u, 1023u,  150u },   /* 9 light blue */
+    {  700u,  600u,    0u },   /* 10 teal */
 };
 
 /* Colour index per knot, k = 0..32 (knot k = k x 6.25 % IRE; colours blend linearly between knots). */
@@ -153,6 +161,9 @@ static const uint8_t FC_PAL[FC_NPAL][FC_NK] = {
     /* S-Log3: 0 % purple, 6 % blue (noise floor), 37.5-43.75 % green (18 % grey = 41 %), 50 % pink (+1 stop),
      * 81 % yellow, 87.5 % orange, >= 94 % red (the A7 III's S-Log3 clips near 91-94 %) */
     { 1, 2, 0, 0, 0, 0, 3, 3, 4, 0, 0, 0, 0, 5, 6, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7 },
+    /* Spectrum (full scale, monitor style): purple, dark blue, blue, light blue, teal (shadows), grey, green (18 %),
+     * grey, pink (skin), grey, yellow, orange (bright), red (>= 100 %) */
+    { 1, 8, 2, 9, 10, 0, 3, 3, 0, 4, 4, 0, 0, 5, 6, 6, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7 },
 };
 
 extern uint8_t __smod_bss[] __attribute__((visibility("hidden")));
@@ -164,7 +175,7 @@ struct fc_state {
     uint32_t err;         /* last error code (0 = none) */
     uint32_t live;        /* 1 = the watcher may act (set last by ON/CFG, cleared first by OFF/CFG) */
     uint32_t gfxeng;
-    uint32_t win, mode_va, vst_va, pend_va, def_va, pnl_va;   /* mappings, held while armed */
+    uint32_t win, mode_va, vst_va, pend_va, def_va, pnl_va, app_va;   /* mappings, held while armed */
     uint32_t last_tick, due_ms, kick_ms, post_ms, force;
     uint32_t kicks, kick_ok, noeff, stable, hw_last, tlogs, ticks, reapply;
     uint16_t orig_rgb[FC_NMODE][FC_NCH][FC_NK];
@@ -334,7 +345,8 @@ static __attribute__((noinline)) int fc_map_all(volatile struct fc_state *s)
     if (!s->pend_va) s->pend_va = cs_map_pa(FC_PEND_PG, 0x1000u, 3);
     if (!s->def_va) s->def_va = cs_map_pa(FC_DEF_PG, 0x1000u, 3);
     if (!s->pnl_va) s->pnl_va = cs_map_pa(FC_PANEL_PG, 0x1000u, 1);
-    return s->win && s->mode_va && s->vst_va && s->pend_va && s->def_va && s->pnl_va;
+    if (!s->app_va) s->app_va = cs_map_pa(FC_APP_PG, 0x1000u, 1);
+    return s->win && s->mode_va && s->vst_va && s->pend_va && s->def_va && s->pnl_va && s->app_va;
 }
 
 static __attribute__((noinline)) void fc_unmap_all(volatile struct fc_state *s)
@@ -345,7 +357,8 @@ static __attribute__((noinline)) void fc_unmap_all(volatile struct fc_state *s)
     fc_unmap(s->pend_va, 0x1000u);
     fc_unmap(s->def_va, 0x1000u);
     fc_unmap(s->pnl_va, 0x1000u);
-    s->win = s->mode_va = s->vst_va = s->pend_va = s->def_va = s->pnl_va = 0u;
+    fc_unmap(s->app_va, 0x1000u);
+    s->win = s->mode_va = s->vst_va = s->pend_va = s->def_va = s->pnl_va = s->app_va = 0u;
 }
 
 static uint32_t fc_mode(volatile struct fc_state *s)
@@ -417,6 +430,13 @@ static __attribute__((noinline)) uint32_t fc_kick(volatile struct fc_state *s, u
     return sony;
 }
 
+/* Sony's apply context: monitor-LUT change still to apply (byte) << 24 | its mode. Log only. */
+static uint32_t fc_app(volatile struct fc_state *s)
+{
+    const volatile uint8_t *a = (const volatile uint8_t *)(uintptr_t)(s->app_va + FC_APP_FLAG);
+    return ((uint32_t)a[0] << 24) | (*(const volatile uint32_t *)(uintptr_t)(s->app_va + FC_APP_FLAG + 4u) & 0xffffffu);
+}
+
 /* 1 once Sony took the request: its commit cleared the pending flag and the retry flag. */
 static uint32_t fc_taken(volatile struct fc_state *s)
 {
@@ -477,6 +497,7 @@ static __attribute__((noinline)) void fc_watch(volatile struct fc_state *s, uint
         s->post_ms = 0u;
         s->noeff++;
         fc_tlog(s, "fc_kick_noeff", s->noeff);
+        fc_tlog(s, "fc_app", fc_app(s));
         if (s->noeff >= FC_MAX_NOEFF) { fc_tlog(s, "fc_kick_giveup", s->kicks); return; }
     }
     uint32_t sony = fc_kick(s, mode);
@@ -530,7 +551,7 @@ static void fc_on(void)
     s->err = 0u;
     s->live = 0u;
     s->gfxeng = 0u;
-    s->win = s->mode_va = s->vst_va = s->pend_va = s->def_va = s->pnl_va = 0u;
+    s->win = s->mode_va = s->vst_va = s->pend_va = s->def_va = s->pnl_va = s->app_va = 0u;
     s->last_tick = s->due_ms = s->kick_ms = s->post_ms = 0u;
     s->kicks = s->kick_ok = s->noeff = s->stable = s->tlogs = s->ticks = s->reapply = 0u;
     s->hw_last = 0xffu;
@@ -639,15 +660,24 @@ static void fc_off(void)
         fc_unmap_all(s);   /* stays armed: a later OFF re-maps and retries */
         return;
     }
-    /* If the LCD shows our picture, one more re-apply puts Sony's back now (the RAM copies are Sony's again). */
+    /* If the LCD shows our picture, re-apply once more so Sony puts its own picture back now (the RAM copies are
+     * Sony's again). Camera test 2: after recording, Sony once took the request without redrawing, so check the
+     * panel and ask again, up to FC_OFF_TRIES times. */
     uint32_t mode = fc_mode(s), y2 = 0u, y3 = 0u;
     uint32_t hw = fc_hw(s, mode, &y2, &y3);
-    if (hw == FC_HW_OURS && mode < FC_NMODE && s->kicks < FC_MAX_KICK) {
+    for (uint32_t a = 1u; hw == FC_HW_OURS && mode < FC_NMODE && a <= FC_OFF_TRIES; a++) {
         uint32_t sony = fc_kick(s, mode);
         uint32_t t = 0u;
         while (!fc_taken(s) && t < 400u) { cs_sleep_ms(20); t += 20u; }
+        uint32_t tk = fc_taken(s);
         hw = fc_hw(s, mode, &y2, &y3);
-        cs_log(FC_LOG, "fc_off_kick", (sony << 28) | (fc_taken(s) << 24) | (hw << 16) | (t & 0xffffu));
+        while (tk && hw == FC_HW_OURS && t < 700u) { cs_sleep_ms(20); t += 20u; hw = fc_hw(s, mode, &y2, &y3); }
+        cs_log(FC_LOG, "fc_off_kick", (a << 28) | (sony << 26) | (tk << 24) | (hw << 16) | (t & 0xffffu));
+    }
+    if (hw == FC_HW_OURS) {
+        uint32_t vst = *(const volatile uint32_t *)(uintptr_t)(s->vst_va + FC_VST_OFF);
+        cs_log(FC_LOG, "fc_off_stuck", ((vst & 0xffu) << 24) | (mode & 0xffffffu));   /* eye sensor once restores */
+        cs_log(FC_LOG, "fc_app", fc_app(s));
     }
     fc_unmap_all(s);
     s->armed = 0u;
