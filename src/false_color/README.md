@@ -3,14 +3,17 @@
 `FalseColor.mod`, menu name **False Color**. While ON, the **rear LCD** shows a black-and-white picture with exposure
 bands in colour. It is display-only: recordings, HDMI and the EVF are not changed.
 
-Status (2026-12-19): **implemented and offline verified, not yet camera-verified.** The firmware path is proven on the
-camera (LV Probe run 2). This exact mod has not run on a camera yet.
+Status (2026-12-19): **v2, implemented and offline verified (38 Unicorn tests), not yet camera-verified.**
+- v1 ran on the camera once and showed nothing. Its writes worked, but Sony wiped them before the LCD used them (below).
+- v2 adds the fix: a watcher that re-applies the tables, and asks Sony to reprogram the LCD the way a Gamma Disp. Assist
+  change does.
 
 ## How it works
 
-Sony's display processor (VPH panel pipe) colour-processes the picture for the LCD with data that the RTOS copies from
-**Sony's own stored per-mode tables in RTOS RAM**. It copies them on every LCD set-up: switching LCD↔EVF, or changing
-Gamma Disp. Assist. The mod changes only that stored data:
+### The data
+
+Sony's display processor (VPH panel pipe) colour-processes the LCD picture with data the RTOS copies from **Sony's own
+stored per-mode tables in RTOS RAM**. The mod changes only that stored data:
 
 | Stored data (per monitor-LUT mode 0..4) | Sony code that loads it | Mod sets it to |
 |---|---|---|
@@ -19,28 +22,63 @@ Gamma Disp. Assist. The mod changes only that stored data:
 
 - **Zero chroma gives an exact grey picture.** The chroma corrector works on Y/Cb/Cr before the RGB stage, so zero
   chroma turns every pixel into its own luma (R = G = B = Y) before the table. The table then colours luma bands.
-- **Why the corrector comes before RGB:** the EVF's output is RGB (its last matrix is identity), yet it still gets a
-  non-neutral corrector, which only makes sense on Y/Cb/Cr data.
 - **Neutral values:** Sony's own fallback for missing data is gain 0x40 (= 1.0) and cross term 0.
-- **Matrices untouched:** both matrices and every hardware register are left alone. No code is patched and there are
-  no hooks.
+- **Matrices untouched.** No code is patched, there are no hooks, and the mod writes no hardware registers.
+
+### Why v1 showed nothing (camera test 1, 2026-12-19)
+
+- The log showed the writes worked: `fc_on 000001a4` = 420 writes, all read back.
+- At the palette change, every value was Sony's again: `fc_cfg_done 01c20000` = 450 rewrites.
+- Cause: on every display switch, Sony re-reads **all** these tables from the settings store **and** programs the panel
+  in the same step. The path is VPH task `0x63d7fb76` → init `0x63d7f9d8` → `0x63a55c44`, which runs fill `0x63a5fe38`,
+  then the loader.
+- So a change in RAM alone never reaches the LCD.
+
+### How v2 gets it onto the LCD
+
+Sony applies a Gamma Disp. Assist change **without** that re-read. Offline trace:
+1. `vph_set_monitor_lut` (`0x63a53180`) writes into the pending display-command block `0x64394a24` (0x4a4 bytes): the
+   mode at +0x448, then 1 at +0x444.
+2. Sony then commits: `0x63728d04(0)` → `0x63728c74` → commit `0x63a53028`. The commit sends the block to the VPH task
+   (msg `0x6605d9`) and clears the flags (`0x63d7992c`, includes +0x444).
+3. If the commit has to wait, Sony sets byte `0x64653192` = 1, and `0x63728ce4` retries the commit later.
+4. The VPH task receives the block into `0x643991d8` (`0x63a555a4`).
+5. The consumer (`0x63a54e9c`) sees +0x444 == 1 and calls `0x63a7f290`, which **reprograms the panel from the RAM
+   tables**.
+
+The v2 watcher runs 10 times a second in Sony's render thread, in shared PRH1 hub slot 5:
+- **Re-apply.** Every entry Sony re-read (it holds Sony's original again) gets the false-colour value back.
+- **Look at the panel.** The watcher reads the panel's own chroma cross-term registers `0xF3445134/138`. These never
+  get the display offset, so they identify exactly what the LCD shows:
+  - all zero = **ours**
+  - Sony's stored bytes of the active mode = **stock LCD**
+  - anything else = **other** (EVF, a transition, unknown)
+- **Ask Sony to reprogram.** This happens only if the panel shows stock LCD on two ticks in a row, and 150 ms after the
+  last re-apply. The watcher then does exactly what Sony's own setter does: +0x448 = the active mode (word
+  `0x6439c594`), then +0x444 = 1. If one of Sony's own changes is already waiting, it leaves both alone. Then it sets
+  Sony's retry flag `0x64653192` = 1.
+- **Limits:**
+  - never while the panel shows anything else
+  - one request in flight
+  - 100 requests per session
+  - gives up after 3 requests that Sony doesn't take within 3 s, or that leave the LCD unchanged
+- **OFF:** the watcher goes out first (slot cleared, 20 ms drain), then Sony's originals go back. If the LCD shows
+  false colour, one more request puts Sony's picture back at once.
+- **Palette change:** the tables are rewritten, then one forced request.
 
 Evidence:
 - **Camera run 2** (`src/lv_probe/README.md`): in every LCD reading (modes 0, 1, 2), the live table **and** chroma
-  registers equalled the stored data of the active mode. The EVF readings matched none of it.
-- **Offline trace** (av-cam.bin 4.04): getters, loader, programmer and the gain offset `0x63d7d088`
-  (= clamp(gain + offset, 0, 255)). All five chroma getters read the same five structs the mod backs up. The only code
-  that writes anything from this area back to the settings store is a factory adjust command that writes other items.
-  So every change lives in RAM only.
+  registers equalled the stored data of the active mode. The EVF readings matched none of it. The chroma registers are
+  the stored bytes packed big-endian.
+- **Offline trace** (av-cam.bin 4.04), as above. Nothing writes this area back to the settings store, so every change
+  lives in RAM only.
 
 ## Use
 
-1. MODS → **False Color** → Palette **Rec709** (standard picture profiles) or **S-Log3** (PP8/PP9 S-Log3, with or
-   without Gamma Disp. Assist) → ON.
-2. **Apply it:** hold the camera to your eye, or cover the eye sensor, for 1–2 s, then look at the LCD again. Sony
-   reloads the LCD data then. A Gamma Disp. Assist change also reloads it.
-3. **Turn it off:** MODS → False Color OFF, then cover the eye sensor again.
-4. **Change the palette while ON:** it is rewritten at once, then cover the eye sensor to see it.
+1. MODS → **False Color** → Palette **Rec709** (standard picture profiles) or **S-Log3** (PP8/PP9 S-Log3) → ON.
+2. False Color should appear on the LCD within about half a second.
+3. After an EVF↔LCD switch, it should come back within about half a second.
+4. **Turn it off:** MODS → False Color OFF.
 
 A battery pull always brings Sony's display data back.
 
@@ -62,18 +100,21 @@ across about ±3 %.
 | 16–32 | 100 + | red (clipped) | red (S-Log3 clips ≈ 91–94 %) |
 
 The knot↔IRE mapping is unverified. If the pipe uses video range, mid-tones barely move, but yellow and red shift up
-by about one knot. The first camera test calibrates this.
+by about one knot.
 
 ## Safety
 
-- **RAM-only, data-only.** The only writes go to Sony's stored table entries and chroma bytes, inside the RTOS RAM
-  window `0x0462b000 + 0x8000`. The mod writes no code, no hardware registers and no settings store, and installs no
-  hooks or threads.
+- **RAM-only.** The writes go to three places, nothing else:
+  - Sony's stored table entries and chroma bytes (RTOS RAM window `0x0462b000 + 0x8000`)
+  - two fields of Sony's pending display-command block (`0x64394e68` byte, `0x64394e6c` word)
+  - Sony's commit-retry byte `0x64653192`
+
+  The panel registers are mapped read-only. No code, no hardware registers, no settings store, no threads.
 - **Fails closed** (error code in `fc_err`, no writes):
 
   | Code | Meaning |
   |---|---|
-  | 1 | Fingerprint of the 7 av-cam code ranges in RTOS RAM differs from 4.04 |
+  | 1 | Fingerprint of the 14 av-cam code ranges in RTOS RAM, or of libObj's postRender, differs from 4.04 |
   | 2 | A `/dev/mem` map was refused |
   | 3 | Sony's valid flags (`0x6468bc88`, `0x6468b586`) are clear |
   | 4 | A matrix 1 is not identity (unknown data) |
@@ -81,60 +122,81 @@ by about one knot. The first camera test calibrates this.
   | 6 | A table is not a sane rising curve |
   | 7 | A write did not read back. Everything is restored. |
   | 8 | Some, but not all, chroma gains are zero (unknown data) |
+  | 9 | Render hub unavailable (no GraphicsEngine). Everything is restored. |
 
-- **Backup and restore:** all five modes are backed up in the mod's memory before any write. OFF writes Sony's value
-  back only where the entry still holds a value the mod wrote, and leaves anything else alone (counted as foreign).
-- **Write order:** ON zeroes chroma first, then writes the tables. OFF restores the tables first, then chroma. A Sony
-  reload landing in between shows a grey picture with Sony's own curve.
+- **Backup and restore:** all five modes are backed up before any write. OFF and the watcher touch only entries that
+  hold Sony's original or one of the mod's values. Anything else is left alone and counted as foreign.
 - **Display only:** the recorded picture is never touched. The pipe sits after the live-view frame and is separate
   from the encoder and HDMI.
 
 ## Known limits
 
-- **LCD only.** The EVF takes its colour data from somewhere else (not found), so it stays normal.
-- **Coarse bands.** About 6 % per knot. That is fine for 6–7 bands, but the edges are coarse.
-- **Display colour setting.** Sony adds a display-setting offset to the gains. It was 0 on the test camera. If a
-  setting raises it, a trace of colour may remain in the grey picture.
-- **Open questions for the first camera test:**
-  - whether menus and on-screen icons also pass through the table (they would turn grey and coloured)
-  - whether playback is affected
-  - whether zebra behaves oddly while False Color is on
-- **Reloading the pack while ON.** If the pack is reloaded over USB while False Color is ON, without a battery pull,
-  the new loader has no backup: turning it ON again refuses with code 5. A battery pull clears it.
+- **LCD only.** The EVF takes its colour data from somewhere else (not found), so it stays normal. The watcher never
+  asks for a reprogram while the EVF is active.
+- **Brief normal picture after a display switch.** Sony shows its own picture first; v2 brings False Color back within
+  about 0.2–0.5 s, or longer if Sony's commit retry is slow.
+- **Not verified on the camera:**
+  - that Sony's retry loop `0x63728ce4` runs often enough (the log line `fc_kick_taken` gives the delay in ms)
+  - whether menus and icons also pass through the table
+  - the knot↔IRE mapping
+- **Coarse bands:** about 6 % per knot.
+- **Display colour offset:** a display-setting offset is added to the gains. If it is not 0, the grey picture may keep
+  a trace of colour. Detection uses the cross terms, so it is not affected.
+- **Reloading the pack while ON** without a battery pull: turning False Color ON again refuses with code 5. A battery
+  pull clears it.
 
 ## Files
 
 | File | Purpose |
 |---|---|
-| `false_color.c` | The mod (exports `fc_life`, `fc_cfg`) |
+| `false_color.c` | The mod (exports `fc_life`, `fc_cfg`, `fc_tick_cb`) |
+| `false_color_api.S` | libObj table (RLC1): `GraphicsEngine::sys_getInstance`, postRender (fingerprint only) |
 | `build_false_color.py` | Build (`--install` copies to `components/experimental/` only) |
-| `test_false_color_unicorn.py` | 23 Unicorn tests (memory model with real av-cam code bytes + run-2 stock data) |
+| `test_false_color_unicorn.py` | 38 Unicorn tests |
 | `gen_stock_fixture.py`, `stock_fixture.json` | Stock tables and structs from LV Probe run 2 (ch2 knots 19–32 = ch1) |
 | `../../tools/cinema/build_falsecolor_pack.py` | Test pack `experimental/false_color/` (False Color + read-only LV Probe) |
 
-Log `/tmp_bt/mods/false_color.log`:
+Log `/tmp_bt/mods/false_color.log` (the watcher writes at most 160 lines per session):
 
 | Line | Fields |
 |---|---|
 | `fc_flags` | flags<<16 \| mode |
 | `fc_on` | palette<<24 \| mode<<16 \| writes |
-| `fc_off` | restored<<16 \| foreign |
+| `fc_hw` | panel class<<28 (0 other, 1 stock LCD, 2 ours) \| mode<<24 \| VPH state<<16 \| requests so far |
+| `fc_hw_y2` / `fc_hw_y3` / `fc_hw_m2` | raw cross-term and last-matrix registers when the class is "other" |
+| `fc_reapply` | entries re-applied<<16 \| foreign |
+| `fc_kick` | request number<<16 \| Sony's change waiting<<12 \| panel class<<8 \| mode |
+| `fc_kick_taken` | delay ms<<8 \| panel class |
+| `fc_kick_slow` / `fc_kick_noeff` / `fc_kick_giveup` | request not taken in 3 s / taken but the LCD unchanged / stopped |
+| `fc_off` | restored<<16 \| foreign; then `fc_stats` (requests<<16 \| taken), `fc_stats2` (re-applies<<16 \| ticks) |
+| `fc_off_kick` | Sony's change waiting<<28 \| taken<<24 \| panel class<<16 \| wait ms |
 | `fc_cfg` / `fc_cfg_done` | after a palette change |
 | `fc_err` | code (table above) |
-| `fc_fp_bad` / `fc_fp_hash` | fingerprint failure |
 
 ## Test results (offline)
 
-`python test_false_color_unicorn.py`: **23 / 23 pass** (2026-12-19).
+`python test_false_color_unicorn.py`: **38 / 38 pass** (2026-12-19).
+
+The model is a physical-memory model whose pages are shared live between maps. It uses:
+- real av-cam code bytes and run-2 stock data
+- simulated Sony: a display switch re-reads every table and programs the panel, and a commit applies a waiting
+  monitor-LUT change from RAM
 
 The tests cover:
-- exact values written, and writes only to the allowed bytes
-- write order, and OFF restoring stock byte-for-byte
-- both palettes, palette change while ON, all values ≤ 1023
-- each fingerprint range, flags, dirty or unknown chroma, unknown matrix and bad tables → no writes
-- readback failure → full rollback
-- OFF after a Sony reload writes nothing; foreign values are kept
-- 6 ON/OFF cycles; a second ON without OFF is refused
-- only the expected pages are mapped
+- the v1 behaviour, unchanged: values, write order, exact restore, both palettes, fingerprints (all 14 ranges), bad
+  data refused, rollback, foreign values kept, cycles, only known pages mapped
+- hub slot 5 set while ON and cleared at OFF, with all six maps closed
+- first tick only observes, then one request in the order mode word, flag, retry flag; false colour, then no more
+  requests
+- display switch → re-apply → 150 ms settle → request
+- no request while the EVF shows (even after 5 s), then one on return to the LCD
+- a change of Sony's that is already waiting is left alone
+- give-up after 3 requests that are never taken, or taken without effect
+- OFF puts Sony's picture back (and makes no request if false colour is not on screen)
+- a palette change forces a request
+- unknown mode word → no request
+- the watcher runs at most every 100 ms
+- postRender fingerprint or GraphicsEngine missing → fail closed
+- 10 switch cycles mixing LCD and EVF
 
-Emulation cannot show the picture: that needs the camera.
+Emulation cannot show the picture, or that Sony's real retry loop runs: that needs the camera.

@@ -1,14 +1,21 @@
 #!/usr/bin/env python3
-"""Unicorn tests for FalseColor.mod (ILCE-7M3 4.04, LCD false colour through Sony's stored panel tables).
+"""Unicorn tests for FalseColor.mod v2 (ILCE-7M3 4.04, LCD false colour through Sony's stored panel tables).
 
-Emulates: syscalls (open/write/close/mmap2/munmap) and a physical-memory model of everything the mod maps through
-/dev/mem: the av-cam.bin 4.04 code pages it fingerprints (real bytes), the RTOS RAM window with Sony's five stored
-panel tables and matrix structs (real values from LV Probe camera run 2, stock_fixture.json), the valid-flag page and
-the monitor-LUT mode page. Every store into a /dev/mem map is checked against the exact set of u16 table entries and
-chroma-corrector bytes the mod may change; read-only maps are mapped read-only, so any other store faults.
+Emulates: syscalls (open/write/close/mmap2/munmap/nanosleep/clock_gettime/cacheflush), libObj's
+GraphicsEngine::sys_getInstance + postRender fingerprint (RLC1 relocation applied as the loader does), the shared PRH1
+hub (slot 5 is called directly as Sony's postRender would), and a physical-memory model of everything the mod maps
+through /dev/mem, shared live between every map of a page: the av-cam.bin 4.04 code pages it fingerprints (real
+bytes), the RTOS RAM window with Sony's five stored panel tables and matrix structs (real values from LV Probe camera
+run 2, stock_fixture.json), the valid-flag page, the monitor-LUT mode page, the display-state page, Sony's pending
+display-command block and commit-retry flag, and the panel registers. Every store into a /dev/mem map is checked
+against the exact set of addresses and sizes the mod may change; read-only maps fault on any store.
 
-What emulation cannot show: the picture on the LCD. That needs the camera (README camera steps).
+Sony is simulated at the level the camera test showed: a display switch re-reads every table from the store and
+programs the panel from it; a commit (when the retry flag is set) takes a waiting monitor-LUT change and reprograms the
+panel from the RAM tables. What emulation cannot show: the picture on the LCD, or that Sony's real commit runs when the
+retry flag is set. That needs the camera (README camera steps).
 """
+import ctypes
 import json
 import pathlib
 import struct
@@ -17,11 +24,11 @@ import unittest
 from unicorn import (
     Uc, UC_ARCH_ARM, UC_MODE_THUMB, UC_HOOK_INTR, UC_HOOK_CODE, UC_HOOK_MEM_WRITE,
     UC_HOOK_MEM_WRITE_PROT, UC_HOOK_MEM_READ_PROT, UC_HOOK_MEM_READ_UNMAPPED, UC_HOOK_MEM_WRITE_UNMAPPED,
-    UC_PROT_NONE, UC_PROT_READ, UC_PROT_WRITE, UC_PROT_ALL,
+    UC_HOOK_MEM_FETCH_UNMAPPED, UC_PROT_READ, UC_PROT_WRITE, UC_PROT_EXEC, UC_PROT_ALL,
 )
 from unicorn.arm_const import (
     UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3, UC_ARM_REG_R4,
-    UC_ARM_REG_R5, UC_ARM_REG_R7, UC_ARM_REG_SP, UC_ARM_REG_LR,
+    UC_ARM_REG_R5, UC_ARM_REG_R7, UC_ARM_REG_SP, UC_ARM_REG_LR, UC_ARM_REG_PC,
 )
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -30,17 +37,32 @@ SYMS = json.loads((HERE / "build" / "symbols.json").read_text())
 FIX = json.loads((HERE / "stock_fixture.json").read_text())
 AVCAM = pathlib.Path("/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/emulator/a7m3_inputs/av-cam.bin")
 AV_BASE = 0x635C6000
+PAGE = ctypes.c_ubyte * 0x1000
 
 MOD_BASE, STACK_TOP = 0x50000000, 0x50400000
-POOL_VA, POOL_SIZE = 0x60000000, 0x01000000
+ANON_BASE = 0x52000000
+GFXENG_VA = 0x54000000
+POOL_VA = 0x60000000
 LR_SENT = 0x500ff000
 O_RDONLY_SYNC, O_RDWR_SYNC = 0x101000, 0x101002
+LIVE_OBJ, REF_OBJ = 0x19000000, 0x062c0000
+OBJ_GET_INST = LIVE_OBJ + 0x5e1078
+OBJ_POSTRENDER = LIVE_OBJ + 0x5e1426
+POSTRENDER_FP = bytes.fromhex("90f83132b0b5054600af9bb1d0f82c32")
+SLOT_FC = 5
 
 WIN_PA, WIN_LEN = 0x0462b000, 0x8000
-FLAG_PG, MODE_PG = 0x0468b000, 0x0439c000
-CODE_PAGES = [0x03a53000, 0x03a68000, 0x03a69000, 0x03a7e000, 0x03d7d000]
+FLAG_PG, MODE_PG, VST_PG = 0x0468b000, 0x0439c000, 0x0439a000
+PEND_PG, DEF_PG, PANEL_PG = 0x04394000, 0x04653000, 0xF3445000
+MODE_WORD, VST_WORD = MODE_PG + 0x594, VST_PG + 0x500
+PEND_FLAG, PEND_ID, DEF_FLAG = PEND_PG + 0xe68, PEND_PG + 0xe6c, DEF_PG + 0x192
+YC_REG, M2_REG = PANEL_PG + 0x12c, PANEL_PG + 0x340
+CODE_PAGES = [0x03728000, 0x03a53000, 0x03a54000, 0x03a55000, 0x03a5c000, 0x03a68000, 0x03a69000, 0x03a7e000,
+              0x03d79000, 0x03d7d000]
 RGB = [0x04632af4, 0x0462e046, 0x046329f4, 0x0462fa1a, 0x0462baca]
 MAT = [0x046303b0, 0x04630d50, 0x046302ce, 0x04631890, 0x046309e6]
+EVF_YC = [0x40344034, 0x3b47473b, 0xfaf1f1fa, 0x060d060d]      # LV Probe run 2, eye at the viewfinder
+LCD_M2, EVF_M2 = 0x0096001d, 0x81000000
 
 # The spec the C code must implement (false_color.c): chroma bytes zero, matrix 1 untouched, palette colours (G, B, R).
 IDENT = [0x200, 0, 0, 0, 0x200, 0, 0, 0, 0x200]
@@ -54,7 +76,10 @@ ENTRY = {RGB[m] + 0x50 * c + 2 * k: ("t", m, c, k) for m in range(5) for c in ra
 YC = {MAT[m] + 4 + j: ("y", m, j) for m in range(5) for j in range(16)}
 ALLOWED = set(ENTRY) | set(YC)
 ALLOWED_BYTES = {pa + i for pa in ENTRY for i in (0, 1)} | set(YC)
-FP_BYTES = [0x03a68388, 0x03a68f9e, 0x03a531c2, 0x03d7d1e8, 0x03a7ecb0, 0x03a7ef00, 0x03d7d090]   # one per range
+# one byte inside each fingerprinted range (same order as FC_FP)
+FP_BYTES = [0x03a68388, 0x03a68f9e, 0x03a531c2, 0x03d7d1e8, 0x03a7ecb0, 0x03a7ef00, 0x03d7d090,
+            0x03a53030, 0x03728c80, 0x03a54ea0, 0x03a554a5, 0x03a555a8, 0x03a5c67a, 0x03d79940]
+KNOWN_PAGES = set(CODE_PAGES) | {WIN_PA, FLAG_PG, MODE_PG, VST_PG, PEND_PG, DEF_PG, PANEL_PG}
 
 
 def stock_rgb(m, c, k):
@@ -66,53 +91,94 @@ def expected_rgb(p, m, c, k):
     return COL[ci][c] if ci else stock_rgb(m, c, k)
 
 
+def stock_yc_words(m):
+    b = bytes.fromhex(FIX["mat"][str(m)]["hex"])[4:20]
+    return [int.from_bytes(b[4 * i: 4 * i + 4], "big") for i in range(4)]
+
+
 class Cam:
     def __init__(self):
         raw = MOD.read_bytes()
         magic, ver, flags, name, csz, fnv, bss, on_off, off_off, nh = struct.unpack_from("<III32sIIIIII", raw, 0)
         self.name = name.split(b"\0")[0].decode()
         self.nhooks = nh
-        code = raw[68 + nh * 40: 68 + nh * 40 + csz]
+        code = bytearray(raw[68 + nh * 40: 68 + nh * 40 + csz])
+        pos = 68 + nh * 40 + csz
+        self.relocs = []
+        m, nlib, nrel = struct.unpack_from("<IHH", raw, pos)
+        if m == 0x31434c52:
+            pos += 8
+            libs = []
+            for _ in range(nlib):
+                lo, hi = struct.unpack_from("<II", raw, pos)
+                libs.append((raw[pos + 8: pos + 32].split(b"\0")[0].decode(), lo))
+                pos += 32
+            for _ in range(nrel):
+                e = struct.unpack_from("<I", raw, pos)[0]
+                pos += 4
+                off, li = e & 0xffffff, e >> 24
+                lname, lo = libs[li]
+                bias = LIVE_OBJ - lo if lname == "libObj.so" else 0
+                old = struct.unpack_from("<I", code, off)[0]
+                struct.pack_into("<I", code, off, (old + bias) & 0xffffffff)
+                self.relocs.append((off, lname, old))
+
         self.uc = uc = Uc(UC_ARCH_ARM, UC_MODE_THUMB)
         uc.mem_map(MOD_BASE, 0x100000)
         uc.mem_map(STACK_TOP - 0x20000, 0x20000)
-        uc.mem_map(POOL_VA, POOL_SIZE, UC_PROT_NONE)
+        uc.mem_map(GFXENG_VA, 0x1000)
+        uc.mem_map(LIVE_OBJ + 0x5e1000, 0x1000, UC_PROT_READ | UC_PROT_EXEC)
         uc.mem_write(MOD_BASE, bytes(code))
         uc.mem_write(LR_SENT & ~0xfff, b"\0")
+        uc.mem_write(OBJ_POSTRENDER, POSTRENDER_FP)
         self.bss = MOD_BASE + SYMS["symbols"]["__smod_bss"]
         self.bss_size = SYMS["bss"]
+        self.ge = GFXENG_VA
 
         av = AVCAM.read_bytes()
         self.phys = {}
         for pg in CODE_PAGES:
             off = pg + 0x60000000 - AV_BASE
-            self.phys[pg] = bytearray(av[off: off + 0x1000])
+            self.phys[pg] = PAGE.from_buffer_copy(av[off: off + 0x1000])
         for pg in range(WIN_PA, WIN_PA + WIN_LEN, 0x1000):
-            self.phys[pg] = bytearray(b"\xa5" * 0x1000)
+            self.phys[pg] = PAGE.from_buffer_copy(b"\xa5" * 0x1000)
+        for pg in (FLAG_PG, MODE_PG, VST_PG, PEND_PG, DEF_PG, PANEL_PG):
+            self.phys[pg] = PAGE()
         for m in range(5):
             r = FIX["rgb"][str(m)]
             self.poke(r["pa"], struct.pack("<113H", *r["u16"]))
             x = FIX["mat"][str(m)]
             self.poke(x["pa"], bytes.fromhex(x["hex"]))
-        self.phys[FLAG_PG] = bytearray(0x1000)
         self.phys[FLAG_PG][0xc88] = 1
         self.phys[FLAG_PG][0x586] = 1
-        self.phys[MODE_PG] = bytearray(0x1000)
-        self.stock = {pg: bytes(b) for pg, b in self.phys.items()}
+        self.poke(VST_WORD, struct.pack("<I", 5))
+        self.store = {pg: bytes(self.phys[pg]) for pg in range(WIN_PA, WIN_PA + WIN_LEN, 0x1000)}
+        self.stock = {pg: bytes(self.phys[pg]) for pg in self.phys if pg not in (PEND_PG, DEF_PG, PANEL_PG, VST_PG)}
+        self.evf = False
+        self.panel_program(0)
 
         self.files, self.fdata, self.next_fd = {}, {}, 10
         self.maps, self.map_log, self.pool_next = {}, [], POOL_VA
+        self.anon_next = ANON_BASE
         self.writes, self.bad = [], []
         self.sticky, self.pending = set(), []
+        self.now_ms = 0
+        self.get_inst_ret = GFXENG_VA
+        self.sony_auto = False        # Sony commits whenever the mod sleeps (OFF's wait)
+        self.commit_blocked = False   # Sony never takes a request
+        self.noeffect = False         # Sony takes a request but the panel does not change
+        self.commits = 0
         uc.hook_add(UC_HOOK_INTR, self._svc)
-        uc.hook_add(UC_HOOK_MEM_WRITE, self._wr, begin=POOL_VA, end=POOL_VA + POOL_SIZE - 1)
+        uc.hook_add(UC_HOOK_MEM_WRITE, self._wr, begin=POOL_VA, end=POOL_VA + 0x01000000 - 1)
         uc.hook_add(UC_HOOK_MEM_WRITE_PROT, lambda *a: self._fault("write-protected", a[2]))
-        uc.hook_add(UC_HOOK_MEM_READ_PROT, lambda *a: self._fault("read-unmapped", a[2]))
+        uc.hook_add(UC_HOOK_MEM_READ_PROT, lambda *a: self._fault("read-protected", a[2]))
         uc.hook_add(UC_HOOK_MEM_READ_UNMAPPED, lambda *a: self._fault("read-unmapped", a[2]))
         uc.hook_add(UC_HOOK_MEM_WRITE_UNMAPPED, lambda *a: self._fault("write-unmapped", a[2]))
+        uc.hook_add(UC_HOOK_MEM_FETCH_UNMAPPED, lambda *a: self._fault("fetch-unmapped", a[2]))
         uc.hook_add(UC_HOOK_CODE, self._revert)
+        uc.hook_add(UC_HOOK_CODE, self._get_inst, begin=OBJ_GET_INST, end=OBJ_GET_INST + 1)
 
-    # ---- physical memory model ----
+    # ---- physical memory model (one buffer per page, shared by every map of it) ----
     def poke(self, pa, data):
         for i, b in enumerate(data):
             self.phys[(pa + i) & ~0xfff][(pa + i) & 0xfff] = b
@@ -122,6 +188,9 @@ class Cam:
 
     def u16(self, pa):
         return struct.unpack("<H", self.peek(pa, 2))[0]
+
+    def u32(self, pa):
+        return struct.unpack("<I", self.peek(pa, 4))[0]
 
     def table(self, m, c):
         return [self.u16(RGB[m] + 0x50 * c + 2 * k) for k in range(33)]
@@ -137,10 +206,62 @@ class Cam:
 
     def changed(self):
         out = set()
-        for pg, b in self.phys.items():
-            s = self.stock[pg]
+        for pg, s in self.stock.items():
+            b = bytes(self.phys[pg])
             out |= {pg + i for i in range(0x1000) if b[i] != s[i]}
         return out
+
+    # ---- simulated Sony ----
+    def mode(self):
+        return self.u32(MODE_WORD)
+
+    def set_mode(self, m):
+        self.poke(MODE_WORD, struct.pack("<I", m))
+
+    def panel_words(self):
+        return [self.u32(YC_REG + 4 * i) for i in range(4)]
+
+    def panel_set(self, words, m2):
+        for i, w in enumerate(words):
+            self.poke(YC_REG + 4 * i, struct.pack("<I", w))
+        self.poke(M2_REG, struct.pack("<I", m2))
+
+    def panel_program(self, m):
+        """0x63a7f290 on the LCD: chroma registers from the RAM struct of mode m (bytes packed big-endian)."""
+        b = self.peek(MAT[m] + 4, 16)
+        self.panel_set([int.from_bytes(b[4 * i: 4 * i + 4], "big") for i in range(4)], LCD_M2)
+
+    def panel_class(self):
+        w = self.panel_words()
+        if w[2] == 0 and w[3] == 0:
+            return "ours"
+        if w == stock_yc_words(self.mode()):
+            return "stock"
+        return "other"
+
+    def sony_reread(self, evf=False):
+        """A display switch: every table re-read from the store, then the panel programmed from it."""
+        for pg, b in self.store.items():
+            ctypes.memmove(self.phys[pg], b, 0x1000)
+        self.evf = evf
+        if evf:
+            self.panel_set(EVF_YC, EVF_M2)
+        else:
+            self.panel_program(self.mode())
+
+    def sony_commit(self):
+        """0x63728ce4: if the retry flag is set, commit; the VPH task applies a waiting monitor-LUT change."""
+        if self.peek(DEF_FLAG, 1)[0] != 1 or self.commit_blocked:
+            return False
+        if self.peek(PEND_FLAG, 1)[0] == 1:
+            mid = self.u32(PEND_ID)
+            self.poke(PEND_FLAG, b"\0")
+            self.set_mode(mid)
+            if not self.noeffect and not self.evf:
+                self.panel_program(mid)
+        self.poke(DEF_FLAG, b"\0")
+        self.commits += 1
+        return True
 
     # ---- hooks ----
     def _fault(self, what, addr):
@@ -158,7 +279,8 @@ class Cam:
         self.writes.append((pa, size, value))
         if pa is None or not rw:
             self.bad.append(("write-outside-rw-map", hex(addr)))
-        elif not ((size == 2 and pa in ENTRY) or (size == 1 and pa in YC)):
+        elif not ((size == 2 and pa in ENTRY) or (size == 1 and pa in YC) or
+                  (size == 1 and pa in (PEND_FLAG, DEF_FLAG)) or (size == 4 and pa == PEND_ID)):
             self.bad.append(("write-not-allowed", hex(pa), size))
         if pa in self.sticky:
             self.pending.append((addr, bytes(uc.mem_read(addr, size))))
@@ -168,6 +290,10 @@ class Cam:
             for va, old in self.pending:
                 uc.mem_write(va, old)
             self.pending = []
+
+    def _get_inst(self, uc, addr, size, ud):
+        uc.reg_write(UC_ARM_REG_R0, self.get_inst_ret)
+        uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
 
     def _svc(self, uc, intno, ud):
         r = [uc.reg_read(x) for x in (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3,
@@ -189,53 +315,72 @@ class Cam:
             self.files.pop(r[0], None)
         elif n == 192:
             length, prot, flags, fd, pgoff = r[1], r[2], r[3], r[4], r[5]
-            pa = pgoff << 12
-            path, oflags = self.files.get(fd, ("", 0))
-            self.map_log.append((pa, length, prot))
-            ok = path == "/dev/mem" and flags == 1
-            if prot & 2:
-                ok = ok and pa == WIN_PA and length == WIN_LEN and oflags == O_RDWR_SYNC and prot == 3
-            else:
-                ok = ok and prot == 1 and oflags == O_RDONLY_SYNC
             ln = (length + 0xfff) & ~0xfff
-            ok = ok and all((pa + o) in self.phys for o in range(0, ln, 0x1000))
-            if not ok:
-                self.bad.append(("bad-mmap", hex(pa), length, prot, path, hex(oflags)))
-                ret = -1
+            if fd == 0xffffffff:
+                if flags == 0x22 and prot == 7 and length == 4096:
+                    ret = self.anon_next
+                    uc.mem_map(ret, ln, UC_PROT_ALL)
+                    self.anon_next += ln + 0x1000
+                else:
+                    self.bad.append(("bad-anon-mmap", length, prot, flags))
+                    ret = -1
             else:
-                va = self.pool_next
-                self.pool_next += ln + 0x1000
-                uc.mem_protect(va, ln, UC_PROT_ALL)
-                uc.mem_write(va, b"".join(bytes(self.phys[pa + o]) for o in range(0, ln, 0x1000)))
-                uc.mem_protect(va, ln, (UC_PROT_READ | UC_PROT_WRITE) if prot & 2 else UC_PROT_READ)
-                self.maps[va] = (pa, ln, bool(prot & 2))
-                ret = va
+                pa = pgoff << 12
+                path, oflags = self.files.get(fd, ("", 0))
+                self.map_log.append((pa, length, prot))
+                ok = path == "/dev/mem" and flags == 1
+                if prot & 2:
+                    ok = ok and prot == 3 and oflags == O_RDWR_SYNC and (
+                        (pa == WIN_PA and length == WIN_LEN) or (pa in (PEND_PG, DEF_PG) and length == 0x1000))
+                else:
+                    ok = ok and prot == 1 and oflags == O_RDONLY_SYNC
+                pages = [pa + o for o in range(0, ln, 0x1000)]
+                ok = ok and all(p in self.phys for p in pages)
+                if not ok:
+                    self.bad.append(("bad-mmap", hex(pa), length, prot, path, hex(oflags)))
+                    ret = -1
+                else:
+                    va = self.pool_next
+                    self.pool_next += ln + 0x1000
+                    perms = (UC_PROT_READ | UC_PROT_WRITE) if prot & 2 else UC_PROT_READ
+                    for i, p in enumerate(pages):
+                        uc.mem_map_ptr(va + 0x1000 * i, 0x1000, perms, ctypes.addressof(self.phys[p]))
+                    self.maps[va] = (pa, ln, bool(prot & 2))
+                    ret = va
         elif n == 91:
             va, ln = r[0], r[1]
             if va in self.maps:
                 pa, mln, rw = self.maps.pop(va)
-                if rw:
-                    data = bytes(uc.mem_read(va, mln))
-                    for o in range(0, mln, 0x1000):
-                        self.phys[pa + o] = bytearray(data[o: o + 0x1000])
-                uc.mem_protect(va, mln, UC_PROT_NONE)
+                for o in range(0, mln, 0x1000):
+                    uc.mem_unmap(va + o, 0x1000)
             else:
                 self.bad.append(("munmap-unknown", hex(va)))
+        elif n == 162:
+            sec, nsec = struct.unpack("<II", bytes(uc.mem_read(r[0], 8)))
+            self.now_ms += sec * 1000 + nsec // 1000000
+            if self.sony_auto:
+                self.sony_commit()
+        elif n == 263:
+            uc.mem_write(r[1], struct.pack("<II", self.now_ms // 1000, (self.now_ms % 1000) * 1000000))
+        elif n == 0x0f0002:
+            pass
         else:
             self.bad.append(("syscall", n))
         uc.reg_write(UC_ARM_REG_R0, ret & 0xffffffff)
 
     # ---- drivers ----
-    def call(self, sym, *args):
+    def run(self, addr, *args):
         uc = self.uc
         uc.reg_write(UC_ARM_REG_SP, STACK_TOP - 64)
         for i, a in enumerate(args):
             uc.reg_write([UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3][i], a & 0xffffffff)
         uc.reg_write(UC_ARM_REG_LR, LR_SENT | 1)
-        uc.emu_start((MOD_BASE + SYMS["symbols"][sym]) | 1, LR_SENT, count=20_000_000)
+        uc.emu_start(addr | 1, LR_SENT, count=20_000_000)
         assert not self.bad, self.bad
-        assert not self.maps, "a /dev/mem map was left open: %r" % self.maps
         return uc.reg_read(UC_ARM_REG_R0)
+
+    def call(self, sym, *args):
+        return self.run(MOD_BASE + SYMS["symbols"][sym], *args)
 
     def on(self, pal=0):
         """Loader order: fresh zeroed bss, submenu byte synced, then on()."""
@@ -250,11 +395,35 @@ class Cam:
         self.uc.mem_write(self.bss, bytes([pal]))
         self.call("fc_cfg", 2)
 
+    def hub_slot(self, slot):
+        cb = struct.unpack("<I", self.uc.mem_read(GFXENG_VA + 0x22c, 4))[0]
+        if not cb:
+            return None
+        return struct.unpack("<I", self.uc.mem_read((cb & ~0xfff) + 8 + 4 * slot, 4))[0]
+
+    def tick(self, t, sony=True):
+        """Sony's postRender at time t (ms); then, optionally, Sony's periodic commit retry."""
+        self.now_ms = t
+        cb = self.hub_slot(SLOT_FC)
+        if cb:
+            self.run(cb)
+        if sony:
+            self.sony_commit()
+        return cb
+
+    def ticks(self, t0, t1, step=100, sony=True):
+        for t in range(t0, t1 + 1, step):
+            self.tick(t, sony)
+
     def log(self):
         return self.fdata.get("/tmp_bt/mods/false_color.log", b"").decode().splitlines()
 
     def logv(self, tag):
         return [int(l.split()[1], 16) for l in self.log() if l.split()[0] == tag]
+
+    def assert_closed(self, tc):
+        tc.assertEqual(self.maps, {}, "a /dev/mem map was left open")
+        tc.assertEqual(self.hub_slot(SLOT_FC) or 0, 0, "hub slot 5 still set")
 
     def assert_palette(self, tc, p):
         for m in range(5):
@@ -270,7 +439,7 @@ class FalseColorTest(unittest.TestCase):
         cam = Cam()
         self.assertEqual(cam.name, "False Color")
         self.assertEqual(cam.nhooks, 0)
-        self.assertFalse(SYMS["meta"].get("reloc_words"))
+        self.assertEqual(sorted(l for _, l, _ in cam.relocs), ["libObj.so", "libObj.so"])
         self.assertEqual(SYMS["meta"].get("submenu_items"), 1)
 
     def test_02_fixture_is_stock(self):
@@ -287,7 +456,7 @@ class FalseColorTest(unittest.TestCase):
         cam.assert_palette(self, 0)
         self.assertTrue(cam.changed() <= ALLOWED_BYTES)
         rw = [m for m in cam.map_log if m[2] & 2]
-        self.assertEqual(rw, [(WIN_PA, WIN_LEN, 3)])
+        self.assertEqual(rw, [(WIN_PA, WIN_LEN, 3), (PEND_PG, 0x1000, 3), (DEF_PG, 0x1000, 3)])
         on = cam.logv("fc_on")
         self.assertEqual(len(on), 1)
         self.assertEqual(on[0] >> 24, 0)
@@ -312,6 +481,7 @@ class FalseColorTest(unittest.TestCase):
         v = cam.logv("fc_off")[-1]
         self.assertEqual(v & 0xffff, 0, "no foreign entries")
         self.assertGreater(v >> 16, 80)
+        cam.assert_closed(self)
 
     def test_06_slog3_palette(self):
         cam = Cam()
@@ -352,6 +522,7 @@ class FalseColorTest(unittest.TestCase):
             self.assertEqual(cam.writes, [])
             self.assertFalse([m for m in cam.map_log if m[2] & 2])
             self.assertEqual(cam.logv("fc_err"), [1])
+            self.assertIsNone(cam.hub_slot(SLOT_FC))
             cam.off()
             self.assertEqual(cam.writes, [])
             self.assertTrue(cam.logv("fc_off_idle"))
@@ -420,7 +591,7 @@ class FalseColorTest(unittest.TestCase):
         cam = Cam()
         cam.on(1)
         for pg, b in cam.stock.items():                 # Sony re-reads its tables (e.g. after a standby wake)
-            cam.phys[pg] = bytearray(b)
+            ctypes.memmove(cam.phys[pg], b, 0x1000)
         cam.writes.clear()
         cam.off()
         self.assertEqual(cam.writes, [])
@@ -474,7 +645,7 @@ class FalseColorTest(unittest.TestCase):
         cam = Cam()
         cam.on(0)
         for pg, b in cam.stock.items():
-            cam.phys[pg] = bytearray(b)
+            ctypes.memmove(cam.phys[pg], b, 0x1000)
         cam.cfg(1)
         cam.assert_palette(self, 1)
         cam.off()
@@ -485,7 +656,214 @@ class FalseColorTest(unittest.TestCase):
         cam.on(0)
         cam.off()
         pages = {pa for pa, ln, prot in cam.map_log}
-        self.assertTrue(pages <= set(CODE_PAGES) | {WIN_PA, FLAG_PG, MODE_PG}, pages)
+        self.assertTrue(pages <= KNOWN_PAGES, pages)
+        cam.assert_closed(self)
+
+
+    # ---------------- v2: watcher, re-apply, Sony's own commit ----------------
+    def test_22_hub_slot5_registered_and_cleared(self):
+        cam = Cam()
+        cam.on(0)
+        self.assertEqual(cam.hub_slot(SLOT_FC), (MOD_BASE + SYMS["symbols"]["fc_tick_cb"]) | 1)
+        for sl in range(8):
+            if sl != SLOT_FC:
+                self.assertEqual(cam.hub_slot(sl), 0)
+        self.assertEqual(len(cam.maps), 6, "win, mode, state, pending, retry, panel held while ON")
+        cam.off()
+        cam.assert_closed(self)
+        self.assertTrue(cam.is_stock())
+
+    def test_23_lcd_stock_gets_one_request_then_false_colour(self):
+        cam = Cam()
+        cam.on(0)
+        cam.writes.clear()
+        cam.tick(100)
+        self.assertEqual(cam.writes, [], "first tick only observes")
+        self.assertEqual(cam.logv("fc_hw"), [(1 << 28) | (0 << 24) | (5 << 16) | 0])
+        cam.tick(200, sony=False)
+        self.assertEqual(cam.writes, [(PEND_ID, 4, 0), (PEND_FLAG, 1, 1), (DEF_FLAG, 1, 1)],
+                         "mode word, then flag, then Sony's retry flag")
+        self.assertEqual(cam.logv("fc_kick"), [(1 << 16) | (1 << 8) | 0])
+        self.assertTrue(cam.sony_commit())
+        self.assertEqual(cam.panel_class(), "ours")
+        cam.ticks(300, 2000)
+        self.assertEqual(len(cam.logv("fc_kick")), 1, "no more requests once false colour shows")
+        self.assertEqual(len(cam.logv("fc_kick_taken")), 1)
+        cam.assert_palette(self, 0)
+        cam.off()
+        cam.assert_closed(self)
+
+    def test_24_display_switch_reapplies_and_requests_again(self):
+        cam = Cam()
+        cam.on(0)
+        cam.ticks(100, 1000)
+        self.assertEqual(cam.panel_class(), "ours")
+        cam.sony_reread()
+        self.assertEqual(cam.panel_class(), "stock")
+        cam.writes.clear()
+        cam.tick(1100)
+        self.assertTrue(cam.logv("fc_reapply"))
+        cam.assert_palette(self, 0)
+        self.assertFalse([w for w in cam.writes if w[0] in (PEND_FLAG, PEND_ID, DEF_FLAG)])
+        cam.tick(1200)
+        self.assertEqual(len(cam.logv("fc_kick")), 1, "150 ms settle after a re-apply")
+        cam.tick(1300)
+        self.assertEqual(len(cam.logv("fc_kick")), 2)
+        self.assertEqual(cam.panel_class(), "ours")
+        cam.off()
+        self.assertTrue(cam.is_stock())
+
+    def test_25_never_requests_while_viewfinder_shows(self):
+        cam = Cam()
+        cam.on(1)
+        cam.ticks(100, 500)
+        cam.sony_reread(evf=True)
+        cam.ticks(600, 6000)
+        self.assertEqual(len(cam.logv("fc_kick")), 1)
+        self.assertEqual(cam.panel_words(), EVF_YC)
+        self.assertEqual(cam.logv("fc_hw_y2")[-1], EVF_YC[2])
+        self.assertEqual(cam.logv("fc_hw_m2")[-1], EVF_M2)
+        cam.assert_palette(self, 1)
+        cam.sony_reread(evf=False)
+        cam.ticks(6100, 7000)
+        self.assertEqual(len(cam.logv("fc_kick")), 2)
+        self.assertEqual(cam.panel_class(), "ours")
+        cam.off()
+        self.assertTrue(cam.is_stock())
+
+    def test_26_sony_change_waiting_is_left_alone(self):
+        cam = Cam()
+        cam.on(0)
+        cam.poke(PEND_ID, struct.pack("<I", 2))
+        cam.poke(PEND_FLAG, b"\1")
+        cam.writes.clear()
+        cam.tick(100, sony=False)
+        cam.tick(200, sony=False)
+        self.assertEqual(cam.writes, [(DEF_FLAG, 1, 1)], "only the retry flag")
+        self.assertEqual(cam.u32(PEND_ID), 2)
+        self.assertEqual(cam.logv("fc_kick")[0] >> 12 & 1, 1)
+        cam.sony_commit()
+        self.assertEqual(cam.mode(), 2)
+        self.assertEqual(cam.panel_class(), "ours")
+
+    def test_27_request_never_taken_gives_up(self):
+        cam = Cam()
+        cam.on(0)
+        cam.commit_blocked = True
+        cam.ticks(100, 20000)
+        self.assertEqual(len(cam.logv("fc_kick")), 3)
+        self.assertEqual(len(cam.logv("fc_kick_slow")), 3)
+        cam.off()
+        self.assertTrue(cam.is_stock())
+        cam.assert_closed(self)
+
+    def test_27b_request_without_effect_gives_up(self):
+        cam = Cam()
+        cam.on(0)
+        cam.noeffect = True
+        cam.ticks(100, 5000)
+        self.assertEqual(len(cam.logv("fc_kick")), 3)
+        self.assertEqual(cam.logv("fc_kick_noeff"), [1, 2, 3])
+        self.assertEqual(len(cam.logv("fc_kick_giveup")), 1)
+
+    def test_28_off_puts_sonys_picture_back(self):
+        cam = Cam()
+        cam.on(0)
+        cam.ticks(100, 800)
+        self.assertEqual(cam.panel_class(), "ours")
+        cam.sony_auto = True
+        cam.off()
+        self.assertTrue(cam.is_stock())
+        self.assertEqual(cam.panel_words(), stock_yc_words(0))
+        v = cam.logv("fc_off_kick")
+        self.assertEqual(len(v), 1)
+        self.assertEqual((v[0] >> 24) & 0xf, 1, "taken")
+        self.assertEqual((v[0] >> 16) & 0xff, 1, "panel stock again")
+        cam.assert_closed(self)
+
+    def test_28b_off_without_false_colour_on_screen_makes_no_request(self):
+        cam = Cam()
+        cam.on(0)
+        cam.writes.clear()
+        cam.off()
+        self.assertFalse([w for w in cam.writes if w[0] in (PEND_FLAG, PEND_ID, DEF_FLAG)])
+        self.assertFalse(cam.logv("fc_off_kick"))
+
+    def test_29_palette_change_forces_a_request(self):
+        cam = Cam()
+        cam.on(0)
+        cam.ticks(100, 800)
+        cam.cfg(1)
+        cam.assert_palette(self, 1)
+        self.assertEqual(cam.hub_slot(SLOT_FC), (MOD_BASE + SYMS["symbols"]["fc_tick_cb"]) | 1)
+        cam.ticks(900, 1500)
+        k = cam.logv("fc_kick")
+        self.assertEqual(len(k), 2)
+        self.assertEqual((k[1] >> 8) & 0xf, 2, "requested while the panel already showed our chroma")
+        cam.off()
+        self.assertTrue(cam.is_stock())
+
+    def test_30_unknown_mode_word_never_requests(self):
+        cam = Cam()
+        cam.on(0)
+        cam.set_mode(7)
+        cam.ticks(100, 3000)
+        self.assertFalse(cam.logv("fc_kick"))
+        for pg, b in cam.store.items():
+            ctypes.memmove(cam.phys[pg], b, 0x1000)
+        cam.tick(3100)
+        cam.assert_palette(self, 0)
+        self.assertFalse(cam.logv("fc_kick"))
+
+    def test_31_watcher_runs_at_most_every_100ms(self):
+        cam = Cam()
+        cam.on(0)
+        for t in (100, 130, 160, 199):
+            cam.tick(t, sony=False)
+        self.assertFalse(cam.logv("fc_kick"))
+        cam.tick(200, sony=False)
+        self.assertEqual(len(cam.logv("fc_kick")), 1)
+
+    def test_32_postrender_fingerprint_mismatch_refused(self):
+        cam = Cam()
+        cam.uc.mem_write(OBJ_POSTRENDER + 3, b"\x00")
+        cam.on(0)
+        self.assertEqual(cam.writes, [])
+        self.assertEqual(cam.logv("fc_err"), [1])
+        self.assertEqual(len(cam.logv("fc_pr_fp")), 1)
+        self.assertIsNone(cam.hub_slot(SLOT_FC))
+
+    def test_33_no_graphics_engine_restores_everything(self):
+        cam = Cam()
+        cam.get_inst_ret = 0
+        cam.on(0)
+        self.assertTrue(cam.is_stock())
+        self.assertEqual(cam.logv("fc_err"), [9])
+        self.assertEqual(cam.maps, {})
+        cam.writes.clear()
+        cam.off()
+        self.assertEqual(cam.writes, [])
+
+    def test_34_kick_and_reapply_cycles(self):
+        cam = Cam()
+        cam.on(0)
+        t = 100
+        for i in range(10):
+            cam.ticks(t, t + 600)
+            t += 700
+            self.assertEqual(cam.panel_class(), "ours", "cycle %d" % i)
+            cam.sony_reread(evf=bool(i & 1))
+            cam.ticks(t, t + 300)
+            t += 400
+            cam.sony_reread(evf=False)
+        cam.ticks(t, t + 600)
+        self.assertEqual(cam.panel_class(), "ours")
+        self.assertEqual(len(cam.logv("fc_kick")), 16, "first one + one per return to the LCD")
+        cam.sony_auto = True
+        cam.off()
+        self.assertTrue(cam.is_stock())
+        self.assertEqual(cam.panel_class(), "stock")
+        cam.assert_closed(self)
 
 
 if __name__ == "__main__":

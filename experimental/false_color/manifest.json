@@ -5,17 +5,17 @@
   "stable": false,
   "files": {
     "MLV2.TAR": {
-      "bytes": 102400,
-      "sha256": "825ec5bc5ce3725908613de5ad3d670bbe65a69863656d9699ef54a6710c5585"
+      "bytes": 112640,
+      "sha256": "e894486f2b64d5703c56e8a36774e7ec0164eb34c627643698e6993f77a2d89d"
     },
     "libJit.so": {
       "bytes": 17116,
-      "sha256": "40e050c36a65c3bab7077d7e57e93ab0adc09f85485035c5422779bae8ccd554"
+      "sha256": "58bf9eeb57fad0f1e349aaeaeb87cbae67a2d54fcb58f9ba028bf90ae9db67e9"
     },
     "FalseColor.mod": {
       "display_name": "False Color",
-      "bytes": 5480,
-      "sha256": "f467053a94cb4c45c5698abbe0d8ca89ec07898601b595f1494fa3aeea0a28e0"
+      "bytes": 8316,
+      "sha256": "449018737c60a85b742faee8a725fe78c6659b61cd95608e68b458b0459ec8de"
     },
     "LvProbe.mod": {
       "display_name": "LV Probe",

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build FalseColor.mod (SMOD v2 + SMNU submenu, 0 hooks, 0 library calls) for Sony A7 III (ILCE-7M3 FW 4.04).
+"""Build FalseColor.mod (SMOD v2 + SMNU submenu, 0 hooks, PRH1 hub slot 5) for Sony A7 III (ILCE-7M3 FW 4.04).
 
 EXPERIMENTAL. Output: build/FalseColor.mod + build/symbols.json (offsets for the Unicorn test).
 --install copies it to components/experimental/ only (it is packed solely by tools/cinema/build_falsecolor_pack.py).
@@ -21,11 +21,12 @@ BIONZ_ROOT = pathlib.Path(
     "/Users/lovewaveph/.gemini/antigravity/brain/9ae097a2-c108-466b-8b59-cff87720e01c/scratch/bionz-x-research"
 )
 MOD_LD = BIONZ_ROOT / "tools/native_camera/mlv2/mod_v2.ld"
+REF_LAYOUT = BIONZ_ROOT / "tools/native_camera/mlv2/reference_layout_ilce7m3.txt"
 BAD_RELOCS = {2, 24, 25, 26, 27, 21, 22, 38}
-BSS = 1112       # 8 option bytes (+pad) then struct fc_state (see _Static_assert in false_color.c)
+BSS = 1280       # 8 option bytes (+pad) then struct fc_state (see _Static_assert in false_color.c)
 
 SUBMENU = ["Palette:0:Rec709|S-Log3"]
-EXPORTS = ["fc_life", "fc_cfg", "__smod_bss"]
+EXPORTS = ["fc_life", "fc_cfg", "fc_tick_cb", "fc_obj_api", "__smod_bss"]
 
 
 def run(cmd, cwd=None):
@@ -73,20 +74,25 @@ def main():
           "-fno-stack-protector", "-fomit-frame-pointer", "-Wall", "-Wextra", "-Werror", "-fpie",
           "-fvisibility=hidden", f"-I{HERE}"]
     obj_c, obj_d = OUT_DIR / "false_color.o", OUT_DIR / "cinema_aeabi.o"
+    obj_s = OUT_DIR / "false_color_api.o"
     elf_out, mod_out = OUT_DIR / "false_color.elf", OUT_DIR / "FalseColor.mod"
     run(cc + ["-c", str(HERE / "false_color.c"), "-o", str(obj_c)])
     run(cc + ["-c", str(HERE.parent / "cinema_common" / "cinema_aeabi.S"), "-o", str(obj_d)])
+    run(cc + ["-c", str(HERE / "false_color_api.S"), "-o", str(obj_s)])
     check_relocs(obj_c)
+    check_relocs(obj_s)
     check_relocs(obj_d)
-    run([RE_PYTHON, "-m", "ziglang", "ld.lld", "--build-id=none", "-T", str(MOD_LD), str(obj_c), str(obj_d),
-         "-o", str(elf_out)])
+    run([RE_PYTHON, "-m", "ziglang", "ld.lld", "--build-id=none", "-T", str(MOD_LD), str(obj_c), str(obj_s),
+         str(obj_d), "-o", str(elf_out)])
     cmd = [RE_PYTHON, "-m", "tools.research.pack_mod_v2", "--elf", str(elf_out), "--name", "False Color",
            "--on", "fc_life", "--off", "fc_life", "--bss", str(BSS),
-           "--submenu-bss-off", "0", "--submenu-cfg", "fc_cfg", "--out", str(mod_out)]
+           "--submenu-bss-off", "0", "--submenu-cfg", "fc_cfg", "--reloc-layout", str(REF_LAYOUT),
+           "--out", str(mod_out)]
     for item in SUBMENU:
         cmd += ["--submenu-item", item]
     meta = json.loads(run(cmd, cwd=BIONZ_ROOT))
-    assert not meta.get("reloc_words"), f"expected no relocated words, got {meta.get('reloc_words')}"
+    relocs = meta.get("reloc_words", [])
+    assert len(relocs) == 2, f"expected 2 relocated words (libObj sys_getInstance + postRender), got {relocs}"
     assert not meta.get("hooks"), f"expected no hooks, got {meta.get('hooks')}"
     syms = symbols(elf_out)
     missing = [e for e in EXPORTS if e not in syms]
