@@ -103,32 +103,38 @@ across about ±3 %.
 | 15 | 94 | yellow | red |
 | 16–32 | 100 + | red (clipped) | red (S-Log3 clips ≈ 91–94 %) |
 
-**Atomos** (v2.2, the default) copies the AtomOS 10 / Ninja V scale. The bands come from the legend strip in the Ninja V
-manual, read as a linear 0–100 % scale (Atomos publishes no IRE table, and its support pages refuse automated reading).
+**Atomos** (v2.2, the default) copies the AtomOS false colour scale (Ninja V / Shogun). The colours come from the
+legend strip in the Ninja V manual. The IRE values come from the owner's Atomos legend (2026-12-19), which has the same
+13 colours in the same order. The strip is linear from −7 to 109 IRE, which is the whole 10-bit video code range.
 Like the Ninja, every band is a flat colour, greys included:
 
-| Atomos band | ≈ % | This mod (knot) |
+| Atomos band | IRE | This mod: knot (IRE) |
 |---|---|---|
-| purple | 0–7.5 | 0–1 |
-| dark blue | 7.5–13 | 2 |
-| blue | 13–19 | 3 |
-| light blue | 19–27 | 4 |
-| dark grey | 27–43 | 5–6 |
-| green (18 % grey) | 43–47 | 7 (43.75 %) |
-| grey | 47–52.5 | 8 |
-| pink (skin) | 52.5–55.5 | 9 (56.25 %, the nearest knot) |
-| light grey | 55.5–72.5 | 10–11 |
-| pale yellow | 72.5–78 | 12 |
-| yellow | 78–86 | 13 |
-| orange | 86–92 | 14 |
-| red | 92 + | 15 + |
+| purple | −7 to 2 | 0–1 (−7, 0) |
+| dark blue | 2 to 8 | 2 (7) |
+| blue | 8 to 15 | 3 (15) |
+| light blue | 15 to 24 | 4 (22) |
+| dark grey | 24 to 43 | 5–6 (29, 37) |
+| green (18 % grey) | 43 to 47 | 7 (44) |
+| grey | 47 to 54 | 8 (51) |
+| pink (skin) | 54 to 58 | 9 (58, the nearest knot) |
+| light grey | 58 to 77 | 10–11 (66, 73) |
+| pale yellow | 77 to 84 | 12 (80) |
+| yellow | 84 to 93 | 13 (88) |
+| orange | 93 to 100 | 14 (95) |
+| red | 100 to 109 | 15 + (102 +) |
 
-- One user measured middle grey as green at 44–47 IRE on a Ninja V (EOSHD forum), which matches the strip.
-- Knots are 6.25 % apart and blend into each other, so the narrow bands (green, pink) are softer than on the Ninja,
-  and pink sits about 2 % high.
-- Like a Ninja fed the camera's HDMI, the bands read the camera's own signal levels: with S-Log3 they read the log
-  levels, not a converted picture.
-- `atomos_palette_preview.png`: the Atomos scale (top), a grey ramp, and this palette (bottom), 0–100 % left to right.
+- **Knot ↔ IRE:** the knots are linear in the 10-bit code (knot k = code 64k). With video levels (0 IRE = 64,
+  100 IRE = 940), knot k ≈ (64k − 64) / 8.76 IRE, about 7.3 IRE per knot.
+  - Evidence: Sony's own LCD curve reaches full white at knot 15 (102 IRE), just above 100 IRE.
+  - Not yet confirmed on the camera.
+- **Band fit:** at that mapping, 16 of the 17 knots land inside the right Atomos band. Pink (54–58) falls between
+  knots 8 and 9, so it sits about 3 IRE high, and because neighbouring knots blend, it shows about 55–62. Green
+  (43–47) shows about 40–47.
+- **Signal read:** like a Ninja fed the camera's HDMI, the bands read the camera's own signal levels; with S-Log3 they
+  read the log levels.
+- `atomos_palette_preview.png`: the Atomos scale (top), a grey ramp, and this palette (bottom), −7 to 109 IRE left to
+  right.
 
 The knot↔IRE mapping is unverified. If the pipe uses video range, mid-tones barely move, but yellow and red shift up
 by about one knot.
@@ -197,7 +203,7 @@ by about one knot.
 | `false_color_api.S` | libObj table (RLC1): `GraphicsEngine::sys_getInstance`, postRender (fingerprint only) |
 | `build_false_color.py` | Build (`--install` copies to `components/experimental/` only) |
 | `test_false_color_unicorn.py` | 41 Unicorn tests |
-| `atomos_palette_preview.png` | Atomos scale vs this palette, 0–100 % |
+| `atomos_palette_preview.png` | Atomos scale vs this palette, −7 to 109 IRE |
 | `gen_stock_fixture.py`, `stock_fixture.json` | Stock tables and structs from LV Probe run 2 (ch2 knots 19–32 = ch1) |
 | `../../tools/cinema/build_falsecolor_pack.py` | Test pack `experimental/false_color/` (False Color + read-only LV Probe) |
 
@@ -246,6 +252,6 @@ The tests cover:
 - postRender fingerprint or GraphicsEngine missing → fail closed
 - 10 switch cycles mixing LCD and EVF
 - OFF asks again when Sony took a request without redrawing; gives up after 3 (about 2 s) and logs `fc_off_stuck`
-- the Atomos palette (flat bands, green at 43.75 %, pink at 56.25 %, red from 93.75 %), and switching between all three
+- the Atomos palette (flat bands, green at knot 7, pink at knot 9, red from knot 15), and switching between all three
 
 Emulation cannot show the picture, or that Sony's real retry loop runs: that needs the camera.
