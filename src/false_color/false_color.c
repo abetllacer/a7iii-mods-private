@@ -140,7 +140,7 @@ static const uint8_t POSTRENDER_FP[16] = { 0x90, 0xf8, 0x31, 0x32, 0xb0, 0xb5, 0
 static const uint16_t FC_IDENT[FC_NM1] = { 0x200u, 0u, 0u, 0u, 0x200u, 0u, 0u, 0u, 0x200u };
 
 /* Palette colours in channel order (G, B, R), 1024 = full scale. Index 0 = grey: keep Sony's curve of that mode. */
-static const uint16_t FC_COL[11][3] = {
+static const uint16_t FC_COL[24][3] = {
     {    0u,    0u,    0u },   /* 0 grey (unused) */
     {    0u,  820u,  560u },   /* 1 purple */
     {  300u, 1023u,    0u },   /* 2 blue */
@@ -151,7 +151,21 @@ static const uint16_t FC_COL[11][3] = {
     {    0u,    0u, 1023u },   /* 7 red */
     {    0u,  700u,   80u },   /* 8 dark blue */
     {  750u, 1023u,  150u },   /* 9 light blue */
-    {  700u,  600u,    0u },   /* 10 teal */
+    {  700u,  600u,    0u },   /* 10 teal (unused) */
+    /* Atomos (AtomOS 10 scale, colours sampled from the Ninja V manual's legend): flat bands like the Ninja */
+    {  160u,  522u,  361u },   /* 11 purple */
+    {  321u,  602u,    0u },   /* 12 dark blue */
+    {  501u,  762u,    0u },   /* 13 blue */
+    {  682u,  802u,  160u },   /* 14 light blue */
+    {  257u,  257u,  257u },   /* 15 dark grey */
+    {  722u,  281u,  201u },   /* 16 green */
+    {  417u,  417u,  417u },   /* 17 grey */
+    {  441u,  441u,  842u },   /* 18 pink */
+    {  562u,  562u,  562u },   /* 19 light grey */
+    {  802u,  522u,  802u },   /* 20 pale yellow */
+    {  822u,  201u,  862u },   /* 21 yellow */
+    {  481u,  160u,  883u },   /* 22 orange */
+    {  180u,  180u,  862u },   /* 23 red */
 };
 
 /* Colour index per knot, k = 0..32 (knot k = k x 6.25 % IRE; colours blend linearly between knots). */
@@ -161,9 +175,12 @@ static const uint8_t FC_PAL[FC_NPAL][FC_NK] = {
     /* S-Log3: 0 % purple, 6 % blue (noise floor), 37.5-43.75 % green (18 % grey = 41 %), 50 % pink (+1 stop),
      * 81 % yellow, 87.5 % orange, >= 94 % red (the A7 III's S-Log3 clips near 91-94 %) */
     { 1, 2, 0, 0, 0, 0, 3, 3, 4, 0, 0, 0, 0, 5, 6, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7 },
-    /* Spectrum (full scale, monitor style): purple, dark blue, blue, light blue, teal (shadows), grey, green (18 %),
-     * grey, pink (skin), grey, yellow, orange (bright), red (>= 100 %) */
-    { 1, 8, 2, 9, 10, 0, 3, 3, 0, 4, 4, 0, 0, 5, 6, 6, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7 },
+    /* Atomos (Ninja V legend, read as linear 0-100 %): purple 0-7.5, dark blue 7.5-13, blue 13-19, light blue 19-27,
+     * dark grey 27-43, green 43-47 (18 % grey), grey 47-52.5, pink 52.5-55.5 (skin), light grey 55.5-72.5,
+     * pale yellow 72.5-78, yellow 78-86, orange 86-92, red >= 92. Knots sample each band at k x 6.25 %; pink sits on
+     * the nearest knot (56.25 %). */
+    { 11, 11, 12, 13, 14, 15, 15, 16, 17, 18, 19, 19, 20, 21, 22, 23,
+      23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23 },
 };
 
 extern uint8_t __smod_bss[] __attribute__((visibility("hidden")));

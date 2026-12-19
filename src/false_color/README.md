@@ -3,7 +3,7 @@
 `FalseColor.mod`, menu name **False Color**. While ON, the **rear LCD** shows a black-and-white picture with exposure
 bands in colour. It is display-only: recordings, HDMI and the EVF are not changed.
 
-Status (2026-12-19): **v2.1, implemented and offline verified (41 Unicorn tests). Camera test 2: v2 worked on the LCD;
+Status (2026-12-19): **v2.2 (Atomos palette), implemented and offline verified (41 Unicorn tests). Camera test 2: v2 worked on the LCD;
 OFF after recording once left the LCD in false colour (fixed in v2.1, not yet re-tested).**
 - v1 ran on the camera once and showed nothing. Its writes worked, but Sony wiped them before the LCD used them (below).
 - v2 adds the fix: a watcher that re-applies the tables, and asks Sony to reprogram the LCD the way a Gamma Disp. Assist
@@ -79,7 +79,7 @@ Evidence:
 ## Use
 
 1. MODS → **False Color** → Palette **Rec709** (standard picture profiles), **S-Log3** (PP8/PP9 S-Log3) or
-   **Spectrum** (fuller monitor-style scale) → ON.
+   **Atomos** (Ninja V style, the default) → ON.
 2. False Color should appear on the LCD within about half a second.
 3. After an EVF↔LCD switch, it should come back within about half a second.
 4. **Turn it off:** MODS → False Color OFF. If the LCD stays in false colour, hold the camera to your eye once.
@@ -103,9 +103,32 @@ across about ±3 %.
 | 15 | 94 | yellow | red |
 | 16–32 | 100 + | red (clipped) | red (S-Log3 clips ≈ 91–94 %) |
 
-**Spectrum** (v2.1, a draft to be matched to the owner's usual monitor), knot by knot: 0 purple, 1 dark blue, 2 blue,
-3 light blue, 4 teal, 5 grey, 6–7 green (18 % grey), 8 grey, 9–10 pink (skin), 11–12 grey, 13 yellow, 14–15 orange,
-16+ red.
+**Atomos** (v2.2, the default) copies the AtomOS 10 / Ninja V scale. The bands come from the legend strip in the Ninja V
+manual, read as a linear 0–100 % scale (Atomos publishes no IRE table, and its support pages refuse automated reading).
+Like the Ninja, every band is a flat colour, greys included:
+
+| Atomos band | ≈ % | This mod (knot) |
+|---|---|---|
+| purple | 0–7.5 | 0–1 |
+| dark blue | 7.5–13 | 2 |
+| blue | 13–19 | 3 |
+| light blue | 19–27 | 4 |
+| dark grey | 27–43 | 5–6 |
+| green (18 % grey) | 43–47 | 7 (43.75 %) |
+| grey | 47–52.5 | 8 |
+| pink (skin) | 52.5–55.5 | 9 (56.25 %, the nearest knot) |
+| light grey | 55.5–72.5 | 10–11 |
+| pale yellow | 72.5–78 | 12 |
+| yellow | 78–86 | 13 |
+| orange | 86–92 | 14 |
+| red | 92 + | 15 + |
+
+- One user measured middle grey as green at 44–47 IRE on a Ninja V (EOSHD forum), which matches the strip.
+- Knots are 6.25 % apart and blend into each other, so the narrow bands (green, pink) are softer than on the Ninja,
+  and pink sits about 2 % high.
+- Like a Ninja fed the camera's HDMI, the bands read the camera's own signal levels: with S-Log3 they read the log
+  levels, not a converted picture.
+- `atomos_palette_preview.png`: the Atomos scale (top), a grey ramp, and this palette (bottom), 0–100 % left to right.
 
 The knot↔IRE mapping is unverified. If the pipe uses video range, mid-tones barely move, but yellow and red shift up
 by about one knot.
@@ -174,6 +197,7 @@ by about one knot.
 | `false_color_api.S` | libObj table (RLC1): `GraphicsEngine::sys_getInstance`, postRender (fingerprint only) |
 | `build_false_color.py` | Build (`--install` copies to `components/experimental/` only) |
 | `test_false_color_unicorn.py` | 41 Unicorn tests |
+| `atomos_palette_preview.png` | Atomos scale vs this palette, 0–100 % |
 | `gen_stock_fixture.py`, `stock_fixture.json` | Stock tables and structs from LV Probe run 2 (ch2 knots 19–32 = ch1) |
 | `../../tools/cinema/build_falsecolor_pack.py` | Test pack `experimental/false_color/` (False Color + read-only LV Probe) |
 
@@ -222,6 +246,6 @@ The tests cover:
 - postRender fingerprint or GraphicsEngine missing → fail closed
 - 10 switch cycles mixing LCD and EVF
 - OFF asks again when Sony took a request without redrawing; gives up after 3 (about 2 s) and logs `fc_off_stuck`
-- the Spectrum palette, and switching between all three
+- the Atomos palette (flat bands, green at 43.75 %, pink at 56.25 %, red from 93.75 %), and switching between all three
 
 Emulation cannot show the picture, or that Sony's real retry loop runs: that needs the camera.

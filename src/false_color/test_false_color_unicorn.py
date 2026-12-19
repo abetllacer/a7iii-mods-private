@@ -67,11 +67,14 @@ LCD_M2, EVF_M2 = 0x0096001d, 0x81000000
 # The spec the C code must implement (false_color.c): chroma bytes zero, matrix 1 untouched, palette colours (G, B, R).
 IDENT = [0x200, 0, 0, 0, 0x200, 0, 0, 0, 0x200]
 COL = [(0, 0, 0), (0, 820, 560), (300, 1023, 0), (820, 60, 60), (470, 760, 1023), (960, 0, 1000),
-       (560, 0, 1023), (0, 0, 1023), (0, 700, 80), (750, 1023, 150), (700, 600, 0)]
+       (560, 0, 1023), (0, 0, 1023), (0, 700, 80), (750, 1023, 150), (700, 600, 0),
+       (160, 522, 361), (321, 602, 0), (501, 762, 0), (682, 802, 160), (257, 257, 257), (722, 281, 201),
+       (417, 417, 417), (441, 441, 842), (562, 562, 562), (802, 522, 802), (822, 201, 862), (481, 160, 883),
+       (180, 180, 862)]
 PAL = [
     [1, 2, 0, 0, 0, 0, 3, 3, 0, 4, 0, 0, 0, 0, 0, 5, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7],   # Rec709
     [1, 2, 0, 0, 0, 0, 3, 3, 4, 0, 0, 0, 0, 5, 6, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7],   # S-Log3
-    [1, 8, 2, 9, 10, 0, 3, 3, 0, 4, 4, 0, 0, 5, 6, 6, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7],  # Spectrum
+    [11, 11, 12, 13, 14, 15, 15, 16, 17, 18, 19, 19, 20, 21, 22, 23] + [23] * 17,                   # Atomos
 ]
 ENTRY = {RGB[m] + 0x50 * c + 2 * k: ("t", m, c, k) for m in range(5) for c in range(3) for k in range(33)}
 YC = {MAT[m] + 4 + j: ("y", m, j) for m in range(5) for j in range(16)}
@@ -906,12 +909,17 @@ class FalseColorTest(unittest.TestCase):
         cam.sony_reread()
         self.assertEqual(cam.panel_class(), "stock")
 
-    def test_37_spectrum_palette(self):
+    def test_37_atomos_palette(self):
+        """Flat Atomos bands: every knot is a palette colour, none keeps Sony's curve."""
         cam = Cam()
         cam.on(2)
         cam.assert_palette(self, 2)
         written = [val for pa, size, val in cam.writes if pa in ENTRY]
         self.assertLessEqual(max(written), 1023)
+        self.assertNotIn(0, PAL[2], "no knot keeps Sony's curve")
+        self.assertEqual(PAL[2][7], 16, "green at 43.75 % (18 % grey)")
+        self.assertEqual(PAL[2][9], 18, "pink at 56.25 % (skin)")
+        self.assertEqual(PAL[2][15:], [23] * 18, "red from 93.75 %")
         for p in (0, 2, 1, 2):
             cam.cfg(p)
             cam.assert_palette(self, p)
