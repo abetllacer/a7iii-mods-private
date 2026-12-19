@@ -1,16 +1,18 @@
 # Android installer — production and Cinema builds
 
-Cinema **v0.8.3-cinema-hotfix (version code 15)** packages [ae1f689a](https://github.com/abetllacer/a7iii-mods-private/tree/ae1f689a1f47c5048db486cf6160ecbce19f4671/experimental/cinema_update): Face Track 120p, updated Film Sims 3D warm-DRAM ERR 25 guard, and the previous GPU callback race fix. Ten mods are included. The repository reports camera verification of Face Track 120p and the revised guard; intermittent Film Sims 3D restarts remain under investigation (#2, #4). Do not rely on Film Sims 3D during critical shoots. The updated APK is not yet physically tested. The larger archive is transferred in 15 chunks rather than 14; host interruption/corruption tests cover both sizes. Both APK variants now include upstream MIT/GPL notices and credits in assets. The original stable payload is unchanged.
+Cinema **v0.8.4-cinema-stability (version code 16)** packages the [latest main Cinema payload](https://github.com/abetllacer/a7iii-mods-private/tree/cc83a08a429a646434cbcd04517c94740a5d8e07/experimental/cinema_update) (restart fix commit `9bf27cf`). Cinema HUD, Film Sims 3D and Recipe Lab now share the reload-safe PRH1 GPU postRender hub with zero background threads and zero-blink Photo/Movie overlays. The main README reports that the intermittent restart and ERR 25 fixes are camera-verified; this APK has not yet been physically tested. All ten mods remain included. RAM modifications remain unofficial and experimental; test on non-critical shoots first.
+
+**Full cold reset before updating or reinstalling:** stop recording and disconnect after the USB transfer ends; power OFF, remove battery, switch ON for 5 seconds, switch OFF, wait 10 seconds, reinsert battery and power ON. Confirm normal operation before installing. Remove both SD cards, turn Bluetooth OFF and use Mass Storage USB on ILCE-7M3 firmware 4.04 only.
 
 The original production APK remains v0.7.0-rc1 with unchanged payload. Build from android/:
 - Production: `gradle assembleDebug -PmodPack=stable` (default).
 - Cinema: `gradle assembleDebug -PmodPack=cinema`.
 
 Cinema payload SHA-256:
-- MLV2.TAR: `5deb0644130093703a35927ca13e199d2ffab49353ce5f2daea993237ffd4ca5`
-- libJit.so: `00d8b7a341db893fbc0dec993e01d0ab4e691f3e1a262a4fc9b63118f9da5cde`
+- MLV2.TAR: `c9dd80f09f233771001836853f17599b2ddcb67ab868d62f5a3e9d29b0d64d7d`
+- libJit.so: `34e2c16bcc884bb34017650f3725c747248217b86b80bb01797853c5b51a81a8`
 
-CI builds both separately, runs transfer safety tests and verifies embedded assets against the pinned payloads. Both variants retain the same application ID and recovery interlock when updated with the same signing key. Finish receipt verification, disconnect and cold-reset before switching packs. CI debug signing can differ between runs; if uninstall is required, preserve logs and cold-reset first. Do not install over an active transfer. Never combine Pro 422 Advanced and 6K; obey existing 4K restrictions and power-cycle requirements. Test on noncritical shoots before relying on Cinema.
+CI builds both separately, runs transfer safety tests and verifies embedded assets against the pinned payloads. Both variants retain the same application ID and recovery interlock when updated with the same signing key. Finish receipt verification, disconnect and full cold-reset before switching packs. CI debug signing can differ between runs; if uninstall is required, preserve logs and cold-reset first. Do not install over an active transfer. Never combine Pro 422 Advanced and 6K; obey existing 4K restrictions and power-cycle requirements. The archive remains 296960 bytes (15 chunks); transport and safety tests are unchanged.
 
 Historical v0.7.0 documentation follows (some earlier status statements are historical, not current release claims).
 

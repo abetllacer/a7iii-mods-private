@@ -1,10 +1,10 @@
 """Verify and package an explicitly selected repository bundle for Android."""
 import argparse, ast, hashlib, io, json, pathlib, shutil, tarfile
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-CINEMA_SOURCE = "ae1f689a1f47c5048db486cf6160ecbce19f4671"
+CINEMA_SOURCE = "cc83a08a429a646434cbcd04517c94740a5d8e07"
 CINEMA_PINS = {
-    "MLV2.TAR": (296960, "5deb0644130093703a35927ca13e199d2ffab49353ce5f2daea993237ffd4ca5"),
-    "libJit.so": (17116, "00d8b7a341db893fbc0dec993e01d0ab4e691f3e1a262a4fc9b63118f9da5cde"),
+    "MLV2.TAR": (296960, "c9dd80f09f233771001836853f17599b2ddcb67ab868d62f5a3e9d29b0d64d7d"),
+    "libJit.so": (17116, "34e2c16bcc884bb34017650f3725c747248217b86b80bb01797853c5b51a81a8"),
 }
 STABLE_PINS = {
     "MLV2.TAR": (286720, "128439d9861bddefee652d9cb51b3ff8e1d1d81ac9c9a83c304845e88fb9f6d8"),

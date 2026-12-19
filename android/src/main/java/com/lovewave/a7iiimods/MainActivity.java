@@ -81,7 +81,7 @@ public final class MainActivity extends Activity {
         TextView title=heading(BuildConfig.CINEMA_PACK?"A7 III CINEMA MODS":"A7 III MODS",28);title.setGravity(Gravity.CENTER);add(root,title,4);
         TextView version=label("Firmware 4.04 · "+BuildConfig.VERSION_NAME,13,MUTED);version.setGravity(Gravity.CENTER);add(root,version,24);
         cameraLine=heading("Checking USB…",17);cameraLine.setGravity(Gravity.CENTER);add(root,cameraLine,16);
-        TextView prep=label("Use a charged, cold-reset ILCE-7M3 (battery out 10–15s), empty SD slots, Bluetooth off and Mass Storage USB. Storage must be unmounted. Tap Apply Mods only after confirming these requirements. Experimental RAM install."+(BuildConfig.CINEMA_PACK?" CINEMA PACK — camera-verified features; experimental branch. Finish any previous receipt verification and cold-reset the camera before switching packs. Pro 422 Advanced and 6K are mutually exclusive. Never use 4K with 6K enabled.":"") ,12,MUTED);prep.setGravity(Gravity.CENTER);add(root,prep,16);
+        TextView prep=label("Use a charged, ILCE-7M3 FW 4.04 with a full cold reset (power OFF, remove battery, switch ON for 5s, switch OFF, wait 10s, reinsert battery and power ON), empty SD slots, Bluetooth off and Mass Storage USB. Storage must be unmounted. Tap Apply Mods only after confirming these requirements. Experimental RAM install."+(BuildConfig.CINEMA_PACK?" CINEMA PACK — shared GPU hub and restart fixes reported camera-verified; RAM mods remain experimental. Finish any previous receipt verification and cold-reset the camera before switching packs. Pro 422 Advanced and 6K are mutually exclusive. Never use 4K with 6K enabled.":"") ,12,MUTED);prep.setGravity(Gravity.CENTER);add(root,prep,16);
         install=button(BuildConfig.CINEMA_PACK?"Apply Cinema Mods":"Apply Mods",true);add(root,install,22);
         LinearLayout progressHeader=row();progressHeader.setGravity(Gravity.CENTER_VERTICAL);
         status=label("Ready",15,INK);progressHeader.addView(status,new LinearLayout.LayoutParams(0,-2,1));
@@ -147,7 +147,7 @@ public final class MainActivity extends Activity {
         }else if(s.startsWith("Payload delivered")){
             message="Disconnect USB to use MODS. Keep the battery inserted. Reconnect after MODS appears for automatic receipt verification.";
         }else if(s.startsWith("Readback passed")){
-            message="Remove the camera battery for 10–15 seconds, reinsert, and reconnect USB to continue.";color=GREEN;
+            message="Full cold reset: power OFF, remove battery, switch ON for 5s, switch OFF, wait 10s, reinsert battery, power ON, and reconnect USB.";color=GREEN;
         }else if(s.startsWith("Stopped:")||s.startsWith("Receipt verification stopped:")||s.startsWith("Outcome unverified")||s.startsWith("Receipt incomplete")){
             message="Do not retry automatically. Open the technical log for the reason and recovery instructions.";color=AMBER;
         }
@@ -204,7 +204,7 @@ public final class MainActivity extends Activity {
         if(getPreferences(MODE_PRIVATE).getBoolean(PENDING,false)){
             // Exceptional recovery path: never send another executable if activation may have happened.
             showStep(new AlertDialog.Builder(this).setTitle("Previous installation pending")
-                .setMessage("If MODS is still visible, read the receipt without reinstalling. If you have already disconnected, removed the battery for 10–15 seconds and confirmed stock operation, start a fresh install instead.")
+                .setMessage("If MODS is still visible, read the receipt without reinstalling. If you have already disconnected, performed a full cold reset (power OFF, remove battery, switch ON 5s, switch OFF, wait 10s, reinsert, power ON) and confirmed stock operation, start a fresh install instead.")
                 .setNegativeButton("Cancel",null)
                 .setNeutralButton("Cold-reset done",(d,w)->{
                     if(!connectedNow())return;
@@ -218,7 +218,7 @@ public final class MainActivity extends Activity {
         boolean previousVerified=last.startsWith("Installation receipt verified")||last.startsWith("Verified install receipt");
         if(recovery&&!previousVerified){
             showStep(new AlertDialog.Builder(this).setTitle("Recovery required")
-                .setMessage("Previous operation did not finish normally. Disconnect after transfer stops, remove battery for 10–15 seconds, confirm normal stock operation and reconnect. No SD cards or mounted storage.")
+                .setMessage("Previous operation did not finish normally. Disconnect after transfer stops, power OFF, remove battery, switch ON 5s, switch OFF, wait 10s, reinsert, power ON, confirm normal stock operation and reconnect. No SD cards or mounted storage.")
                 .setNegativeButton("Cancel",null).setPositiveButton("Cold-reset done",(d,w)->{if(connectedNow())startDirect();}));
             return;
         }
@@ -361,22 +361,22 @@ public final class MainActivity extends Activity {
                     if(!getPreferences(MODE_PRIVATE).edit().putBoolean(RECOVERY,false).putBoolean("diag_passed",false).commit())throw new IOException("Could not save diagnostic result");
                     runOnUiThread(()->diagnosticPassed=true);
                     stage("Readback passed • one RAM install available",100);
-                    append("No mod files uploaded. Cold-reset the same camera by removing the battery for 10–15 seconds; reconnect and confirm the checklist. Permit is single-use and valid only in this app session.");
+                    append("No mod files uploaded. Full cold-reset the same camera: power OFF, remove battery, switch ON 5s, switch OFF, wait 10s, reinsert, power ON; reconnect and confirm the checklist. Permit is single-use and valid only in this app session.");
                 }else if(diagnosticOnly&&clean){
                     stage("USB diagnostic passed • installation locked",100);
                     append("No mod files uploaded. Pass a fresh temporary file readback to enable one experimental RAM install.");
                 }else if(!diagnosticOnly&&clean&&SafeTransfer.receiptOk(receipt)){
                     getPreferences(MODE_PRIVATE).edit().putBoolean(PENDING,false).commit();
                     stage("Verified install receipt received",100);
-                    append("Check MENU tab 7 manually. Battery removal is required before another installation.");
+                    append("Check MENU tab 7 manually. A full cold reset is required before another installation.");
                 }else if(!diagnosticOnly&&getPreferences(MODE_PRIVATE).getBoolean(PENDING,false)&&clean){
                     nextReceipt=true;stage("Payload delivered • installation verification pending",100);
                     append("Disconnect USB after transfer stops; keep battery inserted. Let camera return to shooting mode and check MODS tab 7. Reconnect to finish receipt verification. Do not reinstall.");
                 }else{
                     stage("Outcome unverified • recovery required",100);
-                    append("Do not retry. Disconnect after transfer stops, switch off and remove battery for 10–15 seconds. Confirm stock operation before another attempt.");
+                    append("Do not retry. Disconnect after transfer stops, power OFF, remove battery, switch ON 5s, switch OFF, wait 10s, reinsert and power ON. Confirm stock operation before another attempt.");
                 }
-            }catch(Exception e){stage("Stopped: "+e.getMessage(),0);append("Do not retry automatically. If camera is unresponsive, disconnect only after transfer has stopped, switch off and remove battery for 10–15 seconds.");}
+            }catch(Exception e){stage("Stopped: "+e.getMessage(),0);append("Do not retry automatically. If camera is unresponsive, disconnect only after transfer has stopped, power OFF, remove battery, switch ON 5s, switch OFF, wait 10s, reinsert and power ON.");}
             finally{if(wake!=null&&wake.isHeld())wake.release();final boolean receiptNext=nextReceipt;runOnUiThread(()->{busy=false;safetyConfirmed=false;resetConfirmed=false;if(!live())return;refresh();if(receiptNext)waitForReceiptReconnect();});}
         },"camera-usb").start();
     }
