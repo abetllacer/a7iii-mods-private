@@ -89,3 +89,19 @@ Stop and pull the battery if the camera freezes, restarts, shows a recording or 
 
 Credits: AlexAzarcoya97 (OpenGate7M3, R726), ivica00 / AlphaPrism contributors (bionz-x-research, prism-mods,
 MLV2), ArcaneLantern (A7 III open-gate kit research). Upstream licences: `LICENSE-UPSTREAM-*.txt` (MIT).
+
+## Camera results
+
+**Test 1a (2026-12-20, log 20261220_145259):**
+- R726 applied in P: 209 units / 409 bytes, readback OK, `guard_ro=40`.
+- OFF in P restored all 209 units.
+- Every later ON was Probe, which wrote nothing. No clip was recorded with R726 on.
+
+**Test 1b (2026-12-20, log 20261220_145720):**
+- R726 applied in P (same result).
+- Clips C0011 (28 s) and C0012 (5.5 s): 3840×2160, 23.976p, about 100 Mb/s, 8-bit 4:2:0. Frame counts match the
+  durations, so no frames were dropped. No wrap or line artifacts in the blurred bottom area (row-mean variation
+  under 0.05 levels).
+- Squeeze **not confirmed**: there is no stock clip of the same scene to compare, and nothing round is in shot.
+- OFF was refused with `gate stills_views=0` (photo-mode views not found), so R726 stayed held until the battery
+  pull. It is not known whether the dial was on P at that moment.
