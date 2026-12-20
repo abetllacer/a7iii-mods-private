@@ -3,7 +3,7 @@
 `FalseColor.mod`, menu name **False Color**. While ON, the **rear LCD** shows a black-and-white picture with exposure
 bands in colour. It is display-only: recordings, HDMI and the EVF are not changed.
 
-Status (2026-12-19): **v2.4, implemented and offline verified (47 Unicorn tests), not yet camera-tested.**
+Status (2026-12-20): **v2.4, camera test 5 logs look right on the LCD (ON, palette changes, EVF return, OFF); owner's visual check pending.** 47 Unicorn tests.
 - Camera tests 2–4: false colour works on the LCD.
 - Test 3: after the EVF the watcher gave up for the session (fixed in v2.3).
 - Test 4: the first ON was slow, and Atomos needed OFF/ON. v2.4 makes ON and palette changes ask Sony directly.
@@ -188,6 +188,20 @@ by about one knot.
 - **Palette change:** the request was taken after 1070 ms (menu open).
 - **Second session (after recording):** OFF's request was taken in 20 ms, but the LCD stayed in false colour
   (`fc_off_kick 01020014`). v2.1 retries and logs Sony's apply flag (`fc_app`).
+
+## Camera test 5 (2026-12-20, v2.4)
+
+From the logs only (`camera_logs/20261220_132408`, not committed); the owner's own observations are still to come.
+- **ON:** false colour on the LCD 20 ms after ON in both sessions (`fc_on_kick 11020014`). The slow first ON of
+  test 4 is gone.
+- **Palette changes:** 6 changes (Atomos → Rec709 → S-Log3 → Atomos, twice). Sony took every direct request in
+  about 120 ms (`fc_cfg_kick 11020078`).
+- **Back from the EVF:** 3 returns. One came back with no request (Sony's own redraw used our values); two needed
+  one request each and showed false colour 0.2 s and 0.6 s later.
+- **OFF:** stock LCD 20 ms after OFF (`fc_off_kick 11010014`); 8 of 8 requests taken in session 1.
+- **End of session 2:** Sony reloaded its stock values once more (most likely the USB screen for the fetch) and the
+  log ends before the watcher asked again. False Color was still ON at the fetch.
+- The probe's recording flag stayed 0 in its 20 samples (the first ~60 s only), so the logs don't show a recording.
 
 ## Camera test 4 (2026-12-19, v2.3)
 
