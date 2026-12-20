@@ -123,3 +123,13 @@ MLV2), ArcaneLantern (A7 III open-gate kit research). Upstream licences: `LICENS
 - Squeeze **not confirmed**: there is no stock clip of the same scene to compare, and nothing round is in shot.
 - OFF was refused with `gate stills_views=0` (photo-mode views not found), so R726 stayed held until the battery
   pull. It is not known whether the dial was on P at that moment.
+
+**Test 2, Playback route (2026-12-20, build a2, log 20261220_151510):** the dial stayed on Movie throughout.
+- R726 ON from the Playback menu: applied, 209 units / 409 bytes, readback OK. OFF from Playback restored all
+  209. Probe from Playback wrote nothing. A second R726 ON applied the same way.
+- In Playback with MENU open, the gate read `stills_views=3 playback=open rec=no`: the photo screen layers also
+  exist in Playback, and Sony's playback check agrees.
+- Clips: C0014 stock, C0015 R726. Both are 4K 23.976p with no dropped frames; the scene was not moved between
+  them. Against C0014, C0015 measures **0.845× vertically** (R726's expected squeeze is 0.84375) and 1.00×
+  horizontally, centred within 2 px at 540-line scale. So R726 took effect after returning from Playback.
+- The log ends with R726 still applied (no final OFF); a battery pull returns everything to stock.
