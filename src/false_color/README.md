@@ -239,6 +239,21 @@ movie plane is in im.elf's maps; checked every 0.5 s) and with no Sony menu / Fn
 - **Second session (after recording):** OFF's request was taken in 20 ms, but the LCD stayed in false colour
   (`fc_off_kick 01020014`). v2.1 retries and logs Sony's apply flag (`fc_app`).
 
+## v2.8 legend Test patches (2026-12-20)
+
+Camera, pack a5 (owner's photos, no logs fetched): the v2.7 legend did not look like the preview at all. The photos
+show why: **everything drawn on the OSD also passes the panel table**. Sony's black bars and our black legend box
+show green, Sony's white text and our white digits show blue (Rec709 palette). So the legend's colours are
+false-coloured a second time. Fitting simple models to the photo (RGB or YCbCr fed to the table, inverted or not,
+channel swaps) found no match: phone photos of the LCD are too inaccurate to work the mapping out.
+One of the two photos also shows video colours that fit no palette (maybe Sony's stock chroma back with our tables
+still in); the logs of that run were not fetched.
+
+v2.8 adds **Legend: Test**: the black box, then row 1 = the plane's 16 greys (level 0..15, left to right) and row 2 =
+red, green, blue, cyan, magenta, yellow, half red, half green. One photo per palette (lens cap on, so the picture is
+the palette's 0 IRE colour) shows where each drawn colour lands. If the greys land on the palette in order, the
+next legend draws greys and lets the panel colour them, which matches the false colour by construction.
+
 ## v2.7 legend (2026-12-20, not yet on the camera)
 
 Owner: the v2.6 legend looked stepped and did not match the false colour. v2.7 draws one smooth gradient instead of

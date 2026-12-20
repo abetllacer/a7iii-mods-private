@@ -158,7 +158,7 @@ static const uint8_t LEG_FP[5][16] = {
  * number of fillRect calls as v2.6 (each costs about 0.14 ms per Sony frame, camera test 6). The runs are worked
  * out once per palette / mode change, not per frame. Shown only while the LCD shows false colour, in movie mode,
  * with no Sony menu up. */
-#define CFG_LEGEND     1u          /* submenu byte 1: 0 Off, 1 On */
+#define CFG_LEGEND     1u          /* submenu byte 1: 0 Off, 1 On, 2 Test patches (v2.8) */
 #define FC_CANVAS_IN_SCENE 0x404u  /* canvas byte: 1 = Sony is inside a scene (Cinema HUD, verified) */
 #define LEG_X0         120         /* x of 0 IRE; 4 px per IRE, so 100 IRE = x 520 */
 #define LEG_BOX_X      100
@@ -168,6 +168,7 @@ static const uint8_t LEG_FP[5][16] = {
 #define LEG_BAR_Y      401
 #define LEG_BAR_H      15
 #define LEG_W          400         /* 0-100 IRE */
+#define LEG_T2_Y       419         /* Test: second patch row */
 #define LEG_MAX_RUNS   128u        /* 4-bit runs: 75-95 per palette (offline estimate); 3-bit if ever more */
 #define LEG_TICK_Y     416
 #define LEG_NUM_Y      423         /* digits 8 x 14 px, 2 px strokes, 3 px apart */
@@ -254,7 +255,7 @@ struct fc_state {
 };
 
 /* Submenu option bytes at __smod_bss + 0 (pack: --submenu-bss-off 0): [0] palette 0 Rec709, 1 S-Log3, 2 Atomos,
- * 3 Skin; [1] legend 0 Off, 1 On. */
+ * 3 Skin; [1] legend 0 Off, 1 On, 2 Test. */
 #define STATE_OFF 8u
 #define S ((volatile struct fc_state *)(__smod_bss + STATE_OFF))
 #define CFG(i) (__smod_bss[(i)])
@@ -785,6 +786,19 @@ static __attribute__((noinline)) void fc_leg_draw(volatile struct fc_state *s)
         fc_tlog(s, "fc_leg_runs", n | p << 16 | (m & 0xffu) << 24);
     }
     fc_fill(cv, LEG_BOX_X, LEG_BOX_Y, LEG_BOX_W, LEG_BOX_H, 0x000000u);
+    if (CFG(CFG_LEGEND) == 2u) {
+        /* Test (v2.8, camera calibration): everything drawn on the OSD also passes the panel table, so the legend's
+         * own colours get false-coloured a second time (camera, 2026-12-20: black box green, white digits blue).
+         * Row 1: the plane's 16 greys (4-bit level 0..15, left to right); row 2: red, green, blue, cyan, magenta,
+         * yellow, half red, half green. One photo per palette shows where each drawn colour lands. */
+        for (uint32_t i = 0u; i < 16u; i++)
+            fc_fill(cv, LEG_X0 + 25 * (int)i, LEG_BAR_Y, 24, LEG_BAR_H, (i * 17u) * 0x010101u);
+        static const uint32_t TCOL[8] = { 0xff0000u, 0x00ff00u, 0x0000ffu, 0x00ffffu,
+                                          0xff00ffu, 0xffff00u, 0x880000u, 0x008800u };
+        for (uint32_t i = 0u; i < 8u; i++)
+            fc_fill(cv, LEG_X0 + 50 * (int)i, LEG_T2_Y, 48, LEG_BAR_H, TCOL[i]);
+        goto done;
+    }
     for (uint32_t i = 0u; i < s->leg_nrun && i < LEG_MAX_RUNS; i++)   /* smooth gradient, one rect per shade */
         fc_fill(cv, LEG_X0 + s->leg_run[i].x, LEG_BAR_Y, s->leg_run[i].w, LEG_BAR_H, s->leg_run[i].rgb);
     for (uint32_t i = 0u; i <= 10u; i++) {                      /* ticks every 10 IRE, numbers every 20 */
@@ -792,6 +806,7 @@ static __attribute__((noinline)) void fc_leg_draw(volatile struct fc_state *s)
         fc_fill(cv, LEG_X0 + 40 * (int)i - 1, LEG_TICK_Y, 2, lab ? 6 : 4, 0xffffffu);
         if (lab) fc_leg_num(cv, LEG_X0 + 40 * (int)i, LEG_NUM_Y, 10u * i);
     }
+done:
     if (!in_scene) ((void (*)(void))fc_obj_api[5])();
     uint32_t dt = cs_now_ms() - t0;
     if (dt > s->leg_ms_max) s->leg_ms_max = dt;
