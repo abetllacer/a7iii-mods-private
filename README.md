@@ -30,6 +30,28 @@ Experimental, RAM-only Mod Loader v2 (`MLV2`) pack for the **Sony A7 III (`ILCE-
 
 ## Camera-Verified Proof
 
+### Open Gate 3:2 — 4K 24p + Arri Curves + Pro 422 Advanced 200M
+
+| Original camera recording — 3840 × 2160 (squeezed) | Desqueezed to 3:2 — 3840 × 2560 (color graded) |
+|---|---|
+| ![Original Open Gate test footage](docs/images/a7iii_opengate_original.webp) | ![Open Gate footage desqueezed and graded in post](docs/images/a7iii_opengate_desqueezed_graded.webp) |
+
+Test footage: **23.976 fps, 197.19 Mbps, H.264 4:2:2 (10-bit coded from an 8-bit sensor/ISP source)**. The camera records a squeezed 3840 × 2160 file; the 3840 × 2560 result shown here is desqueezed in post, not a native 3840 × 2560 recording. The original clip is compressed H.264, not RAW video.
+
+### False Color
+
+| False Color menu — S-Log3 palette and legend | Live false color exposure monitoring |
+|---|---|
+| <img src="docs/images/a7iii_false_color_menu.webp" alt="False Color menu on the Sony A7 III" width="360"> | <img src="docs/images/a7iii_false_color_live.webp" alt="Live False Color exposure mapping and legend on the rear LCD" width="360"> |
+
+### Open Gate, Face Track 120p & Cinema HUD
+
+| Open Gate 3:2 + Pro 422 Advanced enabled | HD 120p face detection + red recording frame and guides |
+|---|---|
+| <img src="docs/images/a7iii_opengate_mods_menu.webp" alt="Open Gate 3:2 and Pro 422 Advanced enabled in the MODS tab" width="360"> | <img src="docs/images/a7iii_face_track_120p_cinema_hud.webp" alt="Face detection during 120p recording with Cinema HUD red recording frame and guides" width="360"> |
+
+### Previous camera tests
+
 | MODS Tab | Pro 422 Advanced Submenu |
 |---|---|
 | ![MODS Tab](docs/images/mods_tab.jpg) | ![Pro 422 Advanced](docs/images/pro422_advanced_menu.jpg) |
