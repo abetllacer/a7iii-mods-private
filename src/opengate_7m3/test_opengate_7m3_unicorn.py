@@ -519,21 +519,21 @@ class TestOpenGateHooks(unittest.TestCase):
 
     def test_before_on_everything_passes_through(self):
         vm = HookCam(up.stock_image())
-        vm.col(1)
+        vm.col(2)
         self.assertEqual(vm.obj_send(lv_msg(1, 1)), 0)
         self.assertEqual(vm.sent[0][3], FRAME + 0x14)            # the caller's own message, unmodified
         self.assertEqual(vm.tkhd(3840, 2160)[1], 2160 << 16)
 
     def test_column_hook_replays_prologue(self):
         vm, img, log = self.on()
-        r = vm.col(1)
-        self.assertEqual((r["R2"], r["R3"]), (0, 1))
+        r = vm.col(2)
+        self.assertEqual((r["R2"], r["R3"]), (0, 2))
         self.assertEqual((r["R5"], r["R8"]), (0x21400000, 0x1234))
         self.assertEqual(r["R4"], 0xCAFE5A5A)                    # 5th argument through the replayed frame
         self.assertEqual(r["R7"], r["SP"] + 0x10)
-        self.assertEqual(vm.state()["col"], 1)
+        self.assertEqual(vm.state()["col"], 2)
         vm.col(0x0D)                                             # override cell: ignored
-        self.assertEqual(vm.state()["col"], 1)
+        self.assertEqual(vm.state()["col"], 2)
 
     def test_desqueeze_rewrites_auto_16_9_when_r726_held(self):
         vm, img, log = self.on()
@@ -542,7 +542,7 @@ class TestOpenGateHooks(unittest.TestCase):
         st = vm.state()
         self.assertEqual((st["applied"], st["s4k24"], st["col"]), (13, 1, 0xFF))
         before = bytes(img)
-        vm.col(1)
+        vm.col(2)
         for send in (vm.obj_send, vm.biz_send):
             with self.subTest(path=send.__name__):
                 src = lv_msg(1, 1)
@@ -558,15 +558,15 @@ class TestOpenGateHooks(unittest.TestCase):
                 self.assertEqual(out[:8] + out[0xA:0xC] + out[0x1D:], src[:8] + src[0xA:0xC] + src[0x1D:])
         self.assertEqual(vm.getprint, 1)
         self.assertEqual(bytes(img), before)                     # hooks never write av-cam memory
-        self.assertIn("DSQ obj col=01 s4k24=1 sel/lay/asp=010103 in=0,0,640,480 out=0,60,640,360 -> MAN", vm.log.decode())
+        self.assertIn("DSQ obj col=02 s4k24=1 sel/lay/asp=010103 in=0,0,640,480 out=0,60,640,360 -> MAN", vm.log.decode())
 
     def test_desqueeze_passes_through_otherwise(self):
         cases = {"option off": dict(dsq=1), "man": dict(msg=lv_msg(1, 0)), "line only": dict(msg=lv_msg(4, 1)),
-                 "column 0": dict(col=0), "30p now": dict(fps=2), "not held (refused)": dict(stills=False)}
+                 "column 0": dict(col=0), "column 1 (upstream's guess)": dict(col=1), "30p now": dict(fps=2), "not held (refused)": dict(stills=False)}
         for name, c in cases.items():
             with self.subTest(case=name):
                 vm, img, log = self.on(dsq=c.get("dsq", 0), stills=c.get("stills", True))
-                vm.col(c.get("col", 1))
+                vm.col(c.get("col", 2))
                 if "fps" in c:
                     vm.fps = c["fps"]
                 vm.obj_send(c.get("msg", lv_msg(1, 1)))
@@ -577,13 +577,29 @@ class TestOpenGateHooks(unittest.TestCase):
 
     def test_desqueeze_hdmi_bit_goes_out_unchanged_first(self):
         vm, img, log = self.on()
-        vm.col(1)
+        vm.col(2)
         src = lv_msg(5, 1)
         vm.obj_send(src)
         self.assertEqual(len(vm.sent), 2)
         self.assertEqual(vm.sent[0][4], src[:8] + bytes([4]) + src[9:])
         self.assertEqual(vm.sent[1][4][8:10], bytes([3, 0]))
         self.assertEqual(vm.state()["ds"][3], 1)                 # split counted
+
+    def test_desqueeze_log_first_12_then_changes(self):
+        vm, img, log = self.on()
+        vm.col(2)
+        for _ in range(14):
+            vm.obj_send(lv_msg(1, 1))
+        vm.col(0)                                                # photo column: stock, logged as a change
+        vm.obj_send(lv_msg(1, 1))
+        vm.obj_send(lv_msg(1, 1))
+        vm.col(2)
+        vm.obj_send(lv_msg(1, 1))
+        lines = [x for x in vm.log.decode().splitlines() if x.startswith("DSQ ")]
+        self.assertEqual(len(lines), 14)
+        self.assertTrue(lines[12].startswith("DSQ obj col=00") and lines[12].endswith("-> stock"))
+        self.assertTrue(lines[13].startswith("DSQ obj col=02") and "-> MAN" in lines[13])
+        self.assertEqual(vm.state()["ds"][:3], (17, 15, 2))   # 15 rewritten, 2 photo-column skips
 
     def test_tag_main_and_proxy_when_r726_held(self):
         vm, img, log = self.on()
@@ -602,14 +618,14 @@ class TestOpenGateHooks(unittest.TestCase):
                 vm, img, log = self.on(**kw)
                 self.assertEqual(vm.tkhd(3840, 2160)[1], 2160 << 16)
         vm, img, log = self.on()                                 # 30p seen by a later layout message
-        vm.col(1)
+        vm.col(2)
         vm.fps = 2
         vm.obj_send(lv_msg(1, 1))
         self.assertEqual(vm.tkhd(3840, 2160)[1], 2160 << 16)
 
     def test_off_restores_and_hooks_go_quiet(self):
         vm, img, log = self.on()
-        vm.col(1)
+        vm.col(2)
         log = vm.run(vm.m["off"], (0, 0, 0, 0), reason=0)
         self.assertIn(" hooks(off) dsq=1.185x tag=3:2 live=1", log)   # logged before the restore
         self.assertEqual(vm.state()["applied"], 0)
@@ -624,7 +640,7 @@ class TestOpenGateHooks(unittest.TestCase):
         log = vm.run(SYMS["symbols"]["og_cfg"], (1, 1, 0, 0), reason=2)
         self.assertIn(" hooks(cfg) dsq=off tag=off live=1", log)
         self.assertEqual(bytes(img), before)
-        vm.col(1)
+        vm.col(2)
         vm.obj_send(lv_msg(1, 1))
         self.assertEqual(vm.sent[0][3], FRAME + 0x14)            # desqueeze Off now
         self.assertEqual(vm.tkhd(3840, 2160)[1], 2160 << 16)     # tag Off now

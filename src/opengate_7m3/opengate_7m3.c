@@ -1,4 +1,4 @@
-/* A7 III MODS adaptation (experimental/opengate-r726, build "a7mods-a4") of upstream OpenGate7M3 v27.
+/* A7 III MODS adaptation (experimental/opengate-r726, build "a7mods-a5") of upstream OpenGate7M3 v27.
  * Upstream: AlexAzarcoya97/prism-mods baf5237 mods/opengate_7m3/opengate_7m3.c (MIT, see LICENSE-UPSTREAM-prism-mods.txt);
  * tables og_avcam_sites.h / og_libmpr_sites.h are upstream byte for byte (regenerated from our 4.04 av-cam.bin with
  * upstream tools/research/opengate_7m3_plan.py at d4d4581: identical, table digest 95c68890281ff8ac).
@@ -24,6 +24,11 @@
  *      live view and EVF shown at 3:2) and "3/2 File Tag" (libmpr tkhd display height 2160 -> 2560, port of the
  *      a6400 OpenGate v3 hook). Four code hooks (libBizFw, 2 x libObj, libmpr), written and removed by the loader;
  *      no av-cam byte, no Sony setting. See the og_hooks section.
+ *   6. (a5, 2026-12-20) Desqueeze column 2, not upstream's column 1. Camera log 2026-12-20 19:52 (a4, R726
+ *      applied, movie 4K 24p, Playback -> movie): every live-view layout message had OBJRENDERER column 2 and
+ *      aspect 0, so a4 never rewrote one. Upstream's "column 1 = 16:9 pin" (aspect 2 -> column 1) was a static
+ *      guess, never run on a camera. a5 rewrites only column 2 (the movie live view seen on our camera); photo
+ *      columns stay stock. The log also keeps every change of column or decision (up to 32 lines).
  * Never writes 0x6433ccac, 0x635d6106, 0x63957d66, 0x63957fe2, 0x63957624, 0x63689922 (tests check the tables).
  */
 /* Open Gate 7M3 (SMOD v2 + SMNU submenu) -- ILCE-7M3 FW 4.04 only. EXPERIMENTAL, NOT TESTED ON A CAMERA.
@@ -152,7 +157,7 @@
 #ifndef OG_DEV_MENU
 #define OG_DEV_MENU 0
 #endif
-#define OG_A7MODS_BUILD "a7mods-a4"
+#define OG_A7MODS_BUILD "a7mods-a5"
 
 #define OG_MAGIC 0x4f473733u /* "OG73" */
 
@@ -207,11 +212,12 @@ struct og_state {
      * loader zeroes the bss at every ON (before og_on), so all of it starts at 0. */
     uint32_t lb_base;            /* libbackup.so base for the Record Setting reads (0 = not found / not 4.04) */
     uint8_t  s4k24;              /* 1 = the last Record Setting read was XAVC S 4K 24p (the tag hook reads only this) */
-    uint8_t  ds_col;             /* last OBJRENDERER target column (0xFF unknown; 1 = 16:9 pin) */
+    uint8_t  ds_col;             /* last OBJRENDERER target column (0xFF unknown; 2 = movie live view, a5) */
     uint8_t  ds_nlog;            /* layout messages logged since ON (bounded) */
     uint8_t  tg_nlog;            /* tkhd calls logged since ON (bounded) */
     uint32_t ds_seen, ds_rw, ds_skip, ds_split, ds_rerr, ds_ncol;
     uint32_t tg_seen, tg_rw;
+    uint8_t  ds_lkey;            /* a5: column | 0x80 if rewritten, of the last logged layout message */
 };
 
 /* ---------------------------------------------------------------- platform layer */
@@ -1677,17 +1683,18 @@ static int og_gate_setting(void) {
  * LV desqueeze (upstream LiveView Desqueeze 7M3, option "1.185x OG 3:2" only): live view is placed with one 0x28-byte
  * VDF_PRM_INPUT_SET_YUV_LAYOUT message (+0x08 sel 1 panel / 2 EVF / 4 Line, +0x09 1 AUTO / 0 MAN, +0x0C In,
  * +0x14 Out in the logical 640x480 raster, +0x1C aspect). An AUTO message for the panel / EVF while OBJRENDERER's
- * target column is 1 (16:9 pin) goes out as a MAN copy with Out = (0, 27, 640, 426): the whole 16:9 pin in a 3:2
+ * target column is 2 (movie live view on our camera, change 6; upstream assumed 1) goes out as a MAN copy with Out = (0, 27, 640, 426): the whole 16:9 pin in a 3:2
  * window, which undoes R726's 1.185x vertical squeeze on screen. Line (HDMI) bits go out unchanged in a separate copy.
  * The encoder does not read this message (display path), so recordings are unchanged [inference, upstream].
  *
  * 3:2 tag: tkhd width x height 3840 x 2160 -> 3840 x 2560 (main clip) and 1280 x 720 -> 1280 x 853.33 (proxy), so
  * players that honour tkhd show 3:2. The encoded picture stays 3840 x 2160. The tag hook runs in the recorder's
  * thread and never calls Sony code except the original serializer: it reads only the cached s4k24 flag. */
-#define DS_COL_16_9    1u
+#define DS_COL_MOVIE   2u          /* change 6: movie 4K live view column seen on the camera (aspect 0) */
 #define DS_COL_OVERRIDE 0x0Du
 #define DS_COL_UNKNOWN 0xFFu
-#define DS_LOG_MAX     12u
+#define DS_LOG_FIRST   12u         /* every message up to here, then only changes of column / decision */
+#define DS_LOG_MAX     32u
 #define TG_LOG_MAX     8u
 #define FP16(v)        ((uint32_t)(v) << 16)
 
@@ -1741,8 +1748,10 @@ __attribute__((noinline)) static int og_ds_send(int kind, void *ctx, const uint8
 }
 
 static void og_ds_log_stock(int kind, const uint8_t *m, int rw) {
-    if (ST->ds_nlog >= DS_LOG_MAX) return;
+    uint8_t key = (uint8_t)((ST->ds_col & 0x7Fu) | (rw ? 0x80u : 0u));
+    if (ST->ds_nlog >= DS_LOG_MAX || (ST->ds_nlog >= DS_LOG_FIRST && key == ST->ds_lkey)) return;
     ST->ds_nlog++;
+    ST->ds_lkey = key;
     lbuf_t l;
     l.n = 0;
     lb_str(&l, kind ? "DSQ obj" : "DSQ biz");
@@ -1763,7 +1772,7 @@ static int og_ds_dispatch(int kind, void *ctx, const uint8_t *src) {
     if (!og_hooks_live()) return og_ds_send(kind, ctx, src);
     ST->s4k24 = og_read_s4k24();                       /* refresh: the tag hook reads only this flag */
     int rw = ST->cfg[CFG_DSQ] == 0u && ST->s4k24 && src[9] == 1u /* AUTO */ && (src[8] & 3u) != 0u &&
-             ST->ds_col == DS_COL_16_9;
+             ST->ds_col == DS_COL_MOVIE;
     og_ds_log_stock(kind, src, rw);
     if (!rw) {
         ST->ds_skip++;

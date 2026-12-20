@@ -1,8 +1,9 @@
 # Open Gate 3:2 (OpenGate7M3.mod) — A7 III MODS adaptation, EXPERIMENTAL
 
 Status (2026-12-20): **R726 camera-confirmed** (Camera results below: P → Movie route, Playback route, with Pro 422
-Advanced 4K24 200M). **a4 adds LV Desqueeze and the 3/2 File Tag: built and emulator-tested, not yet on the
-camera** (section "a4" below). Branch `experimental/opengate-r726`.
+Advanced 4K24 200M). **a4 added LV Desqueeze and the 3/2 File Tag**: on the camera the tag fired, the desqueeze did
+not (wrong layout column). **a5 (pack a9) fixes the desqueeze column, not yet on the camera** (section "a4 / a5"
+below). Branch `experimental/opengate-r726`.
 
 What it does: RAM-only port of upstream **OpenGate7M3 v27** (AlexAzarcoya97, prism-mods `baf5237`, research
 bionz-x-research `d4d4581`, MIT). R726 reads the full 3:2 sensor area at 4K 23.976p and squeezes it into the stock
@@ -20,7 +21,23 @@ bionz-x-research `d4d4581`, MIT). R726 reads the full 3:2 sensor area at 4K 23.9
   a 2026-12-09 clip recorded before this Open Gate mod existed, so Open Gate is not the trigger. The exact
   bitstream feature it refuses is not identified.
 
-## a4: LV Desqueeze and 3/2 File Tag (2026-12-20, not yet on the camera)
+## a4 / a5: LV Desqueeze and 3/2 File Tag (2026-12-20)
+
+**Camera run a4 (2026-12-20 19:52, pack a8, log `camera_logs/20261220_195213`):** applied from Playback (R726,
+`final_rb=ok`), `hooks(on) dsq=1.185x tag=3:2 s4k24=1`.
+- 3/2 File Tag: fired. Every 4K video track header went `w=0f000000 h=08700000 -> h=0a000000 r=00000000`
+  (3840 × 2160 → 3840 × 2560, serializer returned 0); audio tracks (w = h = 0) unchanged. Three video headers in the
+  log (the camera writes the header more than once per clip, or several clips; the log keeps the first 8 calls).
+  The 30p switch was seen (`s4k24=0` in one layout line, then 1 again). Clips not yet checked on the Mac.
+- LV Desqueeze: **did nothing.** All 12 logged layout messages had OBJRENDERER column **2** and aspect 0, and a4
+  only rewrote column 1 (upstream's static guess "aspect 2 → column 1 = 16:9"; upstream never ran it on a camera).
+- No OFF in the log (Open Gate was still ON when the logs were fetched).
+
+**a5 (pack a9):** the desqueeze rewrites column 2, the movie live view column seen on our camera, and nothing
+else (photo columns stay stock). What column 2 means in other modes is not traced: upstream labels aspect 0 as 4:3,
+so a photo Aspect Ratio of 4:3 *might* also be stretched while Open Gate is ON. The log now keeps the first 12
+layout lines and then every change of column or decision (up to 32), so a photo ↔ movie switch shows which column
+each mode uses.
 
 MENU → MODS → **Open Gate 3:2 >** now opens a submenu: Mod Status, **LV Desqueeze** (1.185x 3:2 / Off) and
 **3/2 File Tag** (On / Off). Both options default to on. Both act **only while R726 is applied and the Record
@@ -33,11 +50,11 @@ code hooks in im.elf libraries, written by the loader at Mod Status ON and remov
   (0, 27, 640, 426 in the 640×480 raster). HDMI keeps Sony's layout. Recordings are not changed (display path).
   - Takes effect at the next live-view layout, e.g. when you leave Playback or the menu. Changing the option
     while ON applies at the next layout too.
-  - Upstream never ran it on a camera or in QEMU; our emulator tests cover the message rewrite only.
+  - Upstream never ran it on a camera or in QEMU; our emulator tests cover the message rewrite only. a4 on our
+    camera proved the hooks run and see every layout message, but rewrote none (column 1 vs 2, above).
   - After Open Gate OFF the screen returns to normal at the next layout (photo ↔ movie switch). If the EVF stays
     stretched, switch modes once or power-cycle.
-  - If your photo Aspect Ratio is 16:9, photo live view is stretched too while Open Gate is ON (3:2, the default,
-    is not affected).
+  - Photo live view in 3:2 (the default) is not affected. Other photo aspect ratios are untested (see a5 above).
   - Cinema HUD guides and the False Color legend are drawn on the OSD and don't move with the taller picture.
 - **3/2 File Tag** (port of the a6400 OpenGate v3 tkhd hook, AlphaPrism-dev prism-research `mods/opengate_v3`):
   the clip's track header says 3840 × 2560 display size (proxy 1280 × 720 → 1280 × 853.33), so players that read
@@ -52,7 +69,7 @@ code hooks in im.elf libraries, written by the loader at Mod Status ON and remov
   "Recovering data") or 3240 × 2160 (less detail than now, and both processors' frame sizes would have to change).
 - Offline: hook sites checked unique in the 4.04 libBizFw / libObj / libmpr (sha 5ae5eaf8 / 1117453a / 16b0260a);
   no load-time relocation touches a hook window; the pack builder rejects any byte overlap between hooks of all
-  12 mods. Unicorn: 30 tests (20 earlier + 10 hook tests: prologue replays, register / stack balance, rewrite and
+  12 mods. Unicorn: 31 tests (20 earlier + 11 hook tests: prologue replays, register / stack balance, rewrite and
   pass-through cases, HDMI split, main / proxy tag, desc restored, OFF and cfg). Upstream writer tests: 68 run,
   14 skipped, all OK.
 - Log (`/tmp_bt/mods/opengate_7m3.log`): `hooks(on|off|cfg)` lines with counters, the first 12 layout messages
