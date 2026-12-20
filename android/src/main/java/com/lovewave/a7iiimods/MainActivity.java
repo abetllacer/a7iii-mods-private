@@ -78,11 +78,11 @@ public final class MainActivity extends Activity {
         });
         LinearLayout root=column();root.setGravity(Gravity.CENTER_VERTICAL|Gravity.CENTER_HORIZONTAL);root.setPadding(dp(24),dp(24),dp(24),dp(24));viewport.addView(root,new ScrollView.LayoutParams(-1,-2));
 
-        TextView title=heading(BuildConfig.CINEMA_PACK?"A7 III CINEMA MODS":"A7 III MODS",28);title.setGravity(Gravity.CENTER);add(root,title,4);
+        TextView title=heading(BuildConfig.CINEMA_PACK?"A7 III FINAL MODS":"A7 III MODS",28);title.setGravity(Gravity.CENTER);add(root,title,4);
         TextView version=label("Firmware 4.04 · "+BuildConfig.VERSION_NAME,13,MUTED);version.setGravity(Gravity.CENTER);add(root,version,24);
         cameraLine=heading("Checking USB…",17);cameraLine.setGravity(Gravity.CENTER);add(root,cameraLine,16);
-        TextView prep=label("Use a charged, ILCE-7M3 FW 4.04 with a full cold reset (power OFF, remove battery, switch ON for 5s, switch OFF, wait 10s, reinsert battery and power ON), empty SD slots, Bluetooth off and Mass Storage USB. Storage must be unmounted. Tap Apply Mods only after confirming these requirements. Experimental RAM install."+(BuildConfig.CINEMA_PACK?" CINEMA PACK — shared GPU hub and restart fixes reported camera-verified; RAM mods remain experimental. Finish any previous receipt verification and cold-reset the camera before switching packs. Pro 422 Advanced and 6K are mutually exclusive. Never use 4K with 6K enabled.":"") ,12,MUTED);prep.setGravity(Gravity.CENTER);add(root,prep,16);
-        install=button(BuildConfig.CINEMA_PACK?"Apply Cinema Mods":"Apply Mods",true);add(root,install,22);
+        TextView prep=label("Use a charged, ILCE-7M3 FW 4.04 with a full cold reset (power OFF, remove battery, switch ON for 5s, switch OFF, wait 10s, reinsert battery and power ON), empty SD slots, Bluetooth off and Mass Storage USB. Storage must be unmounted. Tap Apply Mods only after confirming these requirements. Experimental RAM install."+(BuildConfig.CINEMA_PACK?" FINAL UPDATE — Open Gate 3:2, False Color and Arri Curves v2. RAM mods remain experimental; S-Cinetone is not camera-tested. Finish any previous receipt verification and cold-reset before switching packs. Open Gate: NTSC 4K24 only; toggle in stills mode. Never combine Open Gate or Pro 422 Advanced with 6K; never use 4K with 6K enabled. Test before important shoots.":"") ,12,MUTED);prep.setGravity(Gravity.CENTER);add(root,prep,16);
+        install=button(BuildConfig.CINEMA_PACK?"Apply Final Mods":"Apply Mods",true);add(root,install,22);
         LinearLayout progressHeader=row();progressHeader.setGravity(Gravity.CENTER_VERTICAL);
         status=label("Ready",15,INK);progressHeader.addView(status,new LinearLayout.LayoutParams(0,-2,1));
         percent=label("",13,MUTED);progressHeader.addView(percent);add(root,progressHeader,8);

@@ -24,7 +24,7 @@ public final class SafeTransferTest {
     }
     static void require(boolean b,String msg){if(!b)throw new AssertionError(msg);}
     public static void main(String[] args)throws Exception{
-        for(int size:new int[]{286720,296960}) testPack(size);
+        for(int size:new int[]{286720,296960,358400}) testPack(size);
     }
     static void testPack(int size)throws Exception{
         byte[] PACK=new byte[size];

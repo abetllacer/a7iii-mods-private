@@ -1,10 +1,10 @@
 """Verify and package an explicitly selected repository bundle for Android."""
 import argparse, ast, hashlib, io, json, pathlib, shutil, tarfile
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-CINEMA_SOURCE = "cc83a08a429a646434cbcd04517c94740a5d8e07"
+CINEMA_SOURCE = "1e27dbdaf74d48f4e89d9b2c584e0a0be488a3c7"
 CINEMA_PINS = {
-    "MLV2.TAR": (296960, "c9dd80f09f233771001836853f17599b2ddcb67ab868d62f5a3e9d29b0d64d7d"),
-    "libJit.so": (17116, "34e2c16bcc884bb34017650f3725c747248217b86b80bb01797853c5b51a81a8"),
+    "MLV2.TAR": (358400, "eab022e2c911c4cfce109585407108c1d3bc2b2e14a6b7c5fec1350bbc1f5cdc"),
+    "libJit.so": (17116, "8777d5d9c2042d8c603416584549e41301896a78aa786b15cce4c82ed95364d1"),
 }
 STABLE_PINS = {
     "MLV2.TAR": (286720, "128439d9861bddefee652d9cb51b3ff8e1d1d81ac9c9a83c304845e88fb9f6d8"),
@@ -19,12 +19,12 @@ def literal_assignment(path, name):
 def fingerprint(data):
     return len(data), hashlib.sha256(data).hexdigest()
 def prepare(out, variant):
-    bundle = ROOT if variant == "stable" else ROOT/"experimental"/"cinema_update"
+    bundle = ROOT if variant == "stable" else ROOT/"experimental"/"final_update"
     expected = STABLE_PINS if variant == "stable" else CINEMA_PINS
     manifest = json.loads((bundle/"manifest.json").read_text())
     if (manifest.get("target"), manifest.get("firmware")) != ("ILCE-7M3", "4.04"):
         raise ValueError("Wrong camera or firmware")
-    if variant == "cinema" and (manifest.get("stable") is not False or manifest.get("version") != "cinema-update-experimental"):
+    if variant == "cinema" and (manifest.get("stable") is not False or manifest.get("version") != "final-update-20261220"):
         raise ValueError("Missing experimental pack marker")
     if variant == "stable" and manifest.get("stable") is False:
         raise ValueError("Experimental pack cannot be packaged as stable")
@@ -41,9 +41,9 @@ def prepare(out, variant):
     if expected["MLV2.TAR"][1].encode("ascii") not in payload["libJit.so"]:
         raise ValueError("Bootstrap does not contain the TAR pin")
     mods = {name for name in manifest["files"] if name.endswith(".mod")}
-    required = {"CinemaHUD.mod", "Pro422Advanced.mod", "Face120p.mod"} if variant == "cinema" else {"Pro422Bitrate.mod"}
+    required = {"CinemaHUD.mod", "Pro422Advanced.mod", "Face120p.mod", "FilmSims3D.mod", "RecipeLab.mod", "ArriCurves.mod", "MenuTouchFull.mod", "NoTvNag.mod", "Sixk2430.mod", "ModsTabLook.mod", "OpenGate7M3.mod", "FalseColor.mod"} if variant == "cinema" else {"Pro422Bitrate.mod"}
     forbidden = {"Pro422Bitrate.mod"} if variant == "cinema" else {"CinemaHUD.mod", "Pro422Advanced.mod", "Face120p.mod"}
-    if not required <= mods or forbidden & mods or len(mods) > 16:
+    if not required <= mods or forbidden & mods or len(mods) > 16 or (variant == "cinema" and mods != required):
         raise ValueError("Unexpected mod inventory")
     with tarfile.open(fileobj=io.BytesIO(payload["MLV2.TAR"]), mode="r:") as tar:
         members = tar.getmembers()
@@ -77,7 +77,7 @@ def prepare(out, variant):
         if not source.is_file():
             raise ValueError(f"Required license missing: {name}")
         shutil.copyfile(source, out/("license-"+name))
-    (out/"credits.txt").write_text("Upstream credits: ivica00 / AlphaPrism-dev/prism-research (MIT); ma1co / Sony-PMCA-RE (MIT); voxivoid / recipe-lab-sony-pmca (GPL-3.0); nolan2628 / ZVE10-Plugin (GPL-3.0). Integration: abetllacer. See bundled license files and repository README.\\n", encoding="utf-8")
+    (out/"credits.txt").write_text("Upstream credits: ivica00 / AlphaPrism-dev/prism-research (MIT); ma1co / Sony-PMCA-RE (MIT); voxivoid / recipe-lab-sony-pmca (GPL-3.0); nolan2628 / ZVE10-Plugin (GPL-3.0). Open Gate research: AlexAzarcoya97, AlphaPrism contributors and ArcaneLantern (see repository notices). Integration: abetllacer. See bundled license files and repository README.\\n", encoding="utf-8")
     print(f"Verified {variant} pack ({len(mods)} mods), TAR {expected['MLV2.TAR'][1]}")
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()

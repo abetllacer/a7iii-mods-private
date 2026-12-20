@@ -10,10 +10,10 @@ android {
         applicationId 'com.lovewave.a7iiimods'
         minSdk 28
         targetSdk 35
-        versionCode cinema ? 16 : 11
-        versionName cinema ? '0.8.4-cinema-stability' : '0.7.0-rc1'
+        versionCode cinema ? 17 : 11
+        versionName cinema ? '0.9.0-final-update' : '0.7.0-rc1'
         buildConfigField 'boolean', 'CINEMA_PACK', cinema ? 'true' : 'false'
-        manifestPlaceholders = [appLabel: cinema ? 'A7 III MODS Cinema' : 'A7 III MODS']
+        manifestPlaceholders = [appLabel: cinema ? 'A7 III MODS Final' : 'A7 III MODS']
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
