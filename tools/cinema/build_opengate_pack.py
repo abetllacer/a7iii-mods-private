@@ -3,7 +3,7 @@
 
 Contents: the exact entries of the stable Cinema Update pack (experimental/cinema_update/MLV2.TAR, sha-pinned:
 loader core + 10 mods, byte for byte) plus OpenGate7M3.mod ("Open Gate 3:2", src/opengate_7m3/build/) and
-FalseColor.mod ("False Color" v2.6, src/false_color/build/, sha-pinned to the camera-tested build).
+FalseColor.mod ("False Color" v2.7 smooth legend, src/false_color/build/, sha-pinned; v2.6 was camera-tested).
 Nothing else is rebuilt. The production root pack and experimental/cinema_update/ are checked unchanged before
 and after. Outputs: MLV2.TAR, libJit.so, manifest.json, run_a7m3_ram_test.py (Cinema runner copy with these pins
 and the Open Gate log), BUILD_INFO.txt, SHA256SUMS.
@@ -28,7 +28,7 @@ OG_MOD = ROOT / "src" / "opengate_7m3" / "build" / "OpenGate7M3.mod"
 OG_NAME = "OpenGate7M3.mod"
 FC_MOD = ROOT / "src" / "false_color" / "build" / "FalseColor.mod"
 FC_NAME = "FalseColor.mod"
-FC_SHA = "e5579b586bbd2ac81612c30ca68078221a76b34c2a14f9e9b96ef0208bb4d99a"   # v2.6, camera test 6 (2026-12-20)
+FC_SHA = "f22e378fb8e934d9b833b01e547cf9bb3cda26c721617aa738f8e080aa7ecb06"   # v2.7 smooth legend (not yet on camera)
 FC_LOG = "/tmp_bt/mods/false_color.log"
 V2_MAX_MODS = 12                   # mlv2 core.c V2_MAX_MODS (the tighter of the two loader limits)
 PROD = ["MLV2.TAR", "libJit.so", "manifest.json", "run_a7m3_ram_test.py"]
@@ -76,7 +76,7 @@ def main():
         raise SystemExit(f"missing {FC_MOD} (run src/false_color/build_false_color.py)")
     fc_raw = FC_MOD.read_bytes()
     if sha(fc_raw) != FC_SHA:
-        raise SystemExit(f"FalseColor.mod {sha(fc_raw)} is not the camera-tested v2.6 build {FC_SHA}")
+        raise SystemExit(f"FalseColor.mod {sha(fc_raw)} is not the pinned v2.7 build {FC_SHA}")
     entries.append((FC_NAME, fc_raw, 0o644))
     n_mods = len(entries) - len(core_names)
     if n_mods > V2_MAX_MODS:
@@ -114,7 +114,7 @@ def main():
     for i in infos:
         files[i["file"]] = {"display_name": i["display_name"], "bytes": i["bytes"], "sha256": i["sha256"]}
     (OUT / "manifest.json").write_text(json.dumps({
-        "target": "ILCE-7M3", "firmware": "4.04", "version": "opengate-r726-fc-test-a4",
+        "target": "ILCE-7M3", "firmware": "4.04", "version": "opengate-r726-fc-test-a5",
         "stable": False, "base": f"cinema_update MLV2.TAR {CINEMA_TAR_SHA}", "files": files}, indent=2) + "\n")
     runner = (CINEMA / "run_a7m3_ram_test.py").read_text()
     pin = ("PINNED_FILES = {\n" f'    "MLV2.TAR": (\n        {len(tar)},\n        "{tsha}",\n    ),\n'

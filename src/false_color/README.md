@@ -239,6 +239,17 @@ movie plane is in im.elf's maps; checked every 0.5 s) and with no Sony menu / Fn
 - **Second session (after recording):** OFF's request was taken in 20 ms, but the LCD stayed in false colour
   (`fc_off_kick 01020014`). v2.1 retries and logs Sony's apply flag (`fc_app`).
 
+## v2.7 legend (2026-12-20, not yet on the camera)
+
+Owner: the v2.6 legend looked stepped and did not match the false colour. v2.7 draws one smooth gradient instead of
+the grey strip and the 2-IRE blocks: every pixel column (1/4 IRE) gets the colour the LCD shows for that level, with
+the active palette and Sony's curve of the active mode, blended between knots like the panel table. The OSD plane
+has 16 shades per channel (RGBA4444), so columns rounding to the same shade are merged into one rectangle with
+their average colour: 78-102 runs per palette, 137-161 fillRect calls per frame (v2.6: 134). Runs are rebuilt only
+when the palette or mode changes (`fc_leg_runs` log: runs | palette << 16 | mode << 24). Preview:
+`legend_v27_preview.png` (stock-fixture curves). BSS 1280 -> 2560. 54 Unicorn tests OK.
+Still unknown: whether Sony's icons pass through the panel table (then the legend's colours would be changed too).
+
 ## Camera test 6 (2026-12-20, v2.6 Skin + legend)
 
 From the logs (`camera_logs/20261220_140617`, not committed); the owner's visual check is still to come. Six ON

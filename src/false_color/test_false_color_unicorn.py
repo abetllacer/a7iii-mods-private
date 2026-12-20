@@ -61,7 +61,7 @@ GPU_FN = {
 CANVAS_VA = 0x55000000
 PLANE_PA, OSD_BYTES = 0xfe33a000, 0x96000
 LEG_BOX = (100, 398, 440, 42)
-LEG_RECTS = 134
+LEG_FIXED = 1 + 11 + 47   # v2.7: black box, ticks, digit strokes (plus the gradient runs)
 
 WIN_PA, WIN_LEN = 0x0462b000, 0x8000
 FLAG_PG, MODE_PG, VST_PG = 0x0468b000, 0x0439c000, 0x0439a000
@@ -109,10 +109,10 @@ def expected_rgb(p, m, c, k):
     return COL[ci][c] if ci else stock_rgb(m, c, k)
 
 
-def leg_rgb(p, m, ire2):
-    """Python twin of fc_leg_rgb: the colour the LCD shows for input level ire2 (half-IRE units)."""
-    code = 64 + (438 * ire2 + 50) // 100
-    k, f = code >> 6, code & 63
+def leg_col(p, m, x):
+    """Python twin of fc_leg_rgb (v2.7): the colour the LCD shows at legend column x (1/4 IRE, column centre)."""
+    code16 = (102400 + 3504 * x + 1752) // 100
+    k, f = code16 >> 10, code16 & 1023
 
     def knot(c, kk):
         kk = min(kk, 32)
@@ -120,9 +120,29 @@ def leg_rgb(p, m, ire2):
         return COL[ci][c] if ci else stock_rgb(m, c, kk)
     ch = []
     for c in range(3):
-        v = (knot(c, k) * (64 - f) + knot(c, k + 1) * f) >> 6
+        v = (knot(c, k) * (1024 - f) + knot(c, k + 1) * f) >> 10
         ch.append(255 if v >= 1023 else v * 255 // 1023)
-    return (ch[2], ch[0], ch[1], 255)
+    return (ch[2], ch[0], ch[1])
+
+
+def leg_runs(p, m, levels=15):
+    """Python twin of fc_leg_build: (x, w, (r, g, b, 255)) per run of columns with the same 4-bit shade."""
+    runs, key = [], None
+    for x in range(400):
+        c = leg_col(p, m, x)
+        q = tuple((v * levels + 127) // 255 for v in c)
+        if q != key:
+            runs.append([x, 0, [0, 0, 0]])
+            key = q
+        runs[-1][1] += 1
+        for i in range(3):
+            runs[-1][2][i] += c[i]
+    out = [(x, w, tuple((sm + w // 2) // w for sm in acc) + (255,)) for x, w, acc in runs]
+    return out if len(out) <= 128 else leg_runs(p, m, 7)
+
+
+def leg_rects(p, m=0):
+    return LEG_FIXED + len(leg_runs(p, m))
 
 
 def stock_yc_words(m):
@@ -1153,7 +1173,9 @@ class LegendTest(unittest.TestCase):
         cam.on(3, sync=True, legend=1)
         self.assertEqual(cam.panel_class(), "ours")
         r = self.frame(cam, 100)
-        self.assertEqual(len(r), LEG_RECTS)
+        runs = leg_runs(3, 0)
+        self.assertLessEqual(len(runs), 128)
+        self.assertEqual(len(r), LEG_FIXED + len(runs))
         self.assertEqual(cam.gfx[0], ("scissor", 0, 0, 640, 480))
         self.assertEqual(cam.gfx[1], ("begin", 0))
         self.assertEqual(cam.gfx[-1], ("end",))
@@ -1162,15 +1184,22 @@ class LegendTest(unittest.TestCase):
         for _, col, (x, y, w, h) in r:
             self.assertTrue(bx <= x and x + w <= bx + bw and by <= y and y + h <= by + bh, (x, y, w, h))
             self.assertEqual(col[3], 255)
-        grey = r[1:26]
-        self.assertEqual([g[2] for g in grey], [(120 + 16 * i, 401, 16, 3) for i in range(25)])
-        self.assertEqual([g[1][0] for g in grey], [((4 * i + 2) * 255 + 50) // 100 for i in range(25)])
-        bar = r[26:76]
-        self.assertEqual([b[2] for b in bar], [(120 + 8 * i, 404, 8, 12) for i in range(50)])
-        self.assertEqual([b[1] for b in bar], [leg_rgb(3, 0, 4 * i + 2) for i in range(50)])
-        # Skin: pink / peach / orange around 50-66 IRE, green at 44, red at 100
-        self.assertEqual(bar[22][1], leg_rgb(3, 0, 90))
-        self.assertGreater(bar[30][1][0], 200, "skin zone is warm (red channel high)")
+        bar = r[1:1 + len(runs)]
+        # one gradient, edge to edge: runs cover x 120..519 with no gap or overlap, 15 px tall
+        self.assertEqual([b[2] for b in bar], [(120 + x, 401, w, 15) for x, w, _ in runs])
+        self.assertEqual(sum(w for _, w, _ in runs), 400)
+        self.assertEqual([b[1] for b in bar], [c for _, _, c in runs])
+        # smooth: every palette change is a linear blend over at least one knot step (29 px), so neighbouring runs
+        # differ by at most about one 4-bit shade per channel
+        for p in range(4):
+            rr = leg_runs(p, 0)
+            worst = max(abs(a[2][i] - b[2][i]) for a, b in zip(rr, rr[1:]) for i in range(3))
+            self.assertLessEqual(worst, 40, f"palette {p}: step of {worst} between neighbouring shades")
+        def at(ire):
+            x = 120 + 4 * ire
+            return next(b[1] for b in bar if b[2][0] <= x < b[2][0] + b[2][2])
+        self.assertGreater(at(60)[0], 200, "skin zone is warm (red channel high)")
+        self.assertGreater(len(runs), 50, "a real gradient, not a few blocks")
         # a second frame draws the same picture; the plane stays read-only and is closed at OFF
         self.assertEqual(self.frame(cam, 150), r)
         self.assertTrue(any(pa == PLANE_PA and prot == 1 for pa, _, prot in cam.map_log))
@@ -1181,33 +1210,38 @@ class LegendTest(unittest.TestCase):
     def test_44_legend_follows_palette_and_mode_curve(self):
         cam = Cam()
         cam.on(0, sync=True, legend=1)          # Rec709: grey knots keep Sony's curve of the active mode
-        bar = self.frame(cam, 100)[26:76]
-        self.assertEqual([b[1] for b in bar], [leg_rgb(0, 0, 4 * i + 2) for i in range(50)])
+        runs = leg_runs(0, 0)
+        bar = self.frame(cam, 100)[1:1 + len(runs)]
+        self.assertEqual([(b[2][0] - 120, b[2][2], b[1]) for b in bar], runs)
         cam.cfg(2, sync=True)
-        bar = self.frame(cam, 1000)[26:76]
-        self.assertEqual([b[1] for b in bar], [leg_rgb(2, 0, 4 * i + 2) for i in range(50)])
+        runs2 = leg_runs(2, 0)
+        r = self.frame(cam, 1000)
+        self.assertEqual(len(r), LEG_FIXED + len(runs2), "runs rebuilt for the new palette")
+        self.assertEqual([(b[2][0] - 120, b[2][2], b[1]) for b in r[1:1 + len(runs2)]], runs2)
+        self.assertNotEqual(runs, runs2)
+        self.assertEqual(len([v for v in cam.logv("fc_leg_runs")]), 2, "built once per palette, not per frame")
         cam.off()
         cam.assert_closed(self)
 
     def test_45_legend_hidden_when_it_would_mislead(self):
         cam = Cam()
         cam.on(3, sync=True, legend=1)
-        self.assertEqual(len(self.frame(cam, 100)), LEG_RECTS)
+        self.assertEqual(len(self.frame(cam, 100)), leg_rects(3))
         cam.sony_reread(evf=True)                 # viewfinder: false colour is LCD-only
         self.assertEqual(self.frame(cam, 200), [])
         cam.sony_reread(evf=False)
         cam.ticks(300, 2000)
         self.assertEqual(cam.panel_class(), "ours")
-        self.assertEqual(len(self.frame(cam, 2100)), LEG_RECTS)
+        self.assertEqual(len(self.frame(cam, 2100)), leg_rects(3))
         cam.set_busy(True)                        # Sony menu / playback over the picture
         self.assertEqual(self.frame(cam, 2200), [])
         cam.set_busy(False)
-        self.assertEqual(len(self.frame(cam, 2300)), LEG_RECTS)
+        self.assertEqual(len(self.frame(cam, 2300)), leg_rects(3))
         cam.maps_plane = 0                        # photo mode: no movie plane
         self.assertEqual(self.frame(cam, 2900), [])
         self.assertFalse(any(pa == PLANE_PA for pa, _, _ in cam.maps.values()), "plane unmapped")
         cam.maps_plane = PLANE_PA
-        self.assertEqual(len(self.frame(cam, 3500)), LEG_RECTS)
+        self.assertEqual(len(self.frame(cam, 3500)), leg_rects(3))
         cam.off()
         cam.assert_closed(self)
         self.assertIn(1, cam.logv("fc_leg_busy"))
@@ -1221,7 +1255,7 @@ class LegendTest(unittest.TestCase):
         cam.cfg(3, legend=1)                      # same palette: nothing re-applied, no request to Sony
         self.assertEqual(cam.writes, [])
         self.assertEqual(cam.logv("fc_cfg_kick"), [])
-        self.assertEqual(len(self.frame(cam, 200)), LEG_RECTS)
+        self.assertEqual(len(self.frame(cam, 200)), leg_rects(3))
         cam.cfg(3, legend=0)
         self.assertEqual(self.frame(cam, 300), [])
         self.assertEqual(cam.maps and [v for v in cam.maps.values() if v[0] == PLANE_PA], [])

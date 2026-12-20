@@ -23,7 +23,7 @@ BIONZ_ROOT = pathlib.Path(
 MOD_LD = BIONZ_ROOT / "tools/native_camera/mlv2/mod_v2.ld"
 REF_LAYOUT = BIONZ_ROOT / "tools/native_camera/mlv2/reference_layout_ilce7m3.txt"
 BAD_RELOCS = {2, 24, 25, 26, 27, 21, 22, 38}
-BSS = 1280       # 8 option bytes (+pad) then struct fc_state (see _Static_assert in false_color.c)
+BSS = 2560       # 8 option bytes (+pad) then struct fc_state incl. v2.7 legend runs (see _Static_assert)
 
 SUBMENU = ["Palette:3:Rec709|S-Log3|Atomos|Skin", "Legend:1:Off|On"]
 EXPORTS = ["fc_life", "fc_cfg", "fc_tick_cb", "fc_obj_api", "__smod_bss"]

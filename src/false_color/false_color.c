@@ -148,10 +148,16 @@ static const uint8_t LEG_FP[5][16] = {
     { 0x2d, 0xe9, 0xf0, 0x41, 0x82, 0xb0, 0x0d, 0x46, 0x02, 0xaf, 0x04, 0x46, 0x90, 0xf8, 0x04, 0x14 },   /* fillRect */
 };
 
-/* On-screen legend (v2.6): a 0-100 IRE bar at the bottom of the picture (OSD 640x480; the movie picture is y 37-442),
+/* On-screen legend (v2.7): a 0-100 IRE bar at the bottom of the picture (OSD 640x480; the movie picture is y 37-442),
  * drawn inside Sony's own GPU frame through postRender + fillRect like the Cinema HUD's steady red frame. Top to
- * bottom: a grey strip (the input level), the colours the LCD shows for it with the active palette, ticks every
- * 10 IRE, numbers every 20. Shown only while the LCD shows false colour, in movie mode, with no Sony menu up. */
+ * bottom: a smooth colour gradient (for every pixel column, 1/4 IRE, the colour the LCD shows for that input level
+ * with the active palette and Sony's curve of the active mode, blended between knots exactly like the panel
+ * table), ticks every 10 IRE, numbers every 20. v2.7 drops v2.6's grey strip and 2-IRE blocks. The OSD plane is
+ * RGBA4444 (16 shades per channel), so neighbouring columns whose colour rounds to the same 4-bit shade are merged
+ * into one rectangle drawn with their average colour: the smoothest gradient the plane can show, at about the same
+ * number of fillRect calls as v2.6 (each costs about 0.14 ms per Sony frame, camera test 6). The runs are worked
+ * out once per palette / mode change, not per frame. Shown only while the LCD shows false colour, in movie mode,
+ * with no Sony menu up. */
 #define CFG_LEGEND     1u          /* submenu byte 1: 0 Off, 1 On */
 #define FC_CANVAS_IN_SCENE 0x404u  /* canvas byte: 1 = Sony is inside a scene (Cinema HUD, verified) */
 #define LEG_X0         120         /* x of 0 IRE; 4 px per IRE, so 100 IRE = x 520 */
@@ -159,10 +165,10 @@ static const uint8_t LEG_FP[5][16] = {
 #define LEG_BOX_Y      398
 #define LEG_BOX_W      440
 #define LEG_BOX_H      42
-#define LEG_GREY_Y     401
-#define LEG_GREY_H     3
-#define LEG_BAR_Y      404
-#define LEG_BAR_H      12
+#define LEG_BAR_Y      401
+#define LEG_BAR_H      15
+#define LEG_W          400         /* 0-100 IRE */
+#define LEG_MAX_RUNS   128u        /* 4-bit runs: 75-95 per palette (offline estimate); 3-bit if ever more */
 #define LEG_TICK_Y     416
 #define LEG_NUM_Y      423         /* digits 8 x 14 px, 2 px strokes, 3 px apart */
 #define LEG_SCAN_MS    500u        /* movie plane check (/proc/self/maps), as Cinema HUD */
@@ -243,6 +249,8 @@ struct fc_state {
     uint32_t leg_ok, leg_want, leg_busy, osd_pa, osd_va, scan_ms, leg_frames, leg_ms_max;   /* on-screen legend */
     uint16_t orig_rgb[FC_NMODE][FC_NCH][FC_NK];
     uint8_t orig_yc[FC_NMODE][FC_NYC];
+    uint32_t leg_key, leg_nrun;                       /* v2.7: gradient runs of palette / mode leg_key */
+    struct { uint16_t x, w; uint32_t rgb; } leg_run[LEG_MAX_RUNS];
 };
 
 /* Submenu option bytes at __smod_bss + 0 (pack: --submenu-bss-off 0): [0] palette 0 Rec709, 1 S-Log3, 2 Atomos,
@@ -250,7 +258,7 @@ struct fc_state {
 #define STATE_OFF 8u
 #define S ((volatile struct fc_state *)(__smod_bss + STATE_OFF))
 #define CFG(i) (__smod_bss[(i)])
-_Static_assert(STATE_OFF + sizeof(struct fc_state) <= 1280u, "bss: keep build_false_color.py BSS in sync");
+_Static_assert(STATE_OFF + sizeof(struct fc_state) <= 2560u, "bss: keep build_false_color.py BSS in sync");
 
 static void fc_unmap(uint32_t va, uint32_t len)
 {
@@ -644,18 +652,52 @@ static uint32_t fc_leg_knot(volatile struct fc_state *s, uint32_t p, uint32_t m,
     return m < FC_NMODE ? s->orig_rgb[m][c][k] : 64u * k;   /* grey knot: Sony's own curve, as written */
 }
 
-/* The colour the LCD shows for input level ire2 (half-IRE units, 0..200): video levels code = 64 + 8.76 x IRE, a
- * knot every 64 codes, blended linearly between knots like the panel's table. Returns 0xRRGGBB. */
-static uint32_t fc_leg_rgb(volatile struct fc_state *s, uint32_t p, uint32_t m, uint32_t ire2)
+/* The colour the LCD shows at legend column x (0..399, 1/4 IRE each, sampled at the column centre): video levels
+ * code = 64 + 8.76 x IRE, a knot every 64 codes, blended linearly between knots like the panel's table (code kept in
+ * 1/16 steps so the blend is smooth). Returns 0xRRGGBB. */
+static uint32_t fc_leg_rgb(volatile struct fc_state *s, uint32_t p, uint32_t m, uint32_t x)
 {
-    uint32_t code = 64u + (438u * ire2 + 50u) / 100u;
-    uint32_t k = code >> 6, f = code & 63u, out = 0u;
+    uint32_t code16 = (102400u + 3504u * x + 1752u) / 100u;   /* 16 x (64 + 2.19 x (x + 0.5)) */
+    uint32_t k = code16 >> 10, f = code16 & 1023u, out = 0u;
     for (uint32_t c = 0u; c < FC_NCH; c++) {
-        uint32_t v = (fc_leg_knot(s, p, m, c, k) * (64u - f) + fc_leg_knot(s, p, m, c, k + 1u) * f) >> 6;
+        uint32_t v = (fc_leg_knot(s, p, m, c, k) * (1024u - f) + fc_leg_knot(s, p, m, c, k + 1u) * f) >> 10;
         uint32_t b = v >= 1023u ? 255u : (v * 255u) / 1023u;
         out |= b << (c == 2u ? 16 : c == 0u ? 8 : 0);   /* channels are G, B, R */
     }
     return out;
+}
+
+/* Columns whose colour rounds to the same shade (levels per channel: 15 = the plane's 4 bits) form one run, drawn
+ * with the run's average colour. */
+static uint32_t fc_leg_build(volatile struct fc_state *s, uint32_t p, uint32_t m, uint32_t levels)
+{
+    uint32_t n = 0u, key = 0xffffffffu, sr = 0u, sg = 0u, sb = 0u;
+    for (uint32_t x = 0u; x <= (uint32_t)LEG_W; x++) {
+        uint32_t rgb = 0u, q = 0xfffffffeu;
+        if (x < (uint32_t)LEG_W) {
+            rgb = fc_leg_rgb(s, p, m, x);
+            q = (((rgb >> 16 & 255u) * levels + 127u) / 255u) << 16 |
+                (((rgb >> 8 & 255u) * levels + 127u) / 255u) << 8 | (((rgb & 255u) * levels + 127u) / 255u);
+        }
+        if (q != key) {
+            if (n) {                                  /* close run n - 1 */
+                uint32_t w = s->leg_run[n - 1u].w;
+                s->leg_run[n - 1u].rgb = (sr + w / 2u) / w << 16 | (sg + w / 2u) / w << 8 | (sb + w / 2u) / w;
+            }
+            if (x == (uint32_t)LEG_W) break;
+            if (n == LEG_MAX_RUNS) return 0u;          /* too many: caller retries coarser */
+            s->leg_run[n].x = (uint16_t)x;
+            s->leg_run[n].w = 0u;
+            n++;
+            key = q;
+            sr = sg = sb = 0u;
+        }
+        s->leg_run[n - 1u].w++;
+        sr += rgb >> 16 & 255u;
+        sg += rgb >> 8 & 255u;
+        sb += rgb & 255u;
+    }
+    return n;
 }
 
 /* 7-segment digits, 8 x 14 px with 2 px strokes: top, middle, bottom, upper/lower left, upper/lower right, full
@@ -723,7 +765,8 @@ static __attribute__((noinline)) void fc_leg_step(volatile struct fc_state *s, u
     s->leg_want = want;
 }
 
-/* Every Sony frame while wanted: about 134 rectangles inside Sony's scene. */
+/* Every Sony frame while wanted: box + gradient runs (75-95 for the shipped palettes) + 11 ticks + 47 digit
+ * strokes, inside Sony's scene. */
 static __attribute__((noinline)) void fc_leg_draw(volatile struct fc_state *s)
 {
     void *cv = ((void *(*)(void))fc_obj_api[2])();
@@ -733,13 +776,17 @@ static __attribute__((noinline)) void fc_leg_draw(volatile struct fc_state *s)
     ((void (*)(int16_t, int16_t, uint16_t, uint16_t))fc_obj_api[3])(0, 0, 640u, 480u);
     if (!in_scene) ((void (*)(const void *))fc_obj_api[4])((const void *)0);
     uint32_t p = s->pal < FC_NPAL ? s->pal : 0u, m = fc_mode(s);
-    fc_fill(cv, LEG_BOX_X, LEG_BOX_Y, LEG_BOX_W, LEG_BOX_H, 0x000000u);
-    for (uint32_t i = 0u; i < 25u; i++) {                       /* grey: 4 IRE per step */
-        uint32_t g = ((4u * i + 2u) * 255u + 50u) / 100u;
-        fc_fill(cv, LEG_X0 + 16 * (int)i, LEG_GREY_Y, 16, LEG_GREY_H, g * 0x010101u);
+    uint32_t key = 0x10000u | (m & 0xffu) << 8 | p;
+    if (key != s->leg_key) {                                    /* palette or mode changed: rebuild the runs */
+        uint32_t n = fc_leg_build(s, p, m, 15u);
+        if (!n) n = fc_leg_build(s, p, m, 7u);
+        s->leg_nrun = n;
+        s->leg_key = key;
+        fc_tlog(s, "fc_leg_runs", n | p << 16 | (m & 0xffu) << 24);
     }
-    for (uint32_t i = 0u; i < 50u; i++)                         /* colour: 2 IRE per step, at its middle */
-        fc_fill(cv, LEG_X0 + 8 * (int)i, LEG_BAR_Y, 8, LEG_BAR_H, fc_leg_rgb(s, p, m, 4u * i + 2u));
+    fc_fill(cv, LEG_BOX_X, LEG_BOX_Y, LEG_BOX_W, LEG_BOX_H, 0x000000u);
+    for (uint32_t i = 0u; i < s->leg_nrun && i < LEG_MAX_RUNS; i++)   /* smooth gradient, one rect per shade */
+        fc_fill(cv, LEG_X0 + s->leg_run[i].x, LEG_BAR_Y, s->leg_run[i].w, LEG_BAR_H, s->leg_run[i].rgb);
     for (uint32_t i = 0u; i <= 10u; i++) {                      /* ticks every 10 IRE, numbers every 20 */
         uint32_t lab = !(i & 1u);
         fc_fill(cv, LEG_X0 + 40 * (int)i - 1, LEG_TICK_Y, 2, lab ? 6 : 4, 0xffffffu);
@@ -805,6 +852,7 @@ static void fc_on(void)
     s->hw_last = 0xffu;
     s->force = 1u;
     s->leg_ok = s->leg_want = s->leg_busy = s->osd_pa = s->osd_va = s->scan_ms = s->leg_frames = s->leg_ms_max = 0u;
+    s->leg_key = s->leg_nrun = 0u;
     uint32_t pal = fc_pal_now();
     if (!fc_fingerprint_ok()) { fc_fail(s, FC_E_FP); return; }
     if (!fc_fp16(fc_obj_api[1], POSTRENDER_FP)) { cs_log(FC_LOG, "fc_pr_fp", 0u); fc_fail(s, FC_E_FP); return; }
