@@ -4,7 +4,9 @@
 Contents: the exact entries of the stable Cinema Update pack (experimental/cinema_update/MLV2.TAR, sha-pinned:
 loader core + 10 mods, byte for byte) plus OpenGate7M3.mod ("Open Gate 3:2" a5: R726 + LV Desqueeze + 3/2 File
 Tag, 4 hooks, src/opengate_7m3/build/, sha-pinned) and
-FalseColor.mod ("False Color" v2.9: colour order fixed, grey-step legend, src/false_color/build/, sha-pinned).
+FalseColor.mod ("False Color" v2.10: colour order fixed, smooth legend, src/false_color/build/, sha-pinned).
+ArriCurves.mod is replaced in place (same name, same position) by Arri Curves v2 (Curve: ARRI Classic |
+S-Cinetone, src/arri_curves/build/, sha-pinned); its ARRI Classic table is byte-identical to the shipped mod's.
 Nothing else is rebuilt. The production root pack and experimental/cinema_update/ are checked unchanged before
 and after. Outputs: MLV2.TAR, libJit.so, manifest.json, run_a7m3_ram_test.py (Cinema runner copy with these pins
 and the Open Gate log), BUILD_INFO.txt, SHA256SUMS.
@@ -30,7 +32,11 @@ OG_NAME = "OpenGate7M3.mod"
 OG_SHA = "7429210bf237daa7ce37c2c3a1c814c41609d899850284f8fc91928af2ec3499"   # a5: desqueeze on column 2 (movie)
 FC_MOD = ROOT / "src" / "false_color" / "build" / "FalseColor.mod"
 FC_NAME = "FalseColor.mod"
-FC_SHA = "ea183ac6eb88986db5a1c085eb0e3999ab2fe068232cdfc82ae57fc0b5226f8d"   # v2.9 R,G,B order + grey legend
+FC_SHA = "ea183ac6eb88986db5a1c085eb0e3999ab2fe068232cdfc82ae57fc0b5226f8d"   # v2.10 (Legend Test option removed)
+AC_MOD = ROOT / "src" / "arri_curves" / "build" / "ArriCurves.mod"
+AC_NAME = "ArriCurves.mod"
+AC_SHA = "d3382cd1c978c03edd277424b6ef71b16146ed2e92eac5fd2ead5aa967dd623f"   # v2: ARRI Classic | S-Cinetone
+AC_SHIPPED_SHA = "24e9c3d38b42989a313b55ef023e4a7a45727e8574c36246d3604439c3b76440"   # the stable pack's copy
 FC_LOG = "/tmp_bt/mods/false_color.log"
 V2_MAX_MODS = 12                   # mlv2 core.c V2_MAX_MODS (the tighter of the two loader limits)
 PROD = ["MLV2.TAR", "libJit.so", "manifest.json", "run_a7m3_ram_test.py"]
@@ -88,6 +94,15 @@ def main():
     if sha(fc_raw) != FC_SHA:
         raise SystemExit(f"FalseColor.mod {sha(fc_raw)} is not the pinned v2.10 build {FC_SHA}")
     entries.append((FC_NAME, fc_raw, 0o644))
+    if not AC_MOD.is_file():
+        raise SystemExit(f"missing {AC_MOD} (run src/arri_curves/build_arri_curves.py)")
+    ac_raw = AC_MOD.read_bytes()
+    if sha(ac_raw) != AC_SHA:
+        raise SystemExit(f"ArriCurves.mod {sha(ac_raw)} is not the pinned v2 build {AC_SHA}")
+    ac_idx = [i for i, e in enumerate(entries) if e[0] == AC_NAME]
+    if len(ac_idx) != 1 or sha(entries[ac_idx[0]][1]) != AC_SHIPPED_SHA:
+        raise SystemExit("the stable pack's ArriCurves.mod is missing or not the shipped build")
+    entries[ac_idx[0]] = (AC_NAME, ac_raw, entries[ac_idx[0]][2])
     n_mods = len(entries) - len(core_names)
     if n_mods > V2_MAX_MODS:
         raise SystemExit(f"{n_mods} mods > loader limit {V2_MAX_MODS}")
@@ -129,7 +144,7 @@ def main():
     for i in infos:
         files[i["file"]] = {"display_name": i["display_name"], "bytes": i["bytes"], "sha256": i["sha256"]}
     (OUT / "manifest.json").write_text(json.dumps({
-        "target": "ILCE-7M3", "firmware": "4.04", "version": "opengate-r726-fc-test-a10",
+        "target": "ILCE-7M3", "firmware": "4.04", "version": "opengate-r726-fc-ac-test-a11",
         "stable": False, "base": f"cinema_update MLV2.TAR {CINEMA_TAR_SHA}", "files": files}, indent=2) + "\n")
     runner = (CINEMA / "run_a7m3_ram_test.py").read_text()
     pin = ("PINNED_FILES = {\n" f'    "MLV2.TAR": (\n        {len(tar)},\n        "{tsha}",\n    ),\n'
@@ -142,7 +157,7 @@ def main():
         if lg not in runner:
             runner = runner.replace(anchor, anchor + f'    "{lg}",\n')
     (OUT / "run_a7m3_ram_test.py").write_text(runner)
-    lines = ["EXPERIMENTAL Open Gate 3:2 test pack (Cinema Update + OpenGate7M3 + FalseColor). Not a release.",
+    lines = ["EXPERIMENTAL Open Gate 3:2 test pack (Cinema Update + OpenGate7M3 + FalseColor + ArriCurves v2). Not a release.",
              f"base: experimental/cinema_update/MLV2.TAR {CINEMA_TAR_SHA}",
              f"MLV2.TAR  {len(tar)} B  {tsha}", f"libJit.so {len(lj)} B  {sha(lj)}", f"mods: {n_mods}"]
     lines += [f"  {i['file']:22s} {i['display_name']:22s} {i['bytes']:7d} B  {i['sha256'][:16]}  hooks "

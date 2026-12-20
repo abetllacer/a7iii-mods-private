@@ -1,17 +1,17 @@
 {
   "target": "ILCE-7M3",
   "firmware": "4.04",
-  "version": "opengate-r726-fc-test-a10",
+  "version": "opengate-r726-fc-ac-test-a11",
   "stable": false,
   "base": "cinema_update MLV2.TAR c9dd80f09f233771001836853f17599b2ddcb67ab868d62f5a3e9d29b0d64d7d",
   "files": {
     "MLV2.TAR": {
       "bytes": 358400,
-      "sha256": "d68f45b0a84a24e0a7ecddcf7674fef5496f38dab21b36e88b9d646854805e10"
+      "sha256": "eab022e2c911c4cfce109585407108c1d3bc2b2e14a6b7c5fec1350bbc1f5cdc"
     },
     "libJit.so": {
       "bytes": 17116,
-      "sha256": "f325efb396fc1fdfe4181309fa4df7e39d06f56b62959b80267003a1f6a973d9"
+      "sha256": "8777d5d9c2042d8c603416584549e41301896a78aa786b15cce4c82ed95364d1"
     },
     "Pro422Advanced.mod": {
       "display_name": "Pro 422 Advanced",
@@ -40,8 +40,8 @@
     },
     "ArriCurves.mod": {
       "display_name": "Arri Curves",
-      "bytes": 1140,
-      "sha256": "24e9c3d38b42989a313b55ef023e4a7a45727e8574c36246d3604439c3b76440"
+      "bytes": 1972,
+      "sha256": "d3382cd1c978c03edd277424b6ef71b16146ed2e92eac5fd2ead5aa967dd623f"
     },
     "MenuTouchFull.mod": {
       "display_name": "Full Touch Menu",

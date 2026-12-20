@@ -1,14 +1,14 @@
-EXPERIMENTAL Open Gate 3:2 test pack (Cinema Update + OpenGate7M3 + FalseColor). Not a release.
+EXPERIMENTAL Open Gate 3:2 test pack (Cinema Update + OpenGate7M3 + FalseColor + ArriCurves v2). Not a release.
 base: experimental/cinema_update/MLV2.TAR c9dd80f09f233771001836853f17599b2ddcb67ab868d62f5a3e9d29b0d64d7d
-MLV2.TAR  358400 B  d68f45b0a84a24e0a7ecddcf7674fef5496f38dab21b36e88b9d646854805e10
-libJit.so 17116 B  f325efb396fc1fdfe4181309fa4df7e39d06f56b62959b80267003a1f6a973d9
+MLV2.TAR  358400 B  eab022e2c911c4cfce109585407108c1d3bc2b2e14a6b7c5fec1350bbc1f5cdc
+libJit.so 17116 B  8777d5d9c2042d8c603416584549e41301896a78aa786b15cce4c82ed95364d1
 mods: 12
   Pro422Advanced.mod     Pro 422 Advanced          6220 B  39aac775fcbbf110  hooks []
   CinemaHUD.mod          Cinema HUD                5028 B  31c671641382f3a2  hooks []
   Face120p.mod           Face Track 120p           2848 B  9af3f91dc91a818c  hooks []
   FilmSims3D.mod         Film Sims 3D            158844 B  f7e604d12a7a22e1  hooks ['0x06b23f9c']
   RecipeLab.mod          Recipe Lab               10348 B  9896e093e3cd3047  hooks ['0x06b23f88']
-  ArriCurves.mod         Arri Curves               1140 B  24e9c3d38b42989a  hooks []
+  ArriCurves.mod         Arri Curves               1972 B  d3382cd1c978c03e  hooks []
   MenuTouchFull.mod      Full Touch Menu           5104 B  24ec76dc39f1908a  hooks ['0x068a6dd8', '0x068a6ee4']
   NoTvNag.mod            Remove NTSC/PAL Banner    1584 B  52a0210f1e2cf83d  hooks []
   Sixk2430.mod           6K 24p/30p                2200 B  462a18e66b3aaadb  hooks []
