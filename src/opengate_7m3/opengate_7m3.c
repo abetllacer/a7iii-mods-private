@@ -1,4 +1,4 @@
-/* A7 III MODS adaptation (experimental/opengate-r726, build "a7mods-a3") of upstream OpenGate7M3 v27.
+/* A7 III MODS adaptation (experimental/opengate-r726, build "a7mods-a4") of upstream OpenGate7M3 v27.
  * Upstream: AlexAzarcoya97/prism-mods baf5237 mods/opengate_7m3/opengate_7m3.c (MIT, see LICENSE-UPSTREAM-prism-mods.txt);
  * tables og_avcam_sites.h / og_libmpr_sites.h are upstream byte for byte (regenerated from our 4.04 av-cam.bin with
  * upstream tools/research/opengate_7m3_plan.py at d4d4581: identical, table digest 95c68890281ff8ac).
@@ -19,6 +19,11 @@
  *   4. Pro 422 Advanced coordination: inside OTHER-mode check segments only (xsegs, Mode B encoder rows), the 36
  *      bytes in og_coord.h (Pro 422 Advanced 4K 24p / 30p rows, owned and verified by that mod) are hashed as their
  *      stock value. Every other byte must still be stock; Open Gate never writes them; own segments are unchanged.
+ *   5. (a4, 2026-12-20) Two options in a submenu, both On by default, both acting only while R726 is applied and
+ *      the Record Setting reads XAVC S 4K 24p: "LV Desqueeze" (upstream LiveView Desqueeze 7M3 hooks, 1.185x only:
+ *      live view and EVF shown at 3:2) and "3/2 File Tag" (libmpr tkhd display height 2160 -> 2560, port of the
+ *      a6400 OpenGate v3 hook). Four code hooks (libBizFw, 2 x libObj, libmpr), written and removed by the loader;
+ *      no av-cam byte, no Sony setting. See the og_hooks section.
  * Never writes 0x6433ccac, 0x635d6106, 0x63957d66, 0x63957fe2, 0x63957624, 0x63689922 (tests check the tables).
  */
 /* Open Gate 7M3 (SMOD v2 + SMNU submenu) -- ILCE-7M3 FW 4.04 only. EXPERIMENTAL, NOT TESTED ON A CAMERA.
@@ -147,7 +152,7 @@
 #ifndef OG_DEV_MENU
 #define OG_DEV_MENU 0
 #endif
-#define OG_A7MODS_BUILD "a7mods-a3"
+#define OG_A7MODS_BUILD "a7mods-a4"
 
 #define OG_MAGIC 0x4f473733u /* "OG73" */
 
@@ -162,6 +167,14 @@ enum { OG_MODE_OFF = 0, OG_MODE_A2 = 1, OG_MODE_A3 = 2, OG_MODE_B = 3, OG_MODE_A
 #define CFG_DFE   2
 #define CFG_PAL   3
 #define CFG_RCFIT 4
+/* a7mods change 5: two SMNU items after the upstream ones (public build: the only items). 0 = On (default), 1 = Off. */
+#if OG_DEV_MENU
+#define CFG_DSQ   5
+#define CFG_TAG   6
+#else
+#define CFG_DSQ   0
+#define CFG_TAG   1
+#endif
 enum { DFE_OFF = 0, DFE_EVERY = 1, DFE_MODECHG = 2 };    /* cfg[CFG_DFE]; 0 (default) = Off, passive */
 enum { SITE_STOCK = 0, SITE_WANT = 1, SITE_OTHER = 2 };
 enum { SYS_NONE = 0, SYS_NTSC = 1, SYS_PAL = 2 };
@@ -190,6 +203,15 @@ struct og_state {
     uintptr_t mpr_base;          /* libmpr.so r-xp base found in /proc/self/maps (0 = not found) */
     uint32_t mpr_patched;        /* 1 while this mod holds the Mode B libmpr bytes */
     uint8_t  saved[OG_MPR_N_SITES][8];
+    /* a7mods change 5 (2026-12-20): LV desqueeze + 3:2 file tag hooks. Read by the hooks in other threads; the
+     * loader zeroes the bss at every ON (before og_on), so all of it starts at 0. */
+    uint32_t lb_base;            /* libbackup.so base for the Record Setting reads (0 = not found / not 4.04) */
+    uint8_t  s4k24;              /* 1 = the last Record Setting read was XAVC S 4K 24p (the tag hook reads only this) */
+    uint8_t  ds_col;             /* last OBJRENDERER target column (0xFF unknown; 1 = 16:9 pin) */
+    uint8_t  ds_nlog;            /* layout messages logged since ON (bounded) */
+    uint8_t  tg_nlog;            /* tkhd calls logged since ON (bounded) */
+    uint32_t ds_seen, ds_rw, ds_skip, ds_split, ds_rerr, ds_ncol;
+    uint32_t tg_seen, tg_rw;
 };
 
 /* ---------------------------------------------------------------- platform layer */
@@ -1645,6 +1667,186 @@ static int og_gate_setting(void) {
 }
 #endif
 
+/* ---------------------------------------------------------------- a7mods change 5: desqueeze + 3:2 tag hooks
+ * Four hooks, written by the loader while the mod is ON (before og_on, removed after og_off). Both features act
+ * only while this mod holds R726 (applied == R726, nothing pending) and the Record Setting reads XAVC S 4K 24p;
+ * otherwise every hook is a pass-through. They never write av-cam memory or any Sony state the hooks did not
+ * receive: desqueeze sends a rewritten COPY of a live-view layout message, the tag changes the clip's tkhd display
+ * height for the length of one serializer call and puts the original value back.
+ *
+ * LV desqueeze (upstream LiveView Desqueeze 7M3, option "1.185x OG 3:2" only): live view is placed with one 0x28-byte
+ * VDF_PRM_INPUT_SET_YUV_LAYOUT message (+0x08 sel 1 panel / 2 EVF / 4 Line, +0x09 1 AUTO / 0 MAN, +0x0C In,
+ * +0x14 Out in the logical 640x480 raster, +0x1C aspect). An AUTO message for the panel / EVF while OBJRENDERER's
+ * target column is 1 (16:9 pin) goes out as a MAN copy with Out = (0, 27, 640, 426): the whole 16:9 pin in a 3:2
+ * window, which undoes R726's 1.185x vertical squeeze on screen. Line (HDMI) bits go out unchanged in a separate copy.
+ * The encoder does not read this message (display path), so recordings are unchanged [inference, upstream].
+ *
+ * 3:2 tag: tkhd width x height 3840 x 2160 -> 3840 x 2560 (main clip) and 1280 x 720 -> 1280 x 853.33 (proxy), so
+ * players that honour tkhd show 3:2. The encoded picture stays 3840 x 2160. The tag hook runs in the recorder's
+ * thread and never calls Sony code except the original serializer: it reads only the cached s4k24 flag. */
+#define DS_COL_16_9    1u
+#define DS_COL_OVERRIDE 0x0Du
+#define DS_COL_UNKNOWN 0xFFu
+#define DS_LOG_MAX     12u
+#define TG_LOG_MAX     8u
+#define FP16(v)        ((uint32_t)(v) << 16)
+
+static int og_hooks_live(void) {
+    return ST->magic == OG_MAGIC && ST->applied == OG_MODE_R726 && !ST->pending;
+}
+
+#if defined(OG_HOST_SIM)
+static void og_hooks_on(void) {}
+static void og_hooks_log(lbuf_t *l) { (void)l; }
+#else
+typedef int (*og_osal_snd_t)(void *self, uint32_t endpoint, const uint8_t *msg, uint32_t len);
+extern int og_ds_biz_orig(void *self, const uint8_t *prm);
+extern uint32_t og_tkhd_orig(uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3, uint32_t a4, uint32_t a5,
+                             uint32_t a6);
+
+/* Record Setting now (two Backup_read calls through the cached libbackup base): 1 = XAVC S 4K 24p, else 0. */
+static uint8_t og_read_s4k24(void) {
+    uint32_t b = ST->lb_base;
+    if (!b) return 0u;
+    return cset_read_u8(b, CSET_ID_FORMAT) == 6u && cset_read_u8(b, CSET_ID_FPS) == 3u ? 1u : 0u;
+}
+
+/* ON (from og_run, menu thread): cache the libbackup base and the setting, column unknown until OBJRENDERER picks. */
+static void og_hooks_on(void) {
+    ST->lb_base = cset_libbackup();
+    ST->s4k24 = og_read_s4k24();
+    ST->ds_col = DS_COL_UNKNOWN;
+}
+
+static void og_hooks_log(lbuf_t *l) {
+    lb_str(l, " dsq="); lb_str(l, ST->cfg[CFG_DSQ] ? "off" : "1.185x");
+    lb_str(l, " tag="); lb_str(l, ST->cfg[CFG_TAG] ? "off" : "3:2");
+    lb_str(l, " live="); lb_ch(l, (char)('0' + og_hooks_live()));
+    lb_str(l, " s4k24="); lb_ch(l, (char)('0' + (ST->s4k24 & 1u)));
+    lb_str(l, " col="); lb_hex2(l, ST->ds_col);
+    lb_str(l, " ds seen/rw/skip/split/rerr/ncol="); lb_dec(l, ST->ds_seen); lb_ch(l, '/'); lb_dec(l, ST->ds_rw);
+    lb_ch(l, '/'); lb_dec(l, ST->ds_skip); lb_ch(l, '/'); lb_dec(l, ST->ds_split); lb_ch(l, '/');
+    lb_dec(l, ST->ds_rerr); lb_ch(l, '/'); lb_dec(l, ST->ds_ncol);
+    lb_str(l, " tkhd seen/rw="); lb_dec(l, ST->tg_seen); lb_ch(l, '/'); lb_dec(l, ST->tg_rw);
+}
+
+static uint16_t ds_get16(const uint8_t *m, uint32_t o) { return (uint16_t)(m[o] | (m[o + 1u] << 8)); }
+static void ds_put16(uint8_t *m, uint32_t o, uint16_t v) { m[o] = (uint8_t)v; m[o + 1u] = (uint8_t)(v >> 8); }
+
+/* kind 0: libBizFw path (ctx = VdfCh this), kind 1: libObj path (ctx = ObjAvbbcCmn this). */
+__attribute__((noinline)) static int og_ds_send(int kind, void *ctx, const uint8_t *m) {
+    if (kind == 0) return og_ds_biz_orig(ctx, m);
+    og_osal_snd_t f = (og_osal_snd_t)og_vu_api[2];
+    return f(ctx, 0x0059000Eu /* VDF endpoint, libObj literal +0x254298 */, m, 0x28u);
+}
+
+static void og_ds_log_stock(int kind, const uint8_t *m, int rw) {
+    if (ST->ds_nlog >= DS_LOG_MAX) return;
+    ST->ds_nlog++;
+    lbuf_t l;
+    l.n = 0;
+    lb_str(&l, kind ? "DSQ obj" : "DSQ biz");
+    lb_str(&l, " col="); lb_hex2(&l, ST->ds_col);
+    lb_str(&l, " s4k24="); lb_ch(&l, (char)('0' + (ST->s4k24 & 1u)));
+    lb_str(&l, " sel/lay/asp="); lb_hex2(&l, m[8]); lb_hex2(&l, m[9]); lb_hex2(&l, m[0x1C]);
+    lb_str(&l, " in="); lb_dec(&l, ds_get16(m, 0x0C)); lb_ch(&l, ','); lb_dec(&l, ds_get16(m, 0x0E));
+    lb_ch(&l, ','); lb_dec(&l, ds_get16(m, 0x10)); lb_ch(&l, ','); lb_dec(&l, ds_get16(m, 0x12));
+    lb_str(&l, " out="); lb_dec(&l, ds_get16(m, 0x14)); lb_ch(&l, ','); lb_dec(&l, ds_get16(m, 0x16));
+    lb_ch(&l, ','); lb_dec(&l, ds_get16(m, 0x18)); lb_ch(&l, ','); lb_dec(&l, ds_get16(m, 0x1A));
+    lb_str(&l, rw ? " -> MAN 0,27,640,426" : " -> stock");
+    lb_flush(&l);
+}
+
+static int og_ds_dispatch(int kind, void *ctx, const uint8_t *src) {
+    if (ST->magic != OG_MAGIC) return og_ds_send(kind, ctx, src);
+    ST->ds_seen++;
+    if (!og_hooks_live()) return og_ds_send(kind, ctx, src);
+    ST->s4k24 = og_read_s4k24();                       /* refresh: the tag hook reads only this flag */
+    int rw = ST->cfg[CFG_DSQ] == 0u && ST->s4k24 && src[9] == 1u /* AUTO */ && (src[8] & 3u) != 0u &&
+             ST->ds_col == DS_COL_16_9;
+    og_ds_log_stock(kind, src, rw);
+    if (!rw) {
+        ST->ds_skip++;
+        return og_ds_send(kind, ctx, src);
+    }
+    uint8_t a[0x28], b[0x28];
+    uint8_t rest = (uint8_t)(src[8] & ~3u);            /* Line (and any other bit): unmodified copy first */
+    if (rest) {
+        for (uint32_t i = 0; i < 0x28u; i++) b[i] = src[i];
+        b[8] = rest;
+        if (og_ds_send(kind, ctx, b) != 0) ST->ds_rerr++;
+        ST->ds_split++;
+    }
+    for (uint32_t i = 0; i < 0x28u; i++) a[i] = src[i];
+    a[8] = 3u;                                         /* panel + EVF: av-cam re-applies the stored box on a switch */
+    a[9] = 0u;                                         /* MAN */
+    ds_put16(a, 0x0C, 0u); ds_put16(a, 0x0E, 0u); ds_put16(a, 0x10, 640u); ds_put16(a, 0x12, 480u);
+    ds_put16(a, 0x14, 0u); ds_put16(a, 0x16, 27u); ds_put16(a, 0x18, 640u); ds_put16(a, 0x1A, 426u);
+    a[0x1C] = 0u;
+    ST->ds_rw++;
+    return og_ds_send(kind, ctx, a);                   /* panel/EVF status (callers check r0) */
+}
+
+__attribute__((visibility("default"))) int og_ds_biz_c(void *self, const uint8_t *prm) {
+    return og_ds_dispatch(0, self, prm);
+}
+__attribute__((visibility("default"))) int og_ds_obj_c(void *self, const uint8_t *msg) {
+    return og_ds_dispatch(1, self, msg);
+}
+/* libObj 0x2A2DA4 entry: r2 = contMode, r3 = target column (0xD = override cell, not a column). */
+__attribute__((visibility("default"))) void og_ds_col_c(uint32_t cont_mode, uint32_t target) {
+    (void)cont_mode;
+    if (ST->magic != OG_MAGIC) return;
+    ST->ds_ncol++;
+    if (target != DS_COL_OVERRIDE) ST->ds_col = (uint8_t)target;
+}
+
+static uint32_t tg_rd32(uint32_t a) {
+    const volatile uint8_t *p = (const volatile uint8_t *)(uintptr_t)a;
+    return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+}
+static void tg_wr32(uint32_t a, uint32_t v) {
+    volatile uint8_t *p = (volatile uint8_t *)(uintptr_t)a;
+    p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24);
+}
+
+/* libmpr tkhd payload serializer entry (hook jumps here with the caller's registers and stack). a4 = desc. */
+__attribute__((visibility("default"))) uint32_t og_tkhd_c(uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3,
+                                                         uint32_t a4, uint32_t a5, uint32_t a6) {
+    uint32_t ver = 0xFFu, w = 0u, h_in = 0u, h_out = 0u;
+    int ok = ST->magic == OG_MAGIC;
+    if (ok) ST->tg_seen++;
+    int want = ok && og_hooks_live() && ST->cfg[CFG_TAG] == 0u && ST->s4k24 && a0 != 0u && a4 != 0u;
+    if (want) {
+        ver = *(const volatile uint8_t *)(uintptr_t)a4;
+        w = tg_rd32(a4 + 0x5Cu);
+        h_in = tg_rd32(a4 + 0x60u);
+        if (ver <= 1u && w == FP16(3840) && h_in == FP16(2160)) h_out = FP16(2560);
+        else if (ver <= 1u && w == FP16(1280) && h_in == FP16(720)) h_out = 0x03555555u;   /* 853.33 = 1280 x 2/3 */
+        if (h_out) tg_wr32(a4 + 0x60u, h_out);
+    }
+    uint32_t r = og_tkhd_orig(a0, a1, a2, a3, a4, a5, a6);
+    if (h_out) {
+        tg_wr32(a4 + 0x60u, h_in);                     /* the desc is Sony's again after the call */
+        ST->tg_rw++;
+    }
+    if (ok && ST->tg_nlog < TG_LOG_MAX) {
+        ST->tg_nlog++;
+        lbuf_t l;
+        l.n = 0;
+        lb_str(&l, "TKHD live="); lb_ch(&l, (char)('0' + og_hooks_live()));
+        lb_str(&l, " tag="); lb_str(&l, ST->cfg[CFG_TAG] ? "off" : "3:2");
+        lb_str(&l, " s4k24="); lb_ch(&l, (char)('0' + (ST->s4k24 & 1u)));
+        lb_str(&l, " v="); lb_hex2(&l, ver);
+        lb_str(&l, " w="); lb_hex(&l, w); lb_str(&l, " h="); lb_hex(&l, h_in);
+        lb_str(&l, h_out ? " -> h=" : " -> unchanged"); if (h_out) lb_hex(&l, h_out);
+        lb_str(&l, " r="); lb_hex(&l, r);
+        lb_flush(&l);
+    }
+    return r;
+}
+#endif
+
 /* ---------------------------------------------------------------- lifecycle */
 static void og_run(int on, int reason) {
     lbuf_t l;
@@ -1694,6 +1896,14 @@ static void og_run(int on, int reason) {
     }
 
     log1(" build=" OG_A7MODS_BUILD, OG_DEV_MENU ? " menu=dev" : " menu=public (guard locked off: never written)");
+    if (on) og_hooks_on();
+    {
+        lbuf_t h;
+        h.n = 0;
+        lb_str(&h, on ? " hooks(on)" : " hooks(off)");
+        og_hooks_log(&h);
+        lb_flush(&h);
+    }
     if (mode == OG_MODE_PROBE) {
         /* Read-only step 0: no restore of a held mode, no apply, no store of any kind. */
         og_probe(base, ident);
@@ -1758,5 +1968,9 @@ __attribute__((visibility("default"))) void og_cfg(int reason) {
     lb_str(&l, " rcfit="); lb_rcfit(&l, og_cfgv(CFG_RCFIT));
     lb_str(&l, " held="); lb_mode(&l, ST->magic == OG_MAGIC ? ST->applied : 0);
     lb_str(&l, " nothing_written (apply: toggle the mod OFF and ON)");
+    lb_flush(&l);
+    lb_str(&l, " hooks(cfg)");
+    og_hooks_log(&l);
+    lb_str(&l, " (desqueeze: next live-view layout; tag: next clip)");
     lb_flush(&l);
 }

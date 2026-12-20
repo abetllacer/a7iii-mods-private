@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Build OpenGate7M3.mod ("Open Gate 3:2", SMOD v2 + RLC1 + SMNU, 0 hooks) for Sony A7 III (ILCE-7M3 FW 4.04).
+"""Build OpenGate7M3.mod ("Open Gate 3:2", SMOD v2 + RLC1 + SMNU, 4 hooks) for Sony A7 III (ILCE-7M3 FW 4.04).
 
 EXPERIMENTAL (experimental/opengate-r726). Adapted from upstream OpenGate7M3 v27 (see opengate_7m3.c header).
-  public build (default, a3): no submenu, plain ON/OFF, always R726 Full 3:2; Guard/DFE log/PAL B/RC fit locked
-  (og_cfgv()).
-  --dev: the five upstream items (-DOG_DEV_MENU=1); never packaged.
+  public build (default, a4): always R726 Full 3:2; Guard/DFE log/PAL B/RC fit locked (og_cfgv()). Submenu:
+  LV Desqueeze (1.185x / Off) and 3:2 File Tag (On / Off), both acting only while R726 is applied.
+  --dev: the five upstream items plus the two (-DOG_DEV_MENU=1); never packaged.
+Hooks (reference layout, each original re-checked in the extracted 4.04 libraries on every build):
+  libBizFw +0x39464, libObj +0x2540FA, libObj +0x2A2DA4 (LV desqueeze), libmpr +0x817914 (tkhd 3:2 tag).
 Output: build/OpenGate7M3.mod (or build_dev/) + symbols.json. Never touches components/ or any pack.
 """
 import argparse
@@ -27,11 +29,24 @@ REF_LAYOUT = BIONZ_ROOT / "tools/native_camera/mlv2/reference_layout_ilce7m3.txt
 BAD_RELOCS = {2, 24, 25, 26, 27, 21, 22, 38}
 BSS = 256                      # struct og_state (upstream size); cfg[] at +4
 NAME = "Open Gate 3:2"
-PUBLIC_MENU = []               # a3: R726 only, no submenu (the user asked to drop the other modes)
+OG_ITEMS = ["LV Desqueeze:0:1.185x 3:2|Off", "3/2 File Tag:0:On|Off"]   # a4: cfg[CFG_DSQ], cfg[CFG_TAG]
+PUBLIC_MENU = OG_ITEMS         # R726 only (the user asked to drop the other modes); the two a4 options
 DEV_MENU = ["Mode:0:OpenGate R726 3:2|R731 3:2|R739 3:2|A3rL17 17:10|Probe read-only",
             "Guard 0x40:0:On|Off", "DFE log:0:Off|Every start|Mode change", "PAL B:0:Refuse|Allow exp.",
-            "RC fit:0:Auto|Stock 16:9"]
-EXPORTS = ["og_on", "og_off", "og_cfg", "og_vu_api", "__smod_bss"]
+            "RC fit:0:Auto|Stock 16:9"] + OG_ITEMS
+# target (reference layout) : original bytes : entry symbol. Reference bases: libBizFw 0x05596000, libObj 0x062C0000,
+# libmpr 0x075EF000.
+HOOKS = [
+    ("libBizFw.so", 0x055CF464, "b0b592b004af05460c46f3f7f0ea", "og_ds_biz_hook"),   # VdfCh::setYUVLayout entry
+    ("libObj.so", 0x065140FA, "3046664907f114022823adf61aef", "og_ds_obj_hook"),     # ExecCommandSetYuvLayout send
+    ("libObj.so", 0x06562DA4, "2de9f04784b004af054688463c6a", "og_ds_col_hook"),     # live layout dispatcher
+    ("libmpr.so", 0x07E06914, "2de9f04fb7b004af4ff00008", "og_tkhd_c"),              # tkhd payload serializer
+]
+FW_LIB = pathlib.Path("/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/emulator/a7m3_extracted_404/usr/lib")
+FW_LIB_SHA = {"libBizFw.so": "5ae5eaf8", "libObj.so": "1117453a", "libmpr.so": "16b0260a"}
+N_RELOC_WORDS = 8              # isMovieRecording, isPlaybackOpen, OsalSndMsg, 2 x libBizFw, 2 x libObj, 1 x libmpr
+EXPORTS = ["og_on", "og_off", "og_cfg", "og_vu_api", "__smod_bss", "og_ds_biz_hook", "og_ds_obj_hook",
+           "og_ds_col_hook", "og_tkhd_c"]
 
 
 def run(cmd, cwd=None):
@@ -66,12 +81,29 @@ def symbols(elf_path):
         return out
 
 
+def check_hook_sites():
+    """Each hook's original bytes must sit at its offset in the extracted 4.04 library and occur only there."""
+    from tools.research.pack_mod_v2 import read_layout   # noqa: E402 (BIONZ_ROOT on sys.path)
+    layout = read_layout(REF_LAYOUT)
+    for lib, target, orig_hex, sym in HOOKS:
+        lo, hi = layout[lib]
+        assert lo <= target < hi, f"{sym}: {target:#x} outside {lib} {lo:#x}-{hi:#x}"
+        data = (FW_LIB / lib).read_bytes()
+        assert hashlib.sha256(data).hexdigest().startswith(FW_LIB_SHA[lib]), f"{lib} is not the 4.04 library"
+        orig, off = bytes.fromhex(orig_hex), target - lo
+        assert data[off:off + len(orig)] == orig, f"{sym}: {lib}+{off:#x} holds {data[off:off + len(orig)].hex()}"
+        assert data.count(orig) == 1, f"{sym}: original bytes not unique in {lib}"
+        print(f"hook site ok: {sym} {lib}+{off:#x} ({len(orig)} B, unique)")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dev", action="store_true", help="developer build: the five upstream menu items")
     a = ap.parse_args()
     subprocess.run([sys.executable, str(CUSTOM_ROOT / "tools" / "opengate" / "gen_og_coord.py"), "--check"],
                    check=True)
+    sys.path.insert(0, str(BIONZ_ROOT))
+    check_hook_sites()
     out_dir = HERE / ("build_dev" if a.dev else "build")
     if out_dir.exists():
         shutil.rmtree(out_dir)
@@ -92,6 +124,8 @@ def main():
     cmd = [RE_PYTHON, "-m", "tools.research.pack_mod_v2", "--elf", str(elf_out), "--name", NAME,
            "--on", "og_on", "--off", "og_off", "--bss", str(BSS),
            "--reloc-layout", str(REF_LAYOUT), "--out", str(mod_out)]
+    for _lib, target, orig_hex, sym in HOOKS:
+        cmd += ["--hook", f"{target:#010x}:{orig_hex}:{sym}"]
     items = DEV_MENU if a.dev else PUBLIC_MENU
     if items:
         cmd += ["--submenu-bss-off", "4", "--submenu-cfg", "og_cfg"]
@@ -99,7 +133,7 @@ def main():
         cmd += ["--submenu-item", item]
     meta = json.loads(run(cmd, cwd=BIONZ_ROOT))
     relocs = meta.get("reloc_words", [])
-    assert len(relocs) == 2, f"expected exactly 2 relocated words (isMovieRecording, isPlaybackOpen), got {relocs}"
+    assert len(relocs) == N_RELOC_WORDS, f"expected exactly {N_RELOC_WORDS} relocated words, got {relocs}"
     syms = symbols(elf_out)
     missing = [e for e in EXPORTS if e not in syms]
     assert not missing, f"symbols missing: {missing}"

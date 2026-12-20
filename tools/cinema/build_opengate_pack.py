@@ -2,7 +2,8 @@
 """Build the EXPERIMENTAL Open Gate pack into experimental/opengate_update/.
 
 Contents: the exact entries of the stable Cinema Update pack (experimental/cinema_update/MLV2.TAR, sha-pinned:
-loader core + 10 mods, byte for byte) plus OpenGate7M3.mod ("Open Gate 3:2", src/opengate_7m3/build/) and
+loader core + 10 mods, byte for byte) plus OpenGate7M3.mod ("Open Gate 3:2" a4: R726 + LV Desqueeze + 3/2 File
+Tag, 4 hooks, src/opengate_7m3/build/, sha-pinned) and
 FalseColor.mod ("False Color" v2.9: colour order fixed, grey-step legend, src/false_color/build/, sha-pinned).
 Nothing else is rebuilt. The production root pack and experimental/cinema_update/ are checked unchanged before
 and after. Outputs: MLV2.TAR, libJit.so, manifest.json, run_a7m3_ram_test.py (Cinema runner copy with these pins
@@ -26,6 +27,7 @@ CINEMA = ROOT / "experimental" / "cinema_update"
 CINEMA_TAR_SHA = "c9dd80f09f233771001836853f17599b2ddcb67ab868d62f5a3e9d29b0d64d7d"
 OG_MOD = ROOT / "src" / "opengate_7m3" / "build" / "OpenGate7M3.mod"
 OG_NAME = "OpenGate7M3.mod"
+OG_SHA = "59a09674b4ce215b901d5438ebc6089cd2e5074494a09cdd1a369648e2c498fd"   # a4: R726 + desqueeze + 3:2 tag
 FC_MOD = ROOT / "src" / "false_color" / "build" / "FalseColor.mod"
 FC_NAME = "FalseColor.mod"
 FC_SHA = "0628ab873a10912a0f23df65dbaf487c0de6d41fad112817e2ea14774cb57eed"   # v2.9 R,G,B order + grey legend
@@ -42,6 +44,12 @@ def sha(b):
 def hooks(raw):
     n = struct.unpack_from("<I", raw, 64)[0]
     return [struct.unpack_from("<I", raw, 68 + i * 40)[0] for i in range(n)]
+
+
+def hook_ranges(raw):
+    """(target, size) of every hook: all v2 mods here use reference-layout targets, so ranges compare directly."""
+    n = struct.unpack_from("<I", raw, 64)[0]
+    return [struct.unpack_from("<IB", raw, 68 + i * 40) for i in range(n)]
 
 
 def snapshot():
@@ -71,6 +79,8 @@ def main():
     if not OG_MOD.is_file():
         raise SystemExit(f"missing {OG_MOD} (run src/opengate_7m3/build_opengate_7m3.py)")
     og_raw = OG_MOD.read_bytes()
+    if sha(og_raw) != OG_SHA:
+        raise SystemExit(f"OpenGate7M3.mod {sha(og_raw)} is not the pinned a4 build {OG_SHA}")
     entries.append((OG_NAME, og_raw, 0o644))
     if not FC_MOD.is_file():
         raise SystemExit(f"missing {FC_MOD} (run src/false_color/build_false_color.py)")
@@ -82,7 +92,7 @@ def main():
     if n_mods > V2_MAX_MODS:
         raise SystemExit(f"{n_mods} mods > loader limit {V2_MAX_MODS}")
 
-    infos, seen = [], {}
+    infos, seen, spans = [], {}, []
     tmp = OUT / ".verify"
     tmp.mkdir(parents=True, exist_ok=True)
     for name, raw, _ in entries[len(core_names):]:
@@ -93,6 +103,11 @@ def main():
             if h in seen:
                 raise SystemExit(f"hook conflict at {h:#x}: {seen[h]} and {name}")
             seen[h] = name
+        for t, n in hook_ranges(raw):              # no two hooks may share a byte (any mod, any library)
+            for t2, n2, who in spans:
+                if t < t2 + n2 and t2 < t + n:
+                    raise SystemExit(f"hook overlap: {name} {t:#x}+{n} and {who} {t2:#x}+{n2}")
+            spans.append((t, n, name))
         info["hook_addrs"] = [f"0x{h:08x}" for h in hooks(raw)]
         infos.append(info)
         p.unlink()
@@ -114,7 +129,7 @@ def main():
     for i in infos:
         files[i["file"]] = {"display_name": i["display_name"], "bytes": i["bytes"], "sha256": i["sha256"]}
     (OUT / "manifest.json").write_text(json.dumps({
-        "target": "ILCE-7M3", "firmware": "4.04", "version": "opengate-r726-fc-test-a7",
+        "target": "ILCE-7M3", "firmware": "4.04", "version": "opengate-r726-fc-test-a8",
         "stable": False, "base": f"cinema_update MLV2.TAR {CINEMA_TAR_SHA}", "files": files}, indent=2) + "\n")
     runner = (CINEMA / "run_a7m3_ram_test.py").read_text()
     pin = ("PINNED_FILES = {\n" f'    "MLV2.TAR": (\n        {len(tar)},\n        "{tsha}",\n    ),\n'

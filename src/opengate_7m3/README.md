@@ -1,6 +1,8 @@
 # Open Gate 3:2 (OpenGate7M3.mod) — A7 III MODS adaptation, EXPERIMENTAL
 
-Status: **not tested on our camera.** Built and checked offline only (branch `experimental/opengate-r726`).
+Status (2026-12-20): **R726 camera-confirmed** (Camera results below: P → Movie route, Playback route, with Pro 422
+Advanced 4K24 200M). **a4 adds LV Desqueeze and the 3/2 File Tag: built and emulator-tested, not yet on the
+camera** (section "a4" below). Branch `experimental/opengate-r726`.
 
 What it does: RAM-only port of upstream **OpenGate7M3 v27** (AlexAzarcoya97, prism-mods `baf5237`, research
 bionz-x-research `d4d4581`, MIT). R726 reads the full 3:2 sensor area at 4K 23.976p and squeezes it into the stock
@@ -18,9 +20,47 @@ bionz-x-research `d4d4581`, MIT). R726 reads the full 3:2 sensor area at 4K 23.9
   a 2026-12-09 clip recorded before this Open Gate mod existed, so Open Gate is not the trigger. The exact
   bitstream feature it refuses is not identified.
 
+## a4: LV Desqueeze and 3/2 File Tag (2026-12-20, not yet on the camera)
+
+MENU → MODS → **Open Gate 3:2 >** now opens a submenu: Mod Status, **LV Desqueeze** (1.185x 3:2 / Off) and
+**3/2 File Tag** (On / Off). Both options default to on. Both act **only while R726 is applied and the Record
+Setting reads XAVC S 4K 24p**; otherwise they do nothing. Neither writes camera memory or settings: they are four
+code hooks in im.elf libraries, written by the loader at Mod Status ON and removed at OFF.
+
+- **LV Desqueeze** (port of upstream LiveView Desqueeze 7M3, AlexAzarcoya97 prism-mods `baf5237`, 1.185x option
+  only): the LCD and EVF show the live picture at 3:2 (taller, letterboxed left/right less) instead of squashed.
+  Live-view layout messages for the panel / EVF with the 16:9 pin are sent as a copy with a 3:2 window
+  (0, 27, 640, 426 in the 640×480 raster). HDMI keeps Sony's layout. Recordings are not changed (display path).
+  - Takes effect at the next live-view layout, e.g. when you leave Playback or the menu. Changing the option
+    while ON applies at the next layout too.
+  - Upstream never ran it on a camera or in QEMU; our emulator tests cover the message rewrite only.
+  - After Open Gate OFF the screen returns to normal at the next layout (photo ↔ movie switch). If the EVF stays
+    stretched, switch modes once or power-cycle.
+  - If your photo Aspect Ratio is 16:9, photo live view is stretched too while Open Gate is ON (3:2, the default,
+    is not affected).
+  - Cinema HUD guides and the False Color legend are drawn on the OSD and don't move with the taller picture.
+- **3/2 File Tag** (port of the a6400 OpenGate v3 tkhd hook, AlphaPrism-dev prism-research `mods/opengate_v3`):
+  the clip's track header says 3840 × 2560 display size (proxy 1280 × 720 → 1280 × 853.33), so players that read
+  it show 3:2 without manual scaling. The encoded picture stays 3840 × 2160; only the display tag changes.
+  - Same libmpr function as the a6400 (4.04: `+0x817914`, one caller, identical 12-byte prologue; width / height
+    at desc+0x5C / +0x60, checked in the disassembly). The value is changed for one serializer call and put back.
+  - The tag hook runs in the recorder's thread and calls nothing but the original function. It relies on a cached
+    "4K 24p" flag, refreshed at Mod Status ON and at every live-view layout. Changing to 30p while ON should
+    refresh it through the next layout, but that is not proven: check that a 30p clip keeps 16:9.
+  - Premiere may ignore the tag; then keep using Scale Height 118.52.
+- Not possible: true 3840 × 2560 encoding (over the encoder level's frame-size limit; upstream's attempt hung on
+  "Recovering data") or 3240 × 2160 (less detail than now, and both processors' frame sizes would have to change).
+- Offline: hook sites checked unique in the 4.04 libBizFw / libObj / libmpr (sha 5ae5eaf8 / 1117453a / 16b0260a);
+  no load-time relocation touches a hook window; the pack builder rejects any byte overlap between hooks of all
+  12 mods. Unicorn: 30 tests (20 earlier + 10 hook tests: prologue replays, register / stack balance, rewrite and
+  pass-through cases, HDMI split, main / proxy tag, desc restored, OFF and cfg). Upstream writer tests: 68 run,
+  14 skipped, all OK.
+- Log (`/tmp_bt/mods/opengate_7m3.log`): `hooks(on|off|cfg)` lines with counters, the first 12 layout messages
+  (`DSQ biz|obj ... -> MAN 0,27,640,426` or `-> stock`), the first 8 tkhd calls (`TKHD ... -> h=0a000000`).
+
 ## Menu
 
-MENU → MODS → **Open Gate 3:2**: a plain ON/OFF switch (a3, 2026-12-20). It always applies **R726 Full 3:2**
+MENU → MODS → **Open Gate 3:2**: a plain ON/OFF switch (a3, 2026-12-20; a4 adds the submenu above). It always applies **R726 Full 3:2**
 (99.9 % × 99.8 % of the 3:2 photo in upstream's test). The owner asked to drop the other upstream options, so
 R731 / R739 / A3rL17 / Probe and the Sensor Mode item are gone from the public build (a2 and earlier had them).
 - Turn it ON and OFF only from **Playback** (or a photo mode), never from the movie shooting screen: there it is
