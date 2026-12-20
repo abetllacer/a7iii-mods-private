@@ -3,7 +3,9 @@
 `FalseColor.mod`, menu name **False Color**. While ON, the **rear LCD** shows a black-and-white picture with exposure
 bands in colour. It is display-only: recordings, HDMI and the EVF are not changed.
 
-Status (2026-12-20): **v2.9, not yet on the camera.** v2.9 fixes a colour bug that every earlier version had: the
+Status (2026-12-20): **v2.9 accepted by the owner** on the camera (pack a7: "our legend now accurate i think. i like
+it. consider this done."; owner's visual check, no logs). Still in the Open Gate test pack; to be moved into the
+main MODS pack later. v2.9 fixes a colour bug that every earlier version had: the
 panel's three tables are red, green, blue, but the mod filled them as green, blue, red, so every palette colour
 showed with its channels rotated (Rec709: 18 % grey red instead of green, skin light blue instead of pink, clipping
 blue instead of red). Found with the v2.8 Legend: Test patches (below). v2.4 was camera-verified for ON / OFF /
