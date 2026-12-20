@@ -193,7 +193,7 @@ Previous [Cinema v0.8.4 APK](downloads/A7IIIModsInstaller-Cinema-v0.8.4.apk) rem
 | Component | Credits |
 |---|---|
 | **MLV2, MODS Tab, USB-to-RAM Launcher (`run_a7m3_ram_test.py`, `mlv2_ram_launch.sh`), MLV2 Guard (`mlv2_guard.c`), SD-Boot Hook & Worker (`sd_boot_hook.c`, `sd_boot_ilce7m3.sh`), Arri Curves, Full Touch Menu, Mods Tab Look, A7 III FW 4.04 SMOD v2 Toolchain & QEMU `sony-a7m3` Target** | **[ivica00](https://github.com/ivica00)** & [AlphaPrism-dev/prism-research](https://github.com/AlphaPrism-dev/prism-research) (formerly `ivica00/bionz-x-research`) contributors (MIT) |
-| **Open Gate R726, LiveView Desqueeze and 3:2 file tagging** | **[AlexAzarcoya97](https://github.com/AlexAzarcoya97)** — [Open Gate research PR #1568](https://github.com/AlphaPrism-dev/prism-research/pull/1568), [mod sources PR #20](https://github.com/AlphaPrism-dev/prism-mods/pull/20); **[ArcaneLantern](https://github.com/ArcaneLantern/a7iii-open-gate-test)** and **AlphaPrism** contributors (MIT); integration by Abet Llacer |
+| **Open Gate research & testing** | **[azarcoya97](https://github.com/AlexAzarcoya97)** and **[ivica00](https://github.com/ivica00)** |
 | **Recipe Lab** | **André Domingues ([voxivoid](https://github.com/voxivoid))** — [recipe-lab-sony-pmca](https://github.com/voxivoid/recipe-lab-sony-pmca) (GPL-3.0) |
 | **Film Sims 3D** | **[nolan2628](https://github.com/nolan2628)** — [ZVE10-Plugin](https://github.com/nolan2628/ZVE10-Plugin) (GPL-3.0) |
 | **Sony USB Transport** | **[ma1co](https://github.com/ma1co)** & [Sony-PMCA-RE](https://github.com/ma1co/Sony-PMCA-RE) contributors (MIT) |
