@@ -123,7 +123,6 @@ def main():
     (OUT / "BUILD_INFO.txt").write_text("\n".join(lines) + "\n")
     sums = [f"{sha((OUT / f).read_bytes())}  {f}" for f in
             ("MLV2.TAR", "libJit.so", "manifest.json", "run_a7m3_ram_test.py", "BUILD_INFO.txt")]
-    sums.append(f"{sha(og_raw)}  components/{OG_NAME}")
     (OUT / "SHA256SUMS").write_text("\n".join(sums) + "\n")
     assert snapshot() == before, "production or cinema_update files changed!"
     print((OUT / "BUILD_INFO.txt").read_text())

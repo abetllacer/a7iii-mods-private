@@ -14,6 +14,7 @@ HANDOFF.md.pre_*
 *.upstream_*
 # build intermediates (the built .mod files live in components/)
 src/*/build/
+src/*/build_dev/
 src/*/build_liro/
 share/*.zip
 # never commit
