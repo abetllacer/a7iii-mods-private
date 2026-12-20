@@ -61,7 +61,8 @@ GPU_FN = {
 CANVAS_VA = 0x55000000
 PLANE_PA, OSD_BYTES = 0xfe33a000, 0x96000
 LEG_BOX = (100, 398, 440, 42)
-LEG_FIXED = 1 + 11 + 47   # v2.7: black box, ticks, digit strokes (plus the gradient runs)
+LEG_STEP_X = [0, 15, 44, 73, 102, 132, 161, 190, 219, 249, 278, 307, 336, 366, 395, 420]   # v2.9 grey steps
+LEG_RECTS = 1 + 15 + 11 + 47   # box, grey steps 0..14, ticks, digit strokes
 
 WIN_PA, WIN_LEN = 0x0462b000, 0x8000
 FLAG_PG, MODE_PG, VST_PG = 0x0468b000, 0x0439c000, 0x0439a000
@@ -76,13 +77,14 @@ MAT = [0x046303b0, 0x04630d50, 0x046302ce, 0x04631890, 0x046309e6]
 EVF_YC = [0x40344034, 0x3b47473b, 0xfaf1f1fa, 0x060d060d]      # LV Probe run 2, eye at the viewfinder
 LCD_M2, EVF_M2 = 0x0096001d, 0x81000000
 
-# The spec the C code must implement (false_color.c): chroma bytes zero, matrix 1 untouched, palette colours (G, B, R).
+# The spec the C code must implement (false_color.c): chroma bytes zero, matrix 1 untouched, palette colours in
+# table channel order (R, G, B) (v2.9, camera test 2026-12-20; v2.8 and older used (G, B, R)).
 IDENT = [0x200, 0, 0, 0, 0x200, 0, 0, 0, 0x200]
-COL = [(0, 0, 0), (0, 820, 560), (300, 1023, 0), (820, 60, 60), (470, 760, 1023), (960, 0, 1000),
-       (560, 0, 1023), (0, 0, 1023), (0, 700, 80), (750, 1023, 150), (700, 600, 0),
-       (160, 522, 361), (321, 602, 0), (501, 762, 0), (682, 802, 160), (257, 257, 257), (722, 281, 201),
-       (417, 417, 417), (441, 441, 842), (562, 562, 562), (802, 522, 802), (822, 201, 862), (481, 160, 883),
-       (180, 180, 862), (470, 640, 1000), (640, 360, 1023), (560, 60, 1023)]
+COL = [(0, 0, 0), (560, 0, 820), (0, 300, 1023), (60, 820, 60), (1023, 470, 760), (1000, 960, 0), (1023, 560, 0),
+       (1023, 0, 0), (80, 0, 700), (150, 750, 1023), (0, 700, 600), (361, 160, 522), (0, 321, 602), (0, 501, 762),
+       (160, 682, 802), (257, 257, 257), (201, 722, 281), (417, 417, 417), (842, 441, 441), (562, 562, 562),
+       (802, 802, 522), (862, 822, 201), (883, 481, 160), (862, 180, 180), (1000, 470, 640), (1023, 640, 360),
+       (1023, 560, 60)]
 PAL = [
     [1, 2, 0, 0, 0, 0, 3, 3, 0, 4, 0, 0, 0, 0, 0, 5, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7],   # Rec709
     [1, 2, 0, 0, 0, 0, 3, 3, 4, 0, 0, 0, 0, 5, 6, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7],   # S-Log3
@@ -109,40 +111,21 @@ def expected_rgb(p, m, c, k):
     return COL[ci][c] if ci else stock_rgb(m, c, k)
 
 
-def leg_col(p, m, x):
-    """Python twin of fc_leg_rgb (v2.7): the colour the LCD shows at legend column x (1/4 IRE, column centre)."""
-    code16 = (102400 + 3504 * x + 1752) // 100
-    k, f = code16 >> 10, code16 & 1023
+def leg_rects(p=0, m=0):
+    return LEG_RECTS          # v2.9: the same grey steps for every palette (the panel colours them)
 
-    def knot(c, kk):
+
+def osd_shows(p, m, level, a=1.17):
+    """What the LCD shows for an OSD grey of 4-bit level `level` (camera fit: knot ~1.17 x level): every table
+    channel at that knot, channel 0, 1, 2 = red, green, blue."""
+    k = a * level
+    k0, f = int(k), k - int(k)
+
+    def kn(c, kk):
         kk = min(kk, 32)
         ci = PAL[p][kk]
         return COL[ci][c] if ci else stock_rgb(m, c, kk)
-    ch = []
-    for c in range(3):
-        v = (knot(c, k) * (1024 - f) + knot(c, k + 1) * f) >> 10
-        ch.append(255 if v >= 1023 else v * 255 // 1023)
-    return (ch[2], ch[0], ch[1])
-
-
-def leg_runs(p, m, levels=15):
-    """Python twin of fc_leg_build: (x, w, (r, g, b, 255)) per run of columns with the same 4-bit shade."""
-    runs, key = [], None
-    for x in range(400):
-        c = leg_col(p, m, x)
-        q = tuple((v * levels + 127) // 255 for v in c)
-        if q != key:
-            runs.append([x, 0, [0, 0, 0]])
-            key = q
-        runs[-1][1] += 1
-        for i in range(3):
-            runs[-1][2][i] += c[i]
-    out = [(x, w, tuple((sm + w // 2) // w for sm in acc) + (255,)) for x, w, acc in runs]
-    return out if len(out) <= 128 else leg_runs(p, m, 7)
-
-
-def leg_rects(p, m=0):
-    return LEG_FIXED + len(leg_runs(p, m))
+    return tuple(int((kn(c, k0) * (1 - f) + kn(c, k0 + 1) * f) * 255 / 1023) for c in range(3))
 
 
 def stock_yc_words(m):
@@ -1173,9 +1156,7 @@ class LegendTest(unittest.TestCase):
         cam.on(3, sync=True, legend=1)
         self.assertEqual(cam.panel_class(), "ours")
         r = self.frame(cam, 100)
-        runs = leg_runs(3, 0)
-        self.assertLessEqual(len(runs), 128)
-        self.assertEqual(len(r), LEG_FIXED + len(runs))
+        self.assertEqual(len(r), LEG_RECTS)
         self.assertEqual(cam.gfx[0], ("scissor", 0, 0, 640, 480))
         self.assertEqual(cam.gfx[1], ("begin", 0))
         self.assertEqual(cam.gfx[-1], ("end",))
@@ -1184,22 +1165,21 @@ class LegendTest(unittest.TestCase):
         for _, col, (x, y, w, h) in r:
             self.assertTrue(bx <= x and x + w <= bx + bw and by <= y and y + h <= by + bh, (x, y, w, h))
             self.assertEqual(col[3], 255)
-        bar = r[1:1 + len(runs)]
-        # one gradient, edge to edge: runs cover x 120..519 with no gap or overlap, 15 px tall
-        self.assertEqual([b[2] for b in bar], [(120 + x, 401, w, 15) for x, w, _ in runs])
-        self.assertEqual(sum(w for _, w, _ in runs), 400)
-        self.assertEqual([b[1] for b in bar], [c for _, _, c in runs])
-        # smooth: every palette change is a linear blend over at least one knot step (29 px), so neighbouring runs
-        # differ by at most about one 4-bit shade per channel
-        for p in range(4):
-            rr = leg_runs(p, 0)
-            worst = max(abs(a[2][i] - b[2][i]) for a, b in zip(rr, rr[1:]) for i in range(3))
-            self.assertLessEqual(worst, 40, f"palette {p}: step of {worst} between neighbouring shades")
-        def at(ire):
-            x = 120 + 4 * ire
-            return next(b[1] for b in bar if b[2][0] <= x < b[2][0] + b[2][2])
-        self.assertGreater(at(60)[0], 200, "skin zone is warm (red channel high)")
-        self.assertGreater(len(runs), 50, "a real gradient, not a few blocks")
+        bar = r[1:16]
+        # grey steps 0..14, edge to edge from 0 IRE (x 120) to the box edge (x 540), 15 px tall
+        self.assertEqual([b[2] for b in bar], [(120 + LEG_STEP_X[v], 401, LEG_STEP_X[v + 1] - LEG_STEP_X[v], 15)
+                                               for v in range(15)])
+        self.assertEqual([b[1] for b in bar], [(17 * v, 17 * v, 17 * v, 255) for v in range(15)])
+        # the panel colours them like the picture (channel 0 = red): Skin's knots 8-10 pink / peach / orange land
+        # on steps 7-9, which sit at 47-66 IRE on the scale
+        warm = [osd_shows(3, 0, v) for v in (7, 8, 9)]
+        self.assertTrue(all(c[0] > 180 and c[0] > c[2] for c in warm), warm)
+        mid = lambda v: (LEG_STEP_X[v] + LEG_STEP_X[v + 1]) / 2 / 4
+        self.assertTrue(45 < mid(7) < 52 and 60 < mid(9) < 68, (mid(7), mid(9)))
+        # Rec709 18 % grey (knots 6-7, 37.5-43.75 %) is green, clipping (knot 16+) red, black (knot 0) purple
+        self.assertGreater(osd_shows(0, 0, 6)[1], 180)
+        self.assertEqual(osd_shows(0, 0, 14), (255, 0, 0))
+        self.assertGreater(osd_shows(0, 0, 0)[2], osd_shows(0, 0, 0)[1])
         # a second frame draws the same picture; the plane stays read-only and is closed at OFF
         self.assertEqual(self.frame(cam, 150), r)
         self.assertTrue(any(pa == PLANE_PA and prot == 1 for pa, _, prot in cam.map_log))
@@ -1207,19 +1187,13 @@ class LegendTest(unittest.TestCase):
         cam.assert_closed(self)
         self.assertEqual(cam.logv("fc_leg")[0] >> 16, 2, "two legend frames")
 
-    def test_44_legend_follows_palette_and_mode_curve(self):
+    def test_44_legend_same_greys_for_every_palette(self):
         cam = Cam()
-        cam.on(0, sync=True, legend=1)          # Rec709: grey knots keep Sony's curve of the active mode
-        runs = leg_runs(0, 0)
-        bar = self.frame(cam, 100)[1:1 + len(runs)]
-        self.assertEqual([(b[2][0] - 120, b[2][2], b[1]) for b in bar], runs)
+        cam.on(0, sync=True, legend=1)          # the panel does the colouring, so the drawing never changes
+        r0 = self.frame(cam, 100)
         cam.cfg(2, sync=True)
-        runs2 = leg_runs(2, 0)
-        r = self.frame(cam, 1000)
-        self.assertEqual(len(r), LEG_FIXED + len(runs2), "runs rebuilt for the new palette")
-        self.assertEqual([(b[2][0] - 120, b[2][2], b[1]) for b in r[1:1 + len(runs2)]], runs2)
-        self.assertNotEqual(runs, runs2)
-        self.assertEqual(len([v for v in cam.logv("fc_leg_runs")]), 2, "built once per palette, not per frame")
+        self.assertEqual(self.frame(cam, 1000), r0)
+        self.assertEqual(cam.logv("fc_leg_runs"), [])
         cam.off()
         cam.assert_closed(self)
 
@@ -1276,7 +1250,7 @@ class LegendTest(unittest.TestCase):
         cam.cfg(2, sync=True)                     # patches do not depend on the palette
         self.assertEqual(self.frame(cam, 1000), r)
         cam.cfg(2, legend=1)
-        self.assertEqual(len(self.frame(cam, 1100)), leg_rects(2), "back to the gradient")
+        self.assertEqual(len(self.frame(cam, 1100)), LEG_RECTS, "back to the grey steps")
         cam.off()
         cam.assert_closed(self)
 

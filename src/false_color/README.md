@@ -3,8 +3,11 @@
 `FalseColor.mod`, menu name **False Color**. While ON, the **rear LCD** shows a black-and-white picture with exposure
 bands in colour. It is display-only: recordings, HDMI and the EVF are not changed.
 
-Status (2026-12-20): **v2.4, camera-verified on the LCD** (camera test 5: logs plus the owner's visual check, "all
-good"). The EVF stays stock (its tables come from elsewhere, not found). Only ever run alongside LV Probe; the code
+Status (2026-12-20): **v2.9, not yet on the camera.** v2.9 fixes a colour bug that every earlier version had: the
+panel's three tables are red, green, blue, but the mod filled them as green, blue, red, so every palette colour
+showed with its channels rotated (Rec709: 18 % grey red instead of green, skin light blue instead of pink, clipping
+blue instead of red). Found with the v2.8 Legend: Test patches (below). v2.4 was camera-verified for ON / OFF /
+palette changes / EVF on the LCD (camera test 5), not for its colours. The EVF stays stock (its tables come from elsewhere, not found). Only ever run alongside LV Probe; the code
 doesn't need it (False Color sets up the shared render hub itself). Still in the separate test pack, not the main
 pack. Not yet on the camera: v2.5 **Skin** palette (the default) and v2.6 **on-screen legend**. 54 Unicorn tests.
 - Camera tests 2–4: false colour works on the LCD.
@@ -22,7 +25,7 @@ stored per-mode tables in RTOS RAM**. The mod changes only that stored data:
 
 | Stored data (per monitor-LUT mode 0..4) | Sony code that loads it | Mod sets it to |
 |---|---|---|
-| 3 × 33-knot table (struct `FC_RGB[m]`, ch G/B/R at +0/+0x50/+0xa0) | loader `0x63d7d1e4`, getters `0x63a68f8c..0x63a69150` | false-colour palette (grey knots keep Sony's curve) |
+| 3 × 33-knot table (struct `FC_RGB[m]`, ch R/G/B at +0/+0x50/+0xa0; v2.8 and older assumed G/B/R) | loader `0x63d7d1e4`, getters `0x63a68f8c..0x63a69150` | false-colour palette (grey knots keep Sony's curve) |
 | Chroma corrector, 8 gains + 8 cross terms (struct `FC_MAT[m]` +4..+0x13) | programmer `0x63a7ee38`, getters `0x63a68368..0x63a68568` | all zero = no chroma |
 
 - **Zero chroma gives an exact grey picture.** The chroma corrector works on Y/Cb/Cr before the RGB stage, so zero
@@ -239,6 +242,32 @@ movie plane is in im.elf's maps; checked every 0.5 s) and with no Sony menu / Fn
 - **Second session (after recording):** OFF's request was taken in 20 ms, but the LCD stayed in false colour
   (`fc_off_kick 01020014`). v2.1 retries and logs Sony's apply flag (`fc_app`).
 
+## v2.9: colour order fixed, legend from grey steps (2026-12-20, not yet on the camera)
+
+Camera, pack a6, Legend: Test, Rec709 (3 photos, log `20261220_191625`):
+- **Row 2 (8 colour patches): all 8 match "table channel 0, 1, 2 = red, green, blue"**, with each OSD channel going
+  through its own table: red patch showed mint (= Rec709 knot 0 purple, channels rotated), green dark blue, blue
+  cyan, cyan blue, magenta cyan, yellow dark blue, half red light green, half green teal. The old (G, B, R) order
+  predicts none of them.
+- **Row 1 (16 greys): grey level v lands at knot ~1.17 v**, shown with the same rotation: v0 mint (knot 0), v1 green
+  (knot 1 blue), v2-4 dark greys, v5-6 red (knots 6-7 green), v7 grey, v8 light blue (knot 9 pink), v9-11 light
+  greys, v12-13 lavender / purple (knot 15 yellow), v14-15 blue (knot 16+ red).
+- **Lens cap on: the whole picture showed mint = knot 0**, so video black is at knot 0 (100 % = knot 16, as the
+  Rec709 / S-Log3 / Atomos comments say). The Skin comment's (64k - 64) / 8.76 IRE reading was wrong by up to a
+  knot; fixed to k x 6.25 % (pink 50, peach 56, orange 62.5 %). The palettes' knots themselves are unchanged.
+- So everything up to v2.8 showed rotated colours; that explains the owner's "red blue grey, not orange pink" and
+  skin showing blue / purple. v2.9 stores the palette colours as (R, G, B).
+
+Legend v2.9: since an OSD grey goes through all three tables at the same knot, it shows exactly the picture's colour
+at that level. The legend now draws 15 grey steps (levels 0..14, about one knot = 6.25 % each, placed at
+29.25 (v - 0.5) px) and lets the panel colour them: it matches the false colour by construction, for every palette
+and mode. It has 16 steps, not a smooth gradient: the OSD plane has 16 greys. Placement relies on the 1.17 fit
+(about ±3 IRE). 74 rectangles per frame (v2.7: 137-161). The v2.7 gradient code is gone; BSS back to 1280.
+`legend_v29_preview.png`: the four palettes as grey-step legends (approximate: stock-fixture curves, raw table
+values shown as RGB). Side effect, same as before but now in the intended colours: Sony's own black bars show the
+palette's 0 % colour (purple) and its white text the above-100 % colour (red). Legend: Test is kept for checks.
+55 Unicorn tests OK.
+
 ## v2.8 legend Test patches (2026-12-20)
 
 Camera, pack a5 (owner's photos, no logs fetched): the v2.7 legend did not look like the preview at all. The photos
@@ -262,7 +291,7 @@ the active palette and Sony's curve of the active mode, blended between knots li
 has 16 shades per channel (RGBA4444), so columns rounding to the same shade are merged into one rectangle with
 their average colour: 78-102 runs per palette, 137-161 fillRect calls per frame (v2.6: 134). Runs are rebuilt only
 when the palette or mode changes (`fc_leg_runs` log: runs | palette << 16 | mode << 24). Preview:
-`legend_v27_preview.png` (stock-fixture curves). BSS 1280 -> 2560. 54 Unicorn tests OK.
+(preview removed in v2.9: it ignored the second pass through the table). BSS 1280 -> 2560. 54 Unicorn tests OK.
 Still unknown: whether Sony's icons pass through the panel table (then the legend's colours would be changed too).
 
 ## Camera test 6 (2026-12-20, v2.6 Skin + legend)
@@ -348,7 +377,8 @@ From the logs (`camera_logs/20261220_132408`, not committed) and the owner's vis
 | `test_false_color_unicorn.py` | 54 Unicorn tests |
 | `atomos_palette_preview.png` | Atomos scale vs this palette, −7 to 109 IRE |
 | `skin_palette_preview.png` | grey ramp, Atomos and Skin palettes, −7 to 109 IRE |
-| `legend_preview.png` | the on-screen legend (Skin), rectangles as the emulator recorded them |
+| `legend_preview.png` | the v2.6 legend (Skin), as the emulator recorded it (outdated: see v2.9) |
+| `legend_v29_preview.png` | v2.9 grey-step legend for each palette, with the corrected colour order |
 | `gen_stock_fixture.py`, `stock_fixture.json` | Stock tables and structs from LV Probe run 2 (ch2 knots 19–32 = ch1) |
 | `../../tools/cinema/build_falsecolor_pack.py` | Test pack `experimental/false_color/` (False Color + read-only LV Probe) |
 
