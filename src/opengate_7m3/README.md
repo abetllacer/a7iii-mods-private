@@ -2,8 +2,9 @@
 
 Status (2026-12-20): **R726 camera-confirmed** (Camera results below: P → Movie route, Playback route, with Pro 422
 Advanced 4K24 200M). **a4 added LV Desqueeze and the 3/2 File Tag**: on the camera the tag fired, the desqueeze did
-not (wrong layout column). **a5 (pack a9) fixes the desqueeze column, not yet on the camera** (section "a4 / a5"
-below). Branch `experimental/opengate-r726`.
+not (wrong layout column). **a5 (pack a9) on the camera: the desqueeze now rewrites the movie live view, the tag
+is confirmed in the clips, OFF restores cleanly** (section "a4 / a5" below; how the screen looked is still to be
+reported). Branch `experimental/opengate-r726`.
 
 What it does: RAM-only port of upstream **OpenGate7M3 v27** (AlexAzarcoya97, prism-mods `baf5237`, research
 bionz-x-research `d4d4581`, MIT). R726 reads the full 3:2 sensor area at 4K 23.976p and squeezes it into the stock
@@ -32,6 +33,24 @@ bionz-x-research `d4d4581`, MIT). R726 reads the full 3:2 sensor area at 4K 23.9
 - LV Desqueeze: **did nothing.** All 12 logged layout messages had OBJRENDERER column **2** and aspect 0, and a4
   only rewrote column 1 (upstream's static guess "aspect 2 → column 1 = 16:9"; upstream never ran it on a camera).
 - No OFF in the log (Open Gate was still ON when the logs were fetched).
+
+**Camera run a5 (2026-12-20 20:09, pack a9, log `camera_logs/20261220_200919`, clip C0007):** applied from
+Playback, `final_rb=ok`. Desqueeze: 10 layout messages, 8 rewritten to `MAN 0,27,640,426` (panel, EVF, and the
+panel/EVF part of 4 all-output messages), 2 HDMI-only messages left stock; all had column 2. Tag: 3 video track
+headers per clip, all → 2560. OFF from Playback: `restore ... restored=209 err=0`, `st=off`.
+- `rerr=4` is not an error: `ObjAvbbcCmn::OsalSndMsg` (libBizFw +0x304EC) returns nothing (void; r0 is left over),
+  and Sony's caller at libObj +0x254108 never reads it. The counter is only meaningful on the libBizFw path.
+- Clips, checked on the Mac (tkhd parsed, ffprobe, full decode of C0007: 264 frames, no errors):
+
+  | Clip | Run | Rate | tkhd display | ffprobe |
+  |---|---|---|---|---|
+  | C0004 | a4 | 23.976 | 3840 × 2560 | SAR 27:32, DAR 3:2 |
+  | C0005 | a4 | 29.97 | 3840 × 2160 (stock) | SAR 1:1, DAR 16:9 |
+  | C0006 | a4 | 23.976 | 3840 × 2560 | SAR 27:32, DAR 3:2 |
+  | C0007 | a5 | 23.976 | 3840 × 2560 | SAR 27:32, DAR 3:2 |
+
+  The 30p clip stayed 16:9, so the cached 4K 24p flag followed the setting change. Encoded size is 3840 × 2160 in
+  every clip; only the display tag differs.
 
 **a5 (pack a9):** the desqueeze rewrites column 2, the movie live view column seen on our camera, and nothing
 else (photo columns stay stock). What column 2 means in other modes is not traced: upstream labels aspect 0 as 4:3,
