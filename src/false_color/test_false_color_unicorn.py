@@ -70,11 +70,12 @@ COL = [(0, 0, 0), (0, 820, 560), (300, 1023, 0), (820, 60, 60), (470, 760, 1023)
        (560, 0, 1023), (0, 0, 1023), (0, 700, 80), (750, 1023, 150), (700, 600, 0),
        (160, 522, 361), (321, 602, 0), (501, 762, 0), (682, 802, 160), (257, 257, 257), (722, 281, 201),
        (417, 417, 417), (441, 441, 842), (562, 562, 562), (802, 522, 802), (822, 201, 862), (481, 160, 883),
-       (180, 180, 862)]
+       (180, 180, 862), (470, 640, 1000), (640, 360, 1023), (560, 60, 1023)]
 PAL = [
     [1, 2, 0, 0, 0, 0, 3, 3, 0, 4, 0, 0, 0, 0, 0, 5, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7],   # Rec709
     [1, 2, 0, 0, 0, 0, 3, 3, 4, 0, 0, 0, 0, 5, 6, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7],   # S-Log3
     [11, 11, 12, 13, 14, 15, 15, 16, 17, 18, 19, 19, 20, 21, 22, 23] + [23] * 17,                   # Atomos
+    [11, 11, 12, 13, 14, 15, 15, 16, 24, 25, 26, 19, 20, 21, 21, 23] + [23] * 17,                   # Skin
 ]
 ENTRY = {RGB[m] + 0x50 * c + 2 * k: ("t", m, c, k) for m in range(5) for c in range(3) for k in range(33)}
 YC = {MAT[m] + 4 + j: ("y", m, j) for m in range(5) for j in range(16)}
@@ -980,6 +981,24 @@ class FalseColorTest(unittest.TestCase):
         self.assertTrue(cam.is_stock())
 
 
+
+    def test_42_skin_palette(self):
+        """Skin: pink/peach/orange on knots 8-10 (51-66 IRE), orange nowhere else; ON, change to and from it."""
+        self.assertEqual(PAL[3][8:11], [24, 25, 26], "pink 51, peach 58, orange 66 IRE")
+        self.assertEqual(PAL[3][7], 16, "green at 44 IRE (18 % grey)")
+        self.assertNotIn(22, PAL[3], "no Atomos orange in the highlights")
+        self.assertEqual(PAL[3][15:], [23] * 18, "red from 102 IRE")
+        cam = Cam()
+        cam.on(3)
+        cam.ticks(100, 600)
+        cam.assert_palette(self, 3)
+        self.assertEqual(cam.panel_class(), "ours")
+        cam.cfg(2)
+        cam.assert_palette(self, 2)
+        cam.cfg(3)
+        cam.assert_palette(self, 3)
+        cam.off()
+        cam.assert_closed(self)
     def test_38_on_asks_directly_and_shows_at_once(self):
         """Camera test 4: the watcher ticks only on OSD redraws; ON now asks Sony itself, like OFF."""
         cam = Cam()

@@ -58,7 +58,7 @@
 #define FC_NM1       9u
 #define FC_NYC       16u
 #define FC_NGAIN     8u
-#define FC_NPAL      3u
+#define FC_NPAL      4u
 #define FC_CH_STEP   0x50u
 #define FC_M1_OFF    0x2au         /* matrix 1 (read-only layout check) */
 #define FC_YC_OFF    0x04u         /* chroma corrector: 8 gains then 8 cross terms */
@@ -144,7 +144,7 @@ static const uint8_t POSTRENDER_FP[16] = { 0x90, 0xf8, 0x31, 0x32, 0xb0, 0xb5, 0
 static const uint16_t FC_IDENT[FC_NM1] = { 0x200u, 0u, 0u, 0u, 0x200u, 0u, 0u, 0u, 0x200u };
 
 /* Palette colours in channel order (G, B, R), 1024 = full scale. Index 0 = grey: keep Sony's curve of that mode. */
-static const uint16_t FC_COL[24][3] = {
+static const uint16_t FC_COL[27][3] = {
     {    0u,    0u,    0u },   /* 0 grey (unused) */
     {    0u,  820u,  560u },   /* 1 purple */
     {  300u, 1023u,    0u },   /* 2 blue */
@@ -170,6 +170,10 @@ static const uint16_t FC_COL[24][3] = {
     {  822u,  201u,  862u },   /* 21 yellow */
     {  481u,  160u,  883u },   /* 22 orange */
     {  180u,  180u,  862u },   /* 23 red */
+    /* Skin: a wide, saturated pink -> peach -> orange zone so faces stand out */
+    {  470u,  640u, 1000u },   /* 24 skin pink */
+    {  640u,  360u, 1023u },   /* 25 skin peach */
+    {  560u,   60u, 1023u },   /* 26 skin orange */
 };
 
 /* Colour index per knot, k = 0..32 (knot k = k x 6.25 % IRE; colours blend linearly between knots). */
@@ -184,6 +188,12 @@ static const uint8_t FC_PAL[FC_NPAL][FC_NK] = {
      * pale yellow 72.5-78, yellow 78-86, orange 86-92, red >= 92. Knots sample each band at k x 6.25 %; pink sits on
      * the nearest knot (56.25 %). */
     { 11, 11, 12, 13, 14, 15, 15, 16, 17, 18, 19, 19, 20, 21, 22, 23,
+      23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23 },
+    /* Skin (camera test 5: Atomos's pink sits on one knot, so on the LCD it is a thin, faded line and faces rarely
+     * show it). Knot k = (64k - 64) / 8.76 IRE (README): shadows and clipping as Atomos, green at 44 IRE (18 % grey),
+     * then pink 51, peach 58, orange 66 IRE: faces at about 48-70 IRE turn pink (darker) to orange (brighter).
+     * Highlights pale yellow 80, yellow 88-95 (no orange, so orange only means skin), red from 102 IRE. */
+    { 11, 11, 12, 13, 14, 15, 15, 16, 24, 25, 26, 19, 20, 21, 21, 23,
       23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23 },
 };
 
@@ -203,7 +213,7 @@ struct fc_state {
     uint8_t orig_yc[FC_NMODE][FC_NYC];
 };
 
-/* Submenu option byte at __smod_bss + 0 (pack: --submenu-bss-off 0): 0 = Rec709, 1 = S-Log3. */
+/* Submenu option byte at __smod_bss + 0 (pack: --submenu-bss-off 0): 0 Rec709, 1 S-Log3, 2 Atomos, 3 Skin. */
 #define STATE_OFF 8u
 #define S ((volatile struct fc_state *)(__smod_bss + STATE_OFF))
 #define CFG(i) (__smod_bss[(i)])

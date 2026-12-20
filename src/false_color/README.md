@@ -6,7 +6,7 @@ bands in colour. It is display-only: recordings, HDMI and the EVF are not change
 Status (2026-12-20): **v2.4, camera-verified on the LCD** (camera test 5: logs plus the owner's visual check, "all
 good"). The EVF stays stock (its tables come from elsewhere, not found). Only ever run alongside LV Probe; the code
 doesn't need it (False Color sets up the shared render hub itself). Still in the separate test pack, not the main
-pack. 47 Unicorn tests.
+pack. v2.5 (not yet on the camera) adds the **Skin** palette as the default. 48 Unicorn tests.
 - Camera tests 2–4: false colour works on the LCD.
 - Test 3: after the EVF the watcher gave up for the session (fixed in v2.3).
 - Test 4: the first ON was slow, and Atomos needed OFF/ON. v2.4 makes ON and palette changes ask Sony directly.
@@ -91,8 +91,8 @@ Evidence:
 
 ## Use
 
-1. MODS → **False Color** → Palette **Rec709** (standard picture profiles), **S-Log3** (PP8/PP9 S-Log3) or
-   **Atomos** (Ninja V style, the default) → ON.
+1. MODS → **False Color** → Palette **Rec709** (standard picture profiles), **S-Log3** (PP8/PP9 S-Log3),
+   **Atomos** (Ninja V style) or **Skin** (faces pink to orange, the default) → ON.
 2. False Color should appear on the LCD within about half a second.
 3. After an EVF↔LCD switch, it should come back within about half a second.
 4. **Turn it off:** MODS → False Color OFF. If the LCD stays in false colour, hold the camera to your eye once.
@@ -116,7 +116,7 @@ across about ±3 %.
 | 15 | 94 | yellow | red |
 | 16–32 | 100 + | red (clipped) | red (S-Log3 clips ≈ 91–94 %) |
 
-**Atomos** (v2.2, the default) copies the AtomOS false colour scale (Ninja V / Shogun). The colours come from the
+**Atomos** (v2.2) copies the AtomOS false colour scale (Ninja V / Shogun). The colours come from the
 legend strip in the Ninja V manual. The IRE values come from the owner's Atomos legend (2026-12-19), which has the same
 13 colours in the same order. The strip is linear from −7 to 109 IRE, which is the whole 10-bit video code range.
 Like the Ninja, every band is a flat colour, greys included:
@@ -148,6 +148,26 @@ Like the Ninja, every band is a flat colour, greys included:
   read the log levels.
 - `atomos_palette_preview.png`: the Atomos scale (top), a grey ramp, and this palette (bottom), −7 to 109 IRE left to
   right.
+
+**Skin** (v2.5, the default since 2026-12-20). The owner wants faces to show orange / pink. In Atomos, pink sits on
+one knot and blends into grey on both sides, so on the LCD it is a thin, faded line that faces rarely hit. Skin keeps
+the Atomos shadows, green and clipping colours and replaces the mid-tones with a wide, saturated skin zone:
+
+| Knot (IRE) | Skin |
+|---|---|
+| 0–7 (−7 to 44) | as Atomos: purple, dark blue, blue, light blue, dark grey, green (18 % grey at 44) |
+| 8 (51) | pink |
+| 9 (58) | peach |
+| 10 (66) | orange |
+| 11 (73) | light grey |
+| 12 (80) | pale yellow |
+| 13–14 (88, 95) | yellow (no orange in the highlights, so orange only means skin) |
+| 15 + (102 +) | red |
+
+Faces at about 48–70 IRE turn pink (darker) to orange (brighter). This is set for the standard picture (Picture
+Profile off or a Rec709-like gamma): with S-Log3 the picture is flatter and faces sit lower (about 44–58 IRE), so they
+show green to peach. False colour goes by brightness only; it can't pick out skin by its colour.
+`skin_palette_preview.png`: grey ramp, Atomos and Skin, −7 to 109 IRE.
 
 The knot↔IRE mapping is unverified. If the pipe uses video range, mid-tones barely move, but yellow and red shift up
 by about one knot.
@@ -256,8 +276,9 @@ From the logs (`camera_logs/20261220_132408`, not committed) and the owner's vis
 | `false_color.c` | The mod (exports `fc_life`, `fc_cfg`, `fc_tick_cb`) |
 | `false_color_api.S` | libObj table (RLC1): `GraphicsEngine::sys_getInstance`, postRender (fingerprint only) |
 | `build_false_color.py` | Build (`--install` copies to `components/experimental/` only) |
-| `test_false_color_unicorn.py` | 47 Unicorn tests |
+| `test_false_color_unicorn.py` | 48 Unicorn tests |
 | `atomos_palette_preview.png` | Atomos scale vs this palette, −7 to 109 IRE |
+| `skin_palette_preview.png` | grey ramp, Atomos and Skin palettes, −7 to 109 IRE |
 | `gen_stock_fixture.py`, `stock_fixture.json` | Stock tables and structs from LV Probe run 2 (ch2 knots 19–32 = ch1) |
 | `../../tools/cinema/build_falsecolor_pack.py` | Test pack `experimental/false_color/` (False Color + read-only LV Probe) |
 
@@ -284,7 +305,7 @@ Log `/tmp_bt/mods/false_color.log` (the watcher writes at most 160 lines per ses
 
 ## Test results (offline)
 
-`python test_false_color_unicorn.py`: **47 / 47 pass** (2026-12-19).
+`python test_false_color_unicorn.py`: **48 / 48 pass** (2026-12-20).
 
 The model is a physical-memory model whose pages are shared live between maps. It uses:
 - real av-cam code bytes and run-2 stock data
