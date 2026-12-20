@@ -95,7 +95,7 @@ def main():
         cmd += ["--submenu-item", item]
     meta = json.loads(run(cmd, cwd=BIONZ_ROOT))
     relocs = meta.get("reloc_words", [])
-    assert len(relocs) == 1, f"expected exactly 1 relocated word (isMovieRecording), got {relocs}"
+    assert len(relocs) == 2, f"expected exactly 2 relocated words (isMovieRecording, isPlaybackOpen), got {relocs}"
     syms = symbols(elf_out)
     missing = [e for e in EXPORTS if e not in syms]
     assert not missing, f"symbols missing: {missing}"

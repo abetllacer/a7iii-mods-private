@@ -21,8 +21,11 @@ MENU → MODS → **Open Gate 3:2** → **Sensor Mode**: `R726 Full 3:2` (defaul
 Every write, check, readback, rollback and restore rule is upstream's. Only these four things are new:
 1. **Menu**: the one public item above (all settings are read through `og_cfgv()`).
 2. **Gate before any write** (apply or restore):
-   - Photo mode only: im.elf holds its `/dev/stream` views of the photo screen layers. Camera log 2026-12-08: they
+   - Photo mode: im.elf holds its `/dev/stream` views of the photo screen layers. Camera log 2026-12-08: they
      are gone in movie mode.
+   - **or Playback** (build a2): Sony's own `WrapperSettingUtil::isPlaybackOpen()` (viewUnified2, fingerprint-checked)
+     says a playback view is open. This lets the dial stay on Movie. Not yet confirmed on the camera: that the
+     movie view is stopped in Playback, and that returning to shooting reloads the patched settings.
    - Not recording: `isMovieRecording`, fingerprint-checked. If that check fails, it counts as recording.
    - For apply only: Record Setting must be XAVC S 4K at 24p, read through libbackup.
    - If any check fails, nothing is written.
@@ -44,7 +47,7 @@ Every write, check, readback, rollback and restore rule is upstream's. Only thes
 - Upstream source built with our toolchain gives exactly the published `OpenGate7M3.mod` (sha256 `2ce1ae47…`).
   Upstream's 68 mod tests (54 pass, 14 skipped as release-only) and 40 generator tests pass on it.
 - **Our adapted source**, developer build: all 68 upstream tests pass (54 run, 14 ARM-release-only skipped).
-- **Our ARM public build**: 16/16 Unicorn tests pass (`test_opengate_7m3_unicorn.py`):
+- **Our ARM public build** (a2): 21/21 Unicorn tests pass (`test_opengate_7m3_unicorn.py`):
   - R726 / R731 / R739 / A3rL17 apply byte-exact and restore to stock; the guard byte is never written.
   - Refusals with nothing written: movie mode, recording, unknown `isMovieRecording`, wrong Record Setting,
     libbackup missing, 6K, Face Track 120p, G+0x3c.
@@ -52,6 +55,8 @@ Every write, check, readback, rollback and restore rule is upstream's. Only thes
     to them still refuses.
   - OFF in movie mode keeps the mode held; ON then OFF in photo mode removes it.
   - Probe and menu changes write nothing.
+  - Playback (a2): apply and restore in Playback; refused in Playback while recording, when the playback function
+    is not the 4.04 one, and in movie shooting. Probe logs the photo / Playback / REC readings.
 - Overlap report: `tools/opengate/og_footprints.py`. No byte written by two mods. No forbidden address in any
   table.
 
@@ -60,7 +65,7 @@ while Open Gate is ON, so **don't turn 6K on while Open Gate is on.**
 
 ## Rules while Open Gate is ON
 
-- Apply and remove **only in a photo mode** (P/A/S/M). The mod refuses otherwise and logs why.
+- Apply and remove **only in a photo mode** (P/A/S/M) **or in Playback**. The mod refuses otherwise and logs why.
 - Record **only XAVC S 4K 24p**. Don't switch to HD, 30p or 120p while it is ON. Don't turn on 6K 24p/30p or Face
   Track 120p.
 - Pulling the battery always returns the camera to stock.
@@ -89,6 +94,19 @@ Stop and pull the battery if the camera freezes, restarts, shows a recording or 
 
 Credits: AlexAzarcoya97 (OpenGate7M3, R726), ivica00 / AlphaPrism contributors (bionz-x-research, prism-mods,
 MLV2), ArcaneLantern (A7 III open-gate kit research). Upstream licences: `LICENSE-UPSTREAM-*.txt` (MIT).
+
+## Camera test 2 (Playback route, dial stays on Movie; the owner runs every step)
+
+1. Pull the battery for 10 s. Power on with the dial on **Movie**. NTSC, **Bluetooth Off**, **USB Mass Storage**,
+   File Format **XAVC S 4K**, Record Setting **24p 100M**.
+2. Plug in USB, unmount only Sony DSC Media, then run the `--run` command from camera test 1.
+3. Unplug USB. Record a 10 s **stock** clip of a scene with straight lines or something round.
+4. Press **Playback**, then **MENU** → MODS → Open Gate 3:2 → Sensor Mode **Probe read-only** → ON, then OFF.
+5. Still in that menu: press Sensor Mode once (it moves to **R726 Full 3:2**) → ON. Leave the menu.
+6. Press **Playback** again (or half-press the shutter) to go back to shooting. Record 10 s of the same scene.
+7. **Playback** → **MENU** → MODS → Open Gate 3:2 → **OFF**.
+8. Plug in USB, unmount, then run the `--fetch-logs` command. Leave the card mounted.
+9. Pull the battery for 10 s.
 
 ## Camera results
 

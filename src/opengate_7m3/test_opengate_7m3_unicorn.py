@@ -30,6 +30,8 @@ SYMS = json.loads((HERE / "build" / "symbols.json").read_text())
 PA0, NTSC = up.PA0, up.NTSC
 ISREC = 0x14659DB2                      # viewUnified2 at its reference base: the RLC1 word needs no bias
 ISREC_FP = bytes.fromhex("80b5162200af0323bde8804071f60dbb")
+ISPB = 0x1465B584                       # WrapperSettingUtil::isPlaybackOpen at the same reference base
+ISPB_FP = bytes.fromhex("80b500af6df694ed40280bd003dc1028")
 LB_BASE = 0x05000000                    # libbackup.so text (test layout)
 LB_DSIZE, LB_READ = 0x1174, 0x1204
 FP_DSIZE = bytes.fromhex("80b584b002af07f108034ff0ff32074943f8042d01320090")
@@ -46,19 +48,23 @@ P4A_4K24_AVC = (0x03E34209, bytes.fromhex("7a3302010406"))
 
 
 class Cam(up.ArmMachine):
-    def __init__(self, img, stills=True, rec=0, isrec_fp=True, fmt=6, fps=3, backup=True):
+    def __init__(self, img, stills=True, rec=0, isrec_fp=True, fmt=6, fps=3, backup=True, pb=0, ispb_fp=True):
         super().__init__(MOD.read_bytes(), img, None)
         assert SYMS["symbols"]["__smod_bss"] == len(self.m["code"]), "bss must follow code"
-        self.stills, self.rec, self.fmt, self.fps, self.backup = stills, rec, fmt, fps, backup
+        self.stills, self.rec, self.fmt, self.fps, self.backup, self.pb = stills, rec, fmt, fps, backup, pb
         mu = self.mu
         mu.mem_map(ISREC & ~0xFFF, 0x2000)
         mu.mem_write(ISREC, ISREC_FP if isrec_fp else b"\x70\x47" * 8)
+        mu.mem_map(ISPB & ~0xFFF, 0x1000)
+        mu.mem_write(ISPB, ISPB_FP if ispb_fp else b"\x70\x47" * 8)
         mu.mem_map(LB_BASE, 0x2000)
         mu.mem_write(LB_BASE + LB_DSIZE, FP_DSIZE)
         mu.mem_write(LB_BASE + LB_READ, FP_READ)
         mu.hook_add(UC_HOOK_CODE, self._isrec, begin=ISREC, end=ISREC + 1)
+        mu.hook_add(UC_HOOK_CODE, self._ispb, begin=ISPB, end=ISPB + 1)
         mu.hook_add(UC_HOOK_CODE, self._bread, begin=LB_BASE + LB_READ, end=LB_BASE + LB_READ + 1)
         self.isrec_calls = 0
+        self.ispb_calls = 0
         self.bread = []
 
     def _ret(self, mu, r0):
@@ -68,6 +74,10 @@ class Cam(up.ArmMachine):
     def _isrec(self, mu, addr, size, ud):
         self.isrec_calls += 1
         self._ret(mu, self.rec)
+
+    def _ispb(self, mu, addr, size, ud):
+        self.ispb_calls += 1
+        self._ret(mu, self.pb)
 
     def _bread(self, mu, addr, size, ud):
         bid, buf = mu.reg_read(A.UC_ARM_REG_R0), mu.reg_read(A.UC_ARM_REG_R1)
@@ -144,7 +154,7 @@ class TestOpenGateA7Mods(unittest.TestCase):
                 img = up.stock_image()
                 vm = Cam(img)
                 log = vm.run(vm.m["on"], cfg(mode))
-                self.assertIn(" gate stills_views=3 rec=no gate=ok", log)
+                self.assertIn(" gate stills_views=3 playback=closed rec=no gate=ok (photo)", log)
                 self.assertIn(" setting=4k24", log)
                 self.assertIn(" lockout sixk=stock f120=stock g3c=00 guard_ro=00", log)
                 self.assertIn(f"final_rb=ok units={len(up.units_of(mode, NTSC))} bytes={nbytes}", log)
@@ -246,6 +256,42 @@ class TestOpenGateA7Mods(unittest.TestCase):
         self.assertEqual(set(vm.prots), {1})
         log = vm.run(SYMS["symbols"]["og_cfg"], cfg("R731"), reason=2)
         self.assertIn("nothing_written", log)
+        self.assertEqual(bytes(img), snap)
+
+    def test_playback_apply_and_restore(self):
+        """Dial on Movie, Playback open (no photo views): R726 applies byte-exact and OFF in Playback restores."""
+        img = up.stock_image()
+        vm = Cam(img, stills=False, pb=1)
+        log = vm.run(vm.m["on"], cfg("R726"))
+        self.assertIn(" gate stills_views=0 playback=open rec=no gate=ok (playback)", log)
+        self.assertIn(" st=ok", log)
+        self.assertTrue(img == expected("R726"))
+        log = vm.run(vm.m["off"], cfg("R726"), reason=0)
+        self.assertIn("gate=ok (playback)", log)
+        self.assertIn(" st=off", log)
+        self.assertTrue(img == up.stock_image())
+
+    def test_playback_while_recording_refuses(self):
+        self._refused("st=refused_recording", stills=False, pb=1, rec=1)
+
+    def test_playback_unknown_fp_refuses(self):
+        log, vm = self._refused("st=refused_not_stills", stills=False, pb=1, ispb_fp=False)
+        self.assertIn("playback=unknown_fp", log)
+        self.assertEqual(vm.ispb_calls, 0)
+
+    def test_movie_shooting_refuses(self):
+        log, vm = self._refused("st=refused_not_stills", stills=False, pb=0)
+        self.assertIn("stills_views=0 playback=closed", log)
+
+    def test_probe_logs_playback_state(self):
+        img = up.stock_image()
+        snap = bytes(img)
+        vm = Cam(img, stills=False, pb=1)
+        log = vm.run(vm.m["on"], cfg("P"))
+        self.assertIn(" probe state stills_views=0 playback=open rec=no would_gate=ok", log)
+        self.assertEqual(bytes(img), snap)
+        vm = Cam(img, stills=False, pb=0)
+        self.assertIn("playback=closed rec=no would_gate=refuse", vm.run(vm.m["on"], cfg("P")))
         self.assertEqual(bytes(img), snap)
 
     def test_off_with_nothing_held_needs_no_gate(self):

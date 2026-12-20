@@ -1,4 +1,4 @@
-/* A7 III MODS adaptation (experimental/opengate-r726, build "a7mods-a1") of upstream OpenGate7M3 v27.
+/* A7 III MODS adaptation (experimental/opengate-r726, build "a7mods-a2") of upstream OpenGate7M3 v27.
  * Upstream: AlexAzarcoya97/prism-mods baf5237 mods/opengate_7m3/opengate_7m3.c (MIT, see LICENSE-UPSTREAM-prism-mods.txt);
  * tables og_avcam_sites.h / og_libmpr_sites.h are upstream byte for byte (regenerated from our 4.04 av-cam.bin with
  * upstream tools/research/opengate_7m3_plan.py at d4d4581: identical, table digest 95c68890281ff8ac).
@@ -8,7 +8,8 @@
  *      locked Off (the byte is never written; it is read and logged only), DFE log Off, PAL B Refuse, RC fit Auto.
  *      -DOG_DEV_MENU=1 restores the five upstream items. All reads go through og_cfgv().
  *   2. Lifecycle gate before any store (apply or restore): stills mode (im.elf holds its /dev/stream views of the
- *      photo OSD planes 0x22a80000 / 0x22b16000, camera-observed 2026-12-08: gone in movie mode) and not recording
+ *      photo OSD planes 0x22a80000 / 0x22b16000, camera-observed 2026-12-08: gone in movie mode) or Playback
+ *      (a2: WrapperSettingUtil::isPlaybackOpen, fingerprint-checked; lets the dial stay on Movie), and not recording
  *      (WrapperSettingUtil::isMovieRecording, fingerprint-checked; a failed query counts as recording). Apply only:
  *      Record Setting must read XAVC S 4K (0x01070c9c == 6) at 24p (0x01070c9a == 3) through libbackup Backup_read.
  *      Any failure: nothing is written and the reason is logged.
@@ -145,7 +146,7 @@
 #ifndef OG_DEV_MENU
 #define OG_DEV_MENU 0
 #endif
-#define OG_A7MODS_BUILD "a7mods-a1"
+#define OG_A7MODS_BUILD "a7mods-a2"
 
 #define OG_MAGIC 0x4f473733u /* "OG73" */
 
@@ -1499,6 +1500,7 @@ static void og_probe(uintptr_t mpr_base, int mpr_ident) {
  * exercise the writer); the ARM build's gate is tested in src/opengate_7m3/test_opengate_7m3_unicorn.py. */
 static int og_gate_state(void) { return 0; }
 static int og_gate_setting(void) { return 0; }
+static void og_gate_probe(void) {}
 #else
 #include "../cinema_common/cinema_settings.h"
 /* viewUnified2.so 4.04 WrapperSettingUtil::isMovieRecording, relocated by RLC1 (og_trampoline.S); the 16 bytes
@@ -1512,6 +1514,18 @@ static int og_recording(void) {
     for (int i = 0; i < 16; i++) if (p[i] != OG_ISREC_FP[i]) return 2;
     uint32_t (*is_rec)(uint32_t, uint32_t) = (uint32_t (*)(uint32_t, uint32_t))og_vu_api[0];
     return is_rec(0u, 0u) ? 1 : 0;
+}
+/* viewUnified2.so 4.04 WrapperSettingUtil::isPlaybackOpen() (og_vu_api[1]): static, no arguments; it calls
+ * CmnForUseMultipleViewStatus::getCurrentViewPbBase(), which only loads one global view mask, and returns 1 for
+ * the playback views 0x10 / 0x20 / 0x40 / 0x80 / 0x20000000. 0 = not open, 1 = open, 2 = not the 4.04 function
+ * (counts as not open). a7mods change 2b (2026-12-20): Playback is the second state a store may happen in. */
+static const uint8_t OG_ISPB_FP[16] = {0x80, 0xb5, 0x00, 0xaf, 0x6d, 0xf6, 0x94, 0xed,
+                                       0x40, 0x28, 0x0b, 0xd0, 0x03, 0xdc, 0x10, 0x28};
+static int og_playback(void) {
+    const volatile uint8_t *p = (const volatile uint8_t *)(uintptr_t)(og_vu_api[1] & ~1u);
+    for (int i = 0; i < 16; i++) if (p[i] != OG_ISPB_FP[i]) return 2;
+    uint32_t (*is_pb)(void) = (uint32_t (*)(void))og_vu_api[1];
+    return is_pb() ? 1 : 0;
 }
 #define OG_OSD_A_OFF 0x22a80000u
 #define OG_OSD_B_OFF 0x22b16000u
@@ -1577,20 +1591,38 @@ static int og_stills_views(void) {
     sc3(6, fd, 0, 0);
     return mask;
 }
-/* Before any store (apply or restore): stills mode and not recording. 0 = go, -1 = refused (logged). */
+/* Before any store (apply or restore): a photo mode or Playback, and not recording. 0 = go, -1 = refused (logged).
+ * Playback (a7mods change 2b): with the dial on Movie, Playback is the state in which the movie view is not
+ * running; returning to shooting starts 4K again and reads the patched rows. Camera evidence still pending. */
 static int og_gate_state(void) {
     lbuf_t l;
     l.n = 0;
     int v = og_stills_views();
+    int pb = og_playback();
     int r = og_recording();
     lb_str(&l, " gate stills_views="); lb_ch(&l, v < 0 ? '?' : (char)('0' + v));
+    lb_str(&l, " playback="); lb_str(&l, pb == 0 ? "closed" : pb == 1 ? "open" : "unknown_fp");
     lb_str(&l, " rec="); lb_str(&l, r == 0 ? "no" : r == 1 ? "yes" : "unknown_fp");
     int rc = -1;
-    if (v != 3) lb_str(&l, " st=refused_not_stills (apply and remove only in a photo mode) nothing_written");
+    if (v != 3 && pb != 1)
+        lb_str(&l, " st=refused_not_stills (apply and remove only in a photo mode or in Playback) nothing_written");
     else if (r) lb_str(&l, " st=refused_recording nothing_written");
-    else { lb_str(&l, " gate=ok"); rc = 0; }
+    else { lb_str(&l, v == 3 ? " gate=ok (photo)" : " gate=ok (playback)"); rc = 0; }
     lb_flush(&l);
     return rc;
+}
+/* Probe only: the same three readings, logged, never used to refuse (Probe stores nothing anyway). */
+static void og_gate_probe(void) {
+    lbuf_t l;
+    l.n = 0;
+    int v = og_stills_views();
+    int pb = og_playback();
+    int r = og_recording();
+    lb_str(&l, " probe state stills_views="); lb_ch(&l, v < 0 ? '?' : (char)('0' + v));
+    lb_str(&l, " playback="); lb_str(&l, pb == 0 ? "closed" : pb == 1 ? "open" : "unknown_fp");
+    lb_str(&l, " rec="); lb_str(&l, r == 0 ? "no" : r == 1 ? "yes" : "unknown_fp");
+    lb_str(&l, (v == 3 || pb == 1) && !r ? " would_gate=ok" : " would_gate=refuse");
+    lb_flush(&l);
 }
 /* Apply only: Record Setting must be XAVC S 4K (format 6) at 24p (fps 3), read through libbackup Backup_read
  * (cinema_settings.h, camera-confirmed ids). 0 = go, -1 = refused (logged). */
@@ -1663,6 +1695,7 @@ static void og_run(int on, int reason) {
     if (mode == OG_MODE_PROBE) {
         /* Read-only step 0: no restore of a held mode, no apply, no store of any kind. */
         og_probe(base, ident);
+        og_gate_probe();                            /* a7mods change 2b: log photo / Playback / REC readings */
         return;
     }
     /* Mode B counts as applied only while this mod also holds the libmpr gates (an adopt can fail there). */
@@ -1676,7 +1709,7 @@ static void og_run(int on, int reason) {
     {   /* a7mods change 2: no store of any kind outside stills mode or while recording */
         int held = ST->applied || ST->mpr_patched || ST->flags_set || ST->pending;
         if ((held || mode != OG_MODE_OFF) && og_gate_state() < 0) {
-            if (held) log1(" held="  , "kept (go to a photo mode, then Mod Status ON and OFF to remove)");
+            if (held) log1(" held="  , "kept (go to a photo mode or Playback, then Mod Status ON and OFF to remove)");
             return;
         }
     }
@@ -1695,7 +1728,7 @@ static void og_run(int on, int reason) {
         return;
     }
     if (og_gate_setting() < 0) return;              /* a7mods change 2: 4K 24p only */
-    log1(" note: apply only in stills, never during movie REC (gate checked stills + REC)", "");
+    log1(" note: apply only in stills or Playback, never during movie REC (gate checked)", "");
     ST->applied_cfg[0] = og_cfgv(CFG_GUARD);
     ST->applied_cfg[1] = og_cfgv(CFG_DFE);
     ST->applied_cfg[2] = og_cfgv(CFG_PAL);
