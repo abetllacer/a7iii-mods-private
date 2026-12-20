@@ -1,7 +1,8 @@
 /* false_color.c -> FalseColor.mod ("False Color"). Sony A7 III (ILCE-7M3 FW 4.04), SMOD v2 toggle + SMNU submenu,
  * 0 hooks, 0 threads; a 10 Hz watcher in the shared PRH1 postRender hub (slot 5). EXPERIMENTAL (cinema-update).
  *
- * While ON, the rear LCD shows a black-and-white picture with exposure bands in colour. Display-only: the mod changes
+ * While ON, the rear LCD shows a black-and-white picture with exposure bands in colour, and (option) a 0-100 IRE
+ * legend bar drawn in Sony's GPU frame like the Cinema HUD. Display-only: the mod changes
  * Sony's own stored copies of the LCD panel colour data in RTOS RAM (what the display processor's panel pipe is loaded
  * from), never the recorded picture, the HDMI output (the HDMI line pipe has no such table) or the viewfinder (its
  * values come from other data: none of its run-2 readings matched these).
@@ -138,6 +139,36 @@ static const uint32_t FC_FP[FC_NFP][3] = {
 
 /* libObj.so (RLC1-relocated, false_color_api.S): [0] GraphicsEngine::sys_getInstance, [1] postRender (fingerprint) */
 extern const uint32_t fc_obj_api[] __attribute__((visibility("hidden")));
+/* Legend GPU calls (fc_obj_api[2..6]): first 16 bytes of each in libObj.so 4.04 (file offset = ref VA - 0x062c0000). */
+static const uint8_t LEG_FP[5][16] = {
+    { 0x02, 0x48, 0x80, 0xb5, 0x78, 0x44, 0x00, 0x68, 0x00, 0xaf, 0x80, 0xbd, 0xdc, 0x53, 0xce, 0x00 },   /* get_canvas */
+    { 0x2d, 0xe9, 0xf0, 0x47, 0x86, 0xb0, 0x04, 0xaf, 0x99, 0x46, 0x04, 0x46, 0x0d, 0x46, 0x90, 0x46 },   /* set_scissor */
+    { 0x90, 0xb5, 0x83, 0xb0, 0x04, 0x46, 0x00, 0xaf, 0xfb, 0xf7, 0x5e, 0xff, 0x5c, 0xb1, 0x22, 0x78 },   /* begin_scene */
+    { 0x80, 0xb5, 0x00, 0xaf, 0xfb, 0xf7, 0x45, 0xff, 0x03, 0x68, 0x5b, 0x69, 0x98, 0x47, 0x80, 0xbd },   /* end_scene */
+    { 0x2d, 0xe9, 0xf0, 0x41, 0x82, 0xb0, 0x0d, 0x46, 0x02, 0xaf, 0x04, 0x46, 0x90, 0xf8, 0x04, 0x14 },   /* fillRect */
+};
+
+/* On-screen legend (v2.6): a 0-100 IRE bar at the bottom of the picture (OSD 640x480; the movie picture is y 37-442),
+ * drawn inside Sony's own GPU frame through postRender + fillRect like the Cinema HUD's steady red frame. Top to
+ * bottom: a grey strip (the input level), the colours the LCD shows for it with the active palette, ticks every
+ * 10 IRE, numbers every 20. Shown only while the LCD shows false colour, in movie mode, with no Sony menu up. */
+#define CFG_LEGEND     1u          /* submenu byte 1: 0 Off, 1 On */
+#define FC_CANVAS_IN_SCENE 0x404u  /* canvas byte: 1 = Sony is inside a scene (Cinema HUD, verified) */
+#define LEG_X0         120         /* x of 0 IRE; 4 px per IRE, so 100 IRE = x 520 */
+#define LEG_BOX_X      100
+#define LEG_BOX_Y      398
+#define LEG_BOX_W      440
+#define LEG_BOX_H      42
+#define LEG_GREY_Y     401
+#define LEG_GREY_H     3
+#define LEG_BAR_Y      404
+#define LEG_BAR_H      12
+#define LEG_TICK_Y     416
+#define LEG_NUM_Y      423         /* digits 8 x 14 px, 2 px strokes, 3 px apart */
+#define LEG_SCAN_MS    500u        /* movie plane check (/proc/self/maps), as Cinema HUD */
+#define OSD_HUD_RED    0xf00fu     /* Cinema HUD colours on the plane (cinema_draw.h): not Sony's */
+#define OSD_HUD_YELLOW 0xfe0fu
+
 static const uint8_t POSTRENDER_FP[16] = { 0x90, 0xf8, 0x31, 0x32, 0xb0, 0xb5, 0x05, 0x46,
                                            0x00, 0xaf, 0x9b, 0xb1, 0xd0, 0xf8, 0x2c, 0x32 };
 
@@ -209,11 +240,13 @@ struct fc_state {
     uint32_t win, mode_va, vst_va, pend_va, def_va, pnl_va, app_va;   /* mappings, held while armed */
     uint32_t last_tick, due_ms, kick_ms, post_ms, force;
     uint32_t kicks, kick_ok, noeff, stable, hw_last, tlogs, ticks, reapply;
+    uint32_t leg_ok, leg_want, leg_busy, osd_pa, osd_va, scan_ms, leg_frames, leg_ms_max;   /* on-screen legend */
     uint16_t orig_rgb[FC_NMODE][FC_NCH][FC_NK];
     uint8_t orig_yc[FC_NMODE][FC_NYC];
 };
 
-/* Submenu option byte at __smod_bss + 0 (pack: --submenu-bss-off 0): 0 Rec709, 1 S-Log3, 2 Atomos, 3 Skin. */
+/* Submenu option bytes at __smod_bss + 0 (pack: --submenu-bss-off 0): [0] palette 0 Rec709, 1 S-Log3, 2 Atomos,
+ * 3 Skin; [1] legend 0 Off, 1 On. */
 #define STATE_OFF 8u
 #define S ((volatile struct fc_state *)(__smod_bss + STATE_OFF))
 #define CFG(i) (__smod_bss[(i)])
@@ -389,7 +422,9 @@ static __attribute__((noinline)) void fc_unmap_all(volatile struct fc_state *s)
     fc_unmap(s->def_va, 0x1000u);
     fc_unmap(s->pnl_va, 0x1000u);
     fc_unmap(s->app_va, 0x1000u);
+    fc_unmap(s->osd_va, CS_OSD_BYTES);
     s->win = s->mode_va = s->vst_va = s->pend_va = s->def_va = s->pnl_va = s->app_va = 0u;
+    s->osd_va = s->osd_pa = 0u;
 }
 
 static uint32_t fc_mode(volatile struct fc_state *s)
@@ -589,16 +624,147 @@ static __attribute__((noinline)) void fc_watch(volatile struct fc_state *s, uint
     fc_tlog(s, "fc_wake", fc_wake(s));
 }
 
-/* PRH1 hub slot 5: Sony's GraphicsEngine::postRender, every frame. */
+/* ---------------- on-screen legend ---------------- */
+
+typedef struct { uint8_t r, g, b, a; } fc_color_t;   /* CColor (libObj +0x80add2, as Cinema HUD) */
+typedef struct { int16_t x, y, w, h; } fc_rect_t;     /* Rect16 (libObj +0x80ae42, as Cinema HUD) */
+
+static void fc_fill(void *cv, int x, int y, int w, int h, uint32_t rgb)
+{
+    fc_color_t c = { (uint8_t)(rgb >> 16), (uint8_t)(rgb >> 8), (uint8_t)rgb, 0xffu };
+    fc_rect_t r = { (int16_t)x, (int16_t)y, (int16_t)w, (int16_t)h };
+    ((void (*)(void *, const fc_color_t *, const fc_rect_t *))fc_obj_api[6])(cv, &c, &r);
+}
+
+static uint32_t fc_leg_knot(volatile struct fc_state *s, uint32_t p, uint32_t m, uint32_t c, uint32_t k)
+{
+    if (k >= FC_NK) k = FC_NK - 1u;
+    uint32_t ci = FC_PAL[p][k];
+    if (ci) return FC_COL[ci][c];
+    return m < FC_NMODE ? s->orig_rgb[m][c][k] : 64u * k;   /* grey knot: Sony's own curve, as written */
+}
+
+/* The colour the LCD shows for input level ire2 (half-IRE units, 0..200): video levels code = 64 + 8.76 x IRE, a
+ * knot every 64 codes, blended linearly between knots like the panel's table. Returns 0xRRGGBB. */
+static uint32_t fc_leg_rgb(volatile struct fc_state *s, uint32_t p, uint32_t m, uint32_t ire2)
+{
+    uint32_t code = 64u + (438u * ire2 + 50u) / 100u;
+    uint32_t k = code >> 6, f = code & 63u, out = 0u;
+    for (uint32_t c = 0u; c < FC_NCH; c++) {
+        uint32_t v = (fc_leg_knot(s, p, m, c, k) * (64u - f) + fc_leg_knot(s, p, m, c, k + 1u) * f) >> 6;
+        uint32_t b = v >= 1023u ? 255u : (v * 255u) / 1023u;
+        out |= b << (c == 2u ? 16 : c == 0u ? 8 : 0);   /* channels are G, B, R */
+    }
+    return out;
+}
+
+/* 7-segment digits, 8 x 14 px with 2 px strokes: top, middle, bottom, upper/lower left, upper/lower right, full
+ * left, full right, centre. */
+static const int8_t FC_SEG_R[10][4] = {
+    { 0, 0, 8, 2 }, { 0, 6, 8, 2 }, { 0, 12, 8, 2 }, { 0, 0, 2, 8 }, { 0, 6, 2, 8 },
+    { 6, 0, 2, 8 }, { 6, 6, 2, 8 }, { 0, 0, 2, 14 }, { 6, 0, 2, 14 }, { 3, 0, 2, 14 },
+};
+static const uint16_t FC_SEG_D[10] = {
+    0x185u, 0x200u, 0x037u, 0x107u, 0x10au, 0x04fu, 0x0c7u, 0x101u, 0x187u, 0x10fu,
+};
+
+static void fc_leg_num(void *cv, int cx, int y, uint32_t n)
+{
+    uint8_t d[3];
+    uint32_t nd = 0u;
+    do { d[nd++] = (uint8_t)(n % 10u); n /= 10u; } while (n && nd < 3u);
+    int x = cx - (int)(11u * nd - 3u) / 2;
+    while (nd--) {
+        uint16_t mk = FC_SEG_D[d[nd]];
+        for (uint32_t b = 0u; b < 10u; b++)
+            if (mk & (1u << b))
+                fc_fill(cv, x + FC_SEG_R[b][0], y + FC_SEG_R[b][1], FC_SEG_R[b][2], FC_SEG_R[b][3], 0xffffffu);
+        x += 11;
+    }
+}
+
+/* Sony menu / Fn panel / playback on the plane (Cinema HUD's check, read-only): 48 points above the legend, alpha
+ * >= 8 and not a Cinema HUD colour; 36 or more = Sony shows something big. */
+static uint32_t fc_osd_busy(const volatile uint16_t *fb)
+{
+    uint32_t n = 0u;
+    for (uint32_t j = 0u; j < 6u; j++)
+        for (uint32_t i = 0u; i < 8u; i++) {
+            uint16_t px = fb[(58u + 67u * j) * 640u + 47u + 79u * i];
+            if ((px & 0xfu) >= 8u && px != OSD_HUD_RED && px != OSD_HUD_YELLOW) n++;
+        }
+    return n >= 36u;
+}
+
+/* Every watcher tick: should the legend be drawn? */
+static __attribute__((noinline)) void fc_leg_step(volatile struct fc_state *s, uint32_t now)
+{
+    uint32_t want = 0u;
+    if (!s->leg_ok || !CFG(CFG_LEGEND)) {
+        if (s->osd_va) { fc_unmap(s->osd_va, CS_OSD_BYTES); s->osd_va = s->osd_pa = 0u; }
+        s->leg_want = 0u;
+        return;
+    }
+    if (!s->scan_ms || now - s->scan_ms >= LEG_SCAN_MS) {
+        s->scan_ms = now ? now : 1u;
+        uint32_t pa = cs_find_movie_plane();
+        if (pa != s->osd_pa) {
+            fc_unmap(s->osd_va, CS_OSD_BYTES);
+            s->osd_va = pa ? cs_map_pa(pa, CS_OSD_BYTES, 1 /* read-only: never written */) : 0u;
+            s->osd_pa = s->osd_va ? pa : 0u;
+            fc_tlog(s, "fc_leg_plane", s->osd_pa);
+        }
+    }
+    if (s->osd_va) {
+        uint32_t busy = fc_osd_busy((const volatile uint16_t *)(uintptr_t)s->osd_va);
+        if (busy != s->leg_busy) { s->leg_busy = busy; fc_tlog(s, "fc_leg_busy", busy); }
+        want = !busy && s->hw_last == FC_HW_OURS;
+    }
+    s->leg_want = want;
+}
+
+/* Every Sony frame while wanted: about 134 rectangles inside Sony's scene. */
+static __attribute__((noinline)) void fc_leg_draw(volatile struct fc_state *s)
+{
+    void *cv = ((void *(*)(void))fc_obj_api[2])();
+    if (!cv) return;
+    uint32_t t0 = cs_now_ms();
+    uint32_t in_scene = (*(const volatile uint8_t *)((const uint8_t *)cv + FC_CANVAS_IN_SCENE)) & 1u;
+    ((void (*)(int16_t, int16_t, uint16_t, uint16_t))fc_obj_api[3])(0, 0, 640u, 480u);
+    if (!in_scene) ((void (*)(const void *))fc_obj_api[4])((const void *)0);
+    uint32_t p = s->pal < FC_NPAL ? s->pal : 0u, m = fc_mode(s);
+    fc_fill(cv, LEG_BOX_X, LEG_BOX_Y, LEG_BOX_W, LEG_BOX_H, 0x000000u);
+    for (uint32_t i = 0u; i < 25u; i++) {                       /* grey: 4 IRE per step */
+        uint32_t g = ((4u * i + 2u) * 255u + 50u) / 100u;
+        fc_fill(cv, LEG_X0 + 16 * (int)i, LEG_GREY_Y, 16, LEG_GREY_H, g * 0x010101u);
+    }
+    for (uint32_t i = 0u; i < 50u; i++)                         /* colour: 2 IRE per step, at its middle */
+        fc_fill(cv, LEG_X0 + 8 * (int)i, LEG_BAR_Y, 8, LEG_BAR_H, fc_leg_rgb(s, p, m, 4u * i + 2u));
+    for (uint32_t i = 0u; i <= 10u; i++) {                      /* ticks every 10 IRE, numbers every 20 */
+        uint32_t lab = !(i & 1u);
+        fc_fill(cv, LEG_X0 + 40 * (int)i - 1, LEG_TICK_Y, 2, lab ? 6 : 4, 0xffffffu);
+        if (lab) fc_leg_num(cv, LEG_X0 + 40 * (int)i, LEG_NUM_Y, 10u * i);
+    }
+    if (!in_scene) ((void (*)(void))fc_obj_api[5])();
+    uint32_t dt = cs_now_ms() - t0;
+    if (dt > s->leg_ms_max) s->leg_ms_max = dt;
+    s->leg_frames++;
+}
+
+/* PRH1 hub slot 5: Sony's GraphicsEngine::postRender, every frame. The watcher runs at most every FC_TICK_MS; the
+ * legend is drawn in every frame (Sony redraws the whole plane each time). */
 __attribute__((used)) void fc_tick_cb(void)
 {
     volatile struct fc_state *s = S;
     if (!s->live) return;
     uint32_t now = cs_now_ms();
-    if (s->last_tick && now - s->last_tick < FC_TICK_MS) return;
-    s->last_tick = now ? now : 1u;
-    s->ticks++;
-    fc_watch(s, now);
+    if (!s->last_tick || now - s->last_tick >= FC_TICK_MS) {
+        s->last_tick = now ? now : 1u;
+        s->ticks++;
+        fc_watch(s, now);
+        fc_leg_step(s, now);
+    }
+    if (s->leg_want) fc_leg_draw(s);
 }
 
 static int fc_fp16(uint32_t fn, const uint8_t *want)
@@ -638,9 +804,15 @@ static void fc_on(void)
     s->kicks = s->kick_ok = s->noeff = s->stable = s->tlogs = s->ticks = s->reapply = 0u;
     s->hw_last = 0xffu;
     s->force = 1u;
+    s->leg_ok = s->leg_want = s->leg_busy = s->osd_pa = s->osd_va = s->scan_ms = s->leg_frames = s->leg_ms_max = 0u;
     uint32_t pal = fc_pal_now();
     if (!fc_fingerprint_ok()) { fc_fail(s, FC_E_FP); return; }
     if (!fc_fp16(fc_obj_api[1], POSTRENDER_FP)) { cs_log(FC_LOG, "fc_pr_fp", 0u); fc_fail(s, FC_E_FP); return; }
+    uint32_t lfp = 0u;
+    for (uint32_t i = 0u; i < 5u; i++)
+        if (!fc_fp16(fc_obj_api[2u + i], LEG_FP[i])) lfp |= 1u << i;
+    s->leg_ok = lfp == 0u;
+    if (lfp) cs_log(FC_LOG, "fc_leg_fp", lfp);   /* legend off; False Color itself still works */
     uint32_t mode = 0u;
     int fl = fc_flags(&mode);
     cs_log(FC_LOG, "fc_flags", ((uint32_t)(fl & 0xff) << 16) | (mode & 0xffffu));
@@ -741,6 +913,7 @@ static void fc_off(void)
     cs_log(FC_LOG, "fc_off", (restored << 16) | (foreign & 0xffffu));
     cs_log(FC_LOG, "fc_stats", (s->kicks << 16) | (s->kick_ok & 0xffffu));
     cs_log(FC_LOG, "fc_stats2", (s->reapply << 16) | (s->ticks & 0xffffu));
+    cs_log(FC_LOG, "fc_leg", (s->leg_frames << 16) | (s->leg_ms_max > 0xffffu ? 0xffffu : s->leg_ms_max));
     if (bad) {
         cs_log(FC_LOG, "fc_off_bad", bad);
         fc_unmap_all(s);   /* stays armed: a later OFF re-maps and retries */
@@ -767,6 +940,7 @@ __attribute__((used)) void fc_cfg(int reason)
     uint32_t np = fc_pal_now();
     cs_log(FC_LOG, "fc_cfg", ((uint32_t)reason << 16) | ((s->pal & 0xffu) << 8) | np);
     if (s->magic != FC_MAGIC || !s->armed || !s->win) return;
+    if (np == s->pal) return;   /* only the legend option changed: the watcher picks it up, nothing to re-apply */
     fc_hub_out(s);
     uint32_t foreign = 0u, bad = 0u;
     uint32_t n = fc_apply(s, np, &foreign, &bad);

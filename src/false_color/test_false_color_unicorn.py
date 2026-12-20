@@ -50,6 +50,18 @@ OBJ_GET_INST = LIVE_OBJ + 0x5e1078
 OBJ_POSTRENDER = LIVE_OBJ + 0x5e1426
 POSTRENDER_FP = bytes.fromhex("90f83132b0b5054600af9bb1d0f82c32")
 SLOT_FC = 5
+# on-screen legend: Sony's GPU calls (libObj 4.04 first 16 bytes) and the movie OSD plane
+GPU_FN = {
+    "canvas":  (LIVE_OBJ + 0x60dfb0, bytes.fromhex("024880b57844006800af80bddc53ce00")),
+    "scissor": (LIVE_OBJ + 0x611fb4, bytes.fromhex("2de9f04786b004af994604460d469046")),
+    "begin":   (LIVE_OBJ + 0x6120e8, bytes.fromhex("90b583b0044600affbf75eff5cb12278")),
+    "end":     (LIVE_OBJ + 0x61211e, bytes.fromhex("80b500affbf745ff03685b69984780bd")),
+    "rect":    (LIVE_OBJ + 0x812344, bytes.fromhex("2de9f04182b00d4602af044690f80414")),
+}
+CANVAS_VA = 0x55000000
+PLANE_PA, OSD_BYTES = 0xfe33a000, 0x96000
+LEG_BOX = (100, 398, 440, 42)
+LEG_RECTS = 134
 
 WIN_PA, WIN_LEN = 0x0462b000, 0x8000
 FLAG_PG, MODE_PG, VST_PG = 0x0468b000, 0x0439c000, 0x0439a000
@@ -97,6 +109,22 @@ def expected_rgb(p, m, c, k):
     return COL[ci][c] if ci else stock_rgb(m, c, k)
 
 
+def leg_rgb(p, m, ire2):
+    """Python twin of fc_leg_rgb: the colour the LCD shows for input level ire2 (half-IRE units)."""
+    code = 64 + (438 * ire2 + 50) // 100
+    k, f = code >> 6, code & 63
+
+    def knot(c, kk):
+        kk = min(kk, 32)
+        ci = PAL[p][kk]
+        return COL[ci][c] if ci else stock_rgb(m, c, kk)
+    ch = []
+    for c in range(3):
+        v = (knot(c, k) * (64 - f) + knot(c, k + 1) * f) >> 6
+        ch.append(255 if v >= 1023 else v * 255 // 1023)
+    return (ch[2], ch[0], ch[1], 255)
+
+
 def stock_yc_words(m):
     b = bytes.fromhex(FIX["mat"][str(m)]["hex"])[4:20]
     return [int.from_bytes(b[4 * i: 4 * i + 4], "big") for i in range(4)]
@@ -134,6 +162,11 @@ class Cam:
         uc.mem_map(STACK_TOP - 0x20000, 0x20000)
         uc.mem_map(GFXENG_VA, 0x1000)
         uc.mem_map(LIVE_OBJ + 0x5e1000, 0x1000, UC_PROT_READ | UC_PROT_EXEC)
+        for pg in (0x60d000, 0x611000, 0x612000, 0x812000):
+            uc.mem_map(LIVE_OBJ + pg, 0x1000, UC_PROT_READ | UC_PROT_EXEC)
+        for va, fp in GPU_FN.values():
+            uc.mem_write(va, fp)
+        uc.mem_map(CANVAS_VA, 0x1000)
         uc.mem_write(MOD_BASE, bytes(code))
         uc.mem_write(LR_SENT & ~0xfff, b"\0")
         uc.mem_write(OBJ_POSTRENDER, POSTRENDER_FP)
@@ -162,6 +195,11 @@ class Cam:
         self.stock = {pg: bytes(self.phys[pg]) for pg in self.phys if pg not in (PEND_PG, DEF_PG, PANEL_PG, VST_PG, APP_PG)}
         self.evf = False
         self.panel_program(0)
+        for pg in range(PLANE_PA, PLANE_PA + OSD_BYTES, 0x1000):   # the movie OSD plane: transparent, read-only to us
+            self.phys[pg] = PAGE()
+        self.maps_plane = PLANE_PA
+        self.gfx = []
+        self.canvas_null = False
 
         self.files, self.fdata, self.next_fd = {}, {}, 10
         self.maps, self.map_log, self.pool_next = {}, [], POOL_VA
@@ -186,6 +224,8 @@ class Cam:
         uc.hook_add(UC_HOOK_MEM_FETCH_UNMAPPED, lambda *a: self._fault("fetch-unmapped", a[2]))
         uc.hook_add(UC_HOOK_CODE, self._revert)
         uc.hook_add(UC_HOOK_CODE, self._get_inst, begin=OBJ_GET_INST, end=OBJ_GET_INST + 1)
+        for name, (va, _) in GPU_FN.items():
+            uc.hook_add(UC_HOOK_CODE, self._gpu, begin=va, end=va + 1, user_data=name)
 
     # ---- physical memory model (one buffer per page, shared by every map of it) ----
     def poke(self, pa, data):
@@ -304,6 +344,39 @@ class Cam:
                 uc.mem_write(va, old)
             self.pending = []
 
+    def _gpu(self, uc, addr, size, name):
+        r0, r1, r2, r3 = (uc.reg_read(x) for x in (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3))
+        if name == "canvas":
+            uc.reg_write(UC_ARM_REG_R0, 0 if self.canvas_null else CANVAS_VA)
+        elif name == "scissor":
+            sx = lambda v: struct.unpack("<h", struct.pack("<H", v & 0xffff))[0]
+            self.gfx.append(("scissor", sx(r0), sx(r1), r2 & 0xffff, r3 & 0xffff))
+        elif name == "begin":
+            self.gfx.append(("begin", r0))
+        elif name == "end":
+            self.gfx.append(("end",))
+        else:
+            if r0 != CANVAS_VA:
+                self.bad.append(("fillRect-canvas", hex(r0)))
+            self.gfx.append(("rect", tuple(uc.mem_read(r1, 4)), struct.unpack("<hhhh", uc.mem_read(r2, 8))))
+        uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
+
+    def proc_maps(self):
+        lines = ["00008000-00100000 r-xp 00000000 1f:00 1 /usr/bin/im.elf",
+                 "40000000-40096000 rw-s 22a80000 00:05 2 /dev/stream"]
+        if self.maps_plane:
+            lines.append("4a000000-4a096000 rw-s %08x 00:05 3 /dev/mem" % self.maps_plane)
+        return ("\n".join(lines) + "\n").encode()
+
+    def rects(self):
+        return [e for e in self.gfx if e[0] == "rect"]
+
+    def set_busy(self, on):
+        """Sony paints a menu: opaque pixels at the legend's 48 sample points (or transparent again)."""
+        for j in range(6):
+            for i in range(8):
+                self.poke(PLANE_PA + 2 * ((58 + 67 * j) * 640 + 47 + 79 * i), b"\xff\xff" if on else b"\0\0")
+
     def _get_inst(self, uc, addr, size, ud):
         uc.reg_write(UC_ARM_REG_R0, self.get_inst_ret)
         uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
@@ -318,7 +391,18 @@ class Cam:
             fd = self.next_fd
             self.next_fd += 1
             self.files[fd] = (path, r[1])
+            if path == "/proc/self/maps":
+                self.fdata[("r", fd)] = self.proc_maps()
             ret = fd
+        elif n == 3:
+            data = self.fdata.get(("r", r[0]))
+            if data is None:
+                self.bad.append(("read", self.files.get(r[0])))
+            else:
+                chunk = data[:r[2]]
+                self.fdata[("r", r[0])] = data[len(chunk):]
+                uc.mem_write(r[1], chunk)
+                ret = len(chunk)
         elif n == 4:
             data = bytes(uc.mem_read(r[1], r[2]))
             path = self.files[r[0]][0]
@@ -326,6 +410,7 @@ class Cam:
             ret = len(data)
         elif n == 6:
             self.files.pop(r[0], None)
+            self.fdata.pop(("r", r[0]), None)
         elif n == 192:
             length, prot, flags, fd, pgoff = r[1], r[2], r[3], r[4], r[5]
             ln = (length + 0xfff) & ~0xfff
@@ -407,17 +492,19 @@ class Cam:
             self.noeffect_left = 0
         self.sony_auto, self.now_ms = auto, t0
 
-    def on(self, pal=0, sync=False):
-        """Loader order: fresh zeroed bss, submenu byte synced, then on()."""
+    def on(self, pal=0, sync=False, legend=0):
+        """Loader order: fresh zeroed bss, submenu bytes synced, then on()."""
         self.uc.mem_write(self.bss, bytes(self.bss_size))
-        self.uc.mem_write(self.bss, bytes([pal]))
+        self.uc.mem_write(self.bss, bytes([pal, legend]))
         self._direct("fc_life", 1, sync=sync)
 
     def off(self):
         self.call("fc_life", 0)
 
-    def cfg(self, pal, sync=False):
+    def cfg(self, pal, sync=False, legend=None):
         self.uc.mem_write(self.bss, bytes([pal]))
+        if legend is not None:
+            self.uc.mem_write(self.bss + 1, bytes([legend]))
         self._direct("fc_cfg", 2, sync=sync)
 
     def hub_slot(self, slot):
@@ -469,8 +556,10 @@ class FalseColorTest(unittest.TestCase):
         cam = Cam()
         self.assertEqual(cam.name, "False Color")
         self.assertEqual(cam.nhooks, 0)
-        self.assertEqual(sorted(l for _, l, _ in cam.relocs), ["libObj.so", "libObj.so"])
-        self.assertEqual(SYMS["meta"].get("submenu_items"), 1)
+        self.assertEqual(sorted(l for _, l, _ in cam.relocs), ["libObj.so"] * 7)
+        self.assertEqual(sorted(old for _, _, old in cam.relocs),
+                         [0x068a1079, 0x068a1427, 0x068cdfb1, 0x068d1fb5, 0x068d20e9, 0x068d211f, 0x06ad2345])
+        self.assertEqual(SYMS["meta"].get("submenu_items"), 2)
 
     def test_02_fixture_is_stock(self):
         cam = Cam()
@@ -1051,6 +1140,114 @@ class FalseColorTest(unittest.TestCase):
         cam.ticks(100, 2000)
         self.assertFalse(cam.logv("fc_kick"), "taken: no forced watcher request")
 
+
+
+class LegendTest(unittest.TestCase):
+    def frame(self, cam, t):
+        cam.gfx.clear()
+        cam.tick(t)
+        return cam.rects()
+
+    def test_43_legend_drawn_in_sonys_scene(self):
+        cam = Cam()
+        cam.on(3, sync=True, legend=1)
+        self.assertEqual(cam.panel_class(), "ours")
+        r = self.frame(cam, 100)
+        self.assertEqual(len(r), LEG_RECTS)
+        self.assertEqual(cam.gfx[0], ("scissor", 0, 0, 640, 480))
+        self.assertEqual(cam.gfx[1], ("begin", 0))
+        self.assertEqual(cam.gfx[-1], ("end",))
+        bx, by, bw, bh = LEG_BOX
+        self.assertEqual(r[0], ("rect", (0, 0, 0, 255), LEG_BOX), "black box first")
+        for _, col, (x, y, w, h) in r:
+            self.assertTrue(bx <= x and x + w <= bx + bw and by <= y and y + h <= by + bh, (x, y, w, h))
+            self.assertEqual(col[3], 255)
+        grey = r[1:26]
+        self.assertEqual([g[2] for g in grey], [(120 + 16 * i, 401, 16, 3) for i in range(25)])
+        self.assertEqual([g[1][0] for g in grey], [((4 * i + 2) * 255 + 50) // 100 for i in range(25)])
+        bar = r[26:76]
+        self.assertEqual([b[2] for b in bar], [(120 + 8 * i, 404, 8, 12) for i in range(50)])
+        self.assertEqual([b[1] for b in bar], [leg_rgb(3, 0, 4 * i + 2) for i in range(50)])
+        # Skin: pink / peach / orange around 50-66 IRE, green at 44, red at 100
+        self.assertEqual(bar[22][1], leg_rgb(3, 0, 90))
+        self.assertGreater(bar[30][1][0], 200, "skin zone is warm (red channel high)")
+        # a second frame draws the same picture; the plane stays read-only and is closed at OFF
+        self.assertEqual(self.frame(cam, 150), r)
+        self.assertTrue(any(pa == PLANE_PA and prot == 1 for pa, _, prot in cam.map_log))
+        cam.off()
+        cam.assert_closed(self)
+        self.assertEqual(cam.logv("fc_leg")[0] >> 16, 2, "two legend frames")
+
+    def test_44_legend_follows_palette_and_mode_curve(self):
+        cam = Cam()
+        cam.on(0, sync=True, legend=1)          # Rec709: grey knots keep Sony's curve of the active mode
+        bar = self.frame(cam, 100)[26:76]
+        self.assertEqual([b[1] for b in bar], [leg_rgb(0, 0, 4 * i + 2) for i in range(50)])
+        cam.cfg(2, sync=True)
+        bar = self.frame(cam, 1000)[26:76]
+        self.assertEqual([b[1] for b in bar], [leg_rgb(2, 0, 4 * i + 2) for i in range(50)])
+        cam.off()
+        cam.assert_closed(self)
+
+    def test_45_legend_hidden_when_it_would_mislead(self):
+        cam = Cam()
+        cam.on(3, sync=True, legend=1)
+        self.assertEqual(len(self.frame(cam, 100)), LEG_RECTS)
+        cam.sony_reread(evf=True)                 # viewfinder: false colour is LCD-only
+        self.assertEqual(self.frame(cam, 200), [])
+        cam.sony_reread(evf=False)
+        cam.ticks(300, 2000)
+        self.assertEqual(cam.panel_class(), "ours")
+        self.assertEqual(len(self.frame(cam, 2100)), LEG_RECTS)
+        cam.set_busy(True)                        # Sony menu / playback over the picture
+        self.assertEqual(self.frame(cam, 2200), [])
+        cam.set_busy(False)
+        self.assertEqual(len(self.frame(cam, 2300)), LEG_RECTS)
+        cam.maps_plane = 0                        # photo mode: no movie plane
+        self.assertEqual(self.frame(cam, 2900), [])
+        self.assertFalse(any(pa == PLANE_PA for pa, _, _ in cam.maps.values()), "plane unmapped")
+        cam.maps_plane = PLANE_PA
+        self.assertEqual(len(self.frame(cam, 3500)), LEG_RECTS)
+        cam.off()
+        cam.assert_closed(self)
+        self.assertIn(1, cam.logv("fc_leg_busy"))
+
+    def test_46_legend_option(self):
+        cam = Cam()
+        cam.on(3, sync=True, legend=0)
+        self.assertEqual(self.frame(cam, 100), [])
+        self.assertFalse(any(pa == PLANE_PA for pa, _, _ in cam.map_log), "no plane map with the legend off")
+        cam.writes.clear()
+        cam.cfg(3, legend=1)                      # same palette: nothing re-applied, no request to Sony
+        self.assertEqual(cam.writes, [])
+        self.assertEqual(cam.logv("fc_cfg_kick"), [])
+        self.assertEqual(len(self.frame(cam, 200)), LEG_RECTS)
+        cam.cfg(3, legend=0)
+        self.assertEqual(self.frame(cam, 300), [])
+        self.assertEqual(cam.maps and [v for v in cam.maps.values() if v[0] == PLANE_PA], [])
+        cam.off()
+        cam.assert_closed(self)
+
+    def test_47_legend_in_scene_and_no_canvas(self):
+        cam = Cam()
+        cam.uc.mem_write(CANVAS_VA + 0x404, b"\x01")    # Sony already inside a scene: no begin/end of ours
+        cam.on(3, sync=True, legend=1)
+        self.frame(cam, 100)
+        self.assertEqual([e[0] for e in cam.gfx if e[0] != "rect"], ["scissor"])
+        cam.canvas_null = True
+        self.assertEqual(self.frame(cam, 200), [])
+        cam.off()
+        cam.assert_closed(self)
+
+    def test_48_legend_fingerprint_mismatch_keeps_false_colour(self):
+        cam = Cam()
+        cam.uc.mem_write(GPU_FN["rect"][0] + 5, b"\x00")
+        cam.on(3, sync=True, legend=1)
+        self.assertEqual(cam.logv("fc_leg_fp"), [0x10])
+        self.assertEqual(cam.panel_class(), "ours", "False Color itself still on")
+        self.assertEqual(self.frame(cam, 100), [])
+        cam.off()
+        cam.assert_closed(self)
 
 if __name__ == "__main__":
     unittest.main()

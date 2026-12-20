@@ -6,7 +6,7 @@ bands in colour. It is display-only: recordings, HDMI and the EVF are not change
 Status (2026-12-20): **v2.4, camera-verified on the LCD** (camera test 5: logs plus the owner's visual check, "all
 good"). The EVF stays stock (its tables come from elsewhere, not found). Only ever run alongside LV Probe; the code
 doesn't need it (False Color sets up the shared render hub itself). Still in the separate test pack, not the main
-pack. v2.5 (not yet on the camera) adds the **Skin** palette as the default. 48 Unicorn tests.
+pack. Not yet on the camera: v2.5 **Skin** palette (the default) and v2.6 **on-screen legend**. 54 Unicorn tests.
 - Camera tests 2–4: false colour works on the LCD.
 - Test 3: after the EVF the watcher gave up for the session (fixed in v2.3).
 - Test 4: the first ON was slow, and Atomos needed OFF/ON. v2.4 makes ON and palette changes ask Sony directly.
@@ -172,6 +172,32 @@ show green to peach. False colour goes by brightness only; it can't pick out ski
 The knot↔IRE mapping is unverified. If the pipe uses video range, mid-tones barely move, but yellow and red shift up
 by about one knot.
 
+### On-screen legend (v2.6)
+
+MODS → False Color → **Legend On** (the default) draws a 0–100 IRE bar at the bottom of the picture:
+- a thin grey strip: the input level
+- under it, the colours the LCD shows for that level with the active palette (computed from the same tables and
+  knot blend as the panel, so it follows Rec709 / S-Log3 / Atomos / Skin and, for grey knots, Sony's curve)
+- ticks every 10 IRE, numbers every 20
+- `legend_preview.png`: what it looks like (rectangles exactly as the emulator recorded them; the scene is drawn)
+
+**How it's drawn:** inside Sony's own GPU frame, through `GraphicsEngine::postRender` (the shared PRH1 hub slot 5)
+and `GraphicsContext3DOGL::fillRect`, the way the Cinema HUD draws its red frame, which is steady on the camera
+(2026-12-17). About 134 rectangles per Sony frame in a 440 × 42 px box (OSD x 100–540, y 398–440). Nothing is written
+to the screen layer in memory: the movie plane is mapped **read-only**, only to see whether a Sony menu is up.
+
+**When it shows:** only while the LCD shows false colour (not in the EVF, which stays normal), in movie mode (the
+movie plane is in im.elf's maps; checked every 0.5 s) and with no Sony menu / Fn panel / playback over the picture
+(the Cinema HUD's 48-point check, every 0.1 s). Changing only the Legend option re-applies nothing.
+
+**Each GPU call is fingerprinted** (first 16 bytes in libObj.so 4.04); on a mismatch the legend stays off
+(`fc_leg_fp`) and False Color itself still works.
+
+**Not known yet:**
+- whether the menus and icons pass through the panel table. If they do, the legend's own colours get changed too and
+  the grey strip shows the palette instead; Sony's white icons would then also look red.
+- how long the rectangles take on the camera: `fc_leg` logs the frame count and the slowest draw in ms.
+
 ## Safety
 
 - **RAM-only.** The writes go to three places, nothing else:
@@ -179,7 +205,8 @@ by about one knot.
   - two fields of Sony's pending display-command block (`0x64394e68` byte, `0x64394e6c` word)
   - Sony's commit-retry byte `0x64653192`
 
-  The panel registers are mapped read-only. No code, no hardware registers, no settings store, no threads.
+  The panel registers and the movie screen layer (legend) are mapped read-only. No code, no hardware registers, no
+  settings store, no threads.
 - **Fails closed** (error code in `fc_err`, no writes):
 
   | Code | Meaning |
@@ -276,9 +303,10 @@ From the logs (`camera_logs/20261220_132408`, not committed) and the owner's vis
 | `false_color.c` | The mod (exports `fc_life`, `fc_cfg`, `fc_tick_cb`) |
 | `false_color_api.S` | libObj table (RLC1): `GraphicsEngine::sys_getInstance`, postRender (fingerprint only) |
 | `build_false_color.py` | Build (`--install` copies to `components/experimental/` only) |
-| `test_false_color_unicorn.py` | 48 Unicorn tests |
+| `test_false_color_unicorn.py` | 54 Unicorn tests |
 | `atomos_palette_preview.png` | Atomos scale vs this palette, −7 to 109 IRE |
 | `skin_palette_preview.png` | grey ramp, Atomos and Skin palettes, −7 to 109 IRE |
+| `legend_preview.png` | the on-screen legend (Skin), rectangles as the emulator recorded them |
 | `gen_stock_fixture.py`, `stock_fixture.json` | Stock tables and structs from LV Probe run 2 (ch2 knots 19–32 = ch1) |
 | `../../tools/cinema/build_falsecolor_pack.py` | Test pack `experimental/false_color/` (False Color + read-only LV Probe) |
 
@@ -300,12 +328,16 @@ Log `/tmp_bt/mods/false_color.log` (the watcher writes at most 160 lines per ses
 | `fc_off_kick` | attempt<<28 \| Sony's change waiting<<26 \| taken<<24 \| panel class<<16 \| ms |
 | `fc_off_stuck` | VPH state<<24 \| mode: LCD still in false colour after 3 requests |
 | `fc_app` | Sony's apply context: change still to apply (`0x643990f0`)<<24 \| its mode<<16 \| the display task's copy of the last received block: monitor-LUT flag (`0x6439961c`)<<8 \| its mode |
-| `fc_cfg` / `fc_cfg_done` | after a palette change |
+| `fc_cfg` / `fc_cfg_done` | after a palette change (a Legend-only change logs `fc_cfg` and nothing else) |
+| `fc_leg` | at OFF: legend frames drawn<<16 \| slowest draw in ms |
+| `fc_leg_plane` | movie plane found (PA) or gone (0) |
+| `fc_leg_busy` | 1 = Sony menu / playback up (legend hidden), 0 = gone |
+| `fc_leg_fp` | GPU call fingerprint mismatch (bit per call): legend off |
 | `fc_err` | code (table above) |
 
 ## Test results (offline)
 
-`python test_false_color_unicorn.py`: **48 / 48 pass** (2026-12-20).
+`python test_false_color_unicorn.py`: **54 / 54 pass** (2026-12-20).
 
 The model is a physical-memory model whose pages are shared live between maps. It uses:
 - real av-cam code bytes and run-2 stock data

@@ -25,7 +25,7 @@ REF_LAYOUT = BIONZ_ROOT / "tools/native_camera/mlv2/reference_layout_ilce7m3.txt
 BAD_RELOCS = {2, 24, 25, 26, 27, 21, 22, 38}
 BSS = 1280       # 8 option bytes (+pad) then struct fc_state (see _Static_assert in false_color.c)
 
-SUBMENU = ["Palette:3:Rec709|S-Log3|Atomos|Skin"]
+SUBMENU = ["Palette:3:Rec709|S-Log3|Atomos|Skin", "Legend:1:Off|On"]
 EXPORTS = ["fc_life", "fc_cfg", "fc_tick_cb", "fc_obj_api", "__smod_bss"]
 
 
@@ -92,7 +92,7 @@ def main():
         cmd += ["--submenu-item", item]
     meta = json.loads(run(cmd, cwd=BIONZ_ROOT))
     relocs = meta.get("reloc_words", [])
-    assert len(relocs) == 2, f"expected 2 relocated words (libObj sys_getInstance + postRender), got {relocs}"
+    assert len(relocs) == 7, f"expected 7 relocated words (libObj GraphicsEngine + legend GPU calls), got {relocs}"
     assert not meta.get("hooks"), f"expected no hooks, got {meta.get('hooks')}"
     syms = symbols(elf_out)
     missing = [e for e in EXPORTS if e not in syms]
