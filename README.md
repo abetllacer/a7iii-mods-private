@@ -44,20 +44,35 @@ Experimental, RAM-only Mod Loader v2 (`MLV2`) pack for the **Sony A7 III (`ILCE-
 - **Cinema Update — previous camera-tested pack (`experimental/cinema_update/`):** `MLV2.TAR` `c9dd80f0…` + `libJit.so` `34e2c16b…` *(Pro 422 Advanced, Cinema HUD, **Face Track 120p**, Film Sims 3D, Recipe Lab, shared reload-safe `PRH1` GPU hub, zero-blink Photo & Movie overlays, zero background threads, and `ERR 25` fix)*
 - **Previous stable pack (repo root):** `MLV2.TAR` `128439d9…` + `libJit.so` `9275ed72…`
 
-| Mod | What it does | Status |
+### Working mods — Final Update (12 mods)
+
+| Mod | What works | Status |
 |---|---|---|
-| **Open Gate 3:2** | Near-full 3:2 sensor readout at XAVC S 4K 23.976p; 3840 × 2160 squeezed recording with optional 3:2 file tag; compatible with Pro 422 Advanced 200M | Camera-verified; live-view desqueeze not working yet |
-| **False Color** | In-camera exposure monitoring on the rear LCD; Skin, Rec709, S-Log3 and Atomos-style palettes with an on-screen legend; does not affect footage, HDMI or EVF | Camera-accepted v2.9; v2.10 removes the Legend Test option |
-| **Pro 422 Advanced** | Per-mode H.264 High 4:2:2 10-bit (`4K 24p/30p`, `HD 24p/30p/60p/120p`: Stock / 100M / 150M / 194M / 200M) + optional `v7h` oversampled APS-C 1080p 60p | Camera-verified |
-| **Cinema HUD** | Recording red frame (Off / Thin / Medium / Thick, optional blink) + `1:1` / `4:5` / `9:16` framing guides via shared GPU `postRender` hub (**zero blink, zero threads**) | Camera-verified |
-| **Face Track 120p** | Unlocks real-time **Face Detection & Face Priority AF** in `XAVC S HD 120p / 100p` (live view + recording, works alongside Pro 422 Advanced 200M) | Camera-verified |
-| **Film Sims 3D** | 56 hardware 3D-LUT looks (video & JPEG), zero-blink GPU banner (Photo & Movie), two-tier DRAM decay guard (`ERR 25` fix), zero threads, clean BYPASS stock restore on OFF | Camera-verified |
-| **Recipe Lab** | 77 colour recipes (Creative Style / WB / DRO). Left/Right = recipe, Up/Down = group, ENTER locks. Zero-blink GPU banner (Photo & Movie), zero threads | Camera-verified |
-| **6K 24p/30p** | Oversampled 1080p 24p/30p recording (follow activation steps below) | Camera-verified |
-| **Remove NTSC/PAL Banner** | Suppresses the startup NTSC/PAL warning after an OFF/ON cycle | Camera-verified |
-| **Arri Curves v2** | ARRI Classic and an experimental S-Cinetone-style gamma curve for S-Log3 picture profiles | ARRI Classic retained; S-Cinetone approximation not yet camera-tested |
-| **Full Touch Menu** | Touch navigation in Sony menus (not inside MODS) | Works |
-| **Mods Tab Look** | MODS tab icon (always on) | Works |
+| **Open Gate 3:2** | Full-sensor 3:2 at 4K 23.976p (R726; 99.8% vertical coverage), 3:2 file tagging, recording with Pro 422 Advanced 200M | ✅ Working — camera-verified |
+| **False Color** | In-camera exposure monitoring on rear LCD, Skin / Rec709 / S-Log3 / Atomos-style palettes and exposure legend | ✅ Working — camera-tested; v2.10 menu cleanup |
+| **Pro 422 Advanced** | H.264 High 4:2:2, up to 200 Mbps, in 4K 24p/30p and HD 24p/30p/60p/120p; optional v7h oversampled HD 60p. Sensor/ISP remains 8-bit. | ✅ Working — camera-verified |
+| **Cinema HUD** | Red recording frame, 1:1 / 4:5 / 9:16 guides, zero-blink GPU overlays | ✅ Working — camera-verified |
+| **Face Track 120p** | Face Detection and Face Priority AF at HD 120p/100p, with Pro 422 Advanced 200M | ✅ Working — camera-verified |
+| **Film Sims 3D** | 56 hardware 3D-LUT looks for video and JPEG; GPU banner and ERR 25 fix | ✅ Working — camera-verified |
+| **Recipe Lab** | 77 colour recipes, selection/locking and GPU banner | ✅ Working — camera-verified |
+| **6K 24p/30p** | 6K-oversampled Full HD recording at 24p/30p; see mandatory activation steps | ✅ Working — camera-verified |
+| **Arri Curves v2** | ARRI Classic gamma curve (unchanged); adds S-Cinetone-style curve | ⚠️ ARRI Classic retained; new S-Cinetone curve awaiting hardware testing |
+| **Remove NTSC/PAL Banner** | Disables startup warning following a power cycle | ✅ Working — camera-verified |
+| **Full Touch Menu** | Touch navigation in Sony menus (not inside MODS) | ✅ Working |
+| **Mods Tab Look** | Custom MODS tab icon | ✅ Working |
+
+#### New feature status
+
+| Feature | Status |
+|---|---|
+| Open Gate 4K24 recording | ✅ Camera-verified |
+| Open Gate + Pro 422 Advanced 200 Mbps | ✅ Camera-verified |
+| Open Gate 3:2 file metadata tag | ✅ Camera-verified |
+| In-camera Open Gate LiveView Desqueeze (LCD/EVF) | ❌ Not working yet — desqueeze in post |
+| False Color exposure monitoring and legend (rear LCD only) | ✅ Working — owner visually validated v2.9; v2.10 removes the test legend option |
+| S-Cinetone-style curve | ⚠️ Experimental — not camera-tested |
+| Final Update Android installer v0.9.0 | ⚠️ Build and payload tests passed; physical USB-OTG validation pending |
+
 
 **Key notes:**
 - **Pro 422** outputs 10-bit coded 4:2:2 H.264 (the underlying sensor/ISP remains 8-bit; gains are higher bitrate, 4:2:2 chroma, and 10-bit coding precision). Camera playback cannot decode 4:2:2 10-bit — use VLC or DaVinci Resolve.
