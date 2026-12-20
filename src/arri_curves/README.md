@@ -68,8 +68,9 @@ RR = result (`77` w written, `61` a already, `78` x unknown content, `72` r roll
    Record a 5 s stock clip.
 3. Load the pack, then unplug USB.
 4. MENU → MODS → **Arri Curves >** → Curve **S-Cinetone** → Mod Status **ON**.
-5. Re-select the Picture Profile (or switch the dial away from Movie and back) so the camera reloads the gamma.
-   The live view should now look contrasty like normal video. Expose normally (not +2 like S-Log3).
+5. The live view should now look contrasty like normal video. If it doesn't change, re-select the Picture
+   Profile (or switch the dial away from Movie and back): when the camera reloads record 31 is not proven yet.
+   Expose normally (not +2 like S-Log3).
 6. Record a 10 s clip. Then switch Curve to **ARRI Classic**, re-select the PP, record 5 s.
 7. Mod Status **OFF**, re-select the PP: live view should be flat S-Log3 again.
 8. Fetch the logs.
