@@ -3,7 +3,10 @@
 `FalseColor.mod`, menu name **False Color**. While ON, the **rear LCD** shows a black-and-white picture with exposure
 bands in colour. It is display-only: recordings, HDMI and the EVF are not changed.
 
-Status (2026-12-20): **v2.4, camera test 5 logs look right on the LCD (ON, palette changes, EVF return, OFF); owner's visual check pending.** 47 Unicorn tests.
+Status (2026-12-20): **v2.4, camera-verified on the LCD** (camera test 5: logs plus the owner's visual check, "all
+good"). The EVF stays stock (its tables come from elsewhere, not found). Only ever run alongside LV Probe; the code
+doesn't need it (False Color sets up the shared render hub itself). Still in the separate test pack, not the main
+pack. 47 Unicorn tests.
 - Camera tests 2–4: false colour works on the LCD.
 - Test 3: after the EVF the watcher gave up for the session (fixed in v2.3).
 - Test 4: the first ON was slow, and Atomos needed OFF/ON. v2.4 makes ON and palette changes ask Sony directly.
@@ -191,7 +194,7 @@ by about one knot.
 
 ## Camera test 5 (2026-12-20, v2.4)
 
-From the logs only (`camera_logs/20261220_132408`, not committed); the owner's own observations are still to come.
+From the logs (`camera_logs/20261220_132408`, not committed) and the owner's visual check: "all good".
 - **ON:** false colour on the LCD 20 ms after ON in both sessions (`fc_on_kick 11020014`). The slow first ON of
   test 4 is gone.
 - **Palette changes:** 6 changes (Atomos → Rec709 → S-Log3 → Atomos, twice). Sony took every direct request in
