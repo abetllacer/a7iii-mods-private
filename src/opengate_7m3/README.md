@@ -7,6 +7,17 @@ bionz-x-research `d4d4581`, MIT). R726 reads the full 3:2 sensor area at 4K 23.9
 3840×2160 file. It is **not** native 3840×2560 and not 6K. To restore the shape in your editor, scale Y to 118.5185 %
 (3840×2560) or scale X to 84.375 % (3240×2160). The sensor/ISP path stays 8-bit.
 
+## Editing in Premiere Pro
+
+- Unsqueeze: 3840 × 2560 sequence (square pixels, 23.976), clip Scale Height 118.52, Width 100 (Uniform Scale off).
+- **Turn off hardware decoding** (Settings → Media → untick "Enable hardware accelerated decoding", restart).
+  Owner's M1 Pro, Premiere 2026, 2026-12-20: with it on, Premiere showed "Error retrieving frame … substituting" /
+  "inserting black" on several clips; with it off they play properly. The files are valid: FFmpeg decodes every
+  frame of all nine test clips with strict error checks, and the structure matches stock. Apple's hardware decoder
+  (tested through FFmpeg VideoToolbox) rejects the same frames every time in C0004 / C0006 / C0007 / C0010, and in
+  a 2026-12-09 clip recorded before this Open Gate mod existed, so Open Gate is not the trigger. The exact
+  bitstream feature it refuses is not identified.
+
 ## Menu
 
 MENU → MODS → **Open Gate 3:2**: a plain ON/OFF switch (a3, 2026-12-20). It always applies **R726 Full 3:2**
