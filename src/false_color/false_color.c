@@ -160,7 +160,8 @@ static const uint8_t LEG_FP[5][16] = {
  * palettes' design; the lens-cap test shows black at knot 0). Ticks every 10 IRE, numbers every 20, drawn white
  * (they show the palette's above-100 % colour, like Sony's own text). Shown only while the LCD shows false colour,
  * in movie mode, with no Sony menu up. */
-#define CFG_LEGEND     1u          /* submenu byte 1: 0 Off, 1 On, 2 Test patches (v2.8) */
+#define CFG_LEGEND     1u          /* submenu byte 1: 0 Off, 1 On (v2.10: the v2.8 Test patches are removed; a stale 2
+                                    * draws the normal legend) */
 #define FC_CANVAS_IN_SCENE 0x404u  /* canvas byte: 1 = Sony is inside a scene (Cinema HUD, verified) */
 #define LEG_X0         120         /* x of 0 IRE; 4 px per IRE, so 100 IRE = x 520 */
 #define LEG_BOX_X      100
@@ -169,7 +170,6 @@ static const uint8_t LEG_FP[5][16] = {
 #define LEG_BOX_H      42
 #define LEG_BAR_Y      401
 #define LEG_BAR_H      15
-#define LEG_T2_Y       419         /* Test: second patch row */
 #define LEG_NSTEP      15u         /* grey levels 0..14 shown (level 15 lands past 105 %) */
 #define LEG_TICK_Y     416
 #define LEG_NUM_Y      423         /* digits 8 x 14 px, 2 px strokes, 3 px apart */
@@ -264,7 +264,7 @@ struct fc_state {
 };
 
 /* Submenu option bytes at __smod_bss + 0 (pack: --submenu-bss-off 0): [0] palette 0 Rec709, 1 S-Log3, 2 Atomos,
- * 3 Skin; [1] legend 0 Off, 1 On, 2 Test. */
+ * 3 Skin; [1] legend 0 Off, 1 On. */
 #define STATE_OFF 8u
 #define S ((volatile struct fc_state *)(__smod_bss + STATE_OFF))
 #define CFG(i) (__smod_bss[(i)])
@@ -730,19 +730,6 @@ static __attribute__((noinline)) void fc_leg_draw(volatile struct fc_state *s)
     ((void (*)(int16_t, int16_t, uint16_t, uint16_t))fc_obj_api[3])(0, 0, 640u, 480u);
     if (!in_scene) ((void (*)(const void *))fc_obj_api[4])((const void *)0);
     fc_fill(cv, LEG_BOX_X, LEG_BOX_Y, LEG_BOX_W, LEG_BOX_H, 0x000000u);
-    if (CFG(CFG_LEGEND) == 2u) {
-        /* Test (v2.8, camera calibration): everything drawn on the OSD also passes the panel table, so the legend's
-         * own colours get false-coloured a second time (camera, 2026-12-20: black box green, white digits blue).
-         * Row 1: the plane's 16 greys (4-bit level 0..15, left to right); row 2: red, green, blue, cyan, magenta,
-         * yellow, half red, half green. One photo per palette shows where each drawn colour lands. */
-        for (uint32_t i = 0u; i < 16u; i++)
-            fc_fill(cv, LEG_X0 + 25 * (int)i, LEG_BAR_Y, 24, LEG_BAR_H, (i * 17u) * 0x010101u);
-        static const uint32_t TCOL[8] = { 0xff0000u, 0x00ff00u, 0x0000ffu, 0x00ffffu,
-                                          0xff00ffu, 0xffff00u, 0x880000u, 0x008800u };
-        for (uint32_t i = 0u; i < 8u; i++)
-            fc_fill(cv, LEG_X0 + 50 * (int)i, LEG_T2_Y, 48, LEG_BAR_H, TCOL[i]);
-        goto done;
-    }
     for (uint32_t v = 0u; v < LEG_NSTEP; v++)                    /* grey steps: the panel colours them */
         fc_fill(cv, LEG_X0 + LEG_STEP_X[v], LEG_BAR_Y, LEG_STEP_X[v + 1u] - LEG_STEP_X[v], LEG_BAR_H,
                 (v * 17u) * 0x010101u);
@@ -751,7 +738,6 @@ static __attribute__((noinline)) void fc_leg_draw(volatile struct fc_state *s)
         fc_fill(cv, LEG_X0 + 40 * (int)i - 1, LEG_TICK_Y, 2, lab ? 6 : 4, 0xffffffu);
         if (lab) fc_leg_num(cv, LEG_X0 + 40 * (int)i, LEG_NUM_Y, 10u * i);
     }
-done:
     if (!in_scene) ((void (*)(void))fc_obj_api[5])();
     uint32_t dt = cs_now_ms() - t0;
     if (dt > s->leg_ms_max) s->leg_ms_max = dt;

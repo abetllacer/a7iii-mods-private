@@ -1236,21 +1236,14 @@ class LegendTest(unittest.TestCase):
         cam.off()
         cam.assert_closed(self)
 
-    def test_46b_legend_test_patches(self):
+    def test_46b_stale_test_option_draws_the_legend(self):
+        """v2.10: the Test option is gone; a config byte of 2 left from v2.8/v2.9 draws the normal grey-step legend."""
         cam = Cam()
         cam.on(0, sync=True, legend=2)
         r = self.frame(cam, 100)
-        self.assertEqual(len(r), 1 + 16 + 8)
-        self.assertEqual(r[0], ("rect", (0, 0, 0, 255), LEG_BOX))
-        self.assertEqual([x[2] for x in r[1:17]], [(120 + 25 * i, 401, 24, 15) for i in range(16)])
-        self.assertEqual([x[1] for x in r[1:17]], [(17 * i, 17 * i, 17 * i, 255) for i in range(16)])
-        self.assertEqual([x[2] for x in r[17:]], [(120 + 50 * i, 419, 48, 15) for i in range(8)])
-        self.assertEqual([x[1][:3] for x in r[17:]], [(255, 0, 0), (0, 255, 0), (0, 0, 255), (0, 255, 255),
-                                                      (255, 0, 255), (255, 255, 0), (136, 0, 0), (0, 136, 0)])
-        cam.cfg(2, sync=True)                     # patches do not depend on the palette
-        self.assertEqual(self.frame(cam, 1000), r)
-        cam.cfg(2, legend=1)
-        self.assertEqual(len(self.frame(cam, 1100)), LEG_RECTS, "back to the grey steps")
+        self.assertEqual(len(r), LEG_RECTS)
+        cam.cfg(0, legend=1)
+        self.assertEqual(self.frame(cam, 1100), r)
         cam.off()
         cam.assert_closed(self)
 

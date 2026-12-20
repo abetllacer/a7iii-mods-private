@@ -3,7 +3,9 @@
 `FalseColor.mod`, menu name **False Color**. While ON, the **rear LCD** shows a black-and-white picture with exposure
 bands in colour. It is display-only: recordings, HDMI and the EVF are not changed.
 
-Status (2026-12-20): **v2.9 accepted by the owner** on the camera (pack a7: "our legend now accurate i think. i like
+Status (2026-12-20): **v2.10** = v2.9 without the **Legend: Test** option (owner's request; Legend is now Off / On,
+and a stale Test setting draws the normal legend). Built and emulator-tested only (55 Unicorn tests); nothing
+else changed. **v2.9 accepted by the owner** on the camera (pack a7: "our legend now accurate i think. i like
 it. consider this done."; owner's visual check, no logs). Still in the Open Gate test pack; to be moved into the
 main MODS pack later. v2.9 fixes a colour bug that every earlier version had: the
 panel's three tables are red, green, blue, but the mod filled them as green, blue, red, so every palette colour
@@ -267,7 +269,8 @@ and mode. It has 16 steps, not a smooth gradient: the OSD plane has 16 greys. Pl
 (about ±3 IRE). 74 rectangles per frame (v2.7: 137-161). The v2.7 gradient code is gone; BSS back to 1280.
 `legend_v29_preview.png`: the four palettes as grey-step legends (approximate: stock-fixture curves, raw table
 values shown as RGB). Side effect, same as before but now in the intended colours: Sony's own black bars show the
-palette's 0 % colour (purple) and its white text the above-100 % colour (red). Legend: Test is kept for checks.
+palette's 0 % colour (purple) and its white text the above-100 % colour (red). Legend: Test was kept for checks
+until v2.10 removed it.
 55 Unicorn tests OK.
 
 ## v2.8 legend Test patches (2026-12-20)
