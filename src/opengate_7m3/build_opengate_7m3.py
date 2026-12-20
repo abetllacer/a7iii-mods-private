@@ -2,7 +2,8 @@
 """Build OpenGate7M3.mod ("Open Gate 3:2", SMOD v2 + RLC1 + SMNU, 0 hooks) for Sony A7 III (ILCE-7M3 FW 4.04).
 
 EXPERIMENTAL (experimental/opengate-r726). Adapted from upstream OpenGate7M3 v27 (see opengate_7m3.c header).
-  public build (default): one menu item "Sensor Mode"; Guard/DFE log/PAL B/RC fit locked (og_cfgv()).
+  public build (default, a3): no submenu, plain ON/OFF, always R726 Full 3:2; Guard/DFE log/PAL B/RC fit locked
+  (og_cfgv()).
   --dev: the five upstream items (-DOG_DEV_MENU=1); never packaged.
 Output: build/OpenGate7M3.mod (or build_dev/) + symbols.json. Never touches components/ or any pack.
 """
@@ -26,7 +27,7 @@ REF_LAYOUT = BIONZ_ROOT / "tools/native_camera/mlv2/reference_layout_ilce7m3.txt
 BAD_RELOCS = {2, 24, 25, 26, 27, 21, 22, 38}
 BSS = 256                      # struct og_state (upstream size); cfg[] at +4
 NAME = "Open Gate 3:2"
-PUBLIC_MENU = ["Sensor Mode:0:R726 Full 3:2|R731 3:2|R739 3:2|A3rL17 17:10|Probe read-only"]
+PUBLIC_MENU = []               # a3: R726 only, no submenu (the user asked to drop the other modes)
 DEV_MENU = ["Mode:0:OpenGate R726 3:2|R731 3:2|R739 3:2|A3rL17 17:10|Probe read-only",
             "Guard 0x40:0:On|Off", "DFE log:0:Off|Every start|Mode change", "PAL B:0:Refuse|Allow exp.",
             "RC fit:0:Auto|Stock 16:9"]
@@ -89,9 +90,12 @@ def main():
     run([RE_PYTHON, "-m", "ziglang", "ld.lld", "--build-id=none", "-T", str(MOD_LD), str(obj_c), str(obj_s),
          "-o", str(elf_out)])
     cmd = [RE_PYTHON, "-m", "tools.research.pack_mod_v2", "--elf", str(elf_out), "--name", NAME,
-           "--on", "og_on", "--off", "og_off", "--bss", str(BSS), "--submenu-bss-off", "4",
-           "--submenu-cfg", "og_cfg", "--reloc-layout", str(REF_LAYOUT), "--out", str(mod_out)]
-    for item in (DEV_MENU if a.dev else PUBLIC_MENU):
+           "--on", "og_on", "--off", "og_off", "--bss", str(BSS),
+           "--reloc-layout", str(REF_LAYOUT), "--out", str(mod_out)]
+    items = DEV_MENU if a.dev else PUBLIC_MENU
+    if items:
+        cmd += ["--submenu-bss-off", "4", "--submenu-cfg", "og_cfg"]
+    for item in items:
         cmd += ["--submenu-item", item]
     meta = json.loads(run(cmd, cwd=BIONZ_ROOT))
     relocs = meta.get("reloc_words", [])

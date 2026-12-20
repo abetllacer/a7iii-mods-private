@@ -9,9 +9,12 @@ bionz-x-research `d4d4581`, MIT). R726 reads the full 3:2 sensor area at 4K 23.9
 
 ## Menu
 
-MENU → MODS → **Open Gate 3:2** → **Sensor Mode**: `R726 Full 3:2` (default) | `R731 3:2` | `R739 3:2` |
-`A3rL17 17:10` | `Probe read-only`.
-- Choosing an option writes nothing. A change is applied the next time you turn the mod ON (OFF, then ON).
+MENU → MODS → **Open Gate 3:2**: a plain ON/OFF switch (a3, 2026-12-20). It always applies **R726 Full 3:2**
+(99.9 % × 99.8 % of the 3:2 photo in upstream's test). The owner asked to drop the other upstream options, so
+R731 / R739 / A3rL17 / Probe and the Sensor Mode item are gone from the public build (a2 and earlier had them).
+- Turn it ON and OFF only from **Playback** (or a photo mode), never from the movie shooting screen: there it is
+  refused, nothing is written, and an applied R726 stays on although the menu shows OFF (camera log 2026-12-20
+  15:34). To remove it then: Playback → MENU → Open Gate ON (writes nothing) → OFF, or pull the battery.
 - Guard 0x40, DFE log, PAL B and RC fit are fixed to safe values: Guard Off (the byte is only read and logged), DFE
   log Off, PAL refused, RC fit Auto. A developer build (`build_opengate_7m3.py --dev`) has the five upstream items.
   It is never packaged.
@@ -54,9 +57,10 @@ Every write, check, readback, rollback and restore rule is upstream's. Only thes
   - With Pro 422 Advanced 4K rows changed: apply and restore work and leave those rows alone; a foreign byte next
     to them still refuses.
   - OFF in movie mode keeps the mode held; ON then OFF in photo mode removes it.
-  - Probe and menu changes write nothing.
   - Playback (a2): apply and restore in Playback; refused in Playback while recording, when the playback function
-    is not the 4.04 one, and in movie shooting. Probe logs the photo / Playback / REC readings.
+    is not the 4.04 one, and in movie shooting.
+  - a3: no submenu; any value in the old menu byte (including the old Probe index) applies R726; `og_cfg`
+    writes nothing. 20 tests. (Probe is only in the developer build now; the a2 tests for it were removed.)
 - Overlap report: `tools/opengate/og_footprints.py`. No byte written by two mods. No forbidden address in any
   table.
 
@@ -71,6 +75,8 @@ while Open Gate is ON, so **don't turn 6K on while Open Gate is on.**
 - Pulling the battery always returns the camera to stock.
 
 ## Camera test 1 (Open Gate only; the owner runs every step)
+
+(Tests 1 and 2 were run with the a2 menu: Sensor Mode and Probe no longer exist in a3.)
 
 1. Pull the battery for 10 s. Power on.
 2. Set NTSC, **Bluetooth Off**, **USB Mass Storage**.

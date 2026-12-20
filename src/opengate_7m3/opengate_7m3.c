@@ -1,10 +1,11 @@
-/* A7 III MODS adaptation (experimental/opengate-r726, build "a7mods-a2") of upstream OpenGate7M3 v27.
+/* A7 III MODS adaptation (experimental/opengate-r726, build "a7mods-a3") of upstream OpenGate7M3 v27.
  * Upstream: AlexAzarcoya97/prism-mods baf5237 mods/opengate_7m3/opengate_7m3.c (MIT, see LICENSE-UPSTREAM-prism-mods.txt);
  * tables og_avcam_sites.h / og_libmpr_sites.h are upstream byte for byte (regenerated from our 4.04 av-cam.bin with
  * upstream tools/research/opengate_7m3_plan.py at d4d4581: identical, table digest 95c68890281ff8ac).
  * Changes against upstream (everything else, including every write, check, readback, rollback and restore rule, is
  * unchanged; see docs/OPENGATE_INTEGRATION.md):
- *   1. Menu. Public build: one item "Sensor Mode" (cfg[0], same index -> mode map as upstream). Guard 0x40 is
+ *   1. Menu. Public build (a3): no submenu, a plain ON/OFF switch that always applies R726 Full 3:2 (the cfg
+ *      bytes are never read; R731 / R739 / A3rL17 / Probe are reachable only in the developer build). Guard 0x40 is
  *      locked Off (the byte is never written; it is read and logged only), DFE log Off, PAL B Refuse, RC fit Auto.
  *      -DOG_DEV_MENU=1 restores the five upstream items. All reads go through og_cfgv().
  *   2. Lifecycle gate before any store (apply or restore): stills mode (im.elf holds its /dev/stream views of the
@@ -146,7 +147,7 @@
 #ifndef OG_DEV_MENU
 #define OG_DEV_MENU 0
 #endif
-#define OG_A7MODS_BUILD "a7mods-a2"
+#define OG_A7MODS_BUILD "a7mods-a3"
 
 #define OG_MAGIC 0x4f473733u /* "OG73" */
 
@@ -231,13 +232,14 @@ static void st_w(volatile uint8_t *p, int w, uint32_t v) {
 #endif
 #define ST ((struct og_state *)(void *)BSS)
 
-/* a7mods: the only place the SMNU bytes are read. Public build: cfg[0] = Sensor Mode; Guard locked Off (1),
- * DFE log Off (0), PAL B Refuse (0), RC fit Auto (0). Developer build (-DOG_DEV_MENU=1): the five upstream items. */
+/* a7mods: the only place the SMNU bytes are read. Public build (a3, no submenu): Mode index 0 = R726 always (the
+ * bss bytes are not read at all), Guard locked Off (1), DFE log Off (0), PAL B Refuse (0), RC fit Auto (0).
+ * Developer build (-DOG_DEV_MENU=1): the five upstream items. */
 static uint8_t og_cfgv(int i) {
 #if OG_DEV_MENU
     return ST->cfg[i];
 #else
-    return i == CFG_MODE ? ST->cfg[CFG_MODE] : i == CFG_GUARD ? (uint8_t)1u : (uint8_t)0u;
+    return i == CFG_GUARD ? (uint8_t)1u : (uint8_t)0u;   /* CFG_MODE 0 = R726 */
 #endif
 }
 _Static_assert(sizeof(struct og_state) <= 256, "og_state must fit the 256-byte --bss");

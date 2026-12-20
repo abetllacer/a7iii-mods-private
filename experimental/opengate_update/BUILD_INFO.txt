@@ -1,7 +1,7 @@
 EXPERIMENTAL Open Gate 3:2 test pack (Cinema Update + OpenGate7M3 + FalseColor). Not a release.
 base: experimental/cinema_update/MLV2.TAR c9dd80f09f233771001836853f17599b2ddcb67ab868d62f5a3e9d29b0d64d7d
-MLV2.TAR  358400 B  0a77363eb92276639f7b66cd631c0fcd7c2d7b3fcfb8852be3ce2fa7403ad195
-libJit.so 17116 B  95225332e9ba52024f7cda41a651e0c5d2f20a7799b8e4c59ce3593cdceaca76
+MLV2.TAR  358400 B  280aabf400e8f1c2b3d8f2b0cb150c4e74c932bc4748554358d7e795d6fde809
+libJit.so 17116 B  878c2f00b5df481ec8e5b9a4d03ad780d64f027c6e94babb961b26a8202342f5
 mods: 12
   Pro422Advanced.mod     Pro 422 Advanced          6220 B  39aac775fcbbf110  hooks []
   CinemaHUD.mod          Cinema HUD                5028 B  31c671641382f3a2  hooks []
@@ -13,5 +13,5 @@ mods: 12
   NoTvNag.mod            Remove NTSC/PAL Banner    1584 B  52a0210f1e2cf83d  hooks []
   Sixk2430.mod           6K 24p/30p                2200 B  462a18e66b3aaadb  hooks []
   ModsTabLook.mod        Mods Tab Look             1996 B  d3c6cf786da79235  hooks ['0x06ad59fe']
-  OpenGate7M3.mod        Open Gate 3:2            52612 B  46e2ad073d9aafd1  hooks []
+  OpenGate7M3.mod        Open Gate 3:2            45460 B  2aaf705b77b3e750  hooks []
   FalseColor.mod         False Color              12388 B  e5579b586bbd2ac8  hooks []

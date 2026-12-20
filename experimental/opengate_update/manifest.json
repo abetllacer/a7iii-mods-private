@@ -1,17 +1,17 @@
 {
   "target": "ILCE-7M3",
   "firmware": "4.04",
-  "version": "opengate-r726-fc-test-a3",
+  "version": "opengate-r726-fc-test-a4",
   "stable": false,
   "base": "cinema_update MLV2.TAR c9dd80f09f233771001836853f17599b2ddcb67ab868d62f5a3e9d29b0d64d7d",
   "files": {
     "MLV2.TAR": {
       "bytes": 358400,
-      "sha256": "0a77363eb92276639f7b66cd631c0fcd7c2d7b3fcfb8852be3ce2fa7403ad195"
+      "sha256": "280aabf400e8f1c2b3d8f2b0cb150c4e74c932bc4748554358d7e795d6fde809"
     },
     "libJit.so": {
       "bytes": 17116,
-      "sha256": "95225332e9ba52024f7cda41a651e0c5d2f20a7799b8e4c59ce3593cdceaca76"
+      "sha256": "878c2f00b5df481ec8e5b9a4d03ad780d64f027c6e94babb961b26a8202342f5"
     },
     "Pro422Advanced.mod": {
       "display_name": "Pro 422 Advanced",
@@ -65,8 +65,8 @@
     },
     "OpenGate7M3.mod": {
       "display_name": "Open Gate 3:2",
-      "bytes": 52612,
-      "sha256": "46e2ad073d9aafd139a36c2dedf7a15f1bce38e3e9284f1d702bdac3527a04e0"
+      "bytes": 45460,
+      "sha256": "2aaf705b77b3e750a92214adfce9a937c5f9ea382281e2994c36d163bb524c73"
     },
     "FalseColor.mod": {
       "display_name": "False Color",

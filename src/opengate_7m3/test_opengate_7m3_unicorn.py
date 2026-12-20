@@ -25,6 +25,21 @@ import tests.test_opengate_7m3_mod as up  # noqa: E402
 from unicorn import UC_HOOK_CODE  # noqa: E402
 import unicorn.arm_const as A  # noqa: E402
 
+_UP_PARSE = up.parse_mod
+
+
+def parse_mod_any(blob):
+    """a3: the public build has no SMNU trailer; upstream's parser assumes one."""
+    magic, ver, _flags, _name, code_sz, _fnv, bss, on_off, off_off, nhooks = struct.unpack_from("<III32s6I", blob, 0)
+    if blob.find(b"SMNU", 68 + code_sz) > 0:
+        return _UP_PARSE(blob)
+    assert magic == 0x444F4D53 and ver == 2 and nhooks == 0
+    return {"code": blob[68:68 + code_sz], "bss": bss, "on": on_off, "off": off_off, "cfg": 0, "bss_off": None,
+            "items": [], "has_reloc": blob.find(b"RLC1", 68 + code_sz) > 0}
+
+
+up.parse_mod = parse_mod_any       # ArmMachine looks parse_mod up in its module at call time
+
 MOD = HERE / "build" / "OpenGate7M3.mod"
 SYMS = json.loads((HERE / "build" / "symbols.json").read_text())
 PA0, NTSC = up.PA0, up.NTSC
@@ -134,10 +149,11 @@ def expected(mode):
 
 class TestOpenGateA7Mods(unittest.TestCase):
     def test_header_and_menu(self):
-        m = up.parse_mod(MOD.read_bytes())
-        self.assertEqual(m["items"], [("Sensor Mode", 0, ["R726 Full 3:2", "R731 3:2", "R739 3:2", "A3rL17 17:10",
-                                                          "Probe read-only"])])
-        self.assertEqual(m["bss_off"], 4)
+        blob = MOD.read_bytes()
+        m = up.parse_mod(blob)
+        self.assertEqual(m["items"], [])                       # a3: plain ON/OFF switch, R726 only
+        self.assertEqual(blob.find(b"SMNU"), -1)
+        self.assertEqual(struct.unpack_from("<I", blob, 8)[0] & 32, 0)   # no FLAG_SUBMENU
         self.assertTrue(m["has_reloc"])
         self.assertNotIn(b"og_test_build", MOD.read_bytes())
 
@@ -149,11 +165,14 @@ class TestOpenGateA7Mods(unittest.TestCase):
                 self.assertFalse(u["pa"] < pa + 4 and pa < u["pa"] + u["width"], f"{f:#x}")
 
     def test_modes_apply_restore_exact_guard_untouched(self):
-        for mode, nbytes in (("R726", 409), ("R731", 409), ("R739", 409), ("A3rL17", 260)):
-            with self.subTest(mode=mode):
+        # a3: whatever is in the old menu byte (R726, R731, R739, A3rL17, Probe, out of range), R726 is applied.
+        for sel in (0, 1, 2, 3, 4, 0xff):
+            mode, nbytes = "R726", 409
+            with self.subTest(sel=sel):
                 img = up.stock_image()
                 vm = Cam(img)
-                log = vm.run(vm.m["on"], cfg(mode))
+                log = vm.run(vm.m["on"], (sel, 0, 0, 0))
+                self.assertIn(" apply mode=R726 ", log)
                 self.assertIn(" gate stills_views=3 playback=closed rec=no gate=ok (photo)", log)
                 self.assertIn(" setting=4k24", log)
                 self.assertIn(" lockout sixk=stock f120=stock g3c=00 guard_ro=00", log)
@@ -244,16 +263,19 @@ class TestOpenGateA7Mods(unittest.TestCase):
         self.assertIn(" st=off", vm.run(vm.m["off"], cfg("R726"), reason=0))
         self.assertTrue(img == up.stock_image())
 
-    def test_probe_and_cfg_store_nothing(self):
+    def test_no_probe_in_public_and_cfg_stores_nothing(self):
+        """a3: the old Probe index no longer reaches the read-only Probe: it is an R726 ON, so it passes the gate
+        (here: movie shooting while recording: refused, nothing written). og_cfg (unreachable without a submenu) still writes nothing."""
         img = up.stock_image()
         snap = bytes(img)
         vm = Cam(img, stills=False, rec=1)
         log = vm.run(vm.m["on"], cfg("P"))
-        self.assertIn("stores=0 st=probe_done nothing_written", log)
-        self.assertIn("probe verdict27 R726=would_apply", log)
-        self.assertIn("probe lockout=ok", log)
+        self.assertIn(" mode=R726 ", log)
+        self.assertNotIn("probe", log)
+        self.assertIn("st=refused_not_stills", log)
+        self.assertIn("nothing_written", log)
         self.assertEqual(vm.write_faults, [])
-        self.assertEqual(set(vm.prots), {1})
+        self.assertEqual(bytes(img), snap)
         log = vm.run(SYMS["symbols"]["og_cfg"], cfg("R731"), reason=2)
         self.assertIn("nothing_written", log)
         self.assertEqual(bytes(img), snap)
@@ -282,17 +304,6 @@ class TestOpenGateA7Mods(unittest.TestCase):
     def test_movie_shooting_refuses(self):
         log, vm = self._refused("st=refused_not_stills", stills=False, pb=0)
         self.assertIn("stills_views=0 playback=closed", log)
-
-    def test_probe_logs_playback_state(self):
-        img = up.stock_image()
-        snap = bytes(img)
-        vm = Cam(img, stills=False, pb=1)
-        log = vm.run(vm.m["on"], cfg("P"))
-        self.assertIn(" probe state stills_views=0 playback=open rec=no would_gate=ok", log)
-        self.assertEqual(bytes(img), snap)
-        vm = Cam(img, stills=False, pb=0)
-        self.assertIn("playback=closed rec=no would_gate=refuse", vm.run(vm.m["on"], cfg("P")))
-        self.assertEqual(bytes(img), snap)
 
     def test_off_with_nothing_held_needs_no_gate(self):
         img = up.stock_image()
