@@ -133,3 +133,14 @@ MLV2), ArcaneLantern (A7 III open-gate kit research). Upstream licences: `LICENS
   them. Against C0014, C0015 measures **0.845× vertically** (R726's expected squeeze is 0.84375) and 1.00×
   horizontally, centred within 2 px at 540-line scale. So R726 took effect after returning from Playback.
 - The log ends with R726 still applied (no final OFF); a battery pull returns everything to stock.
+
+**Test 3, Open Gate + Pro 422 Advanced (2026-12-20, log 20261220_151859):** no battery pull after test 2.
+- R726 was still held from test 2; there were no new Open Gate writes. Pro 422 Advanced was turned ON after it
+  with the default options (`p4a_opts 00232233`): 4K 24p **422 200M**, and HD 60p 194M+v7h, which logs
+  `p4a_cycle 1`.
+- Clip C0016: **High 4:2:2, yuv422p10le, 3840×2160, 23.976p, 200.4 Mb/s**, 28.5 s, 684 frames with even timing
+  (no drops), PCM audio over the full length. No wrap or line artifacts at the bottom.
+- The scene differs from the stock clip, so there is no A/B scale measurement. A faceted round ceiling lamp
+  measures about 0.87 high-to-wide, close to R726's 0.84 squeeze (a round object would be about 1.0 in stock).
+  Consistent with open gate, but not a strict proof.
+- The log ends with both mods still on.
