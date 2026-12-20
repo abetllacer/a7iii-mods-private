@@ -1,0 +1,26 @@
+{
+  "target": "ILCE-7M3",
+  "firmware": "4.04",
+  "version": "false-color-test",
+  "stable": false,
+  "files": {
+    "MLV2.TAR": {
+      "bytes": 112640,
+      "sha256": "63a5fe91b32a65f75f3f28854a7364535e8c9bdc28add46c729c39a9247f0f4d"
+    },
+    "libJit.so": {
+      "bytes": 17116,
+      "sha256": "6bd689303b0208da8ccba6f1233a28eac82a9a9022cabf8c2903aa5bf739bbbd"
+    },
+    "FalseColor.mod": {
+      "display_name": "False Color",
+      "bytes": 12388,
+      "sha256": "e5579b586bbd2ac81612c30ca68078221a76b34c2a14f9e9b96ef0208bb4d99a"
+    },
+    "LvProbe.mod": {
+      "display_name": "LV Probe",
+      "bytes": 7632,
+      "sha256": "7107d8ca30eb57f58612fd99e1c51fc1c084190ceb853ceaf3bab6bf1ea10f2d"
+    }
+  }
+}

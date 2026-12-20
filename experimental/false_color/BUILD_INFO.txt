@@ -1,0 +1,5 @@
+EXPERIMENTAL False Color test pack (False Color + read-only LV Probe). Not a release.
+MLV2.TAR  112640 B  63a5fe91b32a65f75f3f28854a7364535e8c9bdc28add46c729c39a9247f0f4d
+libJit.so 17116 B  6bd689303b0208da8ccba6f1233a28eac82a9a9022cabf8c2903aa5bf739bbbd
+  FalseColor.mod         False Color           12388 B  hooks []
+  LvProbe.mod            LV Probe               7632 B  hooks []

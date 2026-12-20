@@ -1,0 +1,239 @@
+# Open Gate 3:2 (OpenGate7M3.mod) — A7 III MODS adaptation, EXPERIMENTAL
+
+Status (2026-12-20): **R726 camera-confirmed** (Camera results below: P → Movie route, Playback route, with Pro 422
+Advanced 4K24 200M). **a4 added LV Desqueeze and the 3/2 File Tag**: on the camera the tag fired, the desqueeze did
+not (wrong layout column). **a5 (pack a9) on the camera: the desqueeze now rewrites the movie live view, the tag
+is confirmed in the clips, OFF restores cleanly** (section "a4 / a5" below; how the screen looked is still to be
+reported). Branch `experimental/opengate-r726`.
+
+What it does: RAM-only port of upstream **OpenGate7M3 v27** (AlexAzarcoya97, prism-mods `baf5237`, research
+bionz-x-research `d4d4581`, MIT). R726 reads the full 3:2 sensor area at 4K 23.976p and squeezes it into the stock
+3840×2160 file. It is **not** native 3840×2560 and not 6K. To restore the shape in your editor, scale Y to 118.5185 %
+(3840×2560) or scale X to 84.375 % (3240×2160). The sensor/ISP path stays 8-bit.
+
+## Editing in Premiere Pro
+
+- Unsqueeze: 3840 × 2560 sequence (square pixels, 23.976), clip Scale Height 118.52, Width 100 (Uniform Scale off).
+- **Turn off hardware decoding** (Settings → Media → untick "Enable hardware accelerated decoding", restart).
+  Owner's M1 Pro, Premiere 2026, 2026-12-20: with it on, Premiere showed "Error retrieving frame … substituting" /
+  "inserting black" on several clips; with it off they play properly. The files are valid: FFmpeg decodes every
+  frame of all nine test clips with strict error checks, and the structure matches stock. Apple's hardware decoder
+  (tested through FFmpeg VideoToolbox) rejects the same frames every time in C0004 / C0006 / C0007 / C0010, and in
+  a 2026-12-09 clip recorded before this Open Gate mod existed, so Open Gate is not the trigger. The exact
+  bitstream feature it refuses is not identified.
+
+## a4 / a5: LV Desqueeze and 3/2 File Tag (2026-12-20)
+
+**Camera run a4 (2026-12-20 19:52, pack a8, log `camera_logs/20261220_195213`):** applied from Playback (R726,
+`final_rb=ok`), `hooks(on) dsq=1.185x tag=3:2 s4k24=1`.
+- 3/2 File Tag: fired. Every 4K video track header went `w=0f000000 h=08700000 -> h=0a000000 r=00000000`
+  (3840 × 2160 → 3840 × 2560, serializer returned 0); audio tracks (w = h = 0) unchanged. Three video headers in the
+  log (the camera writes the header more than once per clip, or several clips; the log keeps the first 8 calls).
+  The 30p switch was seen (`s4k24=0` in one layout line, then 1 again). Clips not yet checked on the Mac.
+- LV Desqueeze: **did nothing.** All 12 logged layout messages had OBJRENDERER column **2** and aspect 0, and a4
+  only rewrote column 1 (upstream's static guess "aspect 2 → column 1 = 16:9"; upstream never ran it on a camera).
+- No OFF in the log (Open Gate was still ON when the logs were fetched).
+
+**Camera run a5 (2026-12-20 20:09, pack a9, log `camera_logs/20261220_200919`, clip C0007):** applied from
+Playback, `final_rb=ok`. Desqueeze: 10 layout messages, 8 rewritten to `MAN 0,27,640,426` (panel, EVF, and the
+panel/EVF part of 4 all-output messages), 2 HDMI-only messages left stock; all had column 2. Tag: 3 video track
+headers per clip, all → 2560. OFF from Playback: `restore ... restored=209 err=0`, `st=off`.
+- `rerr=4` is not an error: `ObjAvbbcCmn::OsalSndMsg` (libBizFw +0x304EC) returns nothing (void; r0 is left over),
+  and Sony's caller at libObj +0x254108 never reads it. The counter is only meaningful on the libBizFw path.
+- Clips, checked on the Mac (tkhd parsed, ffprobe, full decode of C0007: 264 frames, no errors):
+
+  | Clip | Run | Rate | tkhd display | ffprobe |
+  |---|---|---|---|---|
+  | C0004 | a4 | 23.976 | 3840 × 2560 | SAR 27:32, DAR 3:2 |
+  | C0005 | a4 | 29.97 | 3840 × 2160 (stock) | SAR 1:1, DAR 16:9 |
+  | C0006 | a4 | 23.976 | 3840 × 2560 | SAR 27:32, DAR 3:2 |
+  | C0007 | a5 | 23.976 | 3840 × 2560 | SAR 27:32, DAR 3:2 |
+
+  The 30p clip stayed 16:9, so the cached 4K 24p flag followed the setting change. Encoded size is 3840 × 2160 in
+  every clip; only the display tag differs.
+
+**a5 (pack a9):** the desqueeze rewrites column 2, the movie live view column seen on our camera, and nothing
+else (photo columns stay stock). What column 2 means in other modes is not traced: upstream labels aspect 0 as 4:3,
+so a photo Aspect Ratio of 4:3 *might* also be stretched while Open Gate is ON. The log now keeps the first 12
+layout lines and then every change of column or decision (up to 32), so a photo ↔ movie switch shows which column
+each mode uses.
+
+MENU → MODS → **Open Gate 3:2 >** now opens a submenu: Mod Status, **LV Desqueeze** (1.185x 3:2 / Off) and
+**3/2 File Tag** (On / Off). Both options default to on. Both act **only while R726 is applied and the Record
+Setting reads XAVC S 4K 24p**; otherwise they do nothing. Neither writes camera memory or settings: they are four
+code hooks in im.elf libraries, written by the loader at Mod Status ON and removed at OFF.
+
+- **LV Desqueeze** (port of upstream LiveView Desqueeze 7M3, AlexAzarcoya97 prism-mods `baf5237`, 1.185x option
+  only): the LCD and EVF show the live picture at 3:2 (taller, letterboxed left/right less) instead of squashed.
+  Live-view layout messages for the panel / EVF with the 16:9 pin are sent as a copy with a 3:2 window
+  (0, 27, 640, 426 in the 640×480 raster). HDMI keeps Sony's layout. Recordings are not changed (display path).
+  - Takes effect at the next live-view layout, e.g. when you leave Playback or the menu. Changing the option
+    while ON applies at the next layout too.
+  - Upstream never ran it on a camera or in QEMU; our emulator tests cover the message rewrite only. a4 on our
+    camera proved the hooks run and see every layout message, but rewrote none (column 1 vs 2, above).
+  - After Open Gate OFF the screen returns to normal at the next layout (photo ↔ movie switch). If the EVF stays
+    stretched, switch modes once or power-cycle.
+  - Photo live view in 3:2 (the default) is not affected. Other photo aspect ratios are untested (see a5 above).
+  - Cinema HUD guides and the False Color legend are drawn on the OSD and don't move with the taller picture.
+- **3/2 File Tag** (port of the a6400 OpenGate v3 tkhd hook, AlphaPrism-dev prism-research `mods/opengate_v3`):
+  the clip's track header says 3840 × 2560 display size (proxy 1280 × 720 → 1280 × 853.33), so players that read
+  it show 3:2 without manual scaling. The encoded picture stays 3840 × 2160; only the display tag changes.
+  - Same libmpr function as the a6400 (4.04: `+0x817914`, one caller, identical 12-byte prologue; width / height
+    at desc+0x5C / +0x60, checked in the disassembly). The value is changed for one serializer call and put back.
+  - The tag hook runs in the recorder's thread and calls nothing but the original function. It relies on a cached
+    "4K 24p" flag, refreshed at Mod Status ON and at every live-view layout. Changing to 30p while ON should
+    refresh it through the next layout, but that is not proven: check that a 30p clip keeps 16:9.
+  - Premiere may ignore the tag; then keep using Scale Height 118.52.
+- Not possible: true 3840 × 2560 encoding (over the encoder level's frame-size limit; upstream's attempt hung on
+  "Recovering data") or 3240 × 2160 (less detail than now, and both processors' frame sizes would have to change).
+- Offline: hook sites checked unique in the 4.04 libBizFw / libObj / libmpr (sha 5ae5eaf8 / 1117453a / 16b0260a);
+  no load-time relocation touches a hook window; the pack builder rejects any byte overlap between hooks of all
+  12 mods. Unicorn: 31 tests (20 earlier + 11 hook tests: prologue replays, register / stack balance, rewrite and
+  pass-through cases, HDMI split, main / proxy tag, desc restored, OFF and cfg). Upstream writer tests: 68 run,
+  14 skipped, all OK.
+- Log (`/tmp_bt/mods/opengate_7m3.log`): `hooks(on|off|cfg)` lines with counters, the first 12 layout messages
+  (`DSQ biz|obj ... -> MAN 0,27,640,426` or `-> stock`), the first 8 tkhd calls (`TKHD ... -> h=0a000000`).
+
+## Menu
+
+MENU → MODS → **Open Gate 3:2**: a plain ON/OFF switch (a3, 2026-12-20; a4 adds the submenu above). It always applies **R726 Full 3:2**
+(99.9 % × 99.8 % of the 3:2 photo in upstream's test). The owner asked to drop the other upstream options, so
+R731 / R739 / A3rL17 / Probe and the Sensor Mode item are gone from the public build (a2 and earlier had them).
+- Turn it ON and OFF only from **Playback** (or a photo mode), never from the movie shooting screen: there it is
+  refused, nothing is written, and an applied R726 stays on although the menu shows OFF (camera log 2026-12-20
+  15:34). To remove it then: Playback → MENU → Open Gate ON (writes nothing) → OFF, or pull the battery.
+- Guard 0x40, DFE log, PAL B and RC fit are fixed to safe values: Guard Off (the byte is only read and logged), DFE
+  log Off, PAL refused, RC fit Auto. A developer build (`build_opengate_7m3.py --dev`) has the five upstream items.
+  It is never packaged.
+
+## What we changed from upstream
+
+Every write, check, readback, rollback and restore rule is upstream's. Only these four things are new:
+1. **Menu**: the one public item above (all settings are read through `og_cfgv()`).
+2. **Gate before any write** (apply or restore):
+   - Photo mode: im.elf holds its `/dev/stream` views of the photo screen layers. Camera log 2026-12-08: they
+     are gone in movie mode.
+   - **or Playback** (build a2): Sony's own `WrapperSettingUtil::isPlaybackOpen()` (viewUnified2, fingerprint-checked)
+     says a playback view is open. This lets the dial stay on Movie. Not yet confirmed on the camera: that the
+     movie view is stopped in Playback, and that returning to shooting reloads the patched settings.
+   - Not recording: `isMovieRecording`, fingerprint-checked. If that check fails, it counts as recording.
+   - For apply only: Record Setting must be XAVC S 4K at 24p, read through libbackup.
+   - If any check fails, nothing is written.
+3. **Lockouts**: if 6K 24p/30p or Face Track 120p is ON, or G+0x3c is not 0, apply is refused. These checks only
+   read memory.
+4. **Pro 422 Advanced coordination**:
+   - Upstream refuses to write while any check area of another mode has changed. Two of those areas belong to
+     upstream Mode B (not selectable here). They contain the 4K 24p and 4K 30p encoder rows that Pro 422 Advanced
+     rewrites.
+   - In those areas only, the 36 bytes in `og_coord.h` are compared as their stock value. Pro 422 Advanced owns and
+     checks those bytes. Every other byte must still be stock.
+   - Open Gate never writes those 36 bytes. `tools/opengate/gen_og_coord.py` generates the list and checks it
+     against the 4.04 av-cam.bin.
+
+## Offline checks (2026-12-20)
+
+- Upstream generator, run on our 4.04 av-cam.bin, reproduces `og_avcam_sites.h` / `og_libmpr_sites.h` byte for
+  byte (digest `95c68890281ff8ac`). All 1268 stock values match our firmware.
+- Upstream source built with our toolchain gives exactly the published `OpenGate7M3.mod` (sha256 `2ce1ae47…`).
+  Upstream's 68 mod tests (54 pass, 14 skipped as release-only) and 40 generator tests pass on it.
+- **Our adapted source**, developer build: all 68 upstream tests pass (54 run, 14 ARM-release-only skipped).
+- **Our ARM public build** (a2): 21/21 Unicorn tests pass (`test_opengate_7m3_unicorn.py`):
+  - R726 / R731 / R739 / A3rL17 apply byte-exact and restore to stock; the guard byte is never written.
+  - Refusals with nothing written: movie mode, recording, unknown `isMovieRecording`, wrong Record Setting,
+    libbackup missing, 6K, Face Track 120p, G+0x3c.
+  - With Pro 422 Advanced 4K rows changed: apply and restore work and leave those rows alone; a foreign byte next
+    to them still refuses.
+  - OFF in movie mode keeps the mode held; ON then OFF in photo mode removes it.
+  - Playback (a2): apply and restore in Playback; refused in Playback while recording, when the playback function
+    is not the 4.04 one, and in movie shooting.
+  - a3: no submenu; any value in the old menu byte (including the old Probe index) applies R726; `og_cfg`
+    writes nothing. 20 tests. (Probe is only in the developer build now; the a2 tests for it were removed.)
+- Overlap report: `tools/opengate/og_footprints.py`. No byte written by two mods. No forbidden address in any
+  table.
+
+Not done yet: LiveView Desqueeze, the full compatibility docs, an Android APK. The 6K mod does not yet refuse ON
+while Open Gate is ON, so **don't turn 6K on while Open Gate is on.**
+
+## Rules while Open Gate is ON
+
+- Apply and remove **only in a photo mode** (P/A/S/M) **or in Playback**. The mod refuses otherwise and logs why.
+- Record **only XAVC S 4K 24p**. Don't switch to HD, 30p or 120p while it is ON. Don't turn on 6K 24p/30p or Face
+  Track 120p.
+- Pulling the battery always returns the camera to stock.
+
+## Camera test 1 (Open Gate only; the owner runs every step)
+
+(Tests 1 and 2 were run with the a2 menu: Sensor Mode and Probe no longer exist in a3.)
+
+1. Pull the battery for 10 s. Power on.
+2. Set NTSC, **Bluetooth Off**, **USB Mass Storage**.
+3. In the movie settings, set File Format **XAVC S 4K** and Record Setting **24p 100M**.
+4. **Baseline:** on a tripod, record 10 s stock 4K 24p in movie mode. Then take one 3:2 photo of the same scene in
+   photo mode.
+5. Plug in USB, unmount only Sony DSC Media (`diskutil list external`, `diskutil unmountDisk /dev/diskN`), then
+   run:
+   `cd ~/Movies/Sony-A7III-10bit-Research/mods_menu_custom_opengate/experimental/opengate_update && sudo ../../../mods_menu_custom/.venv/bin/python run_a7m3_ram_test.py --run --pmca-dir ~/Movies/Sony-A7III-10bit-Research/mods_menu_custom`
+6. Unplug USB. Turn the mode dial to **P**. MENU → MODS → Open Gate 3:2 → Sensor Mode **Probe read-only** → ON,
+   then OFF. Probe writes nothing.
+7. Still in P: Sensor Mode **R726 Full 3:2** → ON.
+8. Turn the dial to movie. The live view should show a taller, vertically squeezed picture. Record 10 s, then 1
+   minute.
+9. Turn the dial back to **P**. Open Gate → OFF.
+10. Plug in USB, unmount as in step 5, then fetch the logs with the same command, using `--fetch-logs` instead of
+    `--run`.
+11. Pull the battery for 10 s.
+
+Stop and pull the battery if the camera freezes, restarts, shows a recording or card error, or gets hot.
+
+Credits: AlexAzarcoya97 (OpenGate7M3, R726), ivica00 / AlphaPrism contributors (bionz-x-research, prism-mods,
+MLV2), ArcaneLantern (A7 III open-gate kit research). Upstream licences: `LICENSE-UPSTREAM-*.txt` (MIT).
+
+## Camera test 2 (Playback route, dial stays on Movie; the owner runs every step)
+
+1. Pull the battery for 10 s. Power on with the dial on **Movie**. NTSC, **Bluetooth Off**, **USB Mass Storage**,
+   File Format **XAVC S 4K**, Record Setting **24p 100M**.
+2. Plug in USB, unmount only Sony DSC Media, then run the `--run` command from camera test 1.
+3. Unplug USB. Record a 10 s **stock** clip of a scene with straight lines or something round.
+4. Press **Playback**, then **MENU** → MODS → Open Gate 3:2 → Sensor Mode **Probe read-only** → ON, then OFF.
+5. Still in that menu: press Sensor Mode once (it moves to **R726 Full 3:2**) → ON. Leave the menu.
+6. Press **Playback** again (or half-press the shutter) to go back to shooting. Record 10 s of the same scene.
+7. **Playback** → **MENU** → MODS → Open Gate 3:2 → **OFF**.
+8. Plug in USB, unmount, then run the `--fetch-logs` command. Leave the card mounted.
+9. Pull the battery for 10 s.
+
+## Camera results
+
+**Test 1a (2026-12-20, log 20261220_145259):**
+- R726 applied in P: 209 units / 409 bytes, readback OK, `guard_ro=40`.
+- OFF in P restored all 209 units.
+- Every later ON was Probe, which wrote nothing. No clip was recorded with R726 on.
+
+**Test 1b (2026-12-20, log 20261220_145720):**
+- R726 applied in P (same result).
+- Clips C0011 (28 s) and C0012 (5.5 s): 3840×2160, 23.976p, about 100 Mb/s, 8-bit 4:2:0. Frame counts match the
+  durations, so no frames were dropped. No wrap or line artifacts in the blurred bottom area (row-mean variation
+  under 0.05 levels).
+- Squeeze **not confirmed**: there is no stock clip of the same scene to compare, and nothing round is in shot.
+- OFF was refused with `gate stills_views=0` (photo-mode views not found), so R726 stayed held until the battery
+  pull. It is not known whether the dial was on P at that moment.
+
+**Test 2, Playback route (2026-12-20, build a2, log 20261220_151510):** the dial stayed on Movie throughout.
+- R726 ON from the Playback menu: applied, 209 units / 409 bytes, readback OK. OFF from Playback restored all
+  209. Probe from Playback wrote nothing. A second R726 ON applied the same way.
+- In Playback with MENU open, the gate read `stills_views=3 playback=open rec=no`: the photo screen layers also
+  exist in Playback, and Sony's playback check agrees.
+- Clips: C0014 stock, C0015 R726. Both are 4K 23.976p with no dropped frames; the scene was not moved between
+  them. Against C0014, C0015 measures **0.845× vertically** (R726's expected squeeze is 0.84375) and 1.00×
+  horizontally, centred within 2 px at 540-line scale. So R726 took effect after returning from Playback.
+- The log ends with R726 still applied (no final OFF); a battery pull returns everything to stock.
+
+**Test 3, Open Gate + Pro 422 Advanced (2026-12-20, log 20261220_151859):** no battery pull after test 2.
+- R726 was still held from test 2; there were no new Open Gate writes. Pro 422 Advanced was turned ON after it
+  with the default options (`p4a_opts 00232233`): 4K 24p **422 200M**, and HD 60p 194M+v7h, which logs
+  `p4a_cycle 1`.
+- Clip C0016: **High 4:2:2, yuv422p10le, 3840×2160, 23.976p, 200.4 Mb/s**, 28.5 s, 684 frames with even timing
+  (no drops), PCM audio over the full length. No wrap or line artifacts at the bottom.
+- The scene differs from the stock clip, so there is no A/B scale measurement. A faceted round ceiling lamp
+  measures about 0.87 high-to-wide, close to R726's 0.84 squeeze (a round object would be about 1.0 in stock).
+  Consistent with open gate, but not a strict proof.
+- The log ends with both mods still on.
