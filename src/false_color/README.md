@@ -239,6 +239,22 @@ movie plane is in im.elf's maps; checked every 0.5 s) and with no Sony menu / Fn
 - **Second session (after recording):** OFF's request was taken in 20 ms, but the LCD stayed in false colour
   (`fc_off_kick 01020014`). v2.1 retries and logs Sony's apply flag (`fc_app`).
 
+## Camera test 6 (2026-12-20, v2.6 Skin + legend)
+
+From the logs (`camera_logs/20261220_140617`, not committed); the owner's visual check is still to come. Six ON
+sessions; the owner also tried Rec709, S-Log3 and Atomos, and in the last session Gamma Disp. Assist S-Log3 (mode 2).
+- **Legend drawn:** 594, 773 and 926 frames in the three sessions that left the menu; 0 in two sessions spent inside
+  the menu. Hidden while a menu was up (`fc_leg_busy` 1/0 at every menu open/close), plane found every time, no
+  fingerprint mismatch, no crash.
+- **Draw time:** slowest legend draw 17–19 ms per Sony frame (`fc_leg` low half). Heavier than wanted: about
+  0.14 ms per rectangle.
+- **Skin and the other palettes** applied and switched as before. **Mode 2** (Gamma Disp. Assist S-Log3): false
+  colour on the LCD at once (`fc_hw 22060001`), the first run in a non-zero mode.
+- **Requests from inside the menu:** once ON's two direct requests were taken but not shown (700 ms each; the
+  watcher fixed it 0.3 s after the menu closed). Once OFF's three requests were all taken but not shown, so the LCD
+  stayed in false colour (`fc_off_stuck`; the eye sensor or the next ON clears it). The next session's OFF needed a
+  second request.
+
 ## Camera test 5 (2026-12-20, v2.4)
 
 From the logs (`camera_logs/20261220_132408`, not committed) and the owner's visual check: "all good".
