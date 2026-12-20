@@ -24,7 +24,9 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 import build_custom_pack as bcp  # noqa: E402
 
-OUT = ROOT / "experimental" / "opengate_update"
+FINAL = "--final" in sys.argv[1:]  # same contents, written to experimental/final_update/ with the final label
+OUT = ROOT / "experimental" / ("final_update" if FINAL else "opengate_update")
+VERSION = "final-update-20261220" if FINAL else "opengate-r726-fc-ac-test-a11"
 CINEMA = ROOT / "experimental" / "cinema_update"
 CINEMA_TAR_SHA = "c9dd80f09f233771001836853f17599b2ddcb67ab868d62f5a3e9d29b0d64d7d"
 OG_MOD = ROOT / "src" / "opengate_7m3" / "build" / "OpenGate7M3.mod"
@@ -144,7 +146,7 @@ def main():
     for i in infos:
         files[i["file"]] = {"display_name": i["display_name"], "bytes": i["bytes"], "sha256": i["sha256"]}
     (OUT / "manifest.json").write_text(json.dumps({
-        "target": "ILCE-7M3", "firmware": "4.04", "version": "opengate-r726-fc-ac-test-a11",
+        "target": "ILCE-7M3", "firmware": "4.04", "version": VERSION,
         "stable": False, "base": f"cinema_update MLV2.TAR {CINEMA_TAR_SHA}", "files": files}, indent=2) + "\n")
     runner = (CINEMA / "run_a7m3_ram_test.py").read_text()
     pin = ("PINNED_FILES = {\n" f'    "MLV2.TAR": (\n        {len(tar)},\n        "{tsha}",\n    ),\n'
@@ -157,7 +159,12 @@ def main():
         if lg not in runner:
             runner = runner.replace(anchor, anchor + f'    "{lg}",\n')
     (OUT / "run_a7m3_ram_test.py").write_text(runner)
-    lines = ["EXPERIMENTAL Open Gate 3:2 test pack (Cinema Update + OpenGate7M3 + FalseColor + ArriCurves v2). Not a release.",
+    title = ("Final build 2026-12-20 (Cinema Update + Open Gate 3:2 + False Color + Arri Curves v2)." if FINAL else
+             "EXPERIMENTAL Open Gate 3:2 test pack (Cinema Update + OpenGate7M3 + FalseColor + ArriCurves v2). Not a release.")
+    status = ["camera-verified: Open Gate 3:2 R726 + 3/2 File Tag (a5), False Color v2.10 (LCD), Cinema Update mods",
+              "not camera-tested: Arri Curves v2 S-Cinetone curve (ARRI Classic curve unchanged)",
+              "known: LV Desqueeze has no visible effect (left on by default, harmless)"] if FINAL else []
+    lines = [title, *status,
              f"base: experimental/cinema_update/MLV2.TAR {CINEMA_TAR_SHA}",
              f"MLV2.TAR  {len(tar)} B  {tsha}", f"libJit.so {len(lj)} B  {sha(lj)}", f"mods: {n_mods}"]
     lines += [f"  {i['file']:22s} {i['display_name']:22s} {i['bytes']:7d} B  {i['sha256'][:16]}  hooks "
