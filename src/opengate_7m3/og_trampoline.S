@@ -1,0 +1,20 @@
+.syntax unified
+.thumb
+.section .text
+/* viewUnified2.so 4.04 (ref base 0x1436c000), relocated by RLC1 at load time:
+ *   [0] +0x2eddb3 Thumb WrapperSettingUtil::isMovieRecording (same word as Pro 422 Advanced / Cinema HUD) */
+.balign 4
+.global og_vu_api
+.hidden og_vu_api
+og_vu_api:
+    .word 0x14659db3
+/* a Thumb mark right after the word closes the data region, so the packer sees a 4-byte table, not the tables
+ * that follow in .rodata (same layout as p4a_trampoline.S) */
+.balign 4
+.global og_trampoline_end
+.hidden og_trampoline_end
+.thumb_func
+og_trampoline_end:
+    bx lr
+    .balign 4
+.section .note.GNU-stack,"",%progbits

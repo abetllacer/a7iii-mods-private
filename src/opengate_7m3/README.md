@@ -1,0 +1,91 @@
+# Open Gate 3:2 (OpenGate7M3.mod) — A7 III MODS adaptation, EXPERIMENTAL
+
+Status: **not tested on our camera.** Built and checked offline only (branch `experimental/opengate-r726`).
+
+What it does: RAM-only port of upstream **OpenGate7M3 v27** (AlexAzarcoya97, prism-mods `baf5237`, research
+bionz-x-research `d4d4581`, MIT). R726 reads the full 3:2 sensor area at 4K 23.976p and squeezes it into the stock
+3840×2160 file. It is **not** native 3840×2560 and not 6K. To restore the shape in your editor, scale Y to 118.5185 %
+(3840×2560) or scale X to 84.375 % (3240×2160). The sensor/ISP path stays 8-bit.
+
+## Menu
+
+MENU → MODS → **Open Gate 3:2** → **Sensor Mode**: `R726 Full 3:2` (default) | `R731 3:2` | `R739 3:2` |
+`A3rL17 17:10` | `Probe read-only`.
+- Choosing an option writes nothing. A change is applied the next time you turn the mod ON (OFF, then ON).
+- Guard 0x40, DFE log, PAL B and RC fit are fixed to safe values: Guard Off (the byte is only read and logged), DFE
+  log Off, PAL refused, RC fit Auto. A developer build (`build_opengate_7m3.py --dev`) has the five upstream items.
+  It is never packaged.
+
+## What we changed from upstream
+
+Every write, check, readback, rollback and restore rule is upstream's. Only these four things are new:
+1. **Menu**: the one public item above (all settings are read through `og_cfgv()`).
+2. **Gate before any write** (apply or restore):
+   - Photo mode only: im.elf holds its `/dev/stream` views of the photo screen layers. Camera log 2026-12-08: they
+     are gone in movie mode.
+   - Not recording: `isMovieRecording`, fingerprint-checked. If that check fails, it counts as recording.
+   - For apply only: Record Setting must be XAVC S 4K at 24p, read through libbackup.
+   - If any check fails, nothing is written.
+3. **Lockouts**: if 6K 24p/30p or Face Track 120p is ON, or G+0x3c is not 0, apply is refused. These checks only
+   read memory.
+4. **Pro 422 Advanced coordination**:
+   - Upstream refuses to write while any check area of another mode has changed. Two of those areas belong to
+     upstream Mode B (not selectable here). They contain the 4K 24p and 4K 30p encoder rows that Pro 422 Advanced
+     rewrites.
+   - In those areas only, the 36 bytes in `og_coord.h` are compared as their stock value. Pro 422 Advanced owns and
+     checks those bytes. Every other byte must still be stock.
+   - Open Gate never writes those 36 bytes. `tools/opengate/gen_og_coord.py` generates the list and checks it
+     against the 4.04 av-cam.bin.
+
+## Offline checks (2026-12-20)
+
+- Upstream generator, run on our 4.04 av-cam.bin, reproduces `og_avcam_sites.h` / `og_libmpr_sites.h` byte for
+  byte (digest `95c68890281ff8ac`). All 1268 stock values match our firmware.
+- Upstream source built with our toolchain gives exactly the published `OpenGate7M3.mod` (sha256 `2ce1ae47…`).
+  Upstream's 68 mod tests (54 pass, 14 skipped as release-only) and 40 generator tests pass on it.
+- **Our adapted source**, developer build: all 68 upstream tests pass (54 run, 14 ARM-release-only skipped).
+- **Our ARM public build**: 16/16 Unicorn tests pass (`test_opengate_7m3_unicorn.py`):
+  - R726 / R731 / R739 / A3rL17 apply byte-exact and restore to stock; the guard byte is never written.
+  - Refusals with nothing written: movie mode, recording, unknown `isMovieRecording`, wrong Record Setting,
+    libbackup missing, 6K, Face Track 120p, G+0x3c.
+  - With Pro 422 Advanced 4K rows changed: apply and restore work and leave those rows alone; a foreign byte next
+    to them still refuses.
+  - OFF in movie mode keeps the mode held; ON then OFF in photo mode removes it.
+  - Probe and menu changes write nothing.
+- Overlap report: `tools/opengate/og_footprints.py`. No byte written by two mods. No forbidden address in any
+  table.
+
+Not done yet: LiveView Desqueeze, the full compatibility docs, an Android APK. The 6K mod does not yet refuse ON
+while Open Gate is ON, so **don't turn 6K on while Open Gate is on.**
+
+## Rules while Open Gate is ON
+
+- Apply and remove **only in a photo mode** (P/A/S/M). The mod refuses otherwise and logs why.
+- Record **only XAVC S 4K 24p**. Don't switch to HD, 30p or 120p while it is ON. Don't turn on 6K 24p/30p or Face
+  Track 120p.
+- Pulling the battery always returns the camera to stock.
+
+## Camera test 1 (Open Gate only; the owner runs every step)
+
+1. Pull the battery for 10 s. Power on.
+2. Set NTSC, **Bluetooth Off**, **USB Mass Storage**.
+3. In the movie settings, set File Format **XAVC S 4K** and Record Setting **24p 100M**.
+4. **Baseline:** on a tripod, record 10 s stock 4K 24p in movie mode. Then take one 3:2 photo of the same scene in
+   photo mode.
+5. Plug in USB, unmount only Sony DSC Media (`diskutil list external`, `diskutil unmountDisk /dev/diskN`), then
+   run:
+   `cd ~/Movies/Sony-A7III-10bit-Research/mods_menu_custom_opengate/experimental/opengate_update && sudo ../../../mods_menu_custom/.venv/bin/python run_a7m3_ram_test.py --run --pmca-dir ~/Movies/Sony-A7III-10bit-Research/mods_menu_custom`
+6. Unplug USB. Turn the mode dial to **P**. MENU → MODS → Open Gate 3:2 → Sensor Mode **Probe read-only** → ON,
+   then OFF. Probe writes nothing.
+7. Still in P: Sensor Mode **R726 Full 3:2** → ON.
+8. Turn the dial to movie. The live view should show a taller, vertically squeezed picture. Record 10 s, then 1
+   minute.
+9. Turn the dial back to **P**. Open Gate → OFF.
+10. Plug in USB, unmount as in step 5, then fetch the logs with the same command, using `--fetch-logs` instead of
+    `--run`.
+11. Pull the battery for 10 s.
+
+Stop and pull the battery if the camera freezes, restarts, shows a recording or card error, or gets hot.
+
+Credits: AlexAzarcoya97 (OpenGate7M3, R726), ivica00 / AlphaPrism contributors (bionz-x-research, prism-mods,
+MLV2), ArcaneLantern (A7 III open-gate kit research). Upstream licences: `LICENSE-UPSTREAM-*.txt` (MIT).

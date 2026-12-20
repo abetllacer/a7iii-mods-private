@@ -1,0 +1,72 @@
+{
+  "target": "ILCE-7M3",
+  "firmware": "4.04",
+  "version": "opengate-r726-test-a1",
+  "stable": false,
+  "base": "cinema_update MLV2.TAR c9dd80f09f233771001836853f17599b2ddcb67ab868d62f5a3e9d29b0d64d7d",
+  "files": {
+    "MLV2.TAR": {
+      "bytes": 348160,
+      "sha256": "fad121ac625d86e31d7ca41a40f493d2fbf5f5404979fd8aa62d4395a2fbf6aa"
+    },
+    "libJit.so": {
+      "bytes": 17116,
+      "sha256": "3cbf4aabcd4bb6b17dfce3de60d4cf979785b7d6ebc48d5838cf771085bd324f"
+    },
+    "Pro422Advanced.mod": {
+      "display_name": "Pro 422 Advanced",
+      "bytes": 6220,
+      "sha256": "39aac775fcbbf110e140d17d847c618701a6f788ecfaac84419d8cec0fcab05b"
+    },
+    "CinemaHUD.mod": {
+      "display_name": "Cinema HUD",
+      "bytes": 5028,
+      "sha256": "31c671641382f3a27820bce6b88467cdf9a0801a09c01c5fbb6a1e0cbe2a642b"
+    },
+    "Face120p.mod": {
+      "display_name": "Face Track 120p",
+      "bytes": 2848,
+      "sha256": "9af3f91dc91a818c59b099782be796d19d581b53e40b88cf14e1b56de060da20"
+    },
+    "FilmSims3D.mod": {
+      "display_name": "Film Sims 3D",
+      "bytes": 158844,
+      "sha256": "f7e604d12a7a22e1f73dbe3b6da8bfa64d2a24845d4318ef5aedab190b1ee58c"
+    },
+    "RecipeLab.mod": {
+      "display_name": "Recipe Lab",
+      "bytes": 10348,
+      "sha256": "9896e093e3cd3047fb720a19c76936383b481d1da46434006b8994049a2cb756"
+    },
+    "ArriCurves.mod": {
+      "display_name": "Arri Curves",
+      "bytes": 1140,
+      "sha256": "24e9c3d38b42989a313b55ef023e4a7a45727e8574c36246d3604439c3b76440"
+    },
+    "MenuTouchFull.mod": {
+      "display_name": "Full Touch Menu",
+      "bytes": 5104,
+      "sha256": "24ec76dc39f1908a4a6500bc75d85c2b412daf92e752d32c4c405a6c3a241b37"
+    },
+    "NoTvNag.mod": {
+      "display_name": "Remove NTSC/PAL Banner",
+      "bytes": 1584,
+      "sha256": "52a0210f1e2cf83dac04d285be5d3d98d6e8d0f925d71a6ef727e5a8d9377f60"
+    },
+    "Sixk2430.mod": {
+      "display_name": "6K 24p/30p",
+      "bytes": 2200,
+      "sha256": "462a18e66b3aaadb75e03833a55775571b13cef08bc7dee64a75bb3d5624cb33"
+    },
+    "ModsTabLook.mod": {
+      "display_name": "Mods Tab Look",
+      "bytes": 1996,
+      "sha256": "d3c6cf786da79235f7ff113e7a4f98d049547d695ecfd6fdbd119a7605c90da7"
+    },
+    "OpenGate7M3.mod": {
+      "display_name": "Open Gate 3:2",
+      "bytes": 51844,
+      "sha256": "f4185e2702705168a50611a5ae8bbf5a60e022e6315d936dc10300f1c5cd7187"
+    }
+  }
+}

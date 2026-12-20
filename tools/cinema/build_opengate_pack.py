@@ -1,0 +1,134 @@
+#!/usr/bin/env python3
+"""Build the EXPERIMENTAL Open Gate pack into experimental/opengate_update/.
+
+Contents: the exact entries of the stable Cinema Update pack (experimental/cinema_update/MLV2.TAR, sha-pinned:
+loader core + 10 mods, byte for byte) plus OpenGate7M3.mod ("Open Gate 3:2", src/opengate_7m3/build/).
+Nothing else is rebuilt. The production root pack and experimental/cinema_update/ are checked unchanged before
+and after. Outputs: MLV2.TAR, libJit.so, manifest.json, run_a7m3_ram_test.py (Cinema runner copy with these pins
+and the Open Gate log), BUILD_INFO.txt, SHA256SUMS.
+"""
+import hashlib
+import io
+import json
+import re
+import struct
+import sys
+import tarfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+import build_custom_pack as bcp  # noqa: E402
+
+OUT = ROOT / "experimental" / "opengate_update"
+CINEMA = ROOT / "experimental" / "cinema_update"
+CINEMA_TAR_SHA = "c9dd80f09f233771001836853f17599b2ddcb67ab868d62f5a3e9d29b0d64d7d"
+OG_MOD = ROOT / "src" / "opengate_7m3" / "build" / "OpenGate7M3.mod"
+OG_NAME = "OpenGate7M3.mod"
+V2_MAX_MODS = 12                   # mlv2 core.c V2_MAX_MODS (the tighter of the two loader limits)
+PROD = ["MLV2.TAR", "libJit.so", "manifest.json", "run_a7m3_ram_test.py"]
+OG_LOG = "/tmp_bt/mods/opengate_7m3.log"
+
+
+def sha(b):
+    return hashlib.sha256(b).hexdigest()
+
+
+def hooks(raw):
+    n = struct.unpack_from("<I", raw, 64)[0]
+    return [struct.unpack_from("<I", raw, 68 + i * 40)[0] for i in range(n)]
+
+
+def snapshot():
+    s = {f: sha((ROOT / f).read_bytes()) for f in PROD}
+    s.update({"cinema/" + p.name: sha(p.read_bytes()) for p in sorted(CINEMA.glob("*")) if p.is_file()})
+    return s
+
+
+def main():
+    before = snapshot()
+    ctar = (CINEMA / "MLV2.TAR").read_bytes()
+    if sha(ctar) != CINEMA_TAR_SHA:
+        raise SystemExit(f"stable Cinema Update MLV2.TAR is not the pinned one ({sha(ctar)[:16]})")
+    entries = []
+    with tarfile.open(fileobj=io.BytesIO(ctar), mode="r:") as t:
+        for m in t.getmembers():
+            if not m.isfile():
+                raise SystemExit(f"unexpected tar member {m.name}")
+            entries.append((m.name, t.extractfile(m).read(), m.mode))
+    if sha(bcp.pack_ustar(entries)) != CINEMA_TAR_SHA:
+        raise SystemExit("repacking the Cinema entries does not reproduce the pinned TAR")
+    core_names = [n for n, _ in bcp.CORE_ORDER]
+    assert [e[0] for e in entries[:len(core_names)]] == core_names, [e[0] for e in entries]
+    mods = entries[len(core_names):]
+    if any(n == OG_NAME for n, _, _ in mods):
+        raise SystemExit("Open Gate already in the Cinema pack?")
+    if not OG_MOD.is_file():
+        raise SystemExit(f"missing {OG_MOD} (run src/opengate_7m3/build_opengate_7m3.py)")
+    og_raw = OG_MOD.read_bytes()
+    entries.append((OG_NAME, og_raw, 0o644))
+    n_mods = len(entries) - len(core_names)
+    if n_mods > V2_MAX_MODS:
+        raise SystemExit(f"{n_mods} mods > loader limit {V2_MAX_MODS}")
+
+    infos, seen = [], {}
+    tmp = OUT / ".verify"
+    tmp.mkdir(parents=True, exist_ok=True)
+    for name, raw, _ in entries[len(core_names):]:
+        p = tmp / name
+        p.write_bytes(raw)
+        info = bcp.verify_smod_v2(p)
+        for h in hooks(raw):
+            if h in seen:
+                raise SystemExit(f"hook conflict at {h:#x}: {seen[h]} and {name}")
+            seen[h] = name
+        info["hook_addrs"] = [f"0x{h:08x}" for h in hooks(raw)]
+        infos.append(info)
+        p.unlink()
+    tmp.rmdir()
+
+    tar = bcp.pack_ustar(entries)
+    tsha = sha(tar)
+    tpl = (ROOT / "components" / "template_libJit.so").read_bytes()
+    old = bcp.ORIG_TAR_SHA256.encode()
+    assert tpl.count(old) == 1
+    lj = tpl.replace(old, tsha.encode(), 1)
+    diffs = [i for i in range(len(tpl)) if tpl[i] != lj[i]]
+    assert len(lj) == len(tpl) and len(diffs) <= 64 and max(diffs) - min(diffs) < 64
+
+    OUT.mkdir(parents=True, exist_ok=True)
+    (OUT / "MLV2.TAR").write_bytes(tar)
+    (OUT / "libJit.so").write_bytes(lj)
+    files = {"MLV2.TAR": {"bytes": len(tar), "sha256": tsha}, "libJit.so": {"bytes": len(lj), "sha256": sha(lj)}}
+    for i in infos:
+        files[i["file"]] = {"display_name": i["display_name"], "bytes": i["bytes"], "sha256": i["sha256"]}
+    (OUT / "manifest.json").write_text(json.dumps({
+        "target": "ILCE-7M3", "firmware": "4.04", "version": "opengate-r726-test-a1",
+        "stable": False, "base": f"cinema_update MLV2.TAR {CINEMA_TAR_SHA}", "files": files}, indent=2) + "\n")
+    runner = (CINEMA / "run_a7m3_ram_test.py").read_text()
+    pin = ("PINNED_FILES = {\n" f'    "MLV2.TAR": (\n        {len(tar)},\n        "{tsha}",\n    ),\n'
+           f'    "libJit.so": (\n        {len(lj)},\n        "{sha(lj)}",\n    ),\n' "}")
+    runner, n = re.subn(r"PINNED_FILES = \{.*?\n\}", pin, runner, count=1, flags=re.S)
+    assert n == 1
+    anchor = '    "/tmp_bt/mods/sixk_2430.log",\n'
+    assert runner.count(anchor) == 1
+    if OG_LOG not in runner:
+        runner = runner.replace(anchor, anchor + f'    "{OG_LOG}",\n')
+    (OUT / "run_a7m3_ram_test.py").write_text(runner)
+    lines = ["EXPERIMENTAL Open Gate 3:2 test pack (Cinema Update + OpenGate7M3). Not a release.",
+             f"base: experimental/cinema_update/MLV2.TAR {CINEMA_TAR_SHA}",
+             f"MLV2.TAR  {len(tar)} B  {tsha}", f"libJit.so {len(lj)} B  {sha(lj)}", f"mods: {n_mods}"]
+    lines += [f"  {i['file']:22s} {i['display_name']:22s} {i['bytes']:7d} B  {i['sha256'][:16]}  hooks "
+              f"{i['hook_addrs']}" for i in infos]
+    (OUT / "BUILD_INFO.txt").write_text("\n".join(lines) + "\n")
+    sums = [f"{sha((OUT / f).read_bytes())}  {f}" for f in
+            ("MLV2.TAR", "libJit.so", "manifest.json", "run_a7m3_ram_test.py", "BUILD_INFO.txt")]
+    sums.append(f"{sha(og_raw)}  components/{OG_NAME}")
+    (OUT / "SHA256SUMS").write_text("\n".join(sums) + "\n")
+    assert snapshot() == before, "production or cinema_update files changed!"
+    print((OUT / "BUILD_INFO.txt").read_text())
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
