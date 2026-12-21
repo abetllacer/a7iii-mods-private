@@ -205,7 +205,8 @@ vtable pointer (one `.bss` word) to a copy whose four entries above answer for o
 others. Data-only, put back on OFF.
 
 ### 8.3 Flash Comp is hard-wired; Flash Mode is not
-Comparisons on the slot position in `ViewFnMenu` (every `ldr [..,#0x298]` followed by `cmp`):
+Comparisons on the slot position in `ViewFnMenu` (every `ldr [..,#0x298]` followed by `cmp`; see 9.1 for the
+corrected scan):
 position 8 (Flash Comp) is checked 5 times (`0x19aa14`, `0x19b1da`, `0x19b236`, `0x19b438`, `0x19eed6`) for the
 slider screen. **Positions 18 (Flash Mode) and 65 (Wireless Flash) are never checked**; no position-indexed tables.
 So: Guides -> Flash Mode tile. For False Color either the **Wireless Flash** tile (root A only; clean), or the
@@ -231,3 +232,51 @@ hook catches them first, and any other lookup of them fails safely.
 3. Data word: settings-manager vptr -> our vtable copy.
 4. Code hook: `GEN_Label::setText(unsigned)` `libObj 0x10dcc4` (text).
 5. Code hook: record-by-index `libObj 0x815a7c` (icons).
+
+## 9. Which tiles can be swapped (2026-12-21, owner asked for 2-3 tiles incl. ones greyed in video)
+
+### 9.1 Corrected position scan
+The first scan counted `cmp rX,#0` null-pointer checks as "position 0" (Drive Mode). Rescan that stops when the
+loaded register is overwritten, over all of `ViewFnMenu`:
+
+| Position | Item | Real checks |
+|---|---|---|
+| 2 | Metering Mode | 3 |
+| 5 | White Balance | 2 |
+| 6 | DRO/Auto HDR | 5 |
+| 8 | **Flash Comp** | 5 (`0x19aa14`, `0x19b1da`, `0x19b236`, `0x19b438`, `0x19eed6`): EV number text (`VariantInfoArray`), value scaling, slider steps |
+| 9 | Picture Effect | 3 |
+| 11 | Face Detect/Smile | 1 |
+| 12 | Portrait Framing | 2 |
+| 21 | Grid Line | 10 |
+| 24 | Peaking Color | 4 |
+| 31 | SteadyShot | 2 |
+| 33 | Audio Level Display | 1 |
+| 35 | Movie Exposure Mode | 1 |
+| 52 | Priority Set in AWB | 1 |
+
+All other positions are never compared. Drive Mode's special cases (`0x198de2`, `0x19a850`, `0x19dc9e`,
+`0x19ebda`) are keyed on its **ProcId** (`0x28`, `0x111`, `0x1fd`), which our items do not use.
+
+### 9.2 Clean tiles that are photo-only settings (likely greyed in movie mode; confirm on camera)
+| Position | Item | Notes |
+|---|---|---|
+| 0 | Drive Mode | used in photo -> needs the photo/movie proxy (9.3) |
+| 18 | Flash Mode | |
+| 65 | Wireless Flash | root A only (root B has 65 items) |
+| 14 / 16 / 17 | Image Size / Quality / Aspect Ratio | |
+| 66 / 67 | File Format / JPEG Quality | root A only |
+| 61 / 62 / 45 | Bracket / Self-timer options | |
+| 72 / 81 | Smile Shutter / Interval Shooting | root A only |
+
+Flash Comp (8) is **not** clean: our item would get its EV text and slider handling. Excluded.
+
+### 9.3 Keep Sony's tile in photo mode (proxy item)
+Our item can forward every method to Sony's original item when the camera is not in movie mode, so photo mode
+shows Sony's tile (e.g. Drive Mode) and movie mode shows ours. Sony's own test:
+`WrapperSettingUtil::isMovieMode` (`viewUnified2 0x2eec15`) = `getExposureMode()` in `0x1b..0x26`;
+`getExposureMode` (`0x2ee16d`) reads the dial through `CmnViewBigModelUtil::getRecViewFromDial(false)`
+(singleton) and a model-info query. Same family as `isMovieRecording`, which Open Gate / Pro 422 / HUD already
+call with `(0,0)` after a 16-byte fingerprint. **To verify before use:** that `getExposureMode(NULL, ...)` never
+dereferences its view argument on every branch (emulator), and that the view never compares a child's
+`getSuperItem()` with the slot's item (proxy in photo mode hands out Sony's children).
