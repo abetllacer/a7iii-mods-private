@@ -81,3 +81,45 @@ Sony never receives the press, so the flash setting, grey-out and the Flash Comp
 Either way is RAM-only inside `im.elf` (Linux UI), like Recipe Lab and the MODS tab; no `/dev/mem`, no
 flash, no Backup.bin writes. The Fn slot assignments themselves are not changed: turning the mod off or
 pulling the battery shows Flash Mode / Flash Comp again.
+
+## 6. Native route, traced further (2026-12-21, after the owner's screenshot)
+
+The owner showed a photo of a Fn menu with a **"False Color" title and a custom colour-bar icon in
+Sony's own tile**. That look is the native route (A). Static findings that make it possible:
+
+1. **A Fn item is an object Sony only questions.** `CmnViewSettingNode` (`CautionConfig.so`, vtable
+   `0x918ec0`, 65 methods) answers: title/icon (`getResidProperty*`), option list (`getSubItemByIndex`,
+   `getCountAll`), current option (`getSelectedItem`, node `+0x18`), grey-out (`isItemGrayout`,
+   state `+0x24`), select (`setItemSelectedByIndex`). Nodes keep UI state only; they never touch the camera.
+2. **Flash Mode builds its options once.** `CmnViewSettingNodeFlashMode` overrides only `clone` and the
+   destructor; its constructor calls `_getSubNode` once (children by model, Bkup `0x1070316`). So the
+   object's props (`+0x0c`), children (`+0x04`) and count (`+0x08`) can be swapped in RAM and put back.
+3. **The Fn menu's item list.** `ViewFnMenu` keeps the all-items node at `+0x130`, the focused slot at
+   `+0x14c`, slot item ids at `+0x298 + 8*slot`, and asks `all_items->getSubItemByIndex(item_id)`.
+   A `viewUnified2.so` array at `0x8f2cc4` holds exactly that order (1 DriveMode, 2 Bracket,
+   **3 FlashMode, 4 FlashComp**, 5 RedEye ...).
+4. **One place applies every choice.** `CmnSettingNodeUtil::setValueToModel` (`viewUnified2.so`
+   `0x39ad55`) and `ViewFnMenu` (`0x1987ea`) both call the singleton `CmnViewProcessDataMgr`
+   (`ViewFnMenu+0x13c`, vtable `0x87f718`): **`+0x44` set(ProcId, ProcValId)**, **`+0x0c` get(ProcId)**.
+   The manager routes ProcIds `0..0x269` through a table (`0x72decc`); larger ids return nothing.
+5. **Sony special-cases Flash Mode's ProcId 10** in `ViewFnMenu` (`0x19fe24`, flash availability).
+   Our items should therefore use **new ProcIds above `0x269`**, which Sony never handles.
+6. **Pictures:** Mods Tab Look's A7 III hook (`libObj` index lookup, live `0x06ad59fe`) already serves our
+   own raw RGBA4444 images for unused resource indices; the same hook can serve tile and option icons.
+
+### Build plan (native)
+1. Our two items in RAM: title, option nodes (text + icon resource ids, ProcValId), new ProcId.
+2. ON: copy them into the Flash Mode / Flash Comp objects (props, children, count) and give those two
+   objects a method table copy whose grey-out answers "never grey". OFF: write the originals back.
+3. Hook the settings manager's get/set (swap its one vtable pointer to a copy): our ProcIds go to the
+   Guides / False Color code; every other id goes to Sony unchanged.
+4. Icons through the Mods Tab Look lookup.
+5. Text: **still open** - either a string-resource hook (not found yet on the A7 III) or writing the
+   labels with `GEN_Label::setTextDirect` after Sony fills them.
+
+### Still open for the native route
+- The text hook (titles "Guides", "False Color", option names).
+- Whether Flash Comp's slider screen is chosen by slot item 4 or by ProcId 11 (if by item 4, the
+  False Color tile needs one more patch, or a different slot).
+- Icon sizes of the Fn tile and the option belt (from `image_Fn_Menu_43.uxc` records).
+- Which screen opens on the centre button for a list item, and that it reads the same node.
