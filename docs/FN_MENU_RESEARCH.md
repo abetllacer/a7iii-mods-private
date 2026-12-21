@@ -123,3 +123,56 @@ Sony's own tile**. That look is the native route (A). Static findings that make 
   False Color tile needs one more patch, or a different slot).
 - Icon sizes of the Fn tile and the option belt (from `image_Fn_Menu_43.uxc` records).
 - Which screen opens on the centre button for a list item, and that it reads the same node.
+
+## 7. Text hook found (2026-12-21)
+
+**Every Fn label that shows text by ID ends in one function: `GEN_Label::setText(unsigned resid)`,
+`libObj.so` file offset `0x10dcc4`** (live `libObj base + 0x10dcc4`; reference base `0x062c0000`).
+
+How each Fn label gets there (static, FW 4.04):
+- Fn title (top-left, "Flash Mode"): `ViewFnMenu` keeps two `PAS_LabelCustom` widgets (`+0x220`, `+0x224`,
+  set at `viewUnified4 0x19ae4a/0x19ae5a`). It reads the item's title with `node->getResidProperty(0)`
+  (vtable `+0x80`) and calls the label's virtual `+0x1b0` (e.g. `0x19b162`, `0x19d038`).
+  `PAS_LabelCustom` vtable `0x8d68c8` (`viewUnified2`): `+0x1b0` -> thunk `0x587ab7` -> embedded GEN_Label
+  `+0x1bc` -> **`GEN_Label::setText(unsigned)`**; `+0x1ac` -> `GEN_Label::setTextDirect(const char*)`.
+- Option names in the Fn belt: `PAS_MenuSelectBeltFn` / belt base (`viewUnified2 0x562c00..0x569800`) call
+  `GEN_Label::setText(unsigned)` directly (7 calls) and `GEN_Icon::setImage(unsigned,bool)` (19 calls).
+- `PAS_LabelAutoLine` (vtable `0x8d0cc0`) also forwards `+0x1b0` to `GEN_Label::setText(unsigned)`.
+
+What happens inside (`libObj`):
+`GEN_Label::setText(resid)` -> `TextSprite::setString(resid)` (`0x5f5310`) -> resource request (`0x5df3e4`)
+-> `SystemLookupTable::lookupRecord` (`0x821690`, `0x82160c`: type = `(resid>>24)&3`) -> type 2 ->
+`XDBTable` (`0x816630`: block = `(resid>>13)&0x7ff`, index = `resid&0x1fff`) -> record by index
+(`0x815a7c`) -> **index lookup `0x8159fe`, the same function Mods Tab Look hooks for its icons.**
+So text and pictures share one database; text records' internal format is not decoded yet.
+
+### Chosen text route (does not need the text record format)
+Hook `GEN_Label::setText(unsigned)` at `libObj 0x10dcc4`:
+- If `resid` is one of our reserved IDs: call `GEN_Label::setTextDirect(label, "False Color")` and return.
+  `setTextDirect` is the call the MLV2 core already uses for the MODS tab rows (camera-proven).
+- Otherwise: run Sony's original code unchanged.
+- Hook site: `0x10dcc4` is 4-byte aligned and its first 8 bytes are `ldr.w r3,[r0,#0x2dc]` and
+  `push.w {r4-r8,lr}`: no PC-relative instruction, so a standard 8-byte `ldr.w pc,[pc,#0]` patch fits and the
+  trampoline replays those two instructions and resumes at `0x10dccc`.
+
+### Pictures (icons) - one constraint
+Mods Tab Look already owns the hook at `libObj 0x8159fe`; two mods cannot patch one address. Our icon
+server should sit one level up, at record-by-index `0x815a7c` (`push; add r7; mov r4,r0; bl 0x8159fe`):
+the trampoline replays the first three instructions plus the `bl` (as an absolute call), and serves our own
+RGBA4444 records (Mods Tab Look's proven format) for our reserved IDs. Still to verify: that images for the
+Fn tile and belt reach `0x815a7c` (and no other caller of `0x8159fe`).
+
+### Reserved IDs (to pick in the build)
+Type-2 IDs whose block number does not exist in the camera's XDB tables (e.g. blocks near `0x7f8`). Any Sony
+code that queries one through the normal lookup just gets "not found". The block count must be read from the
+XDB header before choosing.
+
+### Native route status
+| Piece | Status |
+|---|---|
+| Item object (title, icon, options, grey-out, select) | found (section 6) |
+| Apply chosen option (settings manager get/set, new ProcIds > `0x269`) | found (section 6) |
+| Pictures | method found (Mods Tab Look format); hook site `0x815a7c` to verify |
+| Text | **found**: `GEN_Label::setText(unsigned)` hook -> `setTextDirect` |
+| Flash Comp slider screen | open |
+| Fn tile / belt icon sizes | open |
