@@ -280,3 +280,48 @@ shows Sony's tile (e.g. Drive Mode) and movie mode shows ours. Sony's own test:
 call with `(0,0)` after a 16-byte fingerprint. **To verify before use:** that `getExposureMode(NULL, ...)` never
 dereferences its view argument on every branch (emulator), and that the view never compares a child's
 `getSuperItem()` with the slot's item (proxy in photo mode hands out Sony's children).
+
+## 10. Owner decision and build plan (2026-12-21)
+
+Owner picked: **Flash Mode (18) -> Guides**, **Drive Mode (0) -> False Color**, **Wireless Flash (65) -> spare**.
+All three are ours in movie mode and Sony's in photo mode (proxy, 9.3). Static checks, this pass:
+
+### 10.1 Sony's movie-mode test is safe to call without a view
+`isMovieMode` -> `getExposureMode(view, x)` (`0x2ee16d`). Every use of the two arguments only passes them on to
+`0x2edf1c`, `0x2edf90`, `0x2edfb0`, `0x2edfd0`, `0x2ee000`, `0x2ee020`, `0x2ee040`, `0x2ee060`, `0x2ee110`; each of
+those ignores them and reads only `CmnViewBigModelUtil::getRecViewFromDial(false)` or
+`BackupManager::Bkup_Read` / `Bkup_Read_Setting_Attr` (read-only). So `isMovieMode(0, 0)` is safe, like the
+`isMovieRecording(0, 0)` call Open Gate / Pro 422 / HUD already make. Still guard it with a 16-byte fingerprint.
+
+### 10.2 Photo-mode pass-through
+Node calls that walk *up* the tree (`getSuperItem`, vtable `+0x1c`): ViewFnMenu has none on nodes (its one `+0x1c`
+call at `0x19b48e` is on the settings manager). The settings helper `CmnSettingNodeUtil::initSettingNodeData`
+(`viewUnified2 0x399871`) walks a chosen option up to its top item, which in photo mode is Sony's real item, which
+works as stock. Nothing found compares a node with the list entry. Confirm in the emulator at build time.
+Fallback if the proxy fails: our tile in both modes, greyed in photo (Drive Mode stays on the control wheel's
+left button).
+
+### 10.3 How a tile controls False Color and Cinema HUD
+- Our `core.bin` (10,684 B, `MLCR` v2) has **no** `MlUiApi` (`UI01`) control panel. Upstream's newer core does
+  (`get_mod` / `toggle_mod` / `set_sub_val`), but HANDOFF.md records that core.bin cannot be rebuilt safely.
+- Use our own **PRH1 hub page** instead: one permanent 4 KiB page, found from `[GraphicsEngine+0x22c]`, never
+  unmapped or zeroed by the loader. Bytes `0x00..0x5b` are used (magic, prev_cb, 8 slots, dispatcher). Proposed
+  mailbox at hub `+0x100`:
+  `{u32 magic "FNT1"; u8 fc_req; u8 fc_shown; u8 fc_alive; u8 guides_req; u8 guides_shown; u8 hud_alive; ...}`.
+  False Color and Cinema HUD set `*_alive` on ON and clear it on OFF, and read `*_req` in their existing
+  postRender tick. The Fn tile writes `*_req` and shows `*_shown`.
+- MODS stays the master switch. Mod OFF in MODS = tile greyed (Sony's own grey look). Mod ON = the tile picks:
+  False Color Off / Rec709 / S-Log3 / Atomos / Skin; Guides Off / 1:1 / 4:5 / 9:16.
+
+### 10.4 New mod `FnTiles.mod` (RAM-only, all reversible)
+1. Permanent page (like PRH1) holding our three items, vtable copies and small forwarding thunks, so Sony never
+   keeps a pointer into mod memory that the loader reloads or zeros on OFF/ON.
+2. Root A list words at positions 0 / 18 / 65 and root B at 0 / 18 (B has no 65). Write only if the old word is
+   Sony's item, read back, and restore only if the word is still ours.
+3. Settings manager singleton vptr -> our copy; answers our ProcIds (> `0x269`), passes everything else on.
+4. Hook `GEN_Label::setText` (`libObj 0x10dcc4`, 8 bytes, no PC-relative code) for our text IDs (block `0x7f0`).
+5. Hook `0x815a7c` (icon record by index) for our icon IDs in free slots of `image_DSLR_Only_43` block `0x66`
+   (not `0x12` / `0x19` / `0x1a`, used by Mods Tab Look). 70x60 RGBA4444, rows padded to 80 px.
+6. False Color and Cinema HUD: a small mailbox read/write each. No change to their drawing.
+Hook clash check: shipped mods hook `0x6b23f88`, `0x6b23f9c`, `0x68a6dd8`, `0x68a6ee4`, `0x6ad59fe`; ours would be
+`0x063cdcc4` and `0x06ad5a7c`, no overlap.
