@@ -84,4 +84,14 @@ RR = result (`77` w written, `61` a already, `78` x unknown content, `72` r roll
 7. Mod Status **OFF**, re-select the PP: live view should be flat S-Log3 again.
 8. Fetch the logs.
 
+## Camera result (pack a12, 2026-12-21)
+
+- Log: `ac_on 00020177` (stock → ARRI Classic written), `ac_cfg 00040277` (ARRI Classic → S-Cinetone written);
+  both read back OK. No OFF in that log.
+- Clip C0138 (XAVC S HD 1080p 59.94, 8-bit 4:2:0, S-Cinetone on): normal-contrast picture, clearly not S-Log3.
+  Luma reaches 8-bit 236–245 on tens of thousands of pixels per frame (100–105 % in Sony's 16–255 coding) with a
+  smooth fall-off and no pile-up, so levels above 100 % do reach the file. Nothing in the scene was bright enough to
+  reach the 105–109 % top, so the full 109 % is still unconfirmed.
+- Not measured: black level, 18 % grey (no grey card), and no stock clip of the same scene was recorded.
+
 Use only one of Arri Curves, Film Sims 3D and Recipe Lab at a time.
