@@ -26,7 +26,7 @@ import build_custom_pack as bcp  # noqa: E402
 
 FINAL = "--final" in sys.argv[1:]  # same contents, written to experimental/final_update/ with the final label
 OUT = ROOT / "experimental" / ("final_update" if FINAL else "opengate_update")
-VERSION = "final-update-20261220" if FINAL else "opengate-r726-fc-ac-test-a11"
+VERSION = "final-update-20261220" if FINAL else "opengate-r726-fc-ac-test-a12"
 CINEMA = ROOT / "experimental" / "cinema_update"
 CINEMA_TAR_SHA = "c9dd80f09f233771001836853f17599b2ddcb67ab868d62f5a3e9d29b0d64d7d"
 OG_MOD = ROOT / "src" / "opengate_7m3" / "build" / "OpenGate7M3.mod"
@@ -37,7 +37,7 @@ FC_NAME = "FalseColor.mod"
 FC_SHA = "ea183ac6eb88986db5a1c085eb0e3999ab2fe068232cdfc82ae57fc0b5226f8d"   # v2.10 (Legend Test option removed)
 AC_MOD = ROOT / "src" / "arri_curves" / "build" / "ArriCurves.mod"
 AC_NAME = "ArriCurves.mod"
-AC_SHA = "d3382cd1c978c03edd277424b6ef71b16146ed2e92eac5fd2ead5aa967dd623f"   # v2: ARRI Classic | S-Cinetone
+AC_SHA = "9996a4d1d4e4f00d047a7cc7b683f706eba5dd85844f61536dcef7fd8ab048d9"   # v2: ARRI Classic | S-Cinetone (measured, 2026-12-21)
 AC_SHIPPED_SHA = "24e9c3d38b42989a313b55ef023e4a7a45727e8574c36246d3604439c3b76440"   # the stable pack's copy
 FC_LOG = "/tmp_bt/mods/false_color.log"
 V2_MAX_MODS = 12                   # mlv2 core.c V2_MAX_MODS (the tighter of the two loader limits)

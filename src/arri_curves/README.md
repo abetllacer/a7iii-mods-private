@@ -3,7 +3,7 @@
 MENU → MODS → **Arri Curves >**: Mod Status OFF/ON, **Curve: ARRI Classic | S-Cinetone** (default ARRI Classic).
 
 Not camera-tested yet. It replaces the shipped `ArriCurves.mod` only in the Open Gate test pack
-(`experimental/opengate_update/`, pack a11). The stable Cinema pack and the root production pack are unchanged.
+(`experimental/opengate_update/`, pack a12). The stable Cinema pack and the root production pack are unchanged.
 
 ## What it does
 
@@ -23,17 +23,26 @@ Because it changes the S-Log3 gamma, it only acts on a Picture Profile whose **G
 
 ## The S-Cinetone curve
 
-Sony publishes no S-Cinetone curve data and the A7 III firmware has none, so this is an approximation built
-from what is published (`gen_curves.py`):
+The A7 III firmware has no S-Cinetone, so the curve is taken from **Sony's own tone-curve graphs** in the
+S-Cinetone Whitepaper v1 (page 4). The three graph images were traced by pixel colour and calibrated on their
+tick marks; the measured points are in [research/s_cinetone_sony_measured.csv](research/s_cinetone_sony_measured.csv)
+(method in its header). Check: the Rec.709 line in the same graph reaches 100 % at input ~100, so the input axis
+is scene level with 100 = white and 18 = grey, the same scale as the S-Log3 knots.
 
-| Point | Level | Source |
+| Scene level | S-Cinetone (Sony graph) | table |
 |---|---|---|
-| black | 1.5 % | Sony S-Cinetone whitepaper |
-| 18 % grey | 44 % | assumption (between Rec.709's 41 % and the ~45 % implied by the next row) |
-| skin (≈1 stop over grey) | ≈60 % | Alister Chapman's S-Cinetone exposure (skin ~63 %) |
-| 90 % white card | 80 % | Chapman (white card ~81 %) |
-| highlight roll-off | gradual from ~70 % | Sony whitepaper |
-| top | 100 % at 460 % reflectance, flat above | Sony whitepaper (dynamic range 460 %); 100 % is our choice (legal range) |
+| 0 (black) | 1.5 % | 1.5 % |
+| 18 % grey | 40.5 % | 40.5 % |
+| 90 % white | 84 % | 84 % |
+| 200 % | 99 % | 99 % |
+| 460 % (end, Sony's 460 % range) | 109 % | 109 % (code 1019), flat above |
+
+`gen_curves.py` interpolates the measured points (monotone cubic on a log axis); the table is within 0.15 % of
+the measured curve at every knot. The first version (a11) used guessed anchors: about 4 % too bright in the
+shadows and mids and up to 9 % too dark in the highlights (it stopped at 100 %).
+
+Unverified on the camera: whether levels above 100 % (up to 109 %) reach the file. ARRI Classic already goes to
+105.7 %.
 
 Upstream prism-research also has an analytical "S-Cinetone" (`fit_presets.py` `AnalyticalSCinetoneCube`),
 but its tone curve puts black near 23 % and grey near 70 %, so it is not used.
@@ -42,14 +51,14 @@ Only the tone curve changes. Colour comes from the Picture Profile's **Color Mod
 science is not in the A7 III). Pro or Movie gives the closest Rec.709 look; S-Gamut3.Cine will look flat in
 colour.
 
-Sources: [Sony S-Cinetone whitepaper summary](https://sony-cinematography.com/articles/s-cinetone-whitepaper-version-1/),
-[Alister Chapman, exposing S-Cinetone](https://www.xdcam-user.com/2021/03/how-do-you-expose-s-cinetone-with-the-fx6-fx3-a7siii).
+Source: [Sony S-Cinetone Whitepaper v1 (PDF)](https://pro.sony/s3/2020/03/24095333/S-Cinetone-whitepaper_v2.pdf),
+page 4 (tone curves: full range, middle range, low-light) and page 5 (black level 1.5 %, roll-off from 70 %).
 
 ## Files
 
-- `gen_curves.py`: writes `arri_curves_tables.h`; checks the stock table against av-cam.bin (unique match) and
-  the ARRI tables against the sha-pinned shipped mod.
-- `arri_curves.c`, `build_arri_curves.py`: the mod (1972 B, sha `d3382cd1c978c03e…`).
+- `gen_curves.py`: writes `arri_curves_tables.h`; checks the stock table against av-cam.bin (unique match),
+  the ARRI tables against the sha-pinned shipped mod, and builds S-Cinetone from the measured CSV.
+- `arri_curves.c`, `build_arri_curves.py`: the mod (1972 B, sha `9996a4d1d4e4f00d…`).
 - `test_arri_curves_unicorn.py`: 14 emulator tests running the real mod code on a copy of the av-cam page:
   menu, table proofs, curve shape, ON/OFF/switch for every case, only 192 bytes ever change, unknown content
   never written, read-back failure rolls back, open/map failures, fds closed and page unmapped.
@@ -61,7 +70,7 @@ WW = table wanted, PP = table found (1 stock, 2 ARRI Classic, 3 old ARRI, 4 S-Ci
 RR = result (`77` w written, `61` a already, `78` x unknown content, `72` r rolled back, `52` R rollback failed,
 `6f` open failed, `6d` map failed).
 
-## Camera test (pack a11)
+## Camera test (pack a12)
 
 1. Pull the battery for 10 s, power on. Movie mode, XAVC S 4K 24p (or any movie format).
 2. Pick a Picture Profile and set **Gamma S-Log3**, **Color Mode Pro**. Turn **Gamma Disp. Assist OFF**.
