@@ -1,0 +1,19 @@
+EXPERIMENTAL Fn Tiles test pack (final build + Fn Tiles; False Color and Cinema HUD with the Fn tile mailbox). Not a release.
+not camera-tested: Fn Tiles a1, the Fn tile parts of False Color and Cinema HUD
+left out for this test only: NoTvNag.mod (loader limit 12 mods)
+base: experimental/final_update/MLV2.TAR eab022e2c911c4cfce109585407108c1d3bc2b2e14a6b7c5fec1350bbc1f5cdc
+MLV2.TAR  368640 B  ee500f93990aa6db7268b5bd97179747adc1c240bb56f29b258277f46e9c2902
+libJit.so 17116 B  de68e49ee4bf46192bbacc9e5969f7d896741441cfd418e2dde9d05fa5e42616
+mods: 12
+  Pro422Advanced.mod     Pro 422 Advanced          6220 B  39aac775fcbbf110  hooks []
+  CinemaHUD.mod          Cinema HUD                5596 B  72c341be4726739f  hooks []
+  Face120p.mod           Face Track 120p           2848 B  9af3f91dc91a818c  hooks []
+  FilmSims3D.mod         Film Sims 3D            158844 B  f7e604d12a7a22e1  hooks ['0x06b23f9c']
+  RecipeLab.mod          Recipe Lab               10348 B  9896e093e3cd3047  hooks ['0x06b23f88']
+  ArriCurves.mod         Arri Curves               1972 B  d3382cd1c978c03e  hooks []
+  MenuTouchFull.mod      Full Touch Menu           5104 B  24ec76dc39f1908a  hooks ['0x068a6dd8', '0x068a6ee4']
+  Sixk2430.mod           6K 24p/30p                2200 B  462a18e66b3aaadb  hooks []
+  ModsTabLook.mod        Mods Tab Look             1996 B  d3c6cf786da79235  hooks ['0x06ad59fe']
+  OpenGate7M3.mod        Open Gate 3:2            49244 B  7429210bf237daa7  hooks ['0x055cf464', '0x065140fa', '0x06562da4', '0x07e06914']
+  FalseColor.mod         False Color              12852 B  61b604f16d3bc53b  hooks []
+  FnTiles.mod            Fn Tiles                 11828 B  5db428c3022e557f  hooks ['0x063cdcc4', '0x06ad5a7c']

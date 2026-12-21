@@ -325,3 +325,26 @@ left button).
 6. False Color and Cinema HUD: a small mailbox read/write each. No change to their drawing.
 Hook clash check: shipped mods hook `0x6b23f88`, `0x6b23f9c`, `0x68a6dd8`, `0x68a6ee4`, `0x6ad59fe`; ours would be
 `0x063cdcc4` and `0x06ad5a7c`, no overlap.
+
+## 11. As built: FnTiles a1 (2026-12-22, emulator-tested, not camera-tested)
+
+Further static findings changed the design from 10.4:
+- **viewUnified4 is loaded on demand** by Sony's view manager (`libObj 0x867890`, `dlopen(name, RTLD_NOW|RTLD_GLOBAL)`,
+  view->library table in viewUnified2 `0x2e1438+`) and never unloaded (the only nearby `dlclose`, `0x8678de`, drops a
+  duplicate handle). It is not in im.elf's DT_NEEDED nor in the reference layout. FnTiles makes the same `dlopen`
+  call (which loads it or pins it) and finds its base from `dlsym("ViewFnMenuToInstance") - 0x197ad5`.
+- **The root's `initSettingNode` (vtable +0x08) runs at every Fn open** (`viewUnified4 0x19d96c`: getter, then
+  `root->vt[+8](root, 0, 0)`). Sony's `initSettingNode` (`CautionConfig 0x6830aa`) replaces a child that already has
+  another parent with its copy (vtable +0xe4) **in the child array**, so list words can become Sony's heap copies.
+- So no proxy item: the root's vtable pointer goes to a copy whose `initSettingNode` slot swaps list words 0 and 18
+  per mode (ours in movie mode, Sony's node otherwise), tracks Sony's copies (same vtable + same property object),
+  skips any foreign word, then calls Sony's `initSettingNode`. Wireless Flash (65) is not used yet; root B is not
+  patched (tiles stay Sony's if the camera uses it).
+- `getValue(procId, int &out)`: ViewFnMenu sets `out = -1` and reads a full word; Sony's element getValue
+  (`0x43442b`) stores a full int. Ours does the same.
+- Tile <-> mod link: the mailbox at hub `+0x100` holds function pointers (`get`, `set`) per tile instead of request
+  bytes, because every caller (MODS menu, Fn menu) runs on Sony's UI thread: `set` runs the mod's own ON / OFF /
+  option code directly. `get == 0` = mod OFF in MODS = grey tile.
+- Loader limit: core.c `V2_MAX_MODS` = 12; the final build already has 12, so the test pack leaves one out.
+
+Source, tests and camera steps: `src/fn_tiles/README.md`.

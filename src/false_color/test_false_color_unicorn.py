@@ -1145,6 +1145,45 @@ class FalseColorTest(unittest.TestCase):
 
 
 
+    def test_46_fn_tile_mailbox(self):
+        """FnTiles' Drive Mode tile (movie mode) drives False Color through the PRH1 hub mailbox."""
+        cam = Cam()
+        cam.on(0)
+        cb = struct.unpack("<I", cam.uc.mem_read(GFXENG_VA + 0x22c, 4))[0]
+        mb = (cb & ~0xfff) + 0x100
+        rd = lambda a: struct.unpack("<I", cam.uc.mem_read(a, 4))[0]
+        self.assertEqual(rd(mb), 0x31544e46)
+        self.assertEqual(rd(mb + 8), (MOD_BASE + SYMS["symbols"]["fc_tile_get"]) | 1)
+        self.assertEqual(rd(mb + 12), (MOD_BASE + SYMS["symbols"]["fc_tile_set"]) | 1)
+        self.assertEqual([rd(mb + 16 + 4 * i) for i in range(6)], [0] * 6, "other tiles untouched")
+        self.assertEqual(cam.call("fc_tile_get"), 1)
+        cam._direct("fc_tile_set", 3)                 # Atomos
+        cam.assert_palette(self, 2)
+        self.assertEqual(cam.uc.mem_read(cam.bss, 1)[0], 2, "MODS submenu shows the same palette")
+        self.assertEqual(cam.call("fc_tile_get"), 3)
+        self.assertEqual(cam.call("fc_tile_set", 3), 1, "same value: nothing to do")
+        cam._direct("fc_tile_set", 0)                 # Off: Sony's tables back, mod still ON in MODS
+        self.assertTrue(cam.is_stock())
+        self.assertEqual(cam.call("fc_tile_get"), 0)
+        self.assertEqual(rd(mb + 8), (MOD_BASE + SYMS["symbols"]["fc_tile_get"]) | 1, "tile stays usable")
+        cam._direct("fc_tile_set", 2)                 # S-Log3 straight from Off
+        cam.assert_palette(self, 1)
+        self.assertEqual(cam.call("fc_tile_get"), 2)
+        self.assertEqual(cam.call("fc_tile_set", 9), 0)
+        self.assertEqual(cam.call("fc_tile_set", 0xffffffff), 0)
+        cam.assert_palette(self, 1)
+        cam.off()                                     # MODS OFF: tile greys out, Sony's tables back
+        self.assertEqual((rd(mb + 8), rd(mb + 12)), (0, 0))
+        self.assertTrue(cam.is_stock())
+        cam.assert_closed(self)
+        cam.on(1)                                     # ON again publishes again
+        self.assertEqual(rd(mb + 8), (MOD_BASE + SYMS["symbols"]["fc_tile_get"]) | 1)
+        self.assertEqual(cam.call("fc_tile_get"), 2)
+        cam.off()
+        self.assertTrue(cam.is_stock())
+
+
+
 class LegendTest(unittest.TestCase):
     def frame(self, cam, t):
         cam.gfx.clear()

@@ -1,0 +1,105 @@
+# Fn Tiles (EXPERIMENTAL, not camera-tested)
+
+Sony A7 III (ILCE-7M3) firmware 4.04 only. RAM only: nothing is written to the camera's storage, and pulling the
+battery always returns the camera to stock.
+
+## What it does
+
+In **movie mode**, two Fn-menu tiles that Sony greys out in movies become MODS controls, drawn by Sony's own Fn menu
+with a title, an icon of the current choice and Sony's option list:
+
+| Sony tile (in movie mode) | Becomes | Options | Controls |
+|---|---|---|---|
+| Drive Mode | **False Color** | Off / Rec709 / S-Log3 / Atomos / Skin | the False Color mod |
+| Flash Mode | **Guides** | Off / 1:1 / 4:5 / 9:16 | Cinema HUD's Social Guide |
+
+- In photo mode (and every other mode) both tiles are Sony's, unchanged.
+- The MODS menu stays the master switch: a tile is **grey** while its mod (False Color, Cinema HUD) is OFF in MODS.
+- A choice made on a tile also shows in that mod's MODS submenu, and the other way round.
+- False Color "Off" on the tile puts Sony's screen colours back; the mod stays ON in MODS, ready for the next choice.
+- The tiles appear wherever Drive Mode and Flash Mode sit in your Fn menu (Function Menu Set). Wireless Flash is kept
+  for a future tile.
+
+Icons (80×60, drawn by `gen_fn_tiles_data.py`): `FC` + palette strip + OFF/709/SL3/ATM/SKN, and a 16:9 frame with the
+1:1 / 4:5 / 9:16 box.
+
+## How it works (short)
+
+Details and firmware evidence: `docs/FN_MENU_RESEARCH.md`.
+
+- Sony's Fn menu (viewUnified4.so) reads its tiles from a list of setting nodes, and every time the menu opens it calls
+  the list's `initSettingNode`. Fn Tiles changes two pointers in Sony's memory:
+  1. the Fn list's vtable pointer, to a copy whose `initSettingNode` puts our tile (movie mode) or Sony's tile (other
+     modes) into list positions 0 and 18, then runs Sony's own code;
+  2. the settings manager's vtable pointer, to a copy that answers get / grey / set for our two setting IDs
+     (0x7f0, 0x7f1; Sony's own lookup stops at 0x269) and passes every other ID to Sony unchanged.
+- Our tiles, options, texts, vtable copies and stubs live in one permanent 8 KiB page; icons in one permanent mapping
+  (about 88 KB). Neither is ever unmapped, so Sony never holds a pointer into freed memory.
+- Two hooks in libObj.so: `GEN_Label::setText` (only for our text IDs, block 0x2fe) and the image record lookup (only
+  for our icon slots in image block 0x66). Everything else runs Sony's code.
+- The tiles reach False Color and Cinema HUD through a mailbox in the shared PRH1 hub page (`cinema_common/fnt_mbox.h`).
+  Those two mods publish their tile functions while ON in MODS and remove them before OFF.
+
+## Safety
+
+- Before using anything, Fn Tiles compares Sony's code bytes (`fnt_fw.h`, generated from the firmware) and checks
+  Sony's data (Fn list size 82, the Drive Mode / Flash Mode entries, both vtable pointers). Anything unexpected:
+  nothing is written, and the reason goes to the log (`fnt_fail`).
+- ON writes two words and reads both back (undoes both if either readback fails). The list entries only change inside
+  Sony's own Fn-menu open, on Sony's UI thread.
+- OFF puts back every word that is still ours and leaves any word someone else changed. If something can't be put
+  back, the page stays marked, and the next ON refuses until an OFF finishes.
+- A list entry that holds neither Sony's tile nor ours is never touched.
+- If the camera uses Sony's second Fn list (backup setting 0x1070316 = 0x3a), the tiles simply stay Sony's.
+- No threads, no file writes except the log `/tmp_bt/mods/fn_tiles.log`, no hardware registers.
+
+## Status
+
+| Part | State |
+|---|---|
+| Build | `build_fn_tiles.py`: FnTiles.mod a1, 11828 B, sha256 `5db428c3…`, 2 hooks, 19 relocated words |
+| Emulator | `test_fn_tiles_unicorn.py`: 16/16 pass (real FW 4.04 libObj, viewUnified2, CautionConfig and viewUnified4 mapped) |
+| False Color tile | `test_false_color_unicorn.py` test 46 (56/56 pass); FalseColor.mod `61b604f1…` |
+| Guides tile | `test_cinema_hud_unicorn.py` test 12 (12/12 pass); CinemaHUD.mod `72c341be…` |
+| Camera | **not tested** |
+
+The emulator can't show whether Sony's Fn menu draws our tiles as expected. That needs the camera test.
+
+## Test pack
+
+`experimental/fntiles_update/` (`tools/cinema/build_fntiles_pack.py`): the final build plus Fn Tiles and the two
+updated mods. The loader holds at most 12 mods, so **Remove NTSC/PAL Banner is left out of this test pack only**.
+
+## Camera test 1 (the owner runs every step)
+
+1. Pull the battery for 10 s. Power on with the dial on **Movie**. NTSC, **Bluetooth Off**, **USB Mass Storage**.
+2. Plug in USB, unmount only Sony DSC Media (`diskutil list external`, `diskutil unmountDisk /dev/diskN`), then run:
+   `cd ~/Movies/Sony-A7III-10bit-Research/mods_menu_custom_opengate/experimental/fntiles_update && sudo ../../../mods_menu_custom/.venv/bin/python run_a7m3_ram_test.py --run --pmca-dir ~/Movies/Sony-A7III-10bit-Research/mods_menu_custom`
+3. Unplug USB. MENU → MODS: turn **False Color** ON, **Cinema HUD** ON, then **Fn Tiles** ON.
+4. Press **Fn**. Where Drive Mode was: a **False Color** tile. Where Flash Mode was: a **Guides** tile.
+5. False Color tile → **Atomos**: the screen turns false colour and the tile shows ATM. Then **Off**: normal colours.
+6. Guides tile → **9:16**, then **1:1**, then **Off**: the yellow guide follows.
+7. MENU → MODS → False Color **OFF**. Press Fn: the False Color tile is grey. Turn False Color ON again.
+8. Turn the dial to **P**, press Fn: Sony's Drive Mode and Flash Mode are back and work. Back to **Movie**: our tiles.
+9. MENU → MODS → **Fn Tiles OFF**. Press Fn in Movie: Sony's tiles are back.
+10. Plug in USB, unmount as in step 2, then run the same command with `--fetch-logs` instead of `--run`.
+11. Pull the battery for 10 s.
+
+Take a photo of the Fn menu at step 4 if anything looks wrong (blank tile, wrong text, missing icon).
+Stop and pull the battery if the camera freezes, restarts, shows an error, or gets hot.
+
+## Files
+
+| File | What |
+|---|---|
+| `fn_tiles.c` | ON/OFF, page building, the two hooks |
+| `fnt_blob.c`, `fnt_blob.S`, `fnt_blob.ld` | Stubs copied into the permanent page (position-independent) |
+| `fnt_page.h` | Permanent page layout |
+| `fnt_api.S` | Firmware addresses (reference layout, relocated at load) and the setText trampoline |
+| `fnt_fw.h`, `fnt_icons.h` | Generated by `gen_fn_tiles_data.py` (firmware fingerprints, icons); `--check` compares with the firmware |
+| `build_fn_tiles.py` | Build (blob, then mod) |
+| `test_fn_tiles_unicorn.py` | Emulator tests |
+| `../cinema_common/fnt_mbox.h` | Tile mailbox shared with False Color and Cinema HUD |
+
+Credits: the Fn-menu icon approach follows AlphaPrism contributors' Mods Tab Look (image record format). Loader:
+ivica00 / AlphaPrism contributors (MLV2).

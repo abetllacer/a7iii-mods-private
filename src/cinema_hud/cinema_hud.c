@@ -22,6 +22,7 @@
 #include "../cinema_common/cinema_geom.h"
 #include "../cinema_common/cinema_draw.h"
 #include "../cinema_common/cinema_pr_hub.h"
+#include "../cinema_common/fnt_mbox.h"
 
 #define HUD_LOG    "/tmp_bt/mods/cinema_hud.log"
 #define HUD_MAGIC  0x48554433u   /* "HUD3" (GPU postRender layout) */
@@ -78,6 +79,7 @@ struct hud_state {
     uint32_t pr_in_chain;   /* 1 while hud_post_render_cb is linked in the postRender chain */
     uint32_t win_ms, win_left;
     uint32_t pr_calls, pr_drawn, pr_in_scene;
+    uint32_t tile_ge;       /* GraphicsEngine the Fn tile was published with (FnTiles mailbox), 0 = not published */
 };
 _Static_assert(sizeof(struct hud_state) + STATE_OFF <= 16 + 256, "hud_state must fit the BSS");
 #define S ((volatile struct hud_state *)(__smod_bss + STATE_OFF))
@@ -301,10 +303,28 @@ static void pr_register(volatile struct hud_state *s)
     }
 }
 
+/* Fn tile (FnTiles: Flash Mode tile in movie mode) = the Social Guide option: 0 Off, 1 1:1, 2 4:5, 3 9:16. Called by
+ * Sony's Fn menu on its UI thread; hud_step reads the option byte every step, as for the MODS submenu. */
+__attribute__((used)) int hud_tile_get(void)
+{
+    volatile struct hud_state *s = S;
+    return (s->magic == HUD_MAGIC && s->on && CFG(CFG_SOCIAL) <= 3u) ? (int)CFG(CFG_SOCIAL) : 0;
+}
+
+__attribute__((used)) int hud_tile_set(int v)
+{
+    if (v < 0 || v > 3) return 0;
+    CFG(CFG_SOCIAL) = (uint8_t)v;
+    cs_log(HUD_LOG, "hud_tile", (uint32_t)v);
+    return 1;
+}
+
 __attribute__((used)) void hud_life(int on)
 {
     volatile struct hud_state *s = S;
     if (!on) {
+        if (s->tile_ge) fnt_unpublish((uint8_t *)(uintptr_t)s->tile_ge, FNT_TILE_GUIDES);   /* tile greys out first */
+        s->tile_ge = 0u;
         s->on = 0u;
         s->want.frame_t = 0u;
         s->want.social = 0u;
@@ -336,6 +356,9 @@ __attribute__((used)) void hud_life(int on)
     s->on = 1u;
     __sync_synchronize();
     pr_register(s);
+    if (s->gfxeng && fnt_publish((uint8_t *)(uintptr_t)s->gfxeng, FNT_TILE_GUIDES,
+                                 (uint32_t)(uintptr_t)&hud_tile_get, (uint32_t)(uintptr_t)&hud_tile_set))
+        s->tile_ge = s->gfxeng;
     cs_log(HUD_LOG, "hud_on", ((uint32_t)CFG(CFG_FRAME) << 8) | ((uint32_t)CFG(CFG_BLINK) << 4) | CFG(CFG_SOCIAL));
 }
 

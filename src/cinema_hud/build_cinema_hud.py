@@ -30,7 +30,7 @@ SUBMENU = [
     "Frame Blink:0:Off|On",
     "Social Guide:0:Off|1:1|4:5|9:16",
 ]
-EXPORTS = ["hud_life", "hud_cfg", "hud_step", "hud_post_render_cb", "hud_vu_api", "hud_obj_api", "__smod_bss"]
+EXPORTS = ["hud_life", "hud_cfg", "hud_tile_get", "hud_tile_set", "hud_step", "hud_post_render_cb", "hud_vu_api", "hud_obj_api", "__smod_bss"]
 
 
 def run(cmd, cwd=None):

@@ -484,6 +484,42 @@ class TestCinemaHudGpu(unittest.TestCase):
         self.assertTrue(any("hud_pr_sc 00000002" in x for x in c.log), c.log)
         self.assertEqual(getattr(c, "clone_calls", 0), 0)
 
+    def test_12_fn_tile_mailbox(self):
+        """FnTiles' Flash Mode tile (movie mode) = Social Guide option, through the PRH1 hub mailbox."""
+        c = Cam(cfg=[0, 0, 0], in_scene=0)
+        c.call("hud_life", 1)
+        cb, _ = c.ge_slot()
+        mb = (cb & ~0xfff) + 0x100
+        rd = lambda a: struct.unpack("<I", c.uc.mem_read(a, 4))[0]
+        self.assertEqual(rd(mb), 0x31544e46)
+        self.assertEqual(rd(mb + 16), (MOD_BASE + SYMS["symbols"]["hud_tile_get"]) | 1)
+        self.assertEqual(rd(mb + 20), (MOD_BASE + SYMS["symbols"]["hud_tile_set"]) | 1)
+        self.assertEqual((rd(mb + 8), rd(mb + 12)), (0, 0), "False Color's tile untouched")
+        self.assertEqual(c.call("hud_tile_get"), 0)
+        for v, gid in ((3, 6), (1, 4), (2, 5)):
+            self.assertEqual(c.call("hud_tile_set", v), 1)
+            self.assertEqual(c.call("hud_tile_get"), v)
+            self.assertEqual(c.uc.mem_read(c.bss + 2, 1)[0], v, "MODS submenu shows the same guide")
+            c.now_ms += 100
+            c.call("hud_step", c.now_ms)
+            c.gfx_events.clear()
+            c.post_render()
+            rects = [e for e in c.gfx_events if e[0] == "rect"]
+            gx, gy, gw, gh = guide_rect(gid)
+            self.assertEqual(rects[0], ("rect", COL_YELLOW, (gx, gy, gw, 2)), v)
+        self.assertEqual(c.call("hud_tile_set", 4), 0)
+        self.assertEqual(c.call("hud_tile_set", 0xffffffff), 0)
+        self.assertEqual(c.call("hud_tile_get"), 2)
+        self.assertEqual(c.call("hud_tile_set", 0), 1)
+        c.now_ms += 100
+        c.call("hud_step", c.now_ms)
+        c.gfx_events.clear()
+        c.post_render()
+        self.assertFalse([e for e in c.gfx_events if e[0] == "rect"], "Off: no guide")
+        c.call("hud_life", 0)
+        self.assertEqual((rd(mb + 16), rd(mb + 20)), (0, 0), "MODS OFF greys the tile")
+        self.assertEqual(c.call("hud_tile_get"), 0)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

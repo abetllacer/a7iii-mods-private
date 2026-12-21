@@ -48,6 +48,7 @@
 #include <stdint.h>
 #include "../cinema_common/cinema_sys.h"
 #include "../cinema_common/cinema_pr_hub.h"
+#include "../cinema_common/fnt_mbox.h"
 
 #define FC_LOG       "/tmp_bt/mods/false_color.log"
 #define FC_MAGIC     0x32434646u   /* "FFC2" */
@@ -261,6 +262,7 @@ struct fc_state {
     uint32_t leg_ok, leg_want, leg_busy, osd_pa, osd_va, scan_ms, leg_frames, leg_ms_max;   /* on-screen legend */
     uint16_t orig_rgb[FC_NMODE][FC_NCH][FC_NK];
     uint8_t orig_yc[FC_NMODE][FC_NYC];
+    uint32_t tile_ge;     /* GraphicsEngine the Fn tile was published with (FnTiles mailbox), 0 = not published */
 };
 
 /* Submenu option bytes at __smod_bss + 0 (pack: --submenu-bss-off 0): [0] palette 0 Rec709, 1 S-Log3, 2 Atomos,
@@ -950,8 +952,49 @@ __attribute__((used)) void fc_cfg(int reason)
     if (!fc_hub_in(s)) cs_log(FC_LOG, "fc_hub_err", s->gfxeng);
 }
 
+/* Fn tile (FnTiles: Drive Mode tile in movie mode). 0 = Off, 1.. = palette + 1. Called by Sony's Fn menu on its UI
+ * thread, the same thread as MODS ON/OFF and the submenu, so it never overlaps fc_on / fc_off / fc_cfg. "Off" runs
+ * the full OFF (Sony's tables back); a palette runs the full ON, or the submenu path when already on. */
+__attribute__((used)) int fc_tile_get(void)
+{
+    volatile struct fc_state *s = S;
+    return (s->magic == FC_MAGIC && s->armed) ? (int)fc_pal_now() + 1 : 0;
+}
+
+__attribute__((used)) int fc_tile_set(int v)
+{
+    volatile struct fc_state *s = S;
+    if (v < 0 || v > (int)FC_NPAL) return 0;
+    uint32_t armed = s->magic == FC_MAGIC && s->armed;
+    cs_log(FC_LOG, "fc_tile", ((uint32_t)v << 8) | armed);
+    if (v == 0) {
+        if (armed) fc_off();
+        return 1;
+    }
+    uint32_t p = (uint32_t)v - 1u;
+    if (armed && p == s->pal && CFG(0) == p) return 1;
+    CFG(0) = (uint8_t)p;   /* the MODS submenu shows the same palette */
+    if (armed) fc_cfg(3);
+    else fc_on();
+    return 1;
+}
+
 __attribute__((used)) void fc_life(int on)
 {
-    if (on) fc_on();
-    else fc_off();
+    volatile struct fc_state *s = S;
+    if (on) {
+        fc_on();
+        /* sys_getInstance is only called when fc_on found Sony's libObj as expected */
+        if (s->magic == FC_MAGIC && s->err != FC_E_FP) {
+            void *(*get_inst)(void) = (void *(*)(void))fc_obj_api[0];
+            uint8_t *ge = (uint8_t *)get_inst();
+            if (fnt_publish(ge, FNT_TILE_FC, (uint32_t)(uintptr_t)&fc_tile_get, (uint32_t)(uintptr_t)&fc_tile_set))
+                s->tile_ge = (uint32_t)(uintptr_t)ge;
+            else cs_log(FC_LOG, "fc_tile_pub_err", 0u);
+        }
+    } else {
+        if (s->tile_ge) fnt_unpublish((uint8_t *)(uintptr_t)s->tile_ge, FNT_TILE_FC);
+        s->tile_ge = 0u;
+        fc_off();
+    }
 }

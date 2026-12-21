@@ -1,0 +1,665 @@
+#!/usr/bin/env python3
+"""Unicorn tests for FnTiles.mod (ILCE-7M3 FW 4.04, experimental). Run with: python -I test_fn_tiles_unicorn.py -v
+
+Maps Sony's real libObj.so, viewUnified2.so, CautionConfig.so and viewUnified4.so (extracted FW 4.04) at their
+reference addresses (viewUnified4 at a free base, as Sony's view manager would load it), so every fingerprint and
+hook byte is the firmware's own. Emulated: syscalls, dlopen/dlsym, GraphicsEngine::sys_getInstance, isMovieMode,
+setTextDirect, the image index/table helpers, the settings manager's original methods, Sony's initSettingNode
+(including the copy it makes of a child that already has another parent) and the tile owners (False Color, HUD).
+A write hook records every store the mod or its stubs make into Sony's memory.
+"""
+import json
+import pathlib
+import struct
+import sys
+import unittest
+
+from elftools.elf.elffile import ELFFile
+from unicorn import Uc, UC_ARCH_ARM, UC_MODE_THUMB, UC_HOOK_INTR, UC_HOOK_CODE, UC_HOOK_MEM_WRITE, UC_PROT_ALL
+from unicorn.arm_const import (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3, UC_ARM_REG_R4,
+                               UC_ARM_REG_R5, UC_ARM_REG_R7, UC_ARM_REG_SP, UC_ARM_REG_LR, UC_ARM_REG_PC,
+                               UC_ARM_REG_CPSR)
+
+HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import gen_fn_tiles_data as gen  # noqa: E402
+
+MOD = HERE / "build" / "FnTiles.mod"
+SYMS = json.loads((HERE / "build" / "symbols.json").read_text())
+FW_LIB = pathlib.Path("/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/emulator/a7m3_extracted_404/usr/lib")
+
+OBJ, VU2, CC, VU4 = 0x062C0000, 0x1436C000, 0x14DFA000, 0x30000000
+MOD_BASE, STACK_TOP, ANON = 0x50000000, 0x50400000, 0x52000000
+GE, FAKE, STOP = 0x54000000, 0x5C000000, 0x5F000000
+
+CC_VT, CC_INIT = 0x15712EC0, 0x1547C869
+PROPS_DRIVE, PROPS_FLASH = 0x157E6CA8, 0x15863D98
+ITEM_DRIVE, ITEM_FLASH = 0x1586C440, 0x1586DCF4
+MGR, MGR_VT = 0x14DCDC18, 0x14BEB718
+ISMOVIE, SETTEXT, SETTEXT_RESUME = 0x1465AC14, 0x063CDCC4, 0x063CDCD0
+TEXTDIRECT, IDX, TBASE, ICONFN = 0x063CD26A, 0x06AD59FE, 0x06AD59E8, 0x06AD5A7C
+GETINST, DLOPEN, DLSYM = 0x068A1078, 0x063C5A04, 0x063C4AE4
+ROOT, LIST = VU4 + 0x2A73C0, VU4 + 0x2A05EC
+BASE_VPTR = CC_VT + 8
+
+# fake addresses (hooked)
+F_GET_FC, F_SET_FC, F_GET_G, F_SET_G = FAKE + 0x00, FAKE + 0x10, FAKE + 0x20, FAKE + 0x30
+F_MGR = [FAKE + 0x100 + 0x10 * i for i in range(4)]       # Sony getValue, isGrayedOut, isValueGrayedOut, setValue
+OTHER_NODES = FAKE + 0x1000                                 # Sony's other 80 Fn children
+CLONES = FAKE + 0x4000                                      # copies made by the emulated initSettingNode
+DB = FAKE + 0x8000                                          # an image database header
+HANDLE = 0x7777
+LIB_RANGES = [(OBJ, 0x075EF000), (VU2, 0x15871000), (VU4, VU4 + 0x2B0000)]
+
+
+def load_mod():
+    raw = MOD.read_bytes()
+    magic, ver, flags, name, csz, fnv, bss, on_off, off_off, nh = struct.unpack_from("<III32s6I", raw, 0)
+    hooks = []
+    for i in range(nh):
+        t, size, fix = struct.unpack_from("<IBB", raw, 68 + 40 * i)
+        hooks.append((t, raw[68 + 40 * i + 8:68 + 40 * i + 8 + size], raw[68 + 40 * i + 24:68 + 40 * i + 24 + size], fix))
+    code = raw[68 + 40 * nh:68 + 40 * nh + csz]
+    pos = 68 + 40 * nh + csz
+    m, nlib, nrel = struct.unpack_from("<IHH", raw, pos)
+    assert m == 0x31434C52
+    pos += 8
+    libs = []
+    for _ in range(nlib):
+        libs.append(raw[pos + 8:pos + 32].split(b"\0")[0].decode())
+        pos += 32
+    relocs = []
+    for _ in range(nrel):
+        e = struct.unpack_from("<I", raw, pos)[0]
+        relocs.append((e & 0xFFFFFF, libs[e >> 24], struct.unpack_from("<I", code, e & 0xFFFFFF)[0]))
+        pos += 4
+    pos += 4
+    return dict(name=name.split(b"\0")[0].decode(), bss=bss, on=on_off, off=off_off, hooks=hooks, code=code,
+                relocs=relocs, tail=raw[pos:])
+
+
+def lib_segments(name):
+    e = ELFFile(open(FW_LIB / name, "rb"))
+    raw = (FW_LIB / name).read_bytes()
+    return [(s["p_vaddr"], s["p_filesz"], s["p_memsz"], raw[s["p_offset"]:s["p_offset"] + s["p_filesz"]])
+            for s in e.iter_segments() if s["p_type"] == "PT_LOAD"]
+
+
+SEGS = {n: lib_segments(n) for n in ("libObj.so", "viewUnified2.so", "CautionConfig.so", "viewUnified4.so")}
+BASES = {"libObj.so": OBJ, "viewUnified2.so": VU2, "CautionConfig.so": CC, "viewUnified4.so": VU4}
+
+
+def _merge_ranges():
+    rs = sorted(((BASES[lib] + va) & ~0xFFF, (BASES[lib] + va + msz + 0xFFF) & ~0xFFF)
+                for lib, segs in SEGS.items() for va, _, msz, _ in segs)
+    out = []
+    for lo, hi in rs:
+        if out and lo <= out[-1][1]:
+            out[-1][1] = max(out[-1][1], hi)
+        else:
+            out.append([lo, hi])
+    return out
+
+
+MAP_RANGES = _merge_ranges()
+
+
+class Cam:
+    def __init__(self, movie=True, install_hooks=True):
+        self.m = load_mod()
+        self.uc = uc = Uc(UC_ARCH_ARM, UC_MODE_THUMB)
+        for lo, hi in MAP_RANGES:
+            uc.mem_map(lo, hi - lo, UC_PROT_ALL)
+        for lib, segs in SEGS.items():
+            for va, fsz, msz, data in segs:
+                uc.mem_write(BASES[lib] + va, data)
+        for base, size in ((MOD_BASE, 0x100000), (STACK_TOP - 0x40000, 0x40000), (ANON, 0x100000), (GE, 0x1000),
+                           (FAKE, 0x10000), (STOP, 0x1000)):
+            uc.mem_map(base, size, UC_PROT_ALL)
+        uc.mem_write(MOD_BASE, self.m["code"])
+        self.bss = MOD_BASE + SYMS["symbols"]["__smod_bss"]
+        self.anon_next = ANON
+        self.movie = movie
+        self.log, self.files, self.next_fd = [], {}, 10
+        self.lib_writes = []
+        self.texts, self.mgr_calls, self.owner_calls = [], [], []
+        self.init_calls, self.clone_next = 0, CLONES
+        self.dlopen_ret, self.dlsym_off = HANDLE, 0x197AD5
+        self.owner = {0: [True, 0], 1: [True, 0]}       # tile -> [published, value]
+        self.idx_ret, self.tbase_ret = 0x40, 0x06F00000
+        self.resume_regs = None
+        self.ge_null = False
+        self._fake_sony_state()
+        if install_hooks:   # what the loader core writes at ON (template, base fixed up)
+            for t, orig, tmpl, fix in self.m["hooks"]:
+                p = bytearray(tmpl)
+                if fix != 0xFF:
+                    struct.pack_into("<I", p, fix, struct.unpack_from("<I", p, fix)[0] + MOD_BASE)
+                self.hook_orig = getattr(self, "hook_orig", {}) | {t: bytes(uc.mem_read(t, len(orig)))}
+                uc.mem_write(t, bytes(p))
+        uc.hook_add(UC_HOOK_INTR, self._svc)
+        self.fw_hooks = (GETINST, DLOPEN, DLSYM, ISMOVIE, TEXTDIRECT, IDX, TBASE, CC_INIT & ~1, SETTEXT_RESUME,
+                         F_GET_FC, F_SET_FC, F_GET_G, F_SET_G, *F_MGR)
+        for a in self.fw_hooks:
+            uc.hook_add(UC_HOOK_CODE, self._fw, begin=a, end=a + 1)
+        uc.hook_add(UC_HOOK_MEM_WRITE, self._wr)
+
+    # ---- Sony's runtime state the mod reads (normally built by constructors and dynamic relocations) ----
+    def w32(self, a, v):
+        self.uc.mem_write(a, struct.pack("<I", v & 0xFFFFFFFF))
+
+    def r32(self, a):
+        return struct.unpack("<I", self.uc.mem_read(a, 4))[0]
+
+    def _fake_sony_state(self):
+        for i in range(0x10C // 4):
+            self.w32(CC_VT + 4 * i, 0x7E000001 + 4 * i)
+        self.w32(CC_VT + 0x10, CC_INIT)                     # vptr + 8 = initSettingNode
+        for i in range(0x70 // 4):
+            self.w32(MGR_VT + 4 * i, 0x7D000001 + 4 * i)
+        for slot, f in zip((0x0C, 0x24, 0x2C, 0x44), F_MGR):
+            self.w32(MGR_VT + 8 + slot, f | 1)
+        self.w32(MGR, MGR_VT + 8)
+        for item, props in ((ITEM_DRIVE, PROPS_DRIVE), (ITEM_FLASH, PROPS_FLASH)):
+            self.uc.mem_write(item, bytes(40))
+            self.w32(item, BASE_VPTR)
+            self.w32(item + 0x0C, props)
+        self.w32(ROOT, BASE_VPTR)
+        self.w32(ROOT + 4, LIST)
+        self.w32(ROOT + 8, 82)
+        for i in range(82):
+            node = OTHER_NODES + 40 * i
+            self.uc.mem_write(node, bytes(40))
+            self.w32(node, BASE_VPTR)
+            self.w32(node + 0x0C, 0x15800000 + 16 * i)
+            self.w32(LIST + 4 * i, node)
+        self.w32(LIST + 0, ITEM_DRIVE)
+        self.w32(LIST + 4 * 18, ITEM_FLASH)
+        self.w32(DB, 0x00660000)                            # u16 at +2 = image block 0x66
+
+    # ---- hooks ----
+    def _wr(self, uc, access, addr, size, value, ud):
+        if any(lo <= addr < hi for lo, hi in LIB_RANGES):
+            self.lib_writes.append((addr, value))
+
+    def _ret(self, v=None):
+        if v is not None:
+            self.uc.reg_write(UC_ARM_REG_R0, v & 0xFFFFFFFF)
+        self.uc.reg_write(UC_ARM_REG_PC, self.uc.reg_read(UC_ARM_REG_LR))
+
+    def _fw(self, uc, addr, size, ud):
+        r = [uc.reg_read(x) for x in (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3)]
+        if addr == GETINST:
+            self._ret(0 if self.ge_null else GE)
+        elif addr == DLOPEN:
+            self.dlopen_args = (bytes(uc.mem_read(r[0], 32)).split(b"\0")[0], r[1])
+            self._ret(self.dlopen_ret)
+        elif addr == DLSYM:
+            self.dlsym_args = (r[0], bytes(uc.mem_read(r[1], 32)).split(b"\0")[0])
+            self._ret(VU4 + self.dlsym_off if self.dlsym_off is not None else 0)
+        elif addr == ISMOVIE:
+            assert (r[0], r[1]) == (0, 0)
+            self._ret(1 if self.movie else 0)
+        elif addr == TEXTDIRECT:
+            self.texts.append((r[0], bytes(uc.mem_read(r[1], 64)).split(b"\0")[0].decode()))
+            self._ret(0)
+        elif addr == IDX:
+            self._ret(self.idx_ret)
+        elif addr == TBASE:
+            self._ret(self.tbase_ret)
+        elif addr == CC_INIT & ~1:
+            self._sony_init(r[0])
+            self._ret(1)
+        elif addr == SETTEXT_RESUME:      # Sony's setText continues here after the replayed prologue
+            self.resume_regs = dict(r0=r[0], r1=r[1], r3=r[3], sp=uc.reg_read(UC_ARM_REG_SP),
+                                    r7=uc.reg_read(UC_ARM_REG_R7), cpsr=uc.reg_read(UC_ARM_REG_CPSR))
+            uc.reg_write(UC_ARM_REG_PC, STOP | 1)
+        elif addr in (F_GET_FC, F_GET_G):
+            t = 0 if addr == F_GET_FC else 1
+            self.owner_calls.append(("get", t))
+            self._ret(self.owner[t][1])
+        elif addr in (F_SET_FC, F_SET_G):
+            t = 0 if addr == F_SET_FC else 1
+            self.owner_calls.append(("set", t, r[0]))
+            self.owner[t][1] = r[0]
+            self._ret(1)
+        elif addr in F_MGR:
+            k = F_MGR.index(addr)
+            self.mgr_calls.append((k, r[0], r[1], r[2]))
+            if k == 0 and r[2]:
+                self.w32(r[2], 0x55)
+            self._ret(0x40 + k)
+
+    def _sony_init(self, root):
+        """CmnViewSettingNode::initSettingNode (CautionConfig +0x6830aa), first level: a child whose parent (+0x10) is
+        set and is not this node is replaced in the list by its copy (+0xe4 clone); then parent, index, state."""
+        self.init_calls += 1
+        kids, n = self.r32(root + 4), self.r32(root + 8)
+        for i in range(n):
+            c = self.r32(kids + 4 * i)
+            if not c:
+                continue
+            sup = self.r32(c + 0x10)
+            if sup and sup != root:
+                cl = self.clone_next
+                self.clone_next += 40
+                self.uc.mem_write(cl, bytes(self.uc.mem_read(c, 40)))
+                self.w32(kids + 4 * i, cl)
+                c = cl
+            self.w32(c + 0x10, root)
+            self.w32(c + 0x20, i)
+            self.w32(c + 0x24, 1)
+
+    def _svc(self, uc, intno, ud):
+        r = [uc.reg_read(x) for x in (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3, UC_ARM_REG_R4,
+                                      UC_ARM_REG_R5)]
+        n, ret = uc.reg_read(UC_ARM_REG_R7), 0
+        if n == 5:
+            fd = self.next_fd
+            self.next_fd += 1
+            self.files[fd] = bytes(uc.mem_read(r[0], 64)).split(b"\0")[0].decode()
+            ret = fd
+        elif n == 4:
+            if self.files.get(r[0], "").endswith("fn_tiles.log"):
+                self.log.append(bytes(uc.mem_read(r[1], r[2])).decode().strip())
+            ret = r[2]
+        elif n == 6:
+            self.files.pop(r[0], None)
+        elif n == 192:
+            assert r[3] & 0x20, "only anonymous mappings"
+            ret = self.anon_next
+            self.anon_next += (r[1] + 0xFFF) & ~0xFFF
+            uc.mem_write(ret, bytes((r[1] + 0xFFF) & ~0xFFF))
+        elif n in (0xF0002, 162, 263):
+            ret = 0
+        else:
+            raise AssertionError(f"unexpected syscall {n}")
+        uc.reg_write(UC_ARM_REG_R0, ret & 0xFFFFFFFF)
+
+    # ---- driving ----
+    def run(self, addr, *args):
+        uc = self.uc
+        uc.reg_write(UC_ARM_REG_SP, STACK_TOP - 256)
+        for i, a in enumerate(args):
+            uc.reg_write([UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3][i], a & 0xFFFFFFFF)
+        uc.reg_write(UC_ARM_REG_LR, STOP | 1)
+        # Unicorn quirk: a cached block whose first instruction is a stand-in that rewrote pc is re-run without that
+        # instruction's hook. Drop all cached blocks before each call.
+        uc.ctl_flush_tb()
+        uc.emu_start(addr | 1, STOP, count=2_000_000)
+        return uc.reg_read(UC_ARM_REG_R0)
+
+    def call(self, sym, *args):
+        return self.run(MOD_BASE + SYMS["symbols"][sym], *args)
+
+    def on(self):
+        self.lib_writes.clear()
+        self.call("fnt_life", 1)
+        return list(self.lib_writes)
+
+    def off(self):
+        self.lib_writes.clear()
+        self.call("fnt_life", 0)
+        return list(self.lib_writes)
+
+    def open_fn(self):
+        """ViewFnMenu (viewUnified4 +0x19d96c): root->vtable[+8](root, 0, 0)."""
+        self.lib_writes.clear()
+        self.run(self.r32(self.r32(ROOT) + 8), ROOT, 0, 0)
+        return list(self.lib_writes)
+
+    def mgr(self, slot, *args):
+        return self.run(self.r32(self.r32(MGR) + slot), MGR, *args)
+
+    def page(self):
+        return self.r32(self.bss)
+
+    def hub(self):
+        return self.r32(GE + 0x22C) & ~0xFFF
+
+    def publish(self, tile, on=True):
+        mb = self.hub() + 0x100
+        assert self.r32(mb) == 0x31544E46
+        g, s = (F_GET_FC, F_SET_FC) if tile == 0 else (F_GET_G, F_SET_G)
+        self.w32(mb + 8 + 8 * tile + 4, s | 1 if on else 0)
+        self.w32(mb + 8 + 8 * tile, g | 1 if on else 0)
+
+    def data(self, field):
+        page = self.page() or self.r32(self.hub() + 0x104)
+        names = ["magic", "version", "state", "mbox", "is_movie", "base_init", "base_vptr", "proc_base", "ntile",
+                 "mgr0", "mgr1", "mgr2", "mgr3", "root", "root_vptr_ours", "mgr", "mgr_vptr_orig", "mgr_vptr_ours",
+                 "nslot"]
+        if field in names:
+            return self.r32(page + 0x400 + 4 * names.index(field))
+        base = page + 0x400 + 4 * len(names) + 16 * 4
+        cnt = ["n_init", "n_movie", "n_swap", "n_track", "n_skip", "n_get", "n_set", "n_pass", "last_movie", "icons",
+               "icon_len"]
+        return self.r32(base + 4 * cnt.index(field))
+
+    def slot(self, i):
+        page = self.page() or self.r32(self.hub() + 0x104)
+        a = page + 0x400 + 4 * 19 + 16 * i
+        return [self.r32(a + 4 * k) for k in range(4)]
+
+    def props(self, node):
+        obj = self.r32(node + 0x0C)
+        arr, last = self.r32(obj), self.r32(obj + 4)
+        return {self.r32(arr + 12 * i): self.r32(arr + 12 * i + 8) for i in range(last + 1)}, self.r32(arr + 12 * (last + 1))
+
+
+def write_addrs(writes):
+    return sorted({a & ~3 for a, _ in writes})
+
+
+class TestFnTiles(unittest.TestCase):
+    def test_01_mod_file(self):
+        m = load_mod()
+        self.assertEqual(m["name"], "Fn Tiles")
+        self.assertEqual(m["on"], SYMS["symbols"]["fnt_life"] | 1)
+        self.assertEqual([h[0] for h in m["hooks"]], [SETTEXT, ICONFN])
+        for t, orig, _, _ in m["hooks"]:   # original bytes in the mod = firmware bytes
+            lib_off = t - OBJ
+            fw = next(d[lib_off - va:lib_off - va + len(orig)] for va, fsz, _, d in SEGS["libObj.so"]
+                      if va <= lib_off < va + fsz)
+            self.assertEqual(orig, fw, hex(t))
+        libs = [lib for _, lib, _ in m["relocs"]]
+        self.assertEqual(len(libs), 19)
+        self.assertEqual((libs.count("libObj.so"), libs.count("viewUnified2.so"), libs.count("CautionConfig.so")),
+                         (9, 4, 6))
+        self.assertEqual(m["tail"][:4], b"", "no submenu")
+
+    def test_02_firmware_header_matches(self):
+        r = __import__("subprocess").run([sys.executable, "-I", str(HERE / "gen_fn_tiles_data.py"), "--check"],
+                                         capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_03_on_writes_two_words_only(self):
+        c = Cam()
+        w = c.on()
+        self.assertTrue(any(x.startswith("fnt_on") for x in c.log), c.log)
+        self.assertEqual(write_addrs(w), sorted([ROOT, MGR]))
+        self.assertEqual(c.dlopen_args, (b"viewUnified4.so", 0x101))
+        self.assertEqual(c.dlsym_args, (HANDLE, b"ViewFnMenuToInstance"))
+        page = c.page()
+        self.assertEqual(page & 0xFFF, 0)
+        self.assertEqual(c.data("magic"), 0x50544E46)
+        self.assertEqual(c.data("state"), 1)
+        self.assertEqual(c.r32(ROOT), c.data("root_vptr_ours"))
+        self.assertEqual(c.r32(MGR), c.data("mgr_vptr_ours"))
+        self.assertEqual(c.r32(LIST), ITEM_DRIVE, "list entries change only at the next Fn open")
+        self.assertEqual(c.r32(c.hub() + 0x104), page, "mailbox knows the page")
+        # vtable copies: everything Sony's except the patched slots
+        rv, mv = c.data("root_vptr_ours"), c.data("mgr_vptr_ours")
+        for off in range(-8, 0x10C - 8, 4):
+            want = (page + SYMS["blob"]["fnt_e_root_init"] - 0) if off == 8 else c.r32(BASE_VPTR + off)
+            if off == 8:
+                self.assertEqual(c.r32(rv + off), (page + (SYMS["blob"]["fnt_e_root_init"] & ~1)) | 1)
+            else:
+                self.assertEqual(c.r32(rv + off), want, off)
+        patched = {0x0C: "fnt_e_get", 0x24: "fnt_e_gray", 0x2C: "fnt_e_vgray", 0x44: "fnt_e_set"}
+        for off in range(-8, 0x70 - 8, 4):
+            if off in patched:
+                self.assertEqual(c.r32(mv + off), (page + (SYMS["blob"][patched[off]] & ~1)) | 1)
+            else:
+                self.assertEqual(c.r32(mv + off), c.r32(MGR_VT + 8 + off), off)
+
+    def test_04_movie_open_shows_our_tiles(self):
+        c = Cam(movie=True)
+        c.on()
+        w = c.open_fn()
+        self.assertEqual(write_addrs(w), sorted([LIST, LIST + 72]), "stubs write only the two list entries")
+        self.assertEqual(c.init_calls, 1, "Sony's initSettingNode still runs")
+        fc, gd = c.r32(LIST), c.r32(LIST + 72)
+        self.assertEqual((fc, gd), (c.slot(0)[1], c.slot(1)[1]))
+        page = c.page()
+        self.assertTrue(page <= fc < page + 0x2000 and page <= gd < page + 0x2000)
+        for node, proc, title, nopt in ((fc, 0x7F0, 0x02FE0000, 5), (gd, 0x7F1, 0x02FE0001, 4)):
+            self.assertEqual(c.r32(node), BASE_VPTR)
+            self.assertEqual(c.r32(node + 0x10), ROOT, "Sony's init adopted our item without copying it")
+            p, sentinel = c.props(node)
+            self.assertEqual(sentinel, 0x7FFFFFFF)
+            self.assertEqual(sorted(p), [0, 6, 11, 12, 14, 32])
+            self.assertEqual((p[0], p[11], p[12], p[14]), (title, 2, 4, proc))
+            self.assertEqual(c.r32(node + 8), nopt)
+            kids = c.r32(node + 4)
+            for i in range(nopt):
+                op, s = c.props(c.r32(kids + 4 * i))
+                self.assertEqual(sorted(op), [0, 1, 6, 11, 12, 15, 16])
+                self.assertEqual((op[15], op[16]), (i, i))
+                self.assertEqual(op[1] & 0xFFFFFF00, 0x020CC000)
+        self.assertEqual(c.data("n_movie"), 1)
+        self.assertEqual(c.data("n_swap"), 2)
+
+    def test_05_photo_open_keeps_sony_tiles(self):
+        c = Cam(movie=False)
+        c.on()
+        self.assertEqual(c.open_fn(), [])
+        self.assertEqual((c.r32(LIST), c.r32(LIST + 72)), (ITEM_DRIVE, ITEM_FLASH))
+        c.movie = True
+        c.open_fn()
+        self.assertNotEqual(c.r32(LIST), ITEM_DRIVE)
+        c.movie = False
+        c.open_fn()
+        self.assertEqual((c.r32(LIST), c.r32(LIST + 72)), (ITEM_DRIVE, ITEM_FLASH), "back to Sony in photo mode")
+        self.assertEqual(c.init_calls, 3)
+
+    def test_06_sony_copy_is_tracked_and_restored(self):
+        c = Cam(movie=False)
+        c.w32(ITEM_DRIVE + 0x10, 0x12345678)   # Drive Mode item already has another parent: Sony's init copies it
+        c.on()
+        c.open_fn()
+        clone = c.r32(LIST)
+        self.assertEqual(clone, CLONES)
+        self.assertEqual(c.slot(0)[2], clone, "the copy Sony uses is remembered")
+        c.movie = True
+        c.open_fn()
+        self.assertEqual(c.r32(LIST), c.slot(0)[1])
+        c.off()
+        self.assertEqual(c.r32(LIST), clone, "OFF puts back the node Sony was using")
+        self.assertEqual(c.r32(LIST + 72), ITEM_FLASH)
+
+    def test_07_foreign_entry_is_left_alone(self):
+        c = Cam(movie=True)
+        c.on()
+        c.w32(LIST + 72, OTHER_NODES + 40 * 5)   # someone else put another node there
+        c.open_fn()
+        self.assertEqual(c.r32(LIST + 72), OTHER_NODES + 40 * 5)
+        self.assertEqual(c.data("n_skip"), 1)
+        self.assertEqual(c.r32(LIST), c.slot(0)[1])
+
+    def test_08_settings_manager(self):
+        c = Cam()
+        c.on()
+        out = FAKE + 0x9000
+        # tile owners OFF in MODS: our tiles grey, setValue refused, getValue 0
+        c.w32(out, 0xFFFFFFFF)
+        self.assertEqual(c.mgr(0x0C, 0x7F0, out), 1)
+        self.assertEqual(c.r32(out), 0)
+        self.assertEqual(c.mgr(0x24, 0x7F0, 0), 1)
+        self.assertEqual(c.mgr(0x2C, 0x7F1, 2), 1)
+        self.assertEqual(c.mgr(0x44, 0x7F0, 2), 0)
+        self.assertEqual(c.owner_calls, [])
+        c.publish(0)
+        c.publish(1)
+        c.owner[0][1], c.owner[1][1] = 3, 2
+        c.w32(out, 0xFFFFFFFF)
+        self.assertEqual(c.mgr(0x0C, 0x7F0, out), 1)
+        self.assertEqual(c.r32(out), 3, "full int written")
+        self.assertEqual(c.mgr(0x0C, 0x7F1, out), 1)
+        self.assertEqual(c.r32(out), 2)
+        self.assertEqual(c.mgr(0x24, 0x7F0, 0), 0)
+        self.assertEqual(c.mgr(0x2C, 0x7F1, 3), 0)
+        self.assertEqual(c.mgr(0x44, 0x7F0, 4), 1)
+        self.assertEqual(c.owner[0][1], 4)
+        self.assertIn(("set", 0, 4), c.owner_calls)
+        self.assertEqual(c.mgr_calls, [], "our ProcIds never reach Sony's manager")
+        # everything else goes to Sony, unchanged
+        self.assertEqual(c.mgr(0x0C, 0x0A, out), 0x40)
+        self.assertEqual(c.r32(out), 0x55)
+        self.assertEqual(c.mgr(0x24, 0x09, 0), 0x41)
+        self.assertEqual(c.mgr(0x2C, 0x7F2, 1), 0x42, "unused tile id 0x7f2 is Sony's")
+        self.assertEqual(c.mgr(0x44, 0x10, 7), 0x43)
+        self.assertEqual([k for k, *_ in c.mgr_calls], [0, 1, 2, 3])
+        self.assertEqual(c.mgr_calls[3][1:], (MGR, 0x10, 7))
+        c.publish(0, on=False)
+        self.assertEqual(c.mgr(0x24, 0x7F0, 0), 1, "grey again when False Color goes OFF in MODS")
+
+    def test_09_off_restores_everything(self):
+        c = Cam(movie=True)
+        c.on()
+        c.open_fn()
+        w = c.off()
+        self.assertEqual(write_addrs(w), sorted([ROOT, MGR, LIST, LIST + 72]))
+        self.assertEqual((c.r32(ROOT), c.r32(MGR)), (BASE_VPTR, MGR_VT + 8))
+        self.assertEqual((c.r32(LIST), c.r32(LIST + 72)), (ITEM_DRIVE, ITEM_FLASH))
+        self.assertTrue(any(x.startswith("fnt_off 00") for x in c.log), c.log)
+        self.assertEqual(c.page(), 0)
+        page = c.r32(c.hub() + 0x104)
+        self.assertEqual(c.r32(page + 0x408), 0, "state IDLE")
+        self.assertEqual(c.off(), [], "second OFF does nothing")
+        self.assertTrue(any(x.startswith("fnt_off_idle") for x in c.log))
+        # ON again reuses the permanent page and the icon mapping
+        icons = c.r32(page + 0x400 + 4 * 19 + 64 + 4 * 9)
+        anon = c.anon_next
+        c.on()
+        self.assertEqual(c.page(), page)
+        self.assertEqual(c.anon_next, anon, "no new mappings")
+        self.assertEqual(c.data("icons"), icons)
+        c.open_fn()
+        self.assertEqual(c.r32(LIST), c.slot(0)[1])
+        c.off()
+        self.assertEqual(c.r32(LIST), ITEM_DRIVE)
+
+    def test_10_off_leaves_foreign_words(self):
+        c = Cam(movie=True)
+        c.on()
+        c.open_fn()
+        c.w32(ROOT, 0x15712F00)          # another mod replaced the root vptr meanwhile
+        c.w32(LIST, OTHER_NODES)         # and the Drive Mode entry
+        w = c.off()
+        self.assertEqual(write_addrs(w), sorted([MGR, LIST + 72]))
+        self.assertEqual(c.r32(ROOT), 0x15712F00)
+        self.assertEqual(c.r32(LIST), OTHER_NODES)
+
+    def test_11_stubs_pass_through_when_idle(self):
+        c = Cam(movie=True)
+        c.on()
+        rv, mv = c.r32(ROOT), c.r32(MGR)
+        c.off()
+        # a caller that still holds our vtable (cannot happen on the UI thread, but must be harmless)
+        page = c.r32(c.hub() + 0x104)
+        c.lib_writes.clear()
+        c.run(c.r32(rv + 8), ROOT, 0, 0)
+        self.assertEqual(c.lib_writes, [])
+        self.assertEqual(c.init_calls, 1)
+        self.assertEqual(c.run(c.r32(mv + 0x44), MGR, 0x7F0, 1), 0x43, "IDLE: even our ProcId goes to Sony")
+        self.assertEqual(c.r32(page + 0x408), 0)
+
+    def test_12_fail_closed(self):
+        cases = {
+            "fingerprint": lambda c: c.uc.mem_write(ISMOVIE + 6, b"\x00"),
+            "cc_init_slot": lambda c: c.w32(CC_VT + 0x10, 0x1547C871),
+            "mgr_vptr": lambda c: c.w32(MGR, MGR_VT + 12),
+            "item_props": lambda c: c.w32(ITEM_FLASH + 0x0C, PROPS_DRIVE),
+            "dlopen_null": lambda c: setattr(c, "dlopen_ret", 0),
+            "dlsym_unaligned": lambda c: setattr(c, "dlsym_off", 0x197AD5 + 0x10),
+            "vu4_bytes": lambda c: c.uc.mem_write(VU4 + 0x19D96C, b"\x00\x00"),
+            "root_count": lambda c: c.w32(ROOT + 8, 81),
+            "list_entry": lambda c: c.w32(LIST + 72, OTHER_NODES),
+            "ge_null": lambda c: setattr(c, "ge_null", True),
+        }
+        for name, spoil in cases.items():
+            with self.subTest(name):
+                c = Cam()
+                spoil(c)
+                w = c.on()
+                self.assertEqual(w, [], f"{name}: no write to Sony's memory")
+                self.assertEqual(c.page(), 0)
+                self.assertTrue(any(x.startswith("fnt_fail") for x in c.log), (name, c.log))
+                self.assertEqual(c.off(), [])
+
+    def test_13_leftover_patched_page_refuses(self):
+        # (a) the loader re-read the mod and zeroed its BSS without our OFF: Sony still has our vtables -> refuse
+        c = Cam()
+        c.on()
+        page = c.page()
+        c.w32(c.bss, 0)
+        self.assertEqual(c.on(), [])
+        self.assertTrue(any(x.startswith("fnt_fail 03") for x in c.log), c.log)
+        self.assertEqual(c.r32(page + 0x408), 1, "page left PATCHED, still working for Sony")
+        c.off()                          # OFF finds the page through the mailbox
+        self.assertEqual((c.r32(ROOT), c.r32(MGR)), (BASE_VPTR, MGR_VT + 8))
+        self.assertEqual(c.r32(page + 0x408), 0)
+        # (b) Sony's words are back but the page still says PATCHED (an OFF that did not finish): refuse, no rebuild
+        c = Cam()
+        c.on()
+        page = c.page()
+        c.w32(c.bss, 0)
+        c.w32(ROOT, BASE_VPTR)
+        c.w32(MGR, MGR_VT + 8)
+        self.assertEqual(c.on(), [])
+        self.assertTrue(any(x.startswith("fnt_fail 20") for x in c.log), c.log)
+
+    def test_14_settext_hook(self):
+        c = Cam()
+        c.on()
+        label = FAKE + 0xA000
+        c.w32(label + 0x2DC, 0x02FE0003)
+        # our ids: setTextDirect with our string, Sony's setText never runs
+        for i, s in enumerate(["False Color", "Guides", "False Color display (MODS)", "Social guides (MODS)", "Off",
+                               "Rec709", "S-Log3", "Atomos", "Skin", "1:1", "4:5", "9:16"]):
+            c.texts.clear()
+            c.resume_regs = None
+            c.run(SETTEXT, label, 0x02FE0000 | i)
+            self.assertEqual(c.texts, [(label, s)])
+            self.assertIsNone(c.resume_regs)
+        # unused id in our block and Sony ids: Sony's code continues with the replayed prologue
+        for resid, cur in ((0x02FE000F, 0x02FE000F), (0x02010203, 0x99), (0x02FE0003, 0x02FE0003)):
+            if resid == 0x02FE0003:
+                c.off()
+            c.w32(label + 0x2DC, cur)
+            c.texts.clear()
+            sp0 = STACK_TOP - 256
+            c.run(SETTEXT, label, resid)
+            self.assertEqual(c.texts, [], hex(resid))
+            rr = c.resume_regs
+            self.assertIsNotNone(rr, hex(resid))
+            self.assertEqual((rr["r0"], rr["r1"], rr["r3"]), (label, resid, cur))
+            self.assertEqual(rr["sp"], sp0 - 24)
+            self.assertEqual(rr["r7"], rr["sp"])
+            self.assertEqual(bool(rr["cpsr"] & (1 << 30)), cur == resid, "flags of cmp r3, r1 survive")
+
+    def test_15_icon_hook(self):
+        c = Cam()
+        c.on()
+        icons = c.data("icons")
+        self.assertTrue(icons)
+        for n, (k, kind, label) in enumerate(gen.ICONS):
+            rec = c.run(ICONFN, DB, k)
+            self.assertEqual(rec, icons + n * (32 + 80 * 60 * 2))
+            hdr = struct.unpack("<IIIII", c.uc.mem_read(rec, 20))
+            self.assertEqual(hdr, (0x1A000000 | (0x66 << 13) | k, 0x80000000, 80 | (60 << 16), 9600, 28))
+            px = struct.unpack("<4800H", c.uc.mem_read(rec + 4 + 28, 9600))
+            self.assertEqual(list(px), gen.icon_pixels(kind, label), label)
+        # Sony's images: other block, other index -> Sony's two helpers, same answer as Sony's function
+        self.assertEqual(c.run(ICONFN, DB, 0x21), 0x06F00000 + 0x40)
+        c.w32(DB, 0x00650000)
+        self.assertEqual(c.run(ICONFN, DB, 0x22), 0x06F00040)
+        c.idx_ret = 0xFFFFFFFF
+        self.assertEqual(c.run(ICONFN, DB, 0x22), 0)
+        c.w32(DB, 0x00660000)
+        c.off()
+        c.idx_ret = 0x80
+        self.assertEqual(c.run(ICONFN, DB, 0x22), 0x06F00080, "after OFF our slots are Sony's again")
+
+    def test_16_page_layout(self):
+        c = Cam()
+        c.on()
+        heap = int(next(x for x in c.log if x.startswith("fnt_heap")).split()[1], 16) >> 16
+        self.assertLess(heap, 0x2000, "heap fits the 8 KiB page")
+        self.assertLessEqual(SYMS["blob_len"] + 0x40, 0x400)
+        print(f"\n  page heap used: {heap:#x} of 0x2000, blob {SYMS['blob_len']} B, mod {MOD.stat().st_size} B")
+
+
+if __name__ == "__main__":
+    unittest.main()

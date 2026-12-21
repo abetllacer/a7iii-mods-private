@@ -26,7 +26,7 @@ BAD_RELOCS = {2, 24, 25, 26, 27, 21, 22, 38}
 BSS = 1280       # 8 option bytes (+pad) then struct fc_state (see _Static_assert in false_color.c)
 
 SUBMENU = ["Palette:3:Rec709|S-Log3|Atomos|Skin", "Legend:1:Off|On"]
-EXPORTS = ["fc_life", "fc_cfg", "fc_tick_cb", "fc_obj_api", "__smod_bss"]
+EXPORTS = ["fc_life", "fc_cfg", "fc_tick_cb", "fc_obj_api", "fc_tile_get", "fc_tile_set", "__smod_bss"]
 
 
 def run(cmd, cwd=None):

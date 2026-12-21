@@ -1,0 +1,169 @@
+#!/usr/bin/env python3
+"""Build the EXPERIMENTAL Fn Tiles test pack into experimental/fntiles_update/.
+
+Base: the final build (experimental/final_update/MLV2.TAR, sha-pinned: loader core + 12 mods, byte for byte).
+Changes, all sha-pinned:
+  - FalseColor.mod replaced in place: v2.10 + Fn tile mailbox (src/false_color/build/)
+  - CinemaHUD.mod replaced in place: shipped HUD + Fn tile mailbox (src/cinema_hud/build/)
+  - FnTiles.mod added at the end: Drive Mode tile -> False Color, Flash Mode tile -> Guides, movie mode only
+    (src/fn_tiles/build/, 2 hooks in libObj: GEN_Label::setText, image record by index)
+  - NoTvNag.mod ("Remove NTSC/PAL Banner") left out of THIS TEST PACK ONLY: the loader holds at most 12 mods
+    (mlv2 core.c V2_MAX_MODS) and core.bin cannot be rebuilt. Which mod makes room in a final pack is the owner's call.
+Every other entry is the final build's own bytes. The production root pack, experimental/cinema_update/ and
+experimental/final_update/ are checked unchanged before and after.
+Outputs: MLV2.TAR, libJit.so, manifest.json, run_a7m3_ram_test.py (final runner copy with these pins and the
+Fn Tiles log), BUILD_INFO.txt, SHA256SUMS.
+"""
+import hashlib
+import io
+import json
+import re
+import struct
+import sys
+import tarfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+import build_custom_pack as bcp  # noqa: E402
+
+OUT = ROOT / "experimental" / "fntiles_update"
+VERSION = "fntiles-test-a1"
+BASE = ROOT / "experimental" / "final_update"
+BASE_TAR_SHA = "eab022e2c911c4cfce109585407108c1d3bc2b2e14a6b7c5fec1350bbc1f5cdc"
+CINEMA = ROOT / "experimental" / "cinema_update"
+REPLACE = {   # name: (build output, pinned sha, sha of the final build's copy)
+    "FalseColor.mod": (ROOT / "src" / "false_color" / "build" / "FalseColor.mod",
+                       "61b604f16d3bc53b9a176e428dfbf7248ac5293f761bfaaa6749bfad6af3703c",
+                       "ea183ac6eb88986db5a1c085eb0e3999ab2fe068232cdfc82ae57fc0b5226f8d"),
+    "CinemaHUD.mod": (ROOT / "src" / "cinema_hud" / "build" / "CinemaHUD.mod",
+                      "72c341be4726739f615dbb8ccd65cd507691f054b0fc9cd74aaa34d952a716a2",
+                      "31c671641382f3a27820bce6b88467cdf9a0801a09c01c5fbb6a1e0cbe2a642b"),
+}
+ADD = ("FnTiles.mod", ROOT / "src" / "fn_tiles" / "build" / "FnTiles.mod",
+       "5db428c3022e557fd0d6d0afebda096bb3d99343b08e731268737688fb4c1b1e")
+DROP = "NoTvNag.mod"
+V2_MAX_MODS = 12                   # mlv2 core.c V2_MAX_MODS
+PROD = ["MLV2.TAR", "libJit.so", "manifest.json", "run_a7m3_ram_test.py"]
+FNT_LOG = "/tmp_bt/mods/fn_tiles.log"
+
+
+def sha(b):
+    return hashlib.sha256(b).hexdigest()
+
+
+def hook_ranges(raw):
+    n = struct.unpack_from("<I", raw, 64)[0]
+    return [struct.unpack_from("<IB", raw, 68 + i * 40) for i in range(n)]
+
+
+def snapshot():
+    s = {f: sha((ROOT / f).read_bytes()) for f in PROD}
+    for d in (CINEMA, BASE):
+        s.update({f"{d.name}/{p.name}": sha(p.read_bytes()) for p in sorted(d.glob("*")) if p.is_file()})
+    return s
+
+
+def main():
+    before = snapshot()
+    btar = (BASE / "MLV2.TAR").read_bytes()
+    if sha(btar) != BASE_TAR_SHA:
+        raise SystemExit(f"final build MLV2.TAR is not the pinned one ({sha(btar)[:16]})")
+    entries = []
+    with tarfile.open(fileobj=io.BytesIO(btar), mode="r:") as t:
+        for m in t.getmembers():
+            if not m.isfile():
+                raise SystemExit(f"unexpected tar member {m.name}")
+            entries.append((m.name, t.extractfile(m).read(), m.mode))
+    if sha(bcp.pack_ustar(entries)) != BASE_TAR_SHA:
+        raise SystemExit("repacking the final build's entries does not reproduce the pinned TAR")
+    core_names = [n for n, _ in bcp.CORE_ORDER]
+    assert [e[0] for e in entries[:len(core_names)]] == core_names, [e[0] for e in entries]
+
+    for name, (path, want, shipped) in REPLACE.items():
+        idx = [i for i, e in enumerate(entries) if e[0] == name]
+        if len(idx) != 1 or sha(entries[idx[0]][1]) != shipped:
+            raise SystemExit(f"the final build's {name} is missing or not the shipped build")
+        raw = path.read_bytes()
+        if sha(raw) != want:
+            raise SystemExit(f"{name} {sha(raw)} is not the pinned Fn-tile build {want}")
+        entries[idx[0]] = (name, raw, entries[idx[0]][2])
+    drop = [i for i, e in enumerate(entries) if e[0] == DROP]
+    if len(drop) != 1:
+        raise SystemExit(f"{DROP} not in the final build")
+    del entries[drop[0]]
+    name, path, want = ADD
+    if any(e[0] == name for e in entries):
+        raise SystemExit(f"{name} already in the pack?")
+    raw = path.read_bytes()
+    if sha(raw) != want:
+        raise SystemExit(f"{name} {sha(raw)} is not the pinned build {want}")
+    entries.append((name, raw, 0o644))
+    n_mods = len(entries) - len(core_names)
+    if n_mods > V2_MAX_MODS:
+        raise SystemExit(f"{n_mods} mods > loader limit {V2_MAX_MODS}")
+
+    infos, spans = [], []
+    tmp = OUT / ".verify"
+    tmp.mkdir(parents=True, exist_ok=True)
+    for name, raw, _ in entries[len(core_names):]:
+        p = tmp / name
+        p.write_bytes(raw)
+        info = bcp.verify_smod_v2(p)
+        for t, n in hook_ranges(raw):              # no two hooks may share a byte (any mod, any library)
+            for t2, n2, who in spans:
+                if t < t2 + n2 and t2 < t + n:
+                    raise SystemExit(f"hook overlap: {name} {t:#x}+{n} and {who} {t2:#x}+{n2}")
+            spans.append((t, n, name))
+        info["hook_addrs"] = [f"0x{t:08x}" for t, _ in hook_ranges(raw)]
+        infos.append(info)
+        p.unlink()
+    tmp.rmdir()
+
+    tar = bcp.pack_ustar(entries)
+    tsha = sha(tar)
+    tpl = (ROOT / "components" / "template_libJit.so").read_bytes()
+    old = bcp.ORIG_TAR_SHA256.encode()
+    assert tpl.count(old) == 1
+    lj = tpl.replace(old, tsha.encode(), 1)
+    diffs = [i for i in range(len(tpl)) if tpl[i] != lj[i]]
+    assert len(lj) == len(tpl) and len(diffs) <= 64 and max(diffs) - min(diffs) < 64
+
+    OUT.mkdir(parents=True, exist_ok=True)
+    (OUT / "MLV2.TAR").write_bytes(tar)
+    (OUT / "libJit.so").write_bytes(lj)
+    files = {"MLV2.TAR": {"bytes": len(tar), "sha256": tsha}, "libJit.so": {"bytes": len(lj), "sha256": sha(lj)}}
+    for i in infos:
+        files[i["file"]] = {"display_name": i["display_name"], "bytes": i["bytes"], "sha256": i["sha256"]}
+    (OUT / "manifest.json").write_text(json.dumps({
+        "target": "ILCE-7M3", "firmware": "4.04", "version": VERSION,
+        "stable": False, "base": f"final_update MLV2.TAR {BASE_TAR_SHA}", "files": files}, indent=2) + "\n")
+    runner = (BASE / "run_a7m3_ram_test.py").read_text()
+    pin = ("PINNED_FILES = {\n" f'    "MLV2.TAR": (\n        {len(tar)},\n        "{tsha}",\n    ),\n'
+           f'    "libJit.so": (\n        {len(lj)},\n        "{sha(lj)}",\n    ),\n' "}")
+    runner, n = re.subn(r"PINNED_FILES = \{.*?\n\}", pin, runner, count=1, flags=re.S)
+    assert n == 1
+    anchor = '    "/tmp_bt/mods/sixk_2430.log",\n'
+    assert runner.count(anchor) == 1
+    if FNT_LOG not in runner:
+        runner = runner.replace(anchor, anchor + f'    "{FNT_LOG}",\n')
+    (OUT / "run_a7m3_ram_test.py").write_text(runner)
+    lines = ["EXPERIMENTAL Fn Tiles test pack (final build + Fn Tiles; False Color and Cinema HUD with the Fn tile"
+             " mailbox). Not a release.",
+             "not camera-tested: Fn Tiles a1, the Fn tile parts of False Color and Cinema HUD",
+             f"left out for this test only: {DROP} (loader limit {V2_MAX_MODS} mods)",
+             f"base: experimental/final_update/MLV2.TAR {BASE_TAR_SHA}",
+             f"MLV2.TAR  {len(tar)} B  {tsha}", f"libJit.so {len(lj)} B  {sha(lj)}", f"mods: {n_mods}"]
+    lines += [f"  {i['file']:22s} {i['display_name']:22s} {i['bytes']:7d} B  {i['sha256'][:16]}  hooks "
+              f"{i['hook_addrs']}" for i in infos]
+    (OUT / "BUILD_INFO.txt").write_text("\n".join(lines) + "\n")
+    sums = [f"{sha((OUT / f).read_bytes())}  {f}" for f in
+            ("MLV2.TAR", "libJit.so", "manifest.json", "run_a7m3_ram_test.py", "BUILD_INFO.txt")]
+    (OUT / "SHA256SUMS").write_text("\n".join(sums) + "\n")
+    assert snapshot() == before, "production, cinema_update or final_update files changed!"
+    print((OUT / "BUILD_INFO.txt").read_text())
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
