@@ -176,3 +176,58 @@ XDB header before choosing.
 | Text | **found**: `GEN_Label::setText(unsigned)` hook -> `setTextDirect` |
 | Flash Comp slider screen | open |
 | Fn tile / belt icon sizes | open |
+
+## 8. Remaining unknowns closed (2026-12-21, static)
+
+### 8.1 Where the Fn items live - swap two list entries, not Sony's objects
+- `ViewFnMenu` gets its root at open (`viewUnified4 0x19d4bc`): a **static** `CmnViewSettingNode`, built once by
+  the library start-up function `0x1a0815` (in `.init_array`). Root A `0x2a73c0` (82 children, list at
+  **`0x2a05ec`**); root B `0x2a7318` (65 children, list at `0x2a074c`) is used only when Bkup `0x1070316 == 0x3a`.
+- Each list entry is a pointer (`R_ARM_ABS32`, writable `.data`) to a global item in `CautionConfig.so`
+  (`cmnViewSettingNodeRootFlashMode` `0xa73cf4`, `...FlashComp` `0xa7642c`).
+- A Fn slot stores a **list position** (`ViewFnMenu+0x298+8*slot`, filled by the switch at `0x19c5xx`):
+  Flash Comp = 8, Flash Mode = 18 (`0x12`), Wireless Flash = 65 (`0x41`), empty = 82.
+- **Plan:** ON writes our item's address into the list entry (root A `0x2a0634` = position 18; root B `0x2a0794`),
+  after checking the old word equals Sony's item address; OFF writes Sony's address back. Sony's own Flash Mode
+  object, the main menu and the "Function Menu Set." screen are untouched.
+
+### 8.2 How the current option and grey-out are read - one settings manager
+`CmnViewProcessDataMgr` (singleton, vtable `viewUnified2 0x87f718`) forwards by ProcId to an element object
+(`CmnViewProcessDataElementNormal` vtable `0x8a2e88`). Fn menu uses:
+| Manager | Element method | Used for |
+|---|---|---|
+| `+0x0c` | `+0x14 getValue(int&)` | current option -> option whose prop 16 matches (`0x197d9c`) -> tile icon = that option's prop 1 (`0x19a964`) |
+| `+0x24` | `+0x38 isGrayedOut()` | tile greyed (`0x197f1a`) |
+| `+0x2c` | `+0x40 isValueGrayedOut(int)` | option greyed |
+| `+0x44` | `+0x58 setValue(int)` | apply choice (`0x1987ea`, `CmnSettingNodeUtil::setValueToModel`) |
+The manager's element lookup (`0x2f2764`) returns nothing for ProcIds above `0x269`. **Plan:** swap the singleton's
+vtable pointer (one `.bss` word) to a copy whose four entries above answer for our ProcIds and call Sony for all
+others. Data-only, put back on OFF.
+
+### 8.3 Flash Comp is hard-wired; Flash Mode is not
+Comparisons on the slot position in `ViewFnMenu` (every `ldr [..,#0x298]` followed by `cmp`):
+position 8 (Flash Comp) is checked 5 times (`0x19aa14`, `0x19b1da`, `0x19b236`, `0x19b438`, `0x19eed6`) for the
+slider screen. **Positions 18 (Flash Mode) and 65 (Wireless Flash) are never checked**; no position-indexed tables.
+So: Guides -> Flash Mode tile. For False Color either the **Wireless Flash** tile (root A only; clean), or the
+Flash Comp tile plus patches of its 5 slider checks (more risk).
+
+### 8.4 Icons
+- Flash option icons are **70x60** (`image_cmn_43.uxc`, block `0x2e`, compressed `0xe0000000`). A raw
+  RGBA4444 record must pad rows to a multiple of 16 px (Mods Tab Look v3 rule) -> declare width **80**.
+- **`0x8159fe` has exactly one caller, `0x815a82` inside record-by-index `0x815a7c`** (whole-`.text` BL scan).
+  So an icon hook at `0x815a7c` sees every record lookup and coexists with Mods Tab Look (which stays on `0x8159fe`).
+- Free icon slots: `image_DSLR_Only_43.uxc` block `0x66` has 558 index slots, **74 free** (`0xffff`):
+  `0x12,0x19,0x1a` (Mods Tab Look), then `0x22,0x25,0x2c,0x2d,0x33,0x46,0x47,0x9f,0xa0,0xd9..0xe2,...`.
+  Our icon IDs: `0x020cc000 | k`. (Records in a non-existent block never reach the index lookup.)
+
+### 8.5 Text IDs
+The block lookup `0x816528` is bounds-checked (`ldrh [table,#2]` = block count) and returns 0 for a missing block.
+So our text IDs use a block that does not exist (e.g. `0x02fe00xx`, block `0x7f0`): the `GEN_Label::setText`
+hook catches them first, and any other lookup of them fails safely.
+
+### 8.6 Native build - full patch list (all RAM, all reversible)
+1. Our item objects in mod memory (node layout + copy of base vtable `CautionConfig 0x918ec0`).
+2. Data word(s): Fn root list position 18 (and 65 if used) -> our items.
+3. Data word: settings-manager vptr -> our vtable copy.
+4. Code hook: `GEN_Label::setText(unsigned)` `libObj 0x10dcc4` (text).
+5. Code hook: record-by-index `libObj 0x815a7c` (icons).
