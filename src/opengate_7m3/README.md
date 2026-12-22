@@ -118,6 +118,27 @@ The LCD picture window is set by these registers (photo → movie):
 - Still true: while Open Gate is ON, **every 16:9 picture on the LCD** uses the taller window (16:9 photo aspect,
   16:9 playback, other Record Settings). HDMI is untouched.
 
+**Camera a17 (2026-12-22 17:22, log `experimental/fntiles_update/camera_logs/20261222_172237`): the bars got
+thinner, then the camera restarted.** LCD Check: movie stock `0xF3445008 = 003c003c` (60/60) → after Open Gate ON
+`001a001a` (26/26), rows `0x40..0x1ec`, scaler `01ac0140` (428 rows), exactly as predicted. It held after the power
+switch OFF/ON and the Playback repair (`OG_FIX … repair stored=7 final_rb=ok`). After the fetch, the camera
+**restarted by itself while the owner pressed the Guides tile** in the Fn menu (movie mode, Open Gate ON, desqueeze
+on); the MODS tab was gone afterwards (full restart), so no log of the moment exists. This was the first run ever
+of "Open Gate desqueeze on" together with "Guides tile picks": a15 used the guides with Open Gate off (`hud_og`
+class 1), a16 had Open Gate on but never opened the Fn menu. Offline: every guide rectangle stays inside the
+640 × 480 screen with the desqueezed geometry, and the tile code is unchanged since a15. The taller window also
+reaches Sony's own OSD drawing in av-cam (`VDF::VdfSrvcDrawOsdUtility`, through `0x63D79D00` → `0x63D7B3A4`), so a
+Sony-side cause is possible too. **Not found yet.** Isolation test: see the a17b steps below.
+
+**Camera test a17b (isolation, same pack, LCD only):**
+1. Battery out and in. Camera on, XAVC S 4K 24p, dial on **Movie**. Load the pack, press MENU once and close it.
+2. MENU → MODS → **Cinema HUD → Guide Area → 16:9 video**. Close MENU.
+3. Playback → MODS → **Open Gate 3:2 → ON** (LV Desqueeze 1.185x). Leave Playback: thin bars.
+4. Fn → Guides tile: press through all choices, then Grid on/off. **If it restarts here**, the cause is not the HUD's
+   desqueezed drawing (this setting uses the old, tested drawing).
+5. No restart: fetch the logs. Then MENU → MODS → Cinema HUD → Guide Area → **Auto**, close MENU, and press the
+   Guides tile again. **A restart only here** points at the HUD's desqueezed drawing.
+
 **Camera test a17** (test pack `experimental/fntiles_update`, LCD only):
 1. Battery out and in. Camera on, Record Setting XAVC S 4K 24p, dial on **Movie**.
 2. Load the pack, then press **MENU** once and close it.
