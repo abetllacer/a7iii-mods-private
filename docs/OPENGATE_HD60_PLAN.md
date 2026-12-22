@@ -9,8 +9,8 @@ All three variants work at XAVC S HD 59.94p:
 - restore err=0;
 - no Lost CAMOUT_V.
 
-The predicted boot values were confirmed. Details: `experimental/opengate_hd60/README.md`. The squeeze against stock
-is not yet measured on a tripod.
+The predicted boot values were confirmed. Details: `experimental/opengate_hd60/README.md`. Tripod pair (C0006 stock / C0007
+Full P800): vertical squeeze 1.182 (expected 1.183), horizontal 1.000.
 
 ## Starting point
 

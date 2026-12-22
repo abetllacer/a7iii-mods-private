@@ -1,5 +1,20 @@
 # Open Gate HD 60p test — TEST pack (Open Gate a13t, camera-tested 2026-12-23)
 
+## Tripod result (2026-12-23, logs `camera_logs/20261223_003043`, clips C0006 stock / C0007 Full P800) — SQUEEZE CONFIRMED
+
+- Log: ON `mode=60F800 setting=hd60 ... st=ok`; OFF `units restored=93 ... err=0`. C0007 is tagged 3:2
+  (tkhd 1920x1280); C0005 and C0006 are untagged stock 60p.
+- Squeeze: C0007 matches C0006 at **vertical scale 1.182** (expected 1344/1136 = 1.183), horizontal 1.000, and
+  centred within about 6 rows. The match error by vertical scale:
+
+  | Scale | 1.00 | 1.113 | 1.15 | 1.17 | **1.18-1.182** | 1.19 | 1.22 | 1.25 |
+  |---|---|---|---|---|---|---|---|---|
+  | Error | 165.5 | 135.6 | 120.2 | 112.0 | **110.1** | 111.1 | 121.0 | 131.7 |
+
+- C0007: 480 frames at 59.94p, no duplicated frame (the scene was still: every frame differs only by sensor noise,
+  min 0.23), clean bottom rows. The 60p cadence was checked with motion in the first test, below.
+- Desqueeze in the editor: 1.185 (16:9 → 3:2), the same as 1080p 24p.
+
 ## Camera result (2026-12-23, logs `camera_logs/20261223_002348`, clips C0001-C0004) — ALL THREE WORK
 
 The owner saw clean, smooth live view on all three choices.
