@@ -193,6 +193,16 @@ the top site only while the branch is patched and then draws over rows 0..427 (`
    Fn → Grid on and a few Guides: they start at the very top of the picture.
 5. Record about 5 seconds. Playback → Open Gate **OFF** → leave Playback: normal 16:9 bars back. Fetch the logs.
 
+**Camera result a19 (2026-12-22, log `camera_logs/20261222_180608`):** owner: "looks good". `dsq=top:written(top)`,
+`final_rb=ok st=ok`, Cinema HUD `hud_area 00000003` (top geometry), no errors in any log, no restart. Clips C0038 /
+C0039: H.264 3840×2160 23.976p, tkhd 3840×2560 (3:2), full frame. Open Gate was not turned OFF in this run.
+
+**Removing the bottom strip too:** the LCD is 4:3 (640×480) and the picture is 3:2, so a correct 3:2 picture at full
+width is 427 rows and 53 rows are left over; Sony's photo mode has the same strip for the same reason. Sony's layout
+code only describes black bars above and below (emulator, every placement): with no bars the picture is scaled into
+the whole 640×480 screen, which is 12.5% too tall. Filling the screen without distortion would mean showing a 720×480
+picture with 40 px cut off each side, which needs a crop in the display scaler; no such crop is known in this code.
+
 **Camera test a17** (test pack `experimental/fntiles_update`, LCD only):
 1. Battery out and in. Camera on, Record Setting XAVC S 4K 24p, dial on **Movie**.
 2. Load the pack, then press **MENU** once and close it.
