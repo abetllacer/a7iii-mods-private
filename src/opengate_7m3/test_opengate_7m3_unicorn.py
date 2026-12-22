@@ -202,7 +202,8 @@ class Cam(up.ArmMachine):
         ge, tick_ms, ticks, checks, fixed = struct.unpack_from("<IIIHH", raw, 200)
         lock, live, pb_prev, rp_state, nlog = raw[216:221]
         return {"ge": ge, "ticks": ticks, "checks": checks, "fixed": fixed, "lock": lock, "live": live,
-                "pb_prev": pb_prev, "state": rp_state, "nlog": nlog, "dsq_held": raw[187], "applied": raw[16],
+                "pb_prev": pb_prev, "state": rp_state, "nlog": nlog, "dsq_held": raw[187], "dsq_want": raw[221],
+                "applied": raw[16],
                 "pending": raw[25]}
 
     def hub(self):
@@ -389,7 +390,9 @@ class TestOpenGateA7Mods(unittest.TestCase):
         self.assertEqual(vm.write_faults, [])
         self.assertEqual(bytes(img), snap)
         log = vm.run(SYMS["symbols"]["og_cfg"], cfg("R731"), reason=2)
-        self.assertIn("nothing_written", log)
+        self.assertIn(" held=0 ", log)
+        self.assertNotIn("OG_DSQ", log)                          # nothing held: a pick writes nothing
+        self.assertEqual(vm.write_faults, [])
         self.assertEqual(bytes(img), snap)
 
     def test_playback_apply_and_restore(self):
@@ -730,14 +733,87 @@ class TestOpenGateHooks(unittest.TestCase):
         self.assertEqual(bytes(img), bytes(up.stock_image()))
         self.assertEqual(vm.tkhd(3840, 2160)[1], 2160 << 16)
 
-    def test_cfg_logs_options_and_writes_nothing(self):
+    def test_cfg_logs_options_and_tag_needs_no_write(self):
         vm, img, log = self.on()
         before = bytes(img)
-        log = vm.run(SYMS["symbols"]["og_cfg"], (1, 1, 0, 0), reason=2)
-        self.assertIn(" hooks(cfg) dsq=centred tag=off live=1", log)
-        self.assertIn("desqueeze: Mod Status OFF and ON in Playback", log)
-        self.assertEqual(bytes(img), before)                     # the branch changes only at OFF / ON
+        log = vm.run(SYMS["symbols"]["og_cfg"], (0, 1, 0, 0), reason=2)   # tag Off only
+        self.assertIn(" hooks(cfg) dsq=top tag=off live=1", log)
+        self.assertIn("desqueeze: now in Playback or a photo mode", log)
+        self.assertNotIn("OG_DSQ", log)                          # the layout did not change: nothing to do
+        self.assertEqual(bytes(img), before)
         self.assertEqual(vm.tkhd(3840, 2160)[1], 2160 << 16)     # tag Off now
+
+    def test_a10_dsq_pick_applies_at_once_in_stills(self):
+        """a10: Top -> Centred -> Off -> Top from the menu, in a photo mode: only the two layout sites move."""
+        vm, img, log = self.on()
+        snap = bytes(img)
+        steps = [(1, "top->centred", "written(centred)", "centred"), (2, "centred->off", "written(stock)", False),
+                 (0, "off->top", "written(top)", True)]
+        for b, chg, res, lay in steps:
+            with self.subTest(pick=chg):
+                log = vm.run(SYMS["symbols"]["og_cfg"], (b, 0, 0, 0), reason=2)
+                self.assertIn("OG_DSQ change=" + chg, log)
+                self.assertIn(" gate=ok (photo)", log)
+                self.assertIn(" dsq=" + res, log)
+                self.assertTrue(img == expected("R726", dsq=lay))
+                self.assertEqual(writes_outside(bytearray(snap), img, unit_bytes("R726", dsq=True)), [])
+        log = vm.run(SYMS["symbols"]["og_cfg"], (0, 0, 0, 0), reason=2)    # same pick again: nothing
+        self.assertNotIn("OG_DSQ", log)
+        log = vm.run(vm.m["off"], (0, 0, 0, 0), reason=0)
+        self.assertIn(" dsq=written(stock)", log)
+        self.assertTrue(img == up.stock_image())
+
+    def test_a10_dsq_pick_from_option_off_at_on(self):
+        vm, img, log = self.on(dsq=2)
+        log = vm.run(SYMS["symbols"]["og_cfg"], (1, 0, 0, 0), reason=2)
+        self.assertIn("OG_DSQ change=off->centred", log)
+        self.assertTrue(img == expected("R726", dsq="centred"))
+
+    def test_a10_dsq_pick_in_movie_is_deferred(self):
+        vm, img, log = self.on()
+        vm.stills = False                                        # MENU opened in movie mode
+        snap = bytes(img)
+        log = vm.run(SYMS["symbols"]["og_cfg"], (1, 0, 0, 0), reason=2)
+        self.assertIn("OG_DSQ change=top->centred", log)
+        self.assertIn(" st=refused_not_stills", log)
+        self.assertIn(" dsq=deferred (written at the next Playback entry", log)
+        self.assertEqual(bytes(img), snap)
+        vm.rec = 1                                               # recording: deferred too, nothing written
+        vm.stills = True
+        log = vm.run(SYMS["symbols"]["og_cfg"], (2, 0, 0, 0), reason=2)
+        self.assertIn(" st=refused_recording", log)
+        self.assertEqual(bytes(img), snap)
+
+    def test_a10_dsq_pick_not_held_writes_nothing(self):
+        img = up.stock_image()
+        vm = HookCam(img, stills=False)
+        log = vm.run(vm.m["on"], (0, 0, 0, 0))                   # refused in movie mode: nothing held
+        log = vm.run(SYMS["symbols"]["og_cfg"], (1, 0, 0, 0), reason=2)
+        self.assertNotIn("OG_DSQ", log)
+        self.assertTrue(img == up.stock_image())
+
+    def test_a10_dsq_pick_foreign_site_refused(self):
+        vm, img, log = self.on()
+        img[TOP_PA - PA0 + 4] ^= 0xFF                            # a context byte next to the top site changed
+        snap = bytes(img)
+        log = vm.run(SYMS["symbols"]["og_cfg"], (1, 0, 0, 0), reason=2)
+        self.assertIn(" dsq=refused(foreign)", log)
+        self.assertEqual(bytes(img), snap)
+        self.assertEqual(vm.rp()["dsq_want"], 2)                  # still top: the next Playback check sees top
+
+    def test_a10_dsq_pick_waits_for_the_repair_lock(self):
+        vm, img, log = self.on()
+        snap = bytes(img)
+        vm.mu.mem_write(vm.bss_va + 216, b"\x01")             # a Playback-entry check holds the lock
+        n = len(vm.naps)
+        log = vm.run(SYMS["symbols"]["og_cfg"], (1, 0, 0, 0), reason=2)
+        self.assertIn(" busy (the power-on check did not finish in 0.5 s) nothing_written: pick it again", log)
+        self.assertEqual(vm.naps[n:], [10] * 50)
+        self.assertEqual(bytes(img), snap)
+        vm.mu.mem_write(vm.bss_va + 216, b"\x00")
+        log = vm.run(SYMS["symbols"]["og_cfg"], (1, 0, 0, 0), reason=2)
+        self.assertIn(" dsq=written(centred)", log)
+        self.assertEqual(vm.rp()["lock"], 0)
 
 
 REGLIST = [u for u in up.units_of("R726", NTSC) if 0x046F0000 <= u["pa"] < 0x046F2000]
@@ -917,6 +993,36 @@ class TestOpenGateRepair(unittest.TestCase):
         self.assertNotIn(" dsq=", log)
         self.assertEqual(dsq_bytes(img), DSQ_STOCK)
         self.assertTrue(img == expected("R726", dsq=False))
+
+    def test_a10_deferred_pick_written_at_playback_entry(self):
+        """a10: picked in movie mode (MENU), written by the next Playback-entry check; Off too."""
+        vm, img, log = self.on()
+        vm.pb = 0
+        log = vm.run(SYMS["symbols"]["og_cfg"], (1, 0, 0, 0), reason=2)
+        self.assertIn(" dsq=deferred", log)
+        self.assertTrue(img == expected("R726", dsq=True))       # still top
+        log = self.enter_playback(vm)
+        self.assertIn(" dsq=top", log)                           # what the check saw
+        self.assertIn(" repair stored=0 dsq=written(centred) final_rb=ok st=ok", log)
+        self.assertTrue(img == expected("R726", dsq="centred"))
+        vm.pb = 0
+        log = vm.run(SYMS["symbols"]["og_cfg"], (2, 0, 0, 0), reason=2)
+        log = self.enter_playback(vm)
+        self.assertIn(" dsq=written(stock)", log)
+        self.assertTrue(img == expected("R726", dsq=False))
+        self.assertEqual(self.enter_playback(vm), "")            # done: quiet afterwards
+        power_cycle(img)                                         # power-on: units repaired, sites stay stock
+        log = self.enter_playback(vm)
+        self.assertIn(" repair stored=7 final_rb=ok st=ok", log)
+        self.assertTrue(img == expected("R726", dsq=False))
+
+    def test_a10_pick_in_playback_writes_now(self):
+        vm, img, log = self.on()                                 # Playback open (pb=1), not a photo mode
+        log = vm.run(SYMS["symbols"]["og_cfg"], (1, 0, 0, 0), reason=2)
+        self.assertIn(" gate=ok (playback)", log)
+        self.assertIn(" dsq=written(centred)", log)
+        self.assertTrue(img == expected("R726", dsq="centred"))
+        self.assertEqual(vm.rp()["lock"], 0)
 
     def test_off_clears_slot_then_tick_is_quiet(self):
         vm, img, log = self.on()

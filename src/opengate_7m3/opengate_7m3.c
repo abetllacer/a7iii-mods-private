@@ -153,8 +153,9 @@
  *     the restore (a battery pull reloads av-cam from flash).
  *   - Mode B units inside av-cam code (enc_ch_size, strip_w_imm; OG_AV_CODE) are written through the data alias
  *     without av-cam I-cache maintenance: the log reports them as "icache=unverified"; their readback proves only the data side.
- * Menu presses only record the selection (og_cfg writes nothing); the selection is applied on the next mod ON
- * (toggle the mod OFF and ON).
+ * Menu presses only record the selection; the selection is applied on the next mod ON (toggle the mod OFF and ON).
+ * a10 exception: LV Desqueeze (og_cfg_dsq) moves only the two display-layout sites at once, in a photo mode or
+ * Playback; picked in movie mode, the next Playback entry writes it (the repair tick).
  * Timing: write in stills, before entering 4K movie (T14 and the descriptor are read only at 4K entry). Restore
  * (mod OFF, or a mode change) in stills too: on hardware, turning A1 OFF in movie mode was followed by a camera
  * restart. The mod cannot see the movie/REC state, so it logs the instruction and the operator must follow it.
@@ -168,7 +169,7 @@
 #ifndef OG_DEV_MENU
 #define OG_DEV_MENU 0
 #endif
-#define OG_A7MODS_BUILD "a7mods-a9"
+#define OG_A7MODS_BUILD "a7mods-a10"
 
 #define OG_MAGIC 0x4f473733u /* "OG73" */
 
@@ -2347,9 +2348,90 @@ static void og_run(int on, int reason) {
 
 __attribute__((visibility("default"))) void og_on(int reason) { og_run(1, reason); }
 __attribute__((visibility("default"))) void og_off(int reason) { og_run(0, reason); }
-/* Menu press on a submenu item: record and log the selection only. Every press of the cycling Mode item calls this,
- * so writing here would apply each intermediate mode in turn; the selection is applied on the next og_on
- * (toggle the mod OFF and ON). */
+/* a10: LV Desqueeze takes effect without Open Gate OFF/ON. Only while R726 is held and nothing is pending; only the
+ * two av-cam layout sites (display code, each intermediate state valid, see dsq_put) and only through dsq_put
+ * (context bytes checked, read back). Same rules as ON/OFF: a photo mode or Playback, not recording, the av-cam
+ * identity, one store path at a time (repair lock). Picked anywhere else (movie mode with MENU open): the choice is
+ * kept and the Playback-entry check (og_repair, ds_need) writes it at the next Playback press. A readback mismatch
+ * puts the previous layout back; if that fails too, the mode stays held as pending and OFF restores it. */
+static void og_cfg_dsq(void) {
+    if (!og_hooks_live()) return;                   /* not held: the next ON applies the selection */
+    int want = dsq_want_of(ST->cfg[CFG_DSQ]);
+    int cur = ST->dsq_want;
+    if (want == cur && (ST->dsq_held || want == DSQ_W_OFF)) return;
+    lbuf_t l;
+    l.n = 0;
+    lb_str(&l, "OG_DSQ" OG_BUILD_TAG " change="); lb_str(&l, dsq_want_name(cur));
+    lb_str(&l, "->"); lb_str(&l, dsq_want_name(want));
+#if !defined(OG_HOST_SIM)
+    int got = og_lock_try();
+    for (int i = 0; !got && i < 50; i++) {
+        og_nap_ms(10);
+        got = og_lock_try();
+    }
+    if (!got) {
+        lb_str(&l, " busy (the power-on check did not finish in 0.5 s) nothing_written: pick it again");
+        lb_flush(&l);
+        return;
+    }
+#endif
+    lb_flush(&l);
+    if (og_gate_state() < 0) {                      /* logs its gate line */
+        ST->dsq_want = (uint8_t)want;
+        ST->dsq_held = 1u;                          /* the Playback-entry check brings the sites to dsq_want */
+#if !defined(OG_HOST_SIM)
+        if (ST->rp_state == RP_STOPPED)
+            log1(" dsq=kept (repairs are stopped: Playback, then Open Gate OFF and ON)", "");
+        else
+#endif
+            log1(" dsq=deferred (written at the next Playback entry: press Playback once)", "");
+    } else {
+        lbuf_t m;
+        m.n = 0;
+        pg_t g;
+        g.page = 0xffffffffu;
+        g.va = (volatile uint8_t *)0;
+        g.maps = 0;
+        g.prot = 1;
+        g.fd = open_devmem(&m);
+        if (g.fd < 0) {
+            lb_str(&m, " st=open_err nothing_written");
+            lb_flush(&m);
+        } else if (!oril_ok(&g)) {
+            pg_drop(&g);
+            lb_str(&m, " st=refused_avcam_id nothing_written");
+            lb_flush(&m);
+            sc3(6, g.fd, 0, 0);
+        } else {
+            pg_drop(&g);
+            g.prot = 3;
+            int r = dsq_put(&g, want);
+            lb_dsq(&m, " dsq=", r);
+            if (r >= 0) {
+                ST->dsq_want = (uint8_t)want;
+                ST->dsq_held = 1u;
+            } else if (r == -2) {
+                int b = dsq_put(&g, cur);
+                lb_dsq(&m, " back=", b);
+                if (b < 0) {
+                    ST->pending = 1;                /* hooks pass through; OFF restores what is still held */
+                    lb_str(&m, " st=held_pending (Playback, then Open Gate OFF)");
+                }
+            }
+            lb_str(&m, " maps="); lb_dec(&m, g.maps);
+            pg_drop(&g);
+            sc3(6, g.fd, 0, 0);
+            lb_flush(&m);
+        }
+    }
+#if !defined(OG_HOST_SIM)
+    og_lock_give();
+#endif
+}
+
+/* Menu press on a submenu item: record and log the selection. Every press of the cycling Mode item calls this,
+ * so writing the mode here would apply each intermediate mode in turn; the mode options are applied on the next
+ * og_on (toggle the mod OFF and ON). a10: LV Desqueeze is the exception (og_cfg_dsq). */
 __attribute__((visibility("default"))) void og_cfg(int reason) {
     lbuf_t l;
     l.n = 0;
@@ -2363,10 +2445,11 @@ __attribute__((visibility("default"))) void og_cfg(int reason) {
     lb_str(&l, " pal="); lb_str(&l, og_cfgv(CFG_PAL) == 1 ? "allow" : "refuse");
     lb_str(&l, " rcfit="); lb_rcfit(&l, og_cfgv(CFG_RCFIT));
     lb_str(&l, " held="); lb_mode(&l, ST->magic == OG_MAGIC ? ST->applied : 0);
-    lb_str(&l, " nothing_written (apply: toggle the mod OFF and ON)");
+    lb_str(&l, " (mode options: toggle the mod OFF and ON)");
     lb_flush(&l);
     lb_str(&l, " hooks(cfg)");
     og_hooks_log(&l);
-    lb_str(&l, " (tag: next clip; desqueeze: Mod Status OFF and ON in Playback)");
+    lb_str(&l, " (tag: next clip; desqueeze: now in Playback or a photo mode, else at the next Playback entry)");
     lb_flush(&l);
+    og_cfg_dsq();
 }

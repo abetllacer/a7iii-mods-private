@@ -193,6 +193,14 @@ the top site only while the branch is patched and then draws over rows 0..427 (`
    Fn → Grid on and a few Guides: they start at the very top of the picture.
 5. Record about 5 seconds. Playback → Open Gate **OFF** → leave Playback: normal 16:9 bars back. Fetch the logs.
 
+**a10 (a7mods-a10, test pack fntiles-test-a20, 2026-12-22): LV Desqueeze changes from the menu.** Owner: "Centered
+is not changing when selected". Log `camera_logs/20261222_183908`: each pick logged `OG_CFG ... nothing_written` — up to
+a9 a menu press only stored the choice until Open Gate OFF/ON. Now a pick of Top / Centred / Off moves the two layout
+sites at once when MENU is open in a photo mode or in Playback (same gate as ON/OFF, repair lock, av-cam identity,
+context bytes, read-back; a mismatch puts the previous layout back). Picked in movie mode, it is kept and written at
+the next Playback entry (the power-on check). Log line `OG_DSQ change=top->centred ... dsq=written(centred)` or
+`dsq=deferred`. 70 Unicorn tests (8 new). Not yet on the camera.
+
 **Camera result a19 (2026-12-22, log `camera_logs/20261222_180608`):** owner: "looks good". `dsq=top:written(top)`,
 `final_rb=ok st=ok`, Cinema HUD `hud_area 00000003` (top geometry), no errors in any log, no restart. Clips C0038 /
 C0039: H.264 3840×2160 23.976p, tkhd 3840×2560 (3:2), full frame. Open Gate was not turned OFF in this run.

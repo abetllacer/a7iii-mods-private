@@ -45,7 +45,7 @@ sys.path.insert(0, str(ROOT))
 import build_custom_pack as bcp  # noqa: E402
 
 OUT = ROOT / "experimental" / "fntiles_update"
-VERSION = "fntiles-test-a19"
+VERSION = "fntiles-test-a20"
 BASE = ROOT / "experimental" / "final_update"
 BASE_TAR_SHA = "eab022e2c911c4cfce109585407108c1d3bc2b2e14a6b7c5fec1350bbc1f5cdc"
 CINEMA = ROOT / "experimental" / "cinema_update"
@@ -57,7 +57,7 @@ REPLACE = {   # name: (build output, pinned sha, sha of the final build's copy)
                       "e21eaffef816f8240c438773ad45e4eba7be1e77772610d7940c2812adf92074",    # a19: top layout geometry (og 3)
                       "31c671641382f3a27820bce6b88467cdf9a0801a09c01c5fbb6a1e0cbe2a642b"),
     "OpenGate7M3.mod": (ROOT / "src" / "opengate_7m3" / "build" / "OpenGate7M3.mod",
-                        "051d8935e099aead5e7c5275c9c7d2b490d38fb598e2f5634ce555c2519e4e9a",  # a7mods-a9: LV Desqueeze Top site
+                        "3ad4f7f128dc65e651a19aa40f9cd800d4b272d31df607016d7de36a330a0ddb",  # a7mods-a10: LV Desqueeze pick applies at once
                         "7429210bf237daa7ce37c2c3a1c814c41609d899850284f8fc91928af2ec3499"),
 }
 ADD = [   # (name, build output, pinned sha), appended in this order
