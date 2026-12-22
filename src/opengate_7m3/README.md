@@ -70,7 +70,38 @@ The LCD picture window is set by these registers (photo → movie):
   `+0x10..+0x16` rows); it is filled by `0x63a741a0` (first row = margin + base, base table copied by
   `0x63a7a8b0`), called from `0x63d7cb46` ← `0x63d7ce9c` (layout top level), whose margin struct (`sp+0x10c`)
   is filled by the layout routine `0x635da380`. `0x63a4d258` writes `0xF3440430` (caller `0x63d7d9e8`). Where the
-  movie margin of 60 is chosen is **not found yet**.
+  movie margin of 60 is chosen: see the next section.
+
+### Where Sony picks the movie LCD window (offline trace, 2026-12-22, av-cam 4.04)
+
+- The layout routine `0x635DA380` has two outputs. **Output 0 is HDMI**: it searches the 26-entry HDMI timing table
+  at `0x63DD5D58` (27 / 74.25 / 148.5 MHz) and calls the bar chooser `0x63D7B354` with flag 0, which goes to
+  `0x63D7B338`, **the site a6 patched**. The other output (LCD/EVF; it goes on to `0x63D7CB46` → `0x63A741A0`, which
+  writes the `0xF3445xxx` window registers) calls `0x63D7B354` with flag 1, which goes to **`0x63D7B202`**. So a6
+  changed the HDMI bars, and that is why the LCD never moved. (The earlier note "HDMI goes to `0x63D7B202`" was
+  wrong.)
+- `0x63D7B202` picks the bars from three inputs: a display-type global (getter `0x63A5E2D4`; 0 on this LCD), the
+  picture aspect code at info +4 (layout context +0x34, from `VDF::set_vph_aspect_info`: 0 = 4:3, 1 = 16:9,
+  2 = 3:2) and a placement global (getter `0x63A5E2C8`; 1 = centred, 9 = top with info strip). For display type 0:
+  - 16:9 → `0x63A6E8E4`: centred = H / 8 top and bottom = **60 / 60** on the 480-row raster (movie, as measured).
+  - 3:2 → `0x63A6E918`: centred = H / 18 = **26 / 26**; top = 0 / 52 for 640 × 480 (photo, exactly as measured;
+    the a6 path has no 0 / 52 case).
+- The rest follows the margins by itself: `0x63D7B16E` sets the window height to 480 − top − bottom, `0x63A73D54`
+  writes that height to the scaler output `0xF3440430`, and `0x63D7BDD4` computes the scale ratio by division
+  (input × 4096 / output), not from a per-mode table.
+- The layout records are filled at run time (all zero in the binary), so a data patch would have to follow every
+  rebuild. A code patch is steadier.
+- **Proposed site (not built yet):** VA `0x63D7B22E` (PA `0x03D7B22E`), Thumb `beq` `03 d0` → `05 d0`: a 16:9
+  picture on display type 0 takes the 3:2 case. 12-byte context at `0x63D7B22A`: `43 68 01 2b 03 d0 06 d3 02 2b 0e
+  d1` (only one match in av-cam). Expected in movie: margins 26 / 26 (`0x5008` = `001a001a`, `0x5014` =
+  `00400040`, `0x5018` = `01ec01ec`), window and scaler 428 rows. The
+  540-line picture is scaled into 428 rows instead of 360, a ×1.189 stretch; R726 squeezes by ×1.185.
+- Same scope as a6, now on the LCD: while held, **every 16:9 picture on the LCD** uses the 3:2 window (16:9 photo
+  aspect, 16:9 playback, other Record Settings). HDMI is untouched. The EVF probably follows too (same chooser, same
+  display-type global; its registers were not read). `0x63D79D00` → `0x63D7B3A4` uses the same chooser with a
+  640 × 480 raster (probably on-screen coordinate mapping), so it sees the same window as the picture.
+- To build: move the desqueeze site in `opengate_7m3.c` (`OG_DSQ_*`) and in Cinema HUD's `dsq_read` (`DSQ_*`) to
+  the new address and bytes, and check HUD's desqueezed geometry against rows 26..453 of the 480-row raster.
 
 ## a7: power-on repair (2026-12-22, pack a14, camera-confirmed)
 
@@ -125,7 +156,8 @@ slot; the hub itself stays installed (never NULL).
 
 **Camera a14 (2026-12-22):** the branch was written (`dsq=on:written(patched)`) and Cinema HUD saw it
 (`hud_area 2`), but the movie live view on the LCD never changed, before or after a power switch OFF/ON. The power
-cycle restarts the camera core, so this is not stale I-cache. Offline after the run: the branch's only caller
+cycle restarts the camera core, so this is not stale I-cache. **Later trace (2026-12-22): `0x63D7B338` is the HDMI
+path; the LCD uses `0x63D7B202`. See "Where Sony picks the movie LCD window".** Offline after the run: the branch's only caller
 (`0x63D7B354`) takes the aspect route only when the layout's manual window (info+0x14 / +0x18, copied from the
 layout context +0x58..+0x5E) is zero; otherwise it goes to `0x63D7B12E`, and HDMI goes to `0x63D7B202`. a5 forced
 the manual window and a6 changed the aspect route: neither moved the picture, so the movie live view on the LCD is
