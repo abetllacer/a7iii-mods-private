@@ -1,17 +1,17 @@
 {
   "target": "ILCE-7M3",
   "firmware": "4.04",
-  "version": "fntiles-test-a17",
+  "version": "fntiles-test-a18",
   "stable": false,
   "base": "final_update MLV2.TAR eab022e2c911c4cfce109585407108c1d3bc2b2e14a6b7c5fec1350bbc1f5cdc",
   "files": {
     "MLV2.TAR": {
       "bytes": 389120,
-      "sha256": "eb23b9c5e20f043dac7fbd52807df89956241d777fe3e10637e89c4fec8b3ba4"
+      "sha256": "6470030a38375f15fdafea14f57b7daea3d259a43b801a98ca96d1b3fc2d7be4"
     },
     "libJit.so": {
       "bytes": 17116,
-      "sha256": "8888941d7109f470f7b6445c50c91500bd6bfc7a614b462d2436d5eb15033050"
+      "sha256": "079b0639514541c4be08aafa09d24607c380a11d59c74f9e818a4ad4b1fd8571"
     },
     "Pro422Advanced.mod": {
       "display_name": "Pro 422 Advanced",
@@ -20,8 +20,8 @@
     },
     "CinemaHUD.mod": {
       "display_name": "Cinema HUD",
-      "bytes": 8312,
-      "sha256": "22992ebfa0955d7ee65a8afe58d5e7f27d7e20e260346189c14754078a73f567"
+      "bytes": 8228,
+      "sha256": "e7b38cb61cb1556ed175972dbbea6fa5203a0aa8378a7d38e12fdec7f715d58d"
     },
     "Face120p.mod": {
       "display_name": "Face Track 120p",

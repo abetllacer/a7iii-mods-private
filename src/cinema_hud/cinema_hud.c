@@ -275,8 +275,11 @@ void hud_post_render_cb(void)
 
     cg_rect_t fr, cr;
     if (grd) {
-        /* rule of thirds over the recorded picture, 1 px light grey lines (drawn first: guides stay on top) */
-        const hud_gpu_color_t grey = { 0xffu, 0xffu, 0xffu, 0xccu };
+        /* rule of thirds over the recorded picture, 1 px solid white lines (drawn first: guides stay on top). Solid on
+         * purpose (a18): Sony's offscreen buffer is not cleared every frame, so a see-through line is blended onto
+         * itself again and again and looks different after each Sony repaint (the a17b grid blinked); an opaque line
+         * comes out the same every time, like the guides and the red frame. */
+        const hud_gpu_color_t grey = { 0xffu, 0xffu, 0xffu, 0xffu };
         cg_rect_t pr;
         cg_picture_rect((int)s->og, &pr);
         for (int i = 1; i <= 2; i++) {
@@ -309,7 +312,8 @@ void hud_post_render_cb(void)
 #define BUSY_MIN 36
 static int is_ours(uint16_t px)
 {
-    return px == CD_RED || px == CD_YELLOW || px == CD_CYAN || px == CD_WHITE;   /* white = thirds */
+    return px == CD_RED || px == CD_YELLOW || px == CD_CYAN || px == CD_WHITE ||
+           px == 0xffffu;                                                 /* solid white = thirds (a18) */
 }
 
 static int overlay_busy(volatile const uint16_t *fb)
@@ -431,7 +435,8 @@ static void pr_register(volatile struct hud_state *s)
 
 /* Fn tile (FnTiles: Flash Mode tile in movie mode) = the Social Guide: 0 Off, 1 1:1, 2 4:5, 3 9:16. Called by Sony's
  * Fn menu on its UI thread. The pick takes effect in the very next frame (read at draw time), and Sony is asked to
- * redraw the whole screen so no part of the old guide stays. */
+ * redraw the whole screen so no part of the old guide stays. No /dev/mem reads in here (a18): the geometry is the
+ * one hud_step refreshes every second, so a tile press runs no system call inside Sony's Fn menu. */
 __attribute__((used)) int hud_tile_get(void)
 {
     volatile struct hud_state *s = S;
@@ -443,7 +448,6 @@ __attribute__((used)) int hud_tile_set(int v)
     volatile struct hud_state *s = S;
     if (v < 0 || v >= CG_SOCIAL_N) return 0;
     if (s->magic != HUD_MAGIC || !s->on) return 0;
-    if (v) og_update(s, cs_now_ms());   /* fresh geometry for the first frame of the new guide */
     uint32_t old = s->guide;
     s->guide = (uint32_t)v;
     __sync_synchronize();
@@ -464,7 +468,6 @@ __attribute__((used)) int hud_grid_set(int v)
     volatile struct hud_state *s = S;
     if (v < 0 || v > 1) return 0;
     if (s->magic != HUD_MAGIC || !s->on) return 0;
-    if (v) og_update(s, cs_now_ms());
     uint32_t old = s->grid;
     s->grid = (uint32_t)v;
     __sync_synchronize();

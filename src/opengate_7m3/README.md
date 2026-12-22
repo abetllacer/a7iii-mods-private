@@ -139,6 +139,20 @@ Sony-side cause is possible too. **Not found yet.** Isolation test: see the a17b
 5. No restart: fetch the logs. Then MENU → MODS → Cinema HUD → Guide Area → **Auto**, close MENU, and press the
    Guides tile again. **A restart only here** points at the HUD's desqueezed drawing.
 
+**Camera a17b (2026-12-22, log `camera_logs/20261222_174225`): no restart.** Guide Area was set to 16:9 video
+(`hud_cfg 00021200`) and never back to Auto, so the HUD drew the old 640 × 360 geometry (rows 60..420) over the
+taller picture (rows 26..454); the photos measure exactly that. All 14 Guides choices and the Grid tile were pressed
+twice through, plus a recording, with desqueeze on. So desqueeze + Sony's Fn menu + tile presses did not restart the
+camera; step 5 (Auto) was not run. The grid **blinked**: the HUD drew on every Sony frame (`hud_pr` e.g. `00da00da` =
+218 calls / 218 drawn in 10 s), so the lines were never switched off. The grid was the only see-through drawing
+(alpha 0xcc); Sony's offscreen buffer is not cleared every frame, so a see-through line is blended onto itself and
+changes after each Sony repaint. **a18:** solid white thirds, and Guides / Grid tile presses no longer read /dev/mem
+inside Sony's Fn menu (in Auto they did, twice per press; a17's restart was in Auto).
+
+**Camera test a18** (pack `fntiles-test-a18`, LCD only): as a17 steps 1–5 with Cinema HUD → Guide Area → **Auto**;
+then Fn → Guides and Grid tiles, all choices. Check: the grid reaches the top and bottom of the taller picture and
+does not blink; no restart. Fetch the logs.
+
 **Camera test a17** (test pack `experimental/fntiles_update`, LCD only):
 1. Battery out and in. Camera on, Record Setting XAVC S 4K 24p, dial on **Movie**.
 2. Load the pack, then press **MENU** once and close it.

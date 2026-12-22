@@ -88,7 +88,7 @@ def crop_rect(an, ad, og):
 
 SOCIAL = {1: (1, 1), 2: (4, 5), 3: (9, 16), 4: (9, 16), 5: (4, 5), 6: (1, 1),
           7: (4, 3), 8: (13, 9), 9: (14, 9), 10: (15, 9), 11: (166, 100), 12: (185, 100), 13: (235, 100)}
-COL_WHITE = (255, 255, 255, 204)
+COL_WHITE = (255, 255, 255, 255)   # solid since a18 (see-through lines blinked on camera)
 
 
 def thirds(og):
