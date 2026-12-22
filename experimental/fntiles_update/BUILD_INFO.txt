@@ -1,9 +1,9 @@
 EXPERIMENTAL Fn Tiles test pack (final build + Fn Tiles; False Color and Cinema HUD with the Fn tile mailbox). Not a release.
-camera: Fn Tiles a2 shows both tiles (title, icon) but a press did nothing; a3 (press steps the tile) and the dial path not camera-tested
+camera: Fn Tiles a3 tiles show and select, but no choice reached the mods (Fn view uses viewUnified4's own manager); a4 not camera-tested
 left out for this test only: NoTvNag.mod (loader limit 12 mods)
 base: experimental/final_update/MLV2.TAR eab022e2c911c4cfce109585407108c1d3bc2b2e14a6b7c5fec1350bbc1f5cdc
-MLV2.TAR  368640 B  b6ac9a0741f68a055e23169c04f4478d53842fb7e8b25d7c21fe3c481017c5b6
-libJit.so 17116 B  d872f08a01b0e560024d76691306e91512ea82dfeb2043bc5b675b0f758ccd5d
+MLV2.TAR  368640 B  6d9c2fe9683a32f7fdf60fb75df4d562c4005cb049fd242b412301d92146ef8a
+libJit.so 17116 B  27ffbeb0a410d6c32bf4cac98466659dac195f98e7a277ab6d1513cff62e8bc1
 mods: 12
   Pro422Advanced.mod     Pro 422 Advanced          6220 B  39aac775fcbbf110  hooks []
   CinemaHUD.mod          Cinema HUD                5596 B  72c341be4726739f  hooks []
@@ -16,4 +16,4 @@ mods: 12
   ModsTabLook.mod        Mods Tab Look             1996 B  d3c6cf786da79235  hooks ['0x06ad59fe']
   OpenGate7M3.mod        Open Gate 3:2            49244 B  7429210bf237daa7  hooks ['0x055cf464', '0x065140fa', '0x06562da4', '0x07e06914']
   FalseColor.mod         False Color              12852 B  61b604f16d3bc53b  hooks []
-  FnTiles.mod            Fn Tiles                 13388 B  1a55c611d9979e71  hooks ['0x063cdcc4', '0x06ad5a7c']
+  FnTiles.mod            Fn Tiles                 13980 B  7f9f39a43091581a  hooks ['0x063cdcc4', '0x06ad5a7c']

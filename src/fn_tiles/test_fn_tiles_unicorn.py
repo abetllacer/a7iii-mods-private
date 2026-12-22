@@ -46,6 +46,8 @@ SLOT_SIZE = 20                                      # struct fnt_slot (fnt_page.
 DATA_OFF = 0x600                                    # FNT_DATA_OFF (fnt_page.h)
 VIEW_VPTR, PRESS_RET, REDRAW = VU4 + 0x292190, VU4 + 0x19AFCF, VU4 + 0x199E34   # ViewFnMenu (press stub, a3)
 GOT_VIEW = VU4 + 0x29E370
+MGR4, GUARD4 = VU4 + 0x2A4E58, VU4 + 0x2A4E54        # viewUnified4's own settings manager (the Fn view uses it, a4)
+GOT_MGR4, GOT_GUARD4 = VU4 + 0x29D074, VU4 + 0x29E778
 
 # fake addresses (hooked)
 F_GET_FC, F_SET_FC, F_GET_G, F_SET_G = FAKE + 0x00, FAKE + 0x10, FAKE + 0x20, FAKE + 0x30
@@ -188,6 +190,9 @@ class Cam:
         self.w32(LIST + 4 * 18, ITEM_FLASH)
         self.w32(DB, 0x00660000)                            # u16 at +2 = image block 0x66
         self.w32(GOT_VIEW, VU4 + 0x292188)                  # R_ARM_RELATIVE: ViewFnMenu class table
+        self.w32(GOT_MGR4, MGR4)                            # R_ARM_RELATIVE: vu4's manager instance and its guard
+        self.w32(GOT_GUARD4, GUARD4)
+        self.build_mgr4()                                   # a viewUnified4 screen already used it (default)
 
     # ---- hooks ----
     def _wr(self, uc, access, addr, size, value, ud):
@@ -320,10 +325,15 @@ class Cam:
     def press(self, proc, view, lr=PRESS_RET):
         """ViewFnMenu action 0x11 (+0x19af8c): mgr->vtable[+0x58](mgr, procId, 3) with the view in r4."""
         self.lib_writes.clear()
-        return self.run_from(self.r32(self.r32(MGR) + 0x58), (MGR, proc, 3), lr, view)
+        return self.run_from(self.r32(self.r32(MGR4) + 0x58), (MGR4, proc, 3), lr, view)
 
     def call(self, sym, *args):
         return self.run(MOD_BASE + SYMS["symbols"][sym], *args)
+
+    def build_mgr4(self):
+        """viewUnified4 +0xa76a4 on its first call: CmnViewProcessDataMgr constructor, then the guard bit."""
+        self.w32(MGR4, MGR_VT + 8)
+        self.w32(GUARD4, 1)
 
     def on(self):
         self.lib_writes.clear()
@@ -341,8 +351,8 @@ class Cam:
         self.run(self.r32(self.r32(ROOT) + 8), ROOT, 0, 0)
         return list(self.lib_writes)
 
-    def mgr(self, slot, *args):
-        return self.run(self.r32(self.r32(MGR) + slot), MGR, *args)
+    def mgr(self, slot, *args, obj=MGR):
+        return self.run(self.r32(self.r32(obj) + slot), obj, *args)
 
     def page(self):
         return self.r32(self.bss)
@@ -366,7 +376,7 @@ class Cam:
             return self.r32(page + DATA_OFF + 4 * names.index(field))
         base = page + DATA_OFF + 4 * len(names) + SLOT_SIZE * 4
         cnt = ["n_init", "n_movie", "n_swap", "n_track", "n_skip", "n_get", "n_set", "n_pass", "last_movie", "icons",
-               "icon_len", "n_press", "n_redraw", "n_press_skip", "vu4", "nopt"]
+               "icon_len", "n_press", "n_redraw", "n_press_skip", "vu4", "mgr4", "n_mgr4", "nopt"]
         return self.r32(base + 4 * cnt.index(field))
 
     def slot(self, i):
@@ -406,11 +416,13 @@ class TestFnTiles(unittest.TestCase):
                                          capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
-    def test_03_on_writes_two_words_only(self):
+    def test_03_on_writes_three_words_only(self):
         c = Cam()
         w = c.on()
         self.assertTrue(any(x.startswith("fnt_on") for x in c.log), c.log)
-        self.assertEqual(write_addrs(w), sorted([ROOT, MGR]))
+        self.assertEqual(write_addrs(w), sorted([ROOT, MGR, MGR4]))
+        self.assertEqual(c.r32(MGR4), c.data("mgr_vptr_ours"), "the Fn view's own manager uses our vtable too")
+        self.assertIn("fnt_mgr4 00000008", c.log)
         self.assertEqual(c.dlopen_args, (b"viewUnified4.so", 0x101))
         self.assertEqual(c.dlsym_args, (HANDLE, b"ViewFnMenuToInstance"))
         page = c.page()
@@ -544,8 +556,8 @@ class TestFnTiles(unittest.TestCase):
         c.on()
         c.open_fn()
         w = c.off()
-        self.assertEqual(write_addrs(w), sorted([ROOT, MGR, LIST, LIST + 72]))
-        self.assertEqual((c.r32(ROOT), c.r32(MGR)), (BASE_VPTR, MGR_VT + 8))
+        self.assertEqual(write_addrs(w), sorted([ROOT, MGR, MGR4, LIST, LIST + 72]))
+        self.assertEqual((c.r32(ROOT), c.r32(MGR), c.r32(MGR4)), (BASE_VPTR, MGR_VT + 8, MGR_VT + 8))
         self.assertEqual((c.r32(LIST), c.r32(LIST + 72)), (ITEM_DRIVE, ITEM_FLASH))
         self.assertTrue(any(x.startswith("fnt_off 00") for x in c.log), c.log)
         self.assertEqual(c.page(), 0)
@@ -571,8 +583,10 @@ class TestFnTiles(unittest.TestCase):
         c.open_fn()
         c.w32(ROOT, 0x15712F00)          # another mod replaced the root vptr meanwhile
         c.w32(LIST, OTHER_NODES)         # and the Drive Mode entry
+        c.w32(MGR4, 0x15712F10)          # and vu4's manager vptr
         w = c.off()
         self.assertEqual(write_addrs(w), sorted([MGR, LIST + 72]))
+        self.assertEqual(c.r32(MGR4), 0x15712F10)
         self.assertEqual(c.r32(ROOT), 0x15712F00)
         self.assertEqual(c.r32(LIST), OTHER_NODES)
 
@@ -606,6 +620,11 @@ class TestFnTiles(unittest.TestCase):
             "vu4_press_site": lambda c: c.uc.mem_write(VU4 + 0x19AFCA, b"\x9b\x6c"),   # +0x48 instead of +0x58
             "vu4_redraw": lambda c: c.uc.mem_write(REDRAW + 4, b"\x00\x00"),
             "vu4_view_class": lambda c: c.w32(GOT_VIEW, VU4 + 0x292200),
+            "vu4_mgr_getter": lambda c: c.uc.mem_write(VU4 + 0xA76F4, b"\xf0"),     # literal: other GOT word
+            "vu4_mgr_use": lambda c: c.uc.mem_write(VU4 + 0x19D94E, b"\xc5"),       # not stored in the view
+            "vu4_mgr_got": lambda c: c.w32(GOT_MGR4, MGR4 + 4),
+            "mgr4_foreign": lambda c: c.w32(MGR4, MGR_VT + 12),
+            "mgr4_half_built": lambda c: c.w32(MGR4, 0),                               # guard set, vptr zero
             "root_count": lambda c: c.w32(ROOT + 8, 81),
             "list_entry": lambda c: c.w32(LIST + 72, OTHER_NODES),
             "ge_null": lambda c: setattr(c, "ge_null", True),
@@ -642,6 +661,7 @@ class TestFnTiles(unittest.TestCase):
         c.w32(c.bss, 0)
         c.w32(ROOT, BASE_VPTR)
         c.w32(MGR, MGR_VT + 8)
+        c.w32(MGR4, MGR_VT + 8)
         self.assertEqual(c.on(), [])
         self.assertTrue(any(x.startswith("fnt_fail 20") for x in c.log), c.log)
 
@@ -753,7 +773,7 @@ class TestFnTiles(unittest.TestCase):
         # every other setting goes to Sony's +0x58 unchanged
         c.mgr_calls.clear()
         self.assertEqual(c.press(0x29, view)[0], 0x44)
-        self.assertEqual(c.mgr_calls, [(4, MGR, 0x29, 3)])
+        self.assertEqual(c.mgr_calls, [(4, MGR4, 0x29, 3)])
         self.assertEqual(c.press(0x7F2, view)[0], 0x44, "unused tile id 0x7f2 is Sony's")
         stats = (c.data("n_press"), c.data("n_redraw"), c.data("n_press_skip"))
         self.assertEqual(stats, (10, 7, 2))
@@ -762,7 +782,46 @@ class TestFnTiles(unittest.TestCase):
         self.assertEqual(int(line.split()[1], 16) >> 8, (10 << 16) | (7 << 8) | 2, line)
         self.assertEqual((c.r32(ROOT), c.r32(MGR)), (BASE_VPTR, MGR_VT + 8))
         # after OFF a stale caller with our vtable reaches Sony's +0x58 even for our ProcId
-        self.assertEqual(c.run_from(c.r32(c.data("mgr_vptr_ours") + 0x58), (MGR, 0x7F0, 3), PRESS_RET, view)[0], 0x44)
+        self.assertEqual(c.r32(MGR4), MGR_VT + 8, "OFF restored vu4's manager")
+        self.assertEqual(c.run_from(c.r32(c.data("mgr_vptr_ours") + 0x58), (MGR4, 0x7F0, 3), PRESS_RET, view)[0], 0x44)
+
+    def test_18_fn_view_manager_built_after_on(self):
+        c = Cam(movie=True)
+        c.w32(MGR4, 0)                   # no viewUnified4 screen has used its manager yet
+        c.w32(GUARD4, 0)
+        w = c.on()
+        self.assertEqual(write_addrs(w), sorted([ROOT, MGR]), "nothing to patch yet")
+        self.assertIn("fnt_mgr4 00000000", c.log)
+        c.publish(0)
+        c.build_mgr4()                   # the Fn menu opens: Sony builds it (0x19d94a), then calls the root init
+        w = c.open_fn()
+        self.assertIn(MGR4, write_addrs(w))
+        self.assertEqual(c.r32(MGR4), c.data("mgr_vptr_ours"))
+        self.assertEqual(c.data("n_mgr4"), 1)
+        self.assertNotIn(MGR4, write_addrs(c.open_fn()), "second open: already ours")
+        # the Fn view's calls now reach our stubs: value, grey, set and press
+        out = FAKE + 0x9000
+        c.owner[0][1] = 3
+        self.assertEqual(c.mgr(0x0C, 0x7F0, out, obj=MGR4), 1)
+        self.assertEqual(c.r32(out), 3)
+        self.assertEqual(c.mgr(0x24, 0x7F0, 0, obj=MGR4), 0)
+        self.assertEqual(c.mgr(0x24, 0x7F1, 0, obj=MGR4), 1, "Guides grey: Cinema HUD not published")
+        self.assertEqual(c.mgr(0x44, 0x7F0, 1, obj=MGR4), 1)
+        self.assertEqual(c.owner[0][1], 1)
+        view = FAKE + 0xB000
+        c.w32(view, VIEW_VPTR)
+        self.assertEqual(c.press(0x7F0, view)[0], 1)
+        self.assertEqual(c.owner[0][1], 2)
+        self.assertEqual(c.mgr(0x0C, 0x0A, out, obj=MGR4), 0x40, "Sony's settings pass through")
+        # a foreign vptr appearing later is never replaced
+        c.w32(MGR4, MGR_VT + 12)
+        c.open_fn()
+        self.assertEqual(c.r32(MGR4), MGR_VT + 12)
+        c.w32(MGR4, c.data("mgr_vptr_ours"))
+        w = c.off()
+        self.assertIn(MGR4, write_addrs(w))
+        self.assertEqual(c.r32(MGR4), MGR_VT + 8)
+        self.assertIn("fnt_mgr4n 00000001", c.log)
 
 
 if __name__ == "__main__":

@@ -36,6 +36,12 @@ int fnt_c_root_init(uint32_t root, uint32_t a1, uint32_t a2, uint32_t page)
     fn3_t base = (fn3_t)(uintptr_t)d->base_init;
     if (d->magic != FNT_PAGE_MAGIC || d->state != FNT_STATE_PATCHED) return base(root, a1, a2);
     d->n_init++;
+    /* The Fn view talks to viewUnified4's own manager, which Sony builds just before this call (0x19d94a) if it
+     * did not exist at ON. Move it to our vtable copy only while it still holds Sony's. */
+    if (d->mgr4) {
+        volatile uint32_t *m4 = (volatile uint32_t *)(uintptr_t)d->mgr4;
+        if (*m4 == d->mgr_vptr_orig) { *m4 = d->mgr_vptr_ours; d->n_mgr4++; }
+    }
     uint32_t movie = d->is_movie ? (((fn2_t)(uintptr_t)d->is_movie)(0u, 0u) != 0) : 0u;
     d->last_movie = movie;
     if (movie) d->n_movie++;

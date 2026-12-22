@@ -15,7 +15,7 @@
 
 #define FNT_PAGE_SIZE   0x2000u
 #define FNT_PAGE_MAGIC  0x50544e46u    /* "FNTP" */
-#define FNT_VERSION     3u
+#define FNT_VERSION     4u
 #define FNT_BLOB_OFF    0x040u         /* stub code */
 #define FNT_BLOB_MAX    0x5c0u         /* ... ends at 0x600, inside the first 4 KiB */
 #define FNT_DATA_OFF    0x600u         /* struct fnt_data */
@@ -57,6 +57,8 @@ struct fnt_data {
     uint32_t icons, icon_len; /* permanent icon records (separate mapping, never unmapped) */
     uint32_t n_press, n_redraw, n_press_skip;   /* press stub: steps, tile redraws, calls from elsewhere */
     uint32_t vu4;             /* viewUnified4 base found at ON */
+    uint32_t mgr4;            /* viewUnified4's own settings manager (the Fn view's +0x13c); same vptrs as mgr */
+    uint32_t n_mgr4;          /* times the root stub moved mgr4 to our vtable (built after ON) */
     uint8_t nopt[FNT_NSLOT];  /* options per tile (Off included) */
     uint16_t str_off[FNT_NSTR];
 };

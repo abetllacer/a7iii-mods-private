@@ -378,4 +378,14 @@ All `viewUnified4` offsets (FW 4.04).
 - `PAS_MenuSelectBeltFn::hasOptions` (`viewUnified2 0x568fe6`) = the node given to `updateWidget` has a selected child
   that itself has children: it only gates the rear dial (two-level settings such as Drive Mode's Hi/Mid/Lo).
 
+## 13. One settings manager per view library (2026-12-22, after camera test 3: tiles select, nothing changes)
+
+- `viewUnified4 +0xa76a4` returns `[GOT +0x29d074]` = `+0x2a4e58` (`.bss`), built on first call with
+  `CmnViewProcessDataMgr::C1` (`viewUnified2 +0x2f2739`, vptr = `_ZTV21CmnViewProcessDataMgr` + 8) under the guard at
+  `+0x2a4e54`. Both GOT words are R_ARM_RELATIVE: the instance is viewUnified4's own, not interposed.
+- `viewUnified2 +0x161950` (the getter a1-a3 used, `+0xa61c18`) has the same code: each library has its own instance.
+- ViewFnMenu open (`viewUnified4 0x19d94a`): `view+0x13c = getter()`, then `0x19d96c` root getter and
+  `root->initSettingNode`. Every Fn manager call (`0x19afc2` press, `0x19fa28` strip confirm `+0x44`, value / grey
+  reads for the tile icons) goes through `view+0x13c`. a4 patches that instance as well.
+
 Source, tests and camera steps: `src/fn_tiles/README.md`.

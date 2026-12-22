@@ -43,6 +43,10 @@ Details and firmware evidence: `docs/FN_MENU_RESEARCH.md`.
   and calls Sony's own tile redraw (`viewUnified4 +0x199e34`). The redraw runs only when the call returns to that exact
   call site (`+0x19afcf`) and the caller's r4 holds the Fn view (class table `+0x292188`); the call site, the redraw
   code and the class-table GOT word are all checked at ON.
+- a4: Sony keeps a separate settings manager in each view library. The Fn menu uses viewUnified4's own copy
+  (`+0x2a4e58`, built on first use by `+0xa76a4` and stored in the Fn view at `+0x13c`), not viewUnified2's. Fn Tiles
+  points both at the same vtable copy: viewUnified4's at ON if it already exists, otherwise in the root stub at the
+  first Fn open (Sony builds it just before calling the root's `initSettingNode`).
 - Our tiles, options, texts, vtable copies and stubs live in one permanent 8 KiB page; icons in one permanent mapping
   (about 88 KB). Neither is ever unmapped, so Sony never holds a pointer into freed memory.
 - Two hooks in libObj.so: `GEN_Label::setText` (only for our text IDs, block 0x2fe) and the image record lookup (only
@@ -55,7 +59,7 @@ Details and firmware evidence: `docs/FN_MENU_RESEARCH.md`.
 - Before using anything, Fn Tiles compares Sony's code bytes (`fnt_fw.h`, generated from the firmware) and checks
   Sony's data (Fn list size 82, the Drive Mode / Flash Mode entries and their classes, both vtable pointers).
   Anything unexpected: nothing is written, and the reason and the values it saw go to the log (`fnt_fail`).
-- ON writes two words and reads both back (undoes both if either readback fails). The list entries only change inside
+- ON writes two or three words (the root, both managers) and reads them back (undoes all if a readback fails). The list entries only change inside
   Sony's own Fn-menu open, on Sony's UI thread.
 - OFF puts back every word that is still ours and leaves any word someone else changed. If something can't be put
   back, the page stays marked, and the next ON refuses until an OFF finishes.
@@ -67,11 +71,11 @@ Details and firmware evidence: `docs/FN_MENU_RESEARCH.md`.
 
 | Part | State |
 |---|---|
-| Build | `build_fn_tiles.py`: FnTiles.mod a3, 13388 B, sha256 `1a55c611…`, 2 hooks, 21 relocated words, stubs 1158 B |
-| Emulator | `test_fn_tiles_unicorn.py`: 17/17 pass (real FW 4.04 libObj, viewUnified2, CautionConfig and viewUnified4 mapped) |
+| Build | `build_fn_tiles.py`: FnTiles.mod a4, 13980 B, sha256 `7f9f39a4…`, 2 hooks, 21 relocated words, stubs 1194 B |
+| Emulator | `test_fn_tiles_unicorn.py`: 18/18 pass (real FW 4.04 libObj, viewUnified2, CautionConfig and viewUnified4 mapped) |
 | False Color tile | `test_false_color_unicorn.py` test 46 (56/56 pass); FalseColor.mod `61b604f1…` |
 | Guides tile | `test_cinema_hud_unicorn.py` test 12 (12/12 pass); CinemaHUD.mod `72c341be…` |
-| Camera | a1 refused safely; a2 shows both tiles with title and icon, but a press did nothing (results below); a3 **not tested** |
+| Camera | a1 refused safely; a2 shows the tiles, press dead; a3 tiles select but no choice reaches the mods (results below); a4 **not tested** |
 
 The emulator can't run Sony's Fn menu screens. Whether the press redraw and the dial strip look right needs the camera.
 
@@ -124,7 +128,22 @@ Stop and pull the battery if the camera freezes, restarts, shows an error, or ge
 - a3: the press steps the tile (see "How to choose"). The front-dial path ends in our `setValue` and needs no change if
   Sony's strip builds from our options; the camera test checks it.
 
-## Camera test 3 (a3; the owner runs every step)
+## Camera test 3 result (2026-12-22, a3, log 20261222_120447)
+
+- Owner: "I can see the selection now but it doesn't change anything."
+- Fn Tiles turned on (`fnt_vu4 28800000`, `fnt_on 0cef2000`). No `fc_tile` / `hud_tile` line: no choice reached
+  False Color or Cinema HUD, neither from a press nor from Sony's option strip. Fn Tiles was not turned OFF before the
+  fetch, so its counters are missing again.
+- Cause (static, confirmed in the firmware): every manager call from the Fn view goes through `view+0x13c`, which
+  viewUnified4 fills from its own getter (`+0xa76a4`: a function-local static `CmnViewProcessDataMgr` in viewUnified4's
+  `.bss`, R_ARM_RELATIVE GOT words `+0x29d074` / guard `+0x29e778`). viewUnified2 has an identical getter with its own
+  instance (`+0xa61c18`), which is the only one a1-a3 patched. So the Fn view asked Sony's unpatched manager for our
+  IDs: value 0 (the Off icon), never grey, and set / press dropped. The tiles still drew because their titles and
+  icons come from the item itself and the two libObj hooks.
+- a4: patches viewUnified4's instance too (see "How it works"); refuses (`fnt_fail 07`) if it holds anything but
+  Sony's vptr or "not built yet", and (`fnt_fail 16`) if the getter, the `+0x13c` store or the GOT words differ.
+
+## Camera test 4 (a4; the owner runs every step)
 
 1. Pull the battery for 10 s. Power on with the dial on **Movie**. NTSC, **Bluetooth Off**, **USB Mass Storage**.
 2. Plug in USB, unmount only Sony DSC Media, then run the `--run` command from camera test 1 (same folder).
@@ -141,7 +160,8 @@ Stop and pull the battery if the camera freezes, restarts, shows an error, or ge
 11. Pull the battery for 10 s.
 
 Log line `fnt_press PPRRSSGG`: PP presses that stepped a tile, RR tile redraws, SS press calls refused (not from the
-Fn grid press), GG value reads (capped at 0xff).
+Fn grid press), GG value reads (capped at 0xff). `fnt_mgr4 00000008` at ON = viewUnified4's manager already built and
+patched at ON; `00000000` = patched at the first Fn open (`fnt_mgr4n` counts those).
 
 ## Files
 

@@ -257,6 +257,11 @@ static uint32_t vu4_base(void)
     if (!fp_eq(base + FNT_VU4_PRESS, FNT_FP_VU4_PRESS, sizeof(FNT_FP_VU4_PRESS)) ||
         !fp_eq(base + FNT_VU4_REDRAW_FN, FNT_FP_VU4_REDRAW, sizeof(FNT_FP_VU4_REDRAW)) ||
         rd32(base + FNT_VU4_GOT_VIEW) != base + FNT_VU4_VIEW_VPTR - 8u) { fnt_fail(0x15u, base); return 0u; }
+    /* a4: the Fn view's settings manager is viewUnified4's own instance (static local in .bss), not vu2's */
+    if (!fp_eq(base + FNT_VU4_MGRGET, FNT_FP_VU4_MGRGET, sizeof(FNT_FP_VU4_MGRGET)) ||
+        !fp_eq(base + FNT_VU4_MGRUSE, FNT_FP_VU4_MGRUSE, sizeof(FNT_FP_VU4_MGRUSE)) ||
+        rd32(base + FNT_VU4_GOT_MGR) != base + FNT_VU4_MGR_OBJ ||
+        rd32(base + FNT_VU4_GOT_GUARD) != base + FNT_VU4_MGR_GUARD) { fnt_fail(0x16u, base); return 0u; }
     return base;
 }
 
@@ -328,6 +333,12 @@ static void fnt_on(void)
             return;
         }
     }
+    /* viewUnified4's manager: built (Sony's vptr) -> patched below; not built yet (zero, guard clear) -> the root
+     * stub patches it at the first Fn open, right after Sony builds it; anything else -> refuse. */
+    uint32_t mgr4 = vu4 + FNT_VU4_MGR_OBJ, m4 = rd32(mgr4), g4 = rd32(vu4 + FNT_VU4_MGR_GUARD);
+    cs_log(FNT_LOG, "fnt_mgr4", m4 ? m4 - mgr_vt : 0u);
+    int m4_built = (m4 == mgr_vt + 8u && (g4 & 1u));
+    if (!m4_built && !(m4 == 0u && !(g4 & 1u))) { fnt_fail(0x07u, g4); return; }
 
     /* Permanent page: reuse ours (only when the last OFF finished), else map one. Never unmapped. */
     uint32_t page = mb->page;
@@ -378,6 +389,7 @@ static void fnt_on(void)
     d->mgr_orig[3] = rd32(mgr_vt + 8u + 0x44u);
     d->mgr_orig[4] = rd32(mgr_vt + 8u + 0x58u);
     d->vu4 = vu4;
+    d->mgr4 = mgr4;
     d->root = root;
     d->root_vptr_ours = root_vt + 8u;
     d->mgr = mgr;
@@ -403,10 +415,13 @@ static void fnt_on(void)
     d->state = FNT_STATE_PATCHED;
     __sync_synchronize();
     wr32(mgr, d->mgr_vptr_ours);
+    if (m4_built) wr32(mgr4, d->mgr_vptr_ours);
     wr32(root, d->root_vptr_ours);
     __sync_synchronize();
-    if (rd32(mgr) != d->mgr_vptr_ours || rd32(root) != d->root_vptr_ours) {
+    if (rd32(mgr) != d->mgr_vptr_ours || rd32(root) != d->root_vptr_ours ||
+        (m4_built && rd32(mgr4) != d->mgr_vptr_ours)) {
         if (rd32(root) == d->root_vptr_ours) wr32(root, base_vptr);
+        if (rd32(mgr4) == d->mgr_vptr_ours) wr32(mgr4, d->mgr_vptr_orig);
         if (rd32(mgr) == d->mgr_vptr_ours) wr32(mgr, d->mgr_vptr_orig);
         d->state = FNT_STATE_IDLE;
         fnt_fail(0x30u, rd32(mgr));
@@ -445,6 +460,10 @@ static void fnt_off(void)
         wr32(d->mgr, d->mgr_vptr_orig);
         if (rd32(d->mgr) != d->mgr_vptr_orig) left |= 4u;
     }
+    if (d->mgr4 && rd32(d->mgr4) == d->mgr_vptr_ours) {
+        wr32(d->mgr4, d->mgr_vptr_orig);
+        if (rd32(d->mgr4) != d->mgr_vptr_orig) left |= 8u;
+    }
     __sync_synchronize();
     cs_log(FNT_LOG, "fnt_off", (left << 24) | (back << 16) | (d->n_init & 0xffffu));
     cs_log(FNT_LOG, "fnt_stats", (d->n_movie << 16) | (d->n_swap & 0xffffu));
@@ -452,6 +471,7 @@ static void fnt_off(void)
     cs_log(FNT_LOG, "fnt_hooks", (BS->texts << 16) | (BS->icons & 0xffffu));
     cs_log(FNT_LOG, "fnt_press", ((d->n_press & 0xffu) << 24) | ((d->n_redraw & 0xffu) << 16) |
                                  ((d->n_press_skip & 0xffu) << 8) | (d->n_get > 0xffu ? 0xffu : d->n_get));
+    cs_log(FNT_LOG, "fnt_mgr4n", d->n_mgr4);
     if (left) return;   /* stays PATCHED: the next OFF retries, ON refuses */
     d->state = FNT_STATE_IDLE;
     BS->page = 0u;

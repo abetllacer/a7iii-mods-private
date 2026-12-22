@@ -28,6 +28,8 @@ FINGERPRINTS = [
     ("FNT_FP_VU4_OPEN", "viewUnified4.so", 0x19D96C, 20),    # ViewFnMenu: root = getter(); root->initSettingNode(0, 0)
     ("FNT_FP_VU4_PRESS", "viewUnified4.so", 0x19AF8C, 0x54),  # Fn action 0x11: r4 = view, mgr +0x58(procId, 3) at 0x19afcc
     ("FNT_FP_VU4_REDRAW", "viewUnified4.so", 0x199E34, 16),  # ViewFnMenu: redraw all tile slots
+    ("FNT_FP_VU4_MGRGET", "viewUnified4.so", 0xA76A4, 0x5C),  # viewUnified4's own CmnViewProcessDataMgr (static local) incl. literals
+    ("FNT_FP_VU4_MGRUSE", "viewUnified4.so", 0x19D94A, 8),   # ViewFnMenu open: view+0x13c = that getter() (before the root init)
 ]
 VU4_SYMBOL = "ViewFnMenuToInstance"
 
@@ -67,6 +69,11 @@ def gen_fw():
     assert rd4(0x19AF8E, 2) == bytes.fromhex("0446"), "mov r4, r0"
     assert struct.unpack("<I", rd4(0x29E370, 4))[0] == 0x292188, "GOT entry of the ViewFnMenu class table"
     assert struct.unpack("<I", rd4(0x292188 + 8 + 0xF8, 4))[0] == 0x1A06AF, "class table: UserAction at +0xf8"
+    # a4: the Fn view's settings manager is viewUnified4's own instance (R_ARM_RELATIVE GOT words, not vu2's object)
+    assert struct.unpack("<I", rd4(0x29D074, 4))[0] == 0x2A4E58, "GOT word of vu4's manager instance (.bss)"
+    assert struct.unpack("<I", rd4(0x29E778, 4))[0] == 0x2A4E54, "GOT word of its guard (.bss)"
+    assert rd4(0x19D94E, 4) == bytes.fromhex("c4f83c01"), "str.w r0, [r4, #0x13c]"
+    assert rd4(0x19AFC2, 4) == bytes.fromhex("d4f83c01"), "press action: ldr.w r0, [r4, #0x13c]"
     out += ["",
             f"#define FNT_VU4_TOINST    0x{toinst:x}u   /* {VU4_SYMBOL} (Thumb), gives the library base */",
             "#define FNT_VU4_GETTER    0x19d4bcu",
@@ -77,6 +84,12 @@ def gen_fw():
             "#define FNT_VU4_PRESS     0x19af8cu   /* Fn action 0x11 (press): the +0x58 call returns to 0x19afcf */",
             "#define FNT_VU4_REDRAW_FN 0x199e34u   /* redraw all tile slots */",
             "#define FNT_VU4_GOT_VIEW  0x29e370u   /* GOT word = base + 0x292188 (ViewFnMenu class table) */",
+            "#define FNT_VU4_MGRGET    0xa76a4u    /* returns viewUnified4's own settings manager (built on first call) */",
+            "#define FNT_VU4_MGRUSE    0x19d94au   /* ViewFnMenu open: bl MGRGET; str.w r0, [r4, #0x13c] */",
+            "#define FNT_VU4_GOT_MGR   0x29d074u   /* GOT word = base + MGR_OBJ */",
+            "#define FNT_VU4_MGR_OBJ   0x2a4e58u   /* that instance (.bss): its vptr is Sony's manager class table + 8 */",
+            "#define FNT_VU4_GOT_GUARD 0x29e778u   /* GOT word = base + MGR_GUARD */",
+            "#define FNT_VU4_MGR_GUARD 0x2a4e54u   /* its construction guard (bit 0 set once built) */",
             "#define FNT_POS_DRIVE     0u          /* cmnViewSettingNodeRootDriveMode */",
             "#define FNT_POS_FLASH     18u         /* cmnViewSettingNodeRootFlashMode */",
             "", "#endif", ""]
