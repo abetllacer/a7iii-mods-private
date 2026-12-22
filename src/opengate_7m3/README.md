@@ -153,6 +153,13 @@ inside Sony's Fn menu (in Auto they did, twice per press; a17's restart was in A
 then Fn → Guides and Grid tiles, all choices. Check: the grid reaches the top and bottom of the taller picture and
 does not blink; no restart. Fetch the logs.
 
+**Camera a18 (2026-12-22 17:49, log `camera_logs/20261222_174952`): no restart, no errors.** Guide Area Auto: after
+Open Gate ON the HUD switched to the desqueezed geometry (`hud_og 02d20c60`, `hud_area 00000002`). Grid on, all 14
+Guides choices back and forth, Grid on/off, two recordings (3 files tagged 3:2 by tkhd). The HUD drew on every Sony
+frame (`hud_pr 00f200f2` = 242 / 242 in 10 s). So the a17 restart did not come back with the same Auto + desqueeze +
+tile presses; the only code change on that path was dropping the two /dev/mem reads from each tile press. Owner's
+look (grid height, blinking) still to confirm.
+
 **Camera test a17** (test pack `experimental/fntiles_update`, LCD only):
 1. Battery out and in. Camera on, Record Setting XAVC S 4K 24p, dial on **Movie**.
 2. Load the pack, then press **MENU** once and close it.
