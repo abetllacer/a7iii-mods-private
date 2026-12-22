@@ -24,12 +24,18 @@
  *      2160 -> 2560, port of the a6400 OpenGate v3 hook; one loader-installed libmpr hook, no av-cam byte).
  *   6. (a6, 2026-12-22) LV Desqueeze rebuilt. a4/a5 sent im.elf's live-view layout message to av-cam as a MAN box
  *      (upstream LiveView Desqueeze 7M3 hooks): two camera runs, no visible change. Now one Thumb branch in av-cam's
- *      panel auto aspect-bar selector (VA 0x63D7B33C, the display chip's LCD/EVF bars; HDMI has its own selector):
+ *      auto aspect-bar selector (VA 0x63D7B33C; a8 found this is the HDMI output's selector, see 7):
  *      beq 16:9-picture handler (0xD003) -> beq 3:2-picture handler (0xD007), so the 16:9 pin of R726 is shown in
  *      Sony's own 3:2 window (LCD 640x428, EVF 1024x684) instead of 16:9 (640x360 / 1024x576). Written with R726
  *      only when the option is 1.185x, through the same /dev/mem alias and checks as the units (12 stock context
  *      bytes, readback), and put back at every R726 restore. Decided from the live bytes, not a flag (the loader
  *      zeroes the bss at every ON). Takes effect at the next live-view layout (Playback -> movie).
+ *   7. (a8, 2026-12-22) LV Desqueeze moved to the LCD's bar path. Camera a14: the a6 branch changed nothing on the
+ *      LCD. Offline: the layout routine 0x635DA380 sends output 0 (HDMI, timing table 0x63DD5D58) to 0x63D7B338 and
+ *      the LCD/EVF output to 0x63D7B202. LCD Check (pack a16) measured Sony's movie window 60/60 (16:9 case
+ *      0x63A6E8E4) and photo 0/52 (3:2 case 0x63A6E918, which the HDMI path has no case for). New site VA 0x63D7B22E
+ *      (display type 0 = this LCD): beq 16:9 case (0xD003) -> beq 3:2 case (0xD005), so movie gets 26/26 bars and a
+ *      428-row window and scaler. Same checks, readback and restore as a6.
  * Never writes 0x6433ccac, 0x635d6106, 0x63957d66, 0x63957fe2, 0x63957624, 0x63689922 (tests check the tables).
  */
 /* Open Gate 7M3 (SMOD v2 + SMNU submenu) -- ILCE-7M3 FW 4.04 only. EXPERIMENTAL, NOT TESTED ON A CAMERA.
@@ -158,7 +164,7 @@
 #ifndef OG_DEV_MENU
 #define OG_DEV_MENU 0
 #endif
-#define OG_A7MODS_BUILD "a7mods-a7"
+#define OG_A7MODS_BUILD "a7mods-a8"
 
 #define OG_MAGIC 0x4f473733u /* "OG73" */
 
@@ -938,21 +944,22 @@ static uint32_t dfe_pa(int sel) { return sel == DFE_EVERY ? OG_DFELOG_EVERY_PA :
 static uint8_t dfe_bits(int sel) { return (uint8_t)(sel == DFE_EVERY ? OG_DFELOG_EVERY_BITS : OG_DFELOG_BITS); }
 static const char *dfe_name(int sel) { return sel == DFE_EVERY ? " dfelog@243" : " dfelog"; }
 
-/* ---------------------------------------------------------------- a6: LV desqueeze (one av-cam branch)
- * av-cam 0x63D7B338 (panel path of the aspect-bar calculator, called for the LCD and the EVF; HDMI goes to
- * 0x63D7B202): r3 = picture aspect (info+4: 0 = 4:3, 1 = 16:9, 2 = 3:2), then the handler picks bars by panel type.
- *   0x63D7B338 4368  ldr r3,[r0,#4]     0x63D7B33A 012b  cmp r3,#1
- *   0x63D7B33C 03d0  beq 0x63D7B346 (b.w 0x63A6E9E0, 16:9 handler)  -> 07d0 beq 0x63D7B34E (b.w 0x63D7B29A, 3:2)
- *   0x63D7B33E 04d3  blo (4:3)          0x63D7B340 022b  cmp r3,#2     0x63D7B342 06d1  bne (return)
- * Unicorn (stock av-cam): 16:9 picture on the 4:3 panel -> vbar 60/60 at 640x480 (640x360), 96/96 at 1024x768;
- * patched -> 26/26 (640x428) and 42/42 (1024x684), the bars Sony uses for 3:2 stills. 4:3 and 3:2 pictures and the
- * HDMI selector are unchanged. The camera's 4:3 LCD showed 60-line bars in movie (photo 2026-12-20). */
-#define OG_DSQ_CTX_PA 0x03D7B338u
+/* ---------------------------------------------------------------- a6/a8: LV desqueeze (one av-cam branch)
+ * a8: av-cam 0x63D7B202, the bar chooser of the LCD/EVF output (0x635DA380 calls 0x63D7B354 with flag 1; HDMI, flag
+ * 0, goes to 0x63D7B338, the a6 site). For display type 0 (getter 0x63A5E2D4; this LCD) it switches on the picture
+ * aspect (info+4: 0 = 4:3, 1 = 16:9, 2 = 3:2):
+ *   0x63D7B22A 4368  ldr r3,[r0,#4]     0x63D7B22C 012b  cmp r3,#1
+ *   0x63D7B22E 03d0  beq 0x63D7B238 (b.w 0x63A6E8E4, 16:9: centred H/8)  -> 05d0 beq 0x63D7B23C (b.w 0x63A6E918, 3:2)
+ *   0x63D7B230 06d3  blo (4:3)          0x63D7B232 022b  cmp r3,#2     0x63D7B234 0ed1  bne (return)
+ * Unicorn (stock av-cam code, test_dsq_sony_bars_*): 16:9 centred on 640x480 -> 60/60 stock, 26/26 patched (the 3:2
+ * still's bars); 3:2 top -> 0/52 either way (photo, as LCD Check measured). Window height 480 - top - bottom; the
+ * scaler size and ratio follow it (0x63A73D54, 0x63D7BDD4). */
+#define OG_DSQ_CTX_PA 0x03D7B22Au
 #define OG_DSQ_OFF    4u
 #define OG_DSQ_STOCK  0xD003u
-#define OG_DSQ_PATCH  0xD007u
+#define OG_DSQ_PATCH  0xD005u
 enum { DSQ_UNSEEN = 0, DSQ_STOCK = 1, DSQ_PATCHED = 2, DSQ_FOREIGN = 3, DSQ_MAPERR = 4 };
-static const uint8_t OG_DSQ_CTX[12] = {0x43, 0x68, 0x01, 0x2b, 0x03, 0xd0, 0x04, 0xd3, 0x02, 0x2b, 0x06, 0xd1};
+static const uint8_t OG_DSQ_CTX[12] = {0x43, 0x68, 0x01, 0x2b, 0x03, 0xd0, 0x06, 0xd3, 0x02, 0x2b, 0x0e, 0xd1};
 
 /* Live state of the site: DSQ_STOCK / DSQ_PATCHED (the 10 context bytes stock as well), else foreign or maperr. */
 static int dsq_state(pg_t *g) {

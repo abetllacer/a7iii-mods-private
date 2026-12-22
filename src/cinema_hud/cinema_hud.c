@@ -155,12 +155,13 @@ static uint32_t og_read_cls(uint32_t *w0, uint32_t *w1)
     return 3u;
 }
 
-/* a13: Open Gate's LV Desqueeze branch in av-cam (0x63D7B33C: 03d0 stock, 07d0 = the 16:9 picture is shown in
- * Sony's 3:2 window). Same read-only route as og_read_cls; the 12 context bytes must be stock. 1 = desqueezed. */
+/* a13/a17: Open Gate's LV Desqueeze branch in av-cam. a17 (Open Gate a8): the LCD's bar chooser, 0x63D7B22E: 03d0
+ * stock, 05d0 = the 16:9 picture is shown in Sony's 3:2 window (the a13 site 0x63D7B33C was the HDMI path). Same
+ * read-only route as og_read_cls; the other 10 context bytes must be stock. 1 = desqueezed. */
 #define DSQ_PAGE 0x03d7b000u
-#define DSQ_OFF  0x338u
+#define DSQ_OFF  0x22au
 _Static_assert(DSQ_PAGE >= 0x02e68000u && DSQ_PAGE + 0x1000u <= 0x048c6000u, "inside the av-cam memrsv");
-static const uint8_t DSQ_CTX[12] = { 0x43, 0x68, 0x01, 0x2b, 0x07, 0xd0, 0x04, 0xd3, 0x02, 0x2b, 0x06, 0xd1 };
+static const uint8_t DSQ_CTX[12] = { 0x43, 0x68, 0x01, 0x2b, 0x05, 0xd0, 0x06, 0xd3, 0x02, 0x2b, 0x0e, 0xd1 };
 
 static uint32_t dsq_read(void)
 {

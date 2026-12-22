@@ -1,17 +1,17 @@
 {
   "target": "ILCE-7M3",
   "firmware": "4.04",
-  "version": "fntiles-test-a16",
+  "version": "fntiles-test-a17",
   "stable": false,
   "base": "final_update MLV2.TAR eab022e2c911c4cfce109585407108c1d3bc2b2e14a6b7c5fec1350bbc1f5cdc",
   "files": {
     "MLV2.TAR": {
       "bytes": 389120,
-      "sha256": "462539604eccfc9f7ff49c0214fecf4edfe105de268139568e0ddb7eee99f9a2"
+      "sha256": "eb23b9c5e20f043dac7fbd52807df89956241d777fe3e10637e89c4fec8b3ba4"
     },
     "libJit.so": {
       "bytes": 17116,
-      "sha256": "bd7a5779d8dd4282e8193b8da0c3fb55ee9621b382b40caeb265ed7a2d84c5f9"
+      "sha256": "8888941d7109f470f7b6445c50c91500bd6bfc7a614b462d2436d5eb15033050"
     },
     "Pro422Advanced.mod": {
       "display_name": "Pro 422 Advanced",
@@ -21,7 +21,7 @@
     "CinemaHUD.mod": {
       "display_name": "Cinema HUD",
       "bytes": 8312,
-      "sha256": "558411f1cf6e90d3c3270aacc0cf3b961456f6fc709787ad8ac10ac3550c7a09"
+      "sha256": "22992ebfa0955d7ee65a8afe58d5e7f27d7e20e260346189c14754078a73f567"
     },
     "Face120p.mod": {
       "display_name": "Face Track 120p",
@@ -56,7 +56,7 @@
     "OpenGate7M3.mod": {
       "display_name": "Open Gate 3:2",
       "bytes": 53084,
-      "sha256": "d570969f546e8aa6099fd00056577bccebfdd0795d82f3f2ef4bb095b66780b5"
+      "sha256": "bdebbac6f512018a9e4e4f0e2df61b906ce45f7a90bbbd7e47dd8e7eb92a8e0f"
     },
     "FalseColor.mod": {
       "display_name": "False Color",

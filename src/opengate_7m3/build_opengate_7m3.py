@@ -43,7 +43,7 @@ HOOKS = [
 ]
 AVCAM = pathlib.Path("/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/emulator/a7m3_inputs/av-cam.bin")
 AVCAM_BASE = 0x635C6000
-DSQ_CTX = (0x63D7B338, "4368012b03d004d3022b06d1")   # a6 desqueeze branch at +4 (03d0 -> 07d0), must match av-cam
+DSQ_CTX = (0x63D7B22A, "4368012b03d006d3022b0ed1")   # a8 LCD desqueeze branch at +4 (03d0 -> 05d0), must match av-cam
 FW_LIB = pathlib.Path("/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/emulator/a7m3_extracted_404/usr/lib")
 FW_LIB_SHA = {"libObj.so": "1117453a", "libmpr.so": "16b0260a"}
 N_RELOC_WORDS = 6              # isMovieRecording, isPlaybackOpen, 2 x libObj API (a7), 1 x libObj, 1 x libmpr (a6)

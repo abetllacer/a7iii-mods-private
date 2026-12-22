@@ -6,7 +6,8 @@ not (wrong layout column). **a5 (pack a9) on the camera: the desqueeze now rewri
 is confirmed in the clips, OFF restores cleanly**, but the screen stayed squashed. **a6 (2026-12-22, pack a13,
 not camera-tested): LV Desqueeze rebuilt as one av-cam display branch** (section "a6" below). **a7 (2026-12-22,
 pack a14, not camera-tested): power-on repair** for the black bottom bar after a power switch OFF/ON (section "a7"
-below). Branch `experimental/opengate-r726`.
+below). **a8 (2026-12-22, pack a17, not camera-tested): LV Desqueeze moved to the LCD's own bar chooser**
+(section "a8" below; the a6 site was the HDMI path). Branch `experimental/opengate-r726`.
 
 What it does: RAM-only port of upstream **OpenGate7M3 v27** (AlexAzarcoya97, prism-mods `baf5237`, research
 bionz-x-research `d4d4581`, MIT). R726 reads the full 3:2 sensor area at 4K 23.976p and squeezes it into the stock
@@ -102,6 +103,30 @@ The LCD picture window is set by these registers (photo → movie):
   640 × 480 raster (probably on-screen coordinate mapping), so it sees the same window as the picture.
 - To build: move the desqueeze site in `opengate_7m3.c` (`OG_DSQ_*`) and in Cinema HUD's `dsq_read` (`DSQ_*`) to
   the new address and bytes, and check HUD's desqueezed geometry against rows 26..453 of the 480-row raster.
+
+## a8: LV Desqueeze on the LCD bar chooser (2026-12-22, pack a17, not camera-tested)
+
+- Site moved from `0x63D7B33C` (HDMI path) to **`0x63D7B22E`**, the LCD's bar chooser (see "Where Sony picks the
+  movie LCD window"): `03 d0` → `05 d0`, so a 16:9 picture on the LCD gets Sony's 3:2 centred bars. Expected in movie
+  with Open Gate ON and LV Desqueeze = 1.185x: bars 26 rows top and bottom instead of 60, the picture taller and no
+  longer squashed. Same checks as a6: the 12 bytes around it must be Sony's, read back after the write, put back at
+  every Open Gate OFF, refused if anything else is there. Build `a7mods-a8`, `OpenGate7M3.mod` `bdebbac6…`.
+- Cinema HUD (`22992ebf…`) reads the new site; its desqueezed guide geometry (row 26, 428 rows) already matches.
+- New Unicorn test `TestSonyBars` runs av-cam's own bar code (4.04 binary) with the stock and the patched byte:
+  16:9 centred 640 × 480 → 60 / 60 stock, 26 / 26 patched (640 × 428); 3:2 top → 0 / 52 either way (photo, as LCD
+  Check measured); 4:3 unchanged; display types 1 and 2 never reach the byte. Open Gate 56 / 56, Cinema HUD 23 / 23.
+- Still true: while Open Gate is ON, **every 16:9 picture on the LCD** uses the taller window (16:9 photo aspect,
+  16:9 playback, other Record Settings). HDMI is untouched.
+
+**Camera test a17** (test pack `experimental/fntiles_update`, LCD only):
+1. Battery out and in. Camera on, Record Setting XAVC S 4K 24p, dial on **Movie**.
+2. Load the pack, then press **MENU** once and close it.
+3. Press **Playback**. MENU → MODS → **Open Gate 3:2 → ON**; check LV Desqueeze reads 1.185x. Close MENU.
+4. Leave Playback (half-press the shutter). Look at the movie live view: thinner bars top and bottom, the picture
+   taller than before?
+5. If nothing changed: power switch OFF, wait 5 s, ON, press Playback once, leave it, and look again.
+6. Record about 5 s. Then Playback → Open Gate **OFF** → leave Playback: the normal 16:9 bars should be back.
+7. Fetch the logs (LCD Check records the new window values on its own).
 
 ## a7: power-on repair (2026-12-22, pack a14, camera-confirmed)
 

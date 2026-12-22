@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Unicorn tests of the ARM build/OpenGate7M3.mod (public menu) -- the a7mods changes on top of upstream v27.
-a6: LV desqueeze is one av-cam branch (0x63D7B33C 03d0 -> 07d0, written with R726, put back first at restore).
+a6/a8: LV desqueeze is one av-cam branch (a8: 0x63D7B22E 03d0 -> 05d0, the LCD bar chooser; written with R726,
+put back first at restore). TestSonyBars runs Sony's own bar code from av-cam with the stock and the patched byte.
 
 Reuses the upstream test helpers (stock 4.04 image with the boot-built rows, unit tables, ArmMachine syscall
 emulation) from bionz-x-research d4d4581 tests/test_opengate_7m3_mod.py. Set:
@@ -220,8 +221,8 @@ def writes_outside(img_before, img_after, allowed):
     return [PA0 + i for i in range(len(img_before)) if img_before[i] != img_after[i] and PA0 + i not in allowed]
 
 
-DSQ_PA = 0x03D7B33C                     # a6: av-cam 0x63D7B33C beq (03d0 stock, 07d0 desqueeze)
-DSQ_STOCK, DSQ_PATCH = b"\x03\xd0", b"\x07\xd0"
+DSQ_PA = 0x03D7B22E                     # a8: av-cam 0x63D7B22E beq (03d0 stock, 05d0 desqueeze)
+DSQ_STOCK, DSQ_PATCH = b"\x03\xd0", b"\x05\xd0"
 
 
 def unit_bytes(mode, dsq=False):
@@ -425,7 +426,7 @@ COL_RESUME, TKHD_RESUME = 0x06562DB2, 0x07E06920
 DESC = 0x21500000
 TK_STACK = 0x20800000
 STACK, STOP = up.STACK, up.STOP
-DSQ_CTX = bytes.fromhex("4368012b03d004d3022b06d1")      # av-cam 0x63D7B338, branch at +4
+DSQ_CTX = bytes.fromhex("4368012b03d006d3022b0ed1")      # av-cam 0x63D7B22A, branch at +4
 
 
 class HookCam(Cam):
@@ -622,7 +623,7 @@ class TestOpenGateHooks(unittest.TestCase):
         self.assertTrue(img == up.stock_image())
 
     def test_dsq_foreign_context_never_written(self):
-        for name, poke in {"other branch": (DSQ_PA, b"\x05\xd0"), "context": (DSQ_PA - 2, b"\x02\x2b")}.items():
+        for name, poke in {"other branch": (DSQ_PA, b"\x07\xd0"), "context": (DSQ_PA - 2, b"\x02\x2b")}.items():
             with self.subTest(case=name):
                 img = up.stock_image()
                 img[poke[0] - PA0:poke[0] - PA0 + 2] = poke[1]
@@ -933,6 +934,78 @@ class TestOpenGateRepair(unittest.TestCase):
         self.assertEqual(bytes(img), snap)
         self.assertEqual(vm.rp()["state"], 4)
 
+
+
+# ---------------------------------------------------------------- a8: Sony's own LCD bar code, stock vs desqueeze
+AVCAM_BIN = Path("/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/emulator/a7m3_inputs/av-cam.bin")
+AVCAM_VA = 0x635C6000
+BARS_FN = 0x63D7B354                    # bar chooser: r0 flag (1 = LCD/EVF output), r1 info, r2 margins
+BARS_INFO, BARS_OUT, BARS_STACK, BARS_STOP = 0x20000000, 0x20000100, 0x20100000, 0x20200000
+
+
+class TestSonyBars(unittest.TestCase):
+    """Runs av-cam 0x63D7B354 (flag 1, as 0x635DA380 calls it for the LCD/EVF) in Unicorn on the real 4.04 code."""
+
+    @classmethod
+    def setUpClass(cls):
+        from unicorn import Uc, UC_ARCH_ARM, UC_MODE_THUMB
+        cls.Uc, cls.arch, cls.mode = Uc, UC_ARCH_ARM, UC_MODE_THUMB
+        cls.code = AVCAM_BIN.read_bytes()
+
+    def bars(self, disp, aspect, place, w, h, patched):
+        mu = self.Uc(self.arch, self.mode)
+        size = (len(self.code) + 0xFFF) & ~0xFFF
+        mu.mem_map(AVCAM_VA, size)
+        code = bytearray(self.code)
+        o = DSQ_PA + 0x60000000 - AVCAM_VA
+        self.assertEqual(bytes(code[o:o + 2]), DSQ_STOCK)
+        if patched:
+            code[o:o + 2] = DSQ_PATCH
+        mu.mem_write(AVCAM_VA, bytes(code))
+        mu.mem_map(BARS_INFO, 0x1000)
+        mu.mem_map(BARS_STACK - 0x10000, 0x10000)
+        mu.mem_map(BARS_STOP, 0x1000)
+        info = struct.pack("<III", disp, aspect, place) + b"\0" * 4 + struct.pack("<HH", w, h) + b"\0" * 12
+        mu.mem_write(BARS_INFO, info)
+        mu.mem_write(BARS_OUT, b"\0" * 16)
+        mu.reg_write(A.UC_ARM_REG_R0, 1)
+        mu.reg_write(A.UC_ARM_REG_R1, BARS_INFO)
+        mu.reg_write(A.UC_ARM_REG_R2, BARS_OUT)
+        mu.reg_write(A.UC_ARM_REG_SP, BARS_STACK - 0x100)
+        mu.reg_write(A.UC_ARM_REG_LR, BARS_STOP | 1)
+        mu.emu_start(BARS_FN | 1, BARS_STOP, count=20000)
+        self.assertEqual(mu.reg_read(A.UC_ARM_REG_PC) & ~1, BARS_STOP)
+        m = struct.unpack("<8H", bytes(mu.mem_read(BARS_OUT, 16)))
+        return {"left": m[2], "right": m[3], "top": m[4], "bottom": m[5], "w": m[6], "h": m[7]}
+
+    def test_movie_16_9_centred_stock_is_60_60(self):
+        r = self.bars(0, 1, 1, 640, 480, patched=False)
+        self.assertEqual((r["top"], r["bottom"], r["w"], r["h"]), (60, 60, 640, 360))   # LCD Check movie: 003c003c
+
+    def test_movie_16_9_centred_patched_is_26_26(self):
+        r = self.bars(0, 1, 1, 640, 480, patched=True)
+        self.assertEqual((r["top"], r["bottom"], r["w"], r["h"]), (26, 26, 640, 428))
+
+    def test_photo_3_2_top_is_0_52_either_way(self):
+        for patched in (False, True):
+            r = self.bars(0, 2, 9, 640, 480, patched=patched)
+            self.assertEqual((r["top"], r["bottom"], r["h"]), (0, 52, 428))          # LCD Check photo: 00000034
+
+    def test_4_3_picture_unchanged(self):
+        for patched in (False, True):
+            r = self.bars(0, 0, 1, 640, 480, patched=patched)
+            self.assertEqual((r["top"], r["bottom"], r["h"]), (0, 0, 480))
+
+    def test_1024x768_raster_patched_gets_3_2_bars(self):
+        self.assertEqual(self.bars(0, 1, 1, 1024, 768, patched=False)["h"], 576)
+        r = self.bars(0, 1, 1, 1024, 768, patched=True)
+        self.assertEqual((r["top"], r["bottom"], r["h"]), (43, 43, 682))   # 0x63A6E94E: both 0x2b at 1024 x 768
+
+    def test_other_display_types_never_reach_the_site(self):
+        for disp in (1, 2):
+            for aspect in (0, 1, 2):
+                self.assertEqual(self.bars(disp, aspect, 1, 640, 480, False),
+                                 self.bars(disp, aspect, 1, 640, 480, True), (disp, aspect))
 
 if __name__ == "__main__":
     unittest.main()

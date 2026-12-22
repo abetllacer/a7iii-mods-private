@@ -10,6 +10,8 @@ Changes, all sha-pinned:
     instead of the two layout-message hooks; the layout dispatcher hook stays as a pass-through (4K 24p flag)
     (a14: a7mods-a7, power-on repair: PRH1 hub slot 6 checks the R726 units at each Playback entry and stores
     again only the units a power switch OFF/ON put back at stock)
+    (a17: a7mods-a8, LV Desqueeze moved to the LCD's bar chooser: 0x63D7B22E 03d0 -> 05d0; the a6 site was the
+    HDMI path. Cinema HUD reads the new site for its desqueezed guide geometry)
   - FnTiles.mod added at the end: Drive Mode tile -> False Color, Flash Mode tile -> Guides, movie mode only
     (src/fn_tiles/build/, 2 hooks in libObj: GEN_Label::setText, image record by index)
     (a15: Guides adds Sony's aspect markers 4:3 .. 2.35:1; Wireless Flash tile -> Grid (Off / Thirds); Cinema HUD v4
@@ -39,7 +41,7 @@ sys.path.insert(0, str(ROOT))
 import build_custom_pack as bcp  # noqa: E402
 
 OUT = ROOT / "experimental" / "fntiles_update"
-VERSION = "fntiles-test-a16"
+VERSION = "fntiles-test-a17"
 BASE = ROOT / "experimental" / "final_update"
 BASE_TAR_SHA = "eab022e2c911c4cfce109585407108c1d3bc2b2e14a6b7c5fec1350bbc1f5cdc"
 CINEMA = ROOT / "experimental" / "cinema_update"
@@ -48,10 +50,10 @@ REPLACE = {   # name: (build output, pinned sha, sha of the final build's copy)
                        "00bf3ad32ca0aa9fd1996db5a0b240bdcbeb020c9aa93a8ab374ae2d26bd83b9",   # v2.12: re-armed every render
                        "ea183ac6eb88986db5a1c085eb0e3999ab2fe068232cdfc82ae57fc0b5226f8d"),
     "CinemaHUD.mod": (ROOT / "src" / "cinema_hud" / "build" / "CinemaHUD.mod",
-                      "558411f1cf6e90d3c3270aacc0cf3b961456f6fc709787ad8ac10ac3550c7a09",    # a15: aspect markers + Grid
+                      "22992ebfa0955d7ee65a8afe58d5e7f27d7e20e260346189c14754078a73f567",    # a17: desqueeze site 0x63D7B22E
                       "31c671641382f3a27820bce6b88467cdf9a0801a09c01c5fbb6a1e0cbe2a642b"),
     "OpenGate7M3.mod": (ROOT / "src" / "opengate_7m3" / "build" / "OpenGate7M3.mod",
-                        "d570969f546e8aa6099fd00056577bccebfdd0795d82f3f2ef4bb095b66780b5",  # a7mods-a7: power-on repair
+                        "bdebbac6f512018a9e4e4f0e2df61b906ce45f7a90bbbd7e47dd8e7eb92a8e0f",  # a7mods-a8: LCD desqueeze site
                         "7429210bf237daa7ce37c2c3a1c814c41609d899850284f8fc91928af2ec3499"),
 }
 ADD = [   # (name, build output, pinned sha), appended in this order
@@ -173,7 +175,8 @@ def main():
              "camera: Fn Tiles a11 icons and picks OK; a12 combined guides not reported; a13 loaded (desqueeze not"
              " checked; power switch OFF/ON left a black bottom bar, 7 R726 units at stock); a14 = Open Gate a7"
              " power-on repair at each Playback entry; a15 = 14 Guides + Grid tile (not reported); a16 = a15 +"
-             " LCD Check (read-only VPH register snapshots, photo vs movie LCD), not camera-tested",
+             " LCD Check (camera OK: movie LCD bars 60/60, photo 0/52); a17 = Open Gate a8 LV Desqueeze on the LCD bar"
+             " chooser 0x63D7B22E (a6 site was HDMI), not camera-tested",
              f"left out for this test only: {', '.join(DROP)} (loader limit {V2_MAX_MODS} mods)",
              f"base: experimental/final_update/MLV2.TAR {BASE_TAR_SHA}",
              f"MLV2.TAR  {len(tar)} B  {tsha}", f"libJit.so {len(lj)} B  {sha(lj)}", f"mods: {n_mods}"]

@@ -57,8 +57,8 @@ COL_YELLOW = (255, 232, 0, 255)
 COL_CYAN = (0, 232, 255, 255)
 AVCAM_VA, AVCAM_PA = 0x55000000, 0x03e0d000   # page holding Open Gate's fe_rec_0a rows (read-only)
 DSQ_VA, DSQ_PA = 0x55100000, 0x03d7b000       # a13: page holding Open Gate's LV Desqueeze branch (read-only)
-DSQ_CTX_STOCK = bytes.fromhex("4368012b03d004d3022b06d1")    # at +0x338; +0x33C = 03d0 stock / 07d0 desqueezed
-DSQ_CTX_ON = bytes.fromhex("4368012b07d004d3022b06d1")
+DSQ_CTX_STOCK = bytes.fromhex("4368012b03d006d3022b0ed1")    # a17: at +0x22A; +0x22E = 03d0 stock / 05d0 desqueezed
+DSQ_CTX_ON = bytes.fromhex("4368012b05d006d3022b0ed1")
 OG_STOCK = (0x0d620c60, 0x0d400c60)
 OG_R726 = (0x0fd20c60, 0x0fb00c60)
 
@@ -223,7 +223,7 @@ class Cam:
 
     def set_dsq(self, ctx):
         self.uc.mem_protect(DSQ_VA, 0x1000, UC_PROT_ALL)
-        self.uc.mem_write(DSQ_VA + 0x338, ctx)
+        self.uc.mem_write(DSQ_VA + 0x22A, ctx)
         self.uc.mem_protect(DSQ_VA, 0x1000, UC_PROT_READ)
 
     def set_cfg(self, cfg):
