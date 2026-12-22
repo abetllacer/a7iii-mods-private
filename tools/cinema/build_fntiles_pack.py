@@ -14,12 +14,16 @@ Changes, all sha-pinned:
     (src/fn_tiles/build/, 2 hooks in libObj: GEN_Label::setText, image record by index)
     (a15: Guides adds Sony's aspect markers 4:3 .. 2.35:1; Wireless Flash tile -> Grid (Off / Thirds); Cinema HUD v4
     draws both)
+  - LcdCheck.mod added after it (a16): read-only snapshots of the display (VPH) registers that av-cam's own driver
+    reads and writes back, to find what sets the movie LCD bars (src/lcd_check/). Auto-on, 0 hooks, PRH1 slot 7.
   - NoTvNag.mod ("Remove NTSC/PAL Banner") left out of THIS TEST PACK ONLY: the loader holds at most 12 mods
     (mlv2 core.c V2_MAX_MODS) and core.bin cannot be rebuilt. Which mod makes room in a final pack is the owner's call.
+  - Sixk2430.mod ("6K 24p/30p") also left out of THIS TEST PACK ONLY (a16), to make room for LCD Check; it is a
+    recording mode that must not run with Open Gate's 4K 24p anyway.
 Every other entry is the final build's own bytes. The production root pack, experimental/cinema_update/ and
 experimental/final_update/ are checked unchanged before and after.
 Outputs: MLV2.TAR, libJit.so, manifest.json, run_a7m3_ram_test.py (final runner copy with these pins and the
-Fn Tiles log), BUILD_INFO.txt, SHA256SUMS.
+Fn Tiles and LCD Check logs), BUILD_INFO.txt, SHA256SUMS.
 """
 import hashlib
 import io
@@ -35,7 +39,7 @@ sys.path.insert(0, str(ROOT))
 import build_custom_pack as bcp  # noqa: E402
 
 OUT = ROOT / "experimental" / "fntiles_update"
-VERSION = "fntiles-test-a15"
+VERSION = "fntiles-test-a16"
 BASE = ROOT / "experimental" / "final_update"
 BASE_TAR_SHA = "eab022e2c911c4cfce109585407108c1d3bc2b2e14a6b7c5fec1350bbc1f5cdc"
 CINEMA = ROOT / "experimental" / "cinema_update"
@@ -50,12 +54,17 @@ REPLACE = {   # name: (build output, pinned sha, sha of the final build's copy)
                         "d570969f546e8aa6099fd00056577bccebfdd0795d82f3f2ef4bb095b66780b5",  # a7mods-a7: power-on repair
                         "7429210bf237daa7ce37c2c3a1c814c41609d899850284f8fc91928af2ec3499"),
 }
-ADD = ("FnTiles.mod", ROOT / "src" / "fn_tiles" / "build" / "FnTiles.mod",
-       "3b665e15b9b68531e8033c913588fd0978e4fbc1519c28c551947bb101ac3020")   # a15: 14 Guides + Grid tile (Wireless Flash)
-DROP = "NoTvNag.mod"
+ADD = [   # (name, build output, pinned sha), appended in this order
+    ("FnTiles.mod", ROOT / "src" / "fn_tiles" / "build" / "FnTiles.mod",
+     "3b665e15b9b68531e8033c913588fd0978e4fbc1519c28c551947bb101ac3020"),   # a15: 14 Guides + Grid tile (Wireless Flash)
+    ("LcdCheck.mod", ROOT / "src" / "lcd_check" / "build" / "LcdCheck.mod",
+     "1a670fcb5e86410855d6ba77f0eb741207b29706bf65b2afa8591ac5dc12a6ec"),   # a16: read-only LCD register snapshots
+]
+DROP = ["NoTvNag.mod", "Sixk2430.mod"]
 V2_MAX_MODS = 12                   # mlv2 core.c V2_MAX_MODS
 PROD = ["MLV2.TAR", "libJit.so", "manifest.json", "run_a7m3_ram_test.py"]
 FNT_LOG = "/tmp_bt/mods/fn_tiles.log"
+EXTRA_LOGS = [FNT_LOG, "/tmp_bt/mods/lcd_check.log"] + [f"/tmp_bt/mods/lcd_check{k}.log" for k in range(1, 7)]
 
 
 def sha(b):
@@ -98,17 +107,18 @@ def main():
         if sha(raw) != want:
             raise SystemExit(f"{name} {sha(raw)} is not the pinned Fn-tile build {want}")
         entries[idx[0]] = (name, raw, entries[idx[0]][2])
-    drop = [i for i, e in enumerate(entries) if e[0] == DROP]
-    if len(drop) != 1:
-        raise SystemExit(f"{DROP} not in the final build")
-    del entries[drop[0]]
-    name, path, want = ADD
-    if any(e[0] == name for e in entries):
-        raise SystemExit(f"{name} already in the pack?")
-    raw = path.read_bytes()
-    if sha(raw) != want:
-        raise SystemExit(f"{name} {sha(raw)} is not the pinned build {want}")
-    entries.append((name, raw, 0o644))
+    for dname in DROP:
+        drop = [i for i, e in enumerate(entries) if e[0] == dname]
+        if len(drop) != 1:
+            raise SystemExit(f"{dname} not in the final build")
+        del entries[drop[0]]
+    for name, path, want in ADD:
+        if any(e[0] == name for e in entries):
+            raise SystemExit(f"{name} already in the pack?")
+        raw = path.read_bytes()
+        if sha(raw) != want:
+            raise SystemExit(f"{name} {sha(raw)} is not the pinned build {want}")
+        entries.append((name, raw, 0o644))
     n_mods = len(entries) - len(core_names)
     if n_mods > V2_MAX_MODS:
         raise SystemExit(f"{n_mods} mods > loader limit {V2_MAX_MODS}")
@@ -155,15 +165,16 @@ def main():
     assert n == 1
     anchor = '    "/tmp_bt/mods/sixk_2430.log",\n'
     assert runner.count(anchor) == 1
-    if FNT_LOG not in runner:
-        runner = runner.replace(anchor, anchor + f'    "{FNT_LOG}",\n')
+    extra = "".join(f'    "{lg}",\n' for lg in EXTRA_LOGS if f'"{lg}"' not in runner)
+    runner = runner.replace(anchor, anchor + extra)
     (OUT / "run_a7m3_ram_test.py").write_text(runner)
     lines = ["EXPERIMENTAL Fn Tiles test pack (final build + Fn Tiles; False Color and Cinema HUD with the Fn tile"
              " mailbox). Not a release.",
              "camera: Fn Tiles a11 icons and picks OK; a12 combined guides not reported; a13 loaded (desqueeze not"
              " checked; power switch OFF/ON left a black bottom bar, 7 R726 units at stock); a14 = Open Gate a7"
-             " power-on repair at each Playback entry, not camera-tested",
-             f"left out for this test only: {DROP} (loader limit {V2_MAX_MODS} mods)",
+             " power-on repair at each Playback entry; a15 = 14 Guides + Grid tile (not reported); a16 = a15 +"
+             " LCD Check (read-only VPH register snapshots, photo vs movie LCD), not camera-tested",
+             f"left out for this test only: {', '.join(DROP)} (loader limit {V2_MAX_MODS} mods)",
              f"base: experimental/final_update/MLV2.TAR {BASE_TAR_SHA}",
              f"MLV2.TAR  {len(tar)} B  {tsha}", f"libJit.so {len(lj)} B  {sha(lj)}", f"mods: {n_mods}"]
     lines += [f"  {i['file']:22s} {i['display_name']:22s} {i['bytes']:7d} B  {i['sha256'][:16]}  hooks "

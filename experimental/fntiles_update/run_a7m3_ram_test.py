@@ -28,11 +28,11 @@ import time
 PINNED_FILES = {
     "MLV2.TAR": (
         389120,
-        "cca0f9ee271b145b83ec0ac87038b7458046d9e2aafb201fb87c7d3188c267bc",
+        "462539604eccfc9f7ff49c0214fecf4edfe105de268139568e0ddb7eee99f9a2",
     ),
     "libJit.so": (
         17116,
-        "d0cc4d866a9208429607ace804948e858f8bf80c13c6547cef72a79998f2e436",
+        "bd7a5779d8dd4282e8193b8da0c3fb55ee9621b382b40caeb265ed7a2d84c5f9",
     ),
 }
 
@@ -334,6 +334,13 @@ FETCH_LOG_PATHS = (
     "/tmp_bt/mods/no_tv_nag.log",
     "/tmp_bt/mods/sixk_2430.log",
     "/tmp_bt/mods/fn_tiles.log",
+    "/tmp_bt/mods/lcd_check.log",
+    "/tmp_bt/mods/lcd_check1.log",
+    "/tmp_bt/mods/lcd_check2.log",
+    "/tmp_bt/mods/lcd_check3.log",
+    "/tmp_bt/mods/lcd_check4.log",
+    "/tmp_bt/mods/lcd_check5.log",
+    "/tmp_bt/mods/lcd_check6.log",
     "/tmp_bt/mods/opengate_7m3.log",
     "/tmp_bt/mods/false_color.log",
     "/tmp_bt/mods/cinema_hud.log",

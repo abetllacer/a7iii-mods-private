@@ -42,6 +42,9 @@ as LV Desqueeze. Not solved; nothing in pack a15 changes it.
   screen) or set by VPH registers that no layout message touches. The quickest way to tell is a read-only
   register snapshot of the screen-output page in photo mode and in movie mode, then a search of av-cam for the
   code that writes the registers that differ (the movie window is 640x360 at row 60; photo is about 640x427 at row 26).
+- **That snapshot is LCD Check** (`src/lcd_check/`, pack a16, read-only, not camera-tested yet): 388 display
+  registers that av-cam's own driver reads and writes back (input pages and the LCD panel page; not the viewfinder
+  page), logged whenever they settle on new values. Camera steps in `src/lcd_check/README.md`.
 
 ## a7: power-on repair (2026-12-22, pack a14, camera-confirmed)
 
