@@ -84,6 +84,18 @@ the manual window and a6 changed the aspect route: neither moved the picture, so
 probably placed by another stage. **Until that is found, set LV Desqueeze to Off**: Cinema HUD draws its guides for
 the desqueezed window whenever the branch is patched, so with it on the guides sit in the wrong place.
 
+**Offline trace after a14 (2026-12-22, static, av-cam 4.04):**
+- `0x6373D884` (`VDF::set_vph_aspect_info`) turns the picture's aspect byte (pin info +0x2E) into the screen
+  hardware's aspect code: 0 → 0 (4:3), 1 → 2 (3:2), 2/3/4 → 1 (16:9); switch table bytes `03 05 1f 1f 1f` at
+  `0x6373D8C8`. `VDF::set_vph_input_info_common` stores it at +0x34 of the `VPH_CMD_UPDATE_YUV` it builds, with the
+  panel layout at +0x50 (manual window +0x58..+0x5E) and the EVF layout at +0x60.
+- The layout function `0x635DA380` (4 callers) takes that same struct: +0x34 goes to the bar step, the manual
+  window decides the route, and the bar result moves the window's y / height (+0x08 / +0x0C).
+- a5's log shows Sony's movie layout messages are AUTO with an empty manual window, so the movie LCD should take the
+  aspect route that a6 changes. It didn't change the picture, so the visible movie window is most likely set at
+  another stage: the screen hardware sizing it from the aspect code itself, or a movie picture with its bars built in.
+  Not settled offline.
+
 **Why a4/a5 did nothing on screen:** they rewrote im.elf's live-view layout message to av-cam as a manual box
 (upstream's method). av-cam queues that message and applies a manual box only past several state gates; the screen
 never changed. Upstream never ran that method on a camera either.
