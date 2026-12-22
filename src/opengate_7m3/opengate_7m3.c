@@ -187,7 +187,7 @@
 #define OG_DEV_MENU 0
 #endif
 #if OG_ROWTEST
-#define OG_A7MODS_BUILD "a7mods-a12r"
+#define OG_A7MODS_BUILD "a7mods-a12s"
 #else
 #define OG_A7MODS_BUILD "a7mods-a12"
 #endif
@@ -213,7 +213,7 @@ enum { OG_MODE_OFF = 0, OG_MODE_A2 = 1, OG_MODE_A3 = 2, OG_MODE_B = 3, OG_MODE_A
 #else
 #define CFG_DSQ   0
 #define CFG_TAG   1
-#define CFG_ROWS  2   /* a12r row-test build only: HD Rows +16 | +64 | +128 */
+#define CFG_ROWS  2   /* a12s HD bisect test build only: HD Test +0 | +16 D14 | 3:2 only */
 #endif
 enum { DFE_OFF = 0, DFE_EVERY = 1, DFE_MODECHG = 2 };    /* cfg[CFG_DFE]; 0 (default) = Off, passive */
 enum { SITE_STOCK = 0, SITE_WANT = 1, SITE_OTHER = 2 };
@@ -381,15 +381,15 @@ static void log1(const char *a, const char *b) {
 static void lb_mode(lbuf_t *l, int m) {
     static const char names[] = "0\0\0\0\0\0\0A2\0\0\0\0\0A3\0\0\0\0\0B\0\0\0\0\0\0A3p\0\0\0\0P\0\0\0\0\0\0"
                                 "A3r\0\0\0\0A3s\0\0\0\0A3rL\0\0\0D1\0\0\0\0\0A3rL17\0"
-                                "R739\0\0\0R731\0\0\0R726\0\0\0"
-#if OG_ROWTEST
-                                "FHD128\0"
-#else
-                                "FHD24\0\0"
+                                "R739\0\0\0R731\0\0\0R726\0\0\0FHD24\0";
+    _Static_assert(sizeof names == 7 * (OG_MODE_FHD + 1), "lb_mode row stride");
+#ifdef OG_FHD2_LBL
+    if (m == OG_MODE_FHD || m == OG_MODE_FHD2 || m == OG_MODE_FHD3) {   /* test builds: generator labels */
+        lb_str(l, m == OG_MODE_FHD ? OG_FHD_LBL : m == OG_MODE_FHD2 ? OG_FHD2_LBL : OG_FHD3_LBL);
+        return;
+    }
 #endif
-                                "FHD16\0\0FHD64\0";
-    _Static_assert(sizeof names == 7 * OG_N_MODES, "lb_mode row stride");
-    lb_str(l, names + 7 * (m >= OG_MODE_A2 && m < OG_N_MODES ? m : 0));
+    lb_str(l, names + 7 * (m >= OG_MODE_A2 && m <= OG_MODE_FHD ? m : 0));
 }
 static void lb_dfe(lbuf_t *l, int v) {
     static const char t[] = "off\0\0\0\0\0every\0\0\0modechg\0?";
@@ -1927,13 +1927,14 @@ static int og_rec_setting(uint32_t *fmt, uint32_t *fps) {
  * reads through the 4K 24p drive 0x1f that R726 changes); the lockout then requires 6K ON. FHD24 (a11, own HD
  * tables, every second frame repeated on the camera) is left to the developer menu. */
 #if OG_ROWTEST
-/* a12r row-test build: XAVC S HD 24p at ON = one FHD row variant (6K must be OFF), picked by the HD Rows item:
- * 0 = +16 (FHD2), 1 = +64 (FHD3), 2 = +128 (FHD). XAVC S 4K 24p = R726 as in the public build. */
+/* a12s HD bisect test build: XAVC S HD 24p at ON = one test variant (6K must be OFF), picked by the HD Test item:
+ * 0 = "+0" (FHD2: defect-mask origin guess + CalcRC 3:2 byte), 1 = "+16 D14" (FHD: +16 rows, origin kept at
+ * stock), 2 = "3:2 only" (FHD3: CalcRC 3:2 byte alone). XAVC S 4K 24p = R726 as in the public build. */
 static int og_pick_format(void) {
     uint32_t fmt, fps;
     if (og_rec_setting(&fmt, &fps) != 2) return OG_MODE_R726;
     uint8_t r = ST->cfg[CFG_ROWS];
-    return r == 0u ? OG_MODE_FHD2 : r == 1u ? OG_MODE_FHD3 : OG_MODE_FHD;
+    return r == 0u ? OG_MODE_FHD2 : r == 1u ? OG_MODE_FHD : OG_MODE_FHD3;
 }
 #else
 static int og_pick_format(void) { return OG_MODE_R726; }

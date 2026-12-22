@@ -31,8 +31,9 @@ BAD_RELOCS = {2, 24, 25, 26, 27, 21, 22, 38, 96}   # a7: + R_ARM_GOT_PREL (GOT w
 BSS = 256                      # struct og_state (upstream size); cfg[] at +4
 NAME = "Open Gate 3:2"
 OG_ITEMS = ["LV Desqueeze:0:Top|Centred|Off", "3/2 File Tag:0:On|Off"]   # a9: cfg[CFG_DSQ] 0 top 1 centred 2 off; cfg[CFG_TAG]
-ROWTEST_MENU = OG_ITEMS + ["HD Rows:0:+16|+64|+128"]          # a12r: cfg[CFG_ROWS] = 2
-ROWTEST_VARIANTS = "0x400:16,0x1000:64,0x40:128"               # FHD2 +16, FHD3 +64, FHD +128
+ROWTEST_MENU = OG_ITEMS + ["HD Test:0:+0|+16 D14|3:2 only"]  # a12s HD bisect: cfg[CFG_ROWS] = 2
+ROWTEST_VARIANTS = "0x400:0:HD0,0x40:16d:HD16s,0x1000:tbb:RC32"  # FHD2 +0, FHD +16 D14 kept, FHD3 CalcRC byte
+# a12r (pack opengate_rowtest, commit d1a435f) used "HD Rows:0:+16|+64|+128" and "0x400:16,0x1000:64,0x40:128".
 PUBLIC_MENU = OG_ITEMS         # R726 only (the user asked to drop the other modes); the two a4 options
 DEV_MENU = ["Mode:0:OpenGate R726 3:2|R731 3:2|R739 3:2|A3rL17 17:10|Probe read-only|FHD24 3:2",
             "Guard 0x40:0:On|Off", "DFE log:0:Off|Every start|Mode change", "PAL B:0:Refuse|Allow exp.",
@@ -120,7 +121,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dev", action="store_true", help="developer build: the five upstream menu items")
     ap.add_argument("--rowtest", action="store_true",
-                    help="a12r HD 24p row-size test build (FHD +16/+64/+128, HD Rows item); never the final pack")
+                    help="HD 24p test build (a12s bisect: +0 / +16 D14 kept / CalcRC 3:2 only); never the final pack")
     a = ap.parse_args()
     assert not (a.dev and a.rowtest)
     subprocess.run([sys.executable, str(CUSTOM_ROOT / "tools" / "opengate" / "gen_og_fhd.py"), "--check"],
