@@ -186,6 +186,19 @@ replay of the slowest camera case (3 requests passed over, a render every 100 ms
 
 Camera test 6 = camera test 5 with the a6 pack (same steps).
 
+## Camera test 6 result (2026-12-22, a6, log 20261222_130515)
+
+Owner: "its almost lag less now". All 18 False Color picks were on the LCD 20–225 ms after the press (average
+about 85 ms; 1–6 requests each), against up to 3.9 s with a5.
+
+Owner also noticed: right after loading the pack, Fn still shows Sony's Drive Mode and Flash Mode; after opening MENU
+once and going back, the tiles are ours. Cause: the loader itself starts lazily. The shim's only entry points are
+Sony's MENU hooks in viewUnified2 (set root, refresh, open item); the first set-root loads `core.bin`, and only then
+does the core list the mods and switch the auto-on ones ON (`mod_on`/`auto_on` in the loader log). Before the first
+MENU, no mod runs at all. Starting the loader at the first Fn press would need a new shim hook in Sony's Fn menu code
+and a core that accepts it (`core.bin` cannot be rebuilt safely, HANDOFF.md), so for now: **after loading, press MENU
+once and close it**.
+
 ## Camera test 5 (a5; the owner runs every step)
 
 1. Pull the battery for 10 s. Power on with the dial on **Movie**. NTSC, **Bluetooth Off**, **USB Mass Storage**.
