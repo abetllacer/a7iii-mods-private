@@ -28,11 +28,11 @@ import time
 PINNED_FILES = {
     "MLV2.TAR": (
         389120,
-        "6470030a38375f15fdafea14f57b7daea3d259a43b801a98ca96d1b3fc2d7be4",
+        "44cafd7482a6436dc67fdf00d89f4b0b3c1dc176c6d154bff86f016c6c00b837",
     ),
     "libJit.so": (
         17116,
-        "079b0639514541c4be08aafa09d24607c380a11d59c74f9e818a4ad4b1fd8571",
+        "c41307432673515a24767cdde6b9c55ab2a0082028d67530be53fa3efc597013",
     ),
 }
 

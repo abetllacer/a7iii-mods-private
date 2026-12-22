@@ -160,7 +160,7 @@ frame (`hud_pr 00f200f2` = 242 / 242 in 10 s). So the a17 restart did not come b
 tile presses; the only code change on that path was dropping the two /dev/mem reads from each tile press. Owner
 confirmed on the LCD: the grid fills the taller picture and no longer blinks.
 
-### Picture at the top, like photo mode (designed, not built)
+### Picture at the top, like photo mode (a9, pack a19, not camera-tested)
 
 Sony's 3:2 bar function `0x63A6E918` (LCD, display type 0) reads the placement at info +8: 9 = top (photo mode:
 bottom = 2 × H/18 = 52 on 640 × 480, top 0), 1 = centred (top = bottom = H/18 = 26), 0xa = a special 800 × 600 case,
@@ -176,6 +176,22 @@ type 0–2 × aspect 0–3 × placement 0–11 × 4 rasters: the change touches 
 16:9 with a8 → 0/52, 428 rows (was 26/26); a 3:2 centred picture → 0/52 too (stock 26/26). Photo mode (placement 9),
 4:3, the other display types and placement 0xa are unchanged. Cinema HUD would need a top variant of the desqueezed
 geometry (picture rows 0..427).
+
+**a9 (build `a7mods-a9`):** option **LV Desqueeze: Top (default) | Centred | Off**. At ON (Playback or a photo mode)
+both sites are checked first (12-byte contexts; anything that is not Sony's or ours = refused, nothing written), then
+written halfword by halfword (ON: branch, then top site; OFF: top site, then branch), read back, and put back at OFF.
+The power-on repair brings both back to the chosen layout. The tests also caught a bug before any camera run: Open Gate
+maps one /dev/mem page at a time, so the writer fetches the page again for every store. Cinema HUD (pack a19) reads
+the top site only while the branch is patched and then draws over rows 0..427 (`hud_area ...03`). Emulator: Open Gate
+62 tests (Sony's real bar code for every display type × aspect × placement × raster), Cinema HUD 24 tests.
+
+**Camera test a19** (pack `fntiles-test-a19`, LCD only):
+1. Battery out and in. Camera on, XAVC S 4K 24p, dial on **Movie**. Load the pack; press MENU once and close it.
+2. MENU → MODS → Cinema HUD → Guide Area → **Auto**.
+3. Playback → MENU → MODS → Open Gate 3:2: check **LV Desqueeze = Top**, turn Open Gate **ON**. Leave Playback.
+4. Movie live view: no black bar above the picture; Sony's shutter / aperture / ISO in the black strip below.
+   Fn → Grid on and a few Guides: they start at the very top of the picture.
+5. Record about 5 seconds. Playback → Open Gate **OFF** → leave Playback: normal 16:9 bars back. Fetch the logs.
 
 **Camera test a17** (test pack `experimental/fntiles_update`, LCD only):
 1. Battery out and in. Camera on, Record Setting XAVC S 4K 24p, dial on **Movie**.

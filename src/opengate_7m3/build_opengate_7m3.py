@@ -30,7 +30,7 @@ REF_LAYOUT = BIONZ_ROOT / "tools/native_camera/mlv2/reference_layout_ilce7m3.txt
 BAD_RELOCS = {2, 24, 25, 26, 27, 21, 22, 38, 96}   # a7: + R_ARM_GOT_PREL (GOT words are never relocated)
 BSS = 256                      # struct og_state (upstream size); cfg[] at +4
 NAME = "Open Gate 3:2"
-OG_ITEMS = ["LV Desqueeze:0:1.185x 3:2|Off", "3/2 File Tag:0:On|Off"]   # a4: cfg[CFG_DSQ], cfg[CFG_TAG]
+OG_ITEMS = ["LV Desqueeze:0:Top|Centred|Off", "3/2 File Tag:0:On|Off"]   # a9: cfg[CFG_DSQ] 0 top 1 centred 2 off; cfg[CFG_TAG]
 PUBLIC_MENU = OG_ITEMS         # R726 only (the user asked to drop the other modes); the two a4 options
 DEV_MENU = ["Mode:0:OpenGate R726 3:2|R731 3:2|R739 3:2|A3rL17 17:10|Probe read-only",
             "Guard 0x40:0:On|Off", "DFE log:0:Off|Every start|Mode change", "PAL B:0:Refuse|Allow exp.",
@@ -44,6 +44,7 @@ HOOKS = [
 AVCAM = pathlib.Path("/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/emulator/a7m3_inputs/av-cam.bin")
 AVCAM_BASE = 0x635C6000
 DSQ_CTX = (0x63D7B22A, "4368012b03d006d3022b0ed1")   # a8 LCD desqueeze branch at +4 (03d0 -> 05d0), must match av-cam
+TOP_CTX = (0x63A6E928, "012b3bd1408a122171f706f3")   # a9 top site at +2 (3bd1 408a -> 12d0 3ae0), must match av-cam
 FW_LIB = pathlib.Path("/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/emulator/a7m3_extracted_404/usr/lib")
 FW_LIB_SHA = {"libObj.so": "1117453a", "libmpr.so": "16b0260a"}
 N_RELOC_WORDS = 6              # isMovieRecording, isPlaybackOpen, 2 x libObj API (a7), 1 x libObj, 1 x libmpr (a6)
@@ -104,6 +105,13 @@ def check_hook_sites():
     src = (HERE / "opengate_7m3.c").read_text()
     assert ", ".join(f"0x{b:02x}" for b in ctx) in src, "OG_DSQ_CTX in opengate_7m3.c differs from DSQ_CTX"
     print(f"desqueeze site ok: av-cam {va + 4:#x} 03d0 (12 B context, unique)")
+    va, ctx_hex = TOP_CTX
+    ctx = bytes.fromhex(ctx_hex)
+    off = va - AVCAM_BASE
+    assert av[off:off + len(ctx)] == ctx, f"top context: av-cam {va:#x} holds {av[off:off + len(ctx)].hex()}"
+    assert av.count(ctx) == 1, "top context not unique in av-cam"
+    assert ", ".join(f"0x{b:02x}" for b in ctx) in src, "OG_TOP_CTX in opengate_7m3.c differs from TOP_CTX"
+    print(f"top site ok: av-cam {va + 2:#x} 3bd1 408a (12 B context, unique)")
 
 
 def main():

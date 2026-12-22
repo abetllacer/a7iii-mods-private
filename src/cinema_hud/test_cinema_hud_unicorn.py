@@ -59,6 +59,9 @@ AVCAM_VA, AVCAM_PA = 0x55000000, 0x03e0d000   # page holding Open Gate's fe_rec_
 DSQ_VA, DSQ_PA = 0x55100000, 0x03d7b000       # a13: page holding Open Gate's LV Desqueeze branch (read-only)
 DSQ_CTX_STOCK = bytes.fromhex("4368012b03d006d3022b0ed1")    # a17: at +0x22A; +0x22E = 03d0 stock / 05d0 desqueezed
 DSQ_CTX_ON = bytes.fromhex("4368012b05d006d3022b0ed1")
+TOP_VA, TOP_PA = 0x55200000, 0x03a6e000       # a19: page holding Open Gate a9's top site (read-only)
+TOP_CTX_STOCK = bytes.fromhex("012b3bd1408a122171f706f3")    # at +0x928; +0x92A..D = 3bd1 408a / 12d0 3ae0 (top)
+TOP_CTX_ON = bytes.fromhex("012b12d03ae0122171f706f3")
 OG_STOCK = (0x0d620c60, 0x0d400c60)
 OG_R726 = (0x0fd20c60, 0x0fb00c60)
 
@@ -75,9 +78,10 @@ def guide_rect(gid):
 
 
 def crop_rect(an, ad, og):
-    """Python twin of cg_crop_rect (cinema_geom.h): og 0 16:9 video, 1 Open Gate squeezed, 2 desqueezed (3:2 window)."""
+    """Python twin of cg_crop_rect (cinema_geom.h): og 0 16:9 video, 1 Open Gate squeezed, 2 desqueezed (3:2 window),
+    3 desqueezed at the top (a19)."""
     sn, sd = (3, 2) if og else (16, 9)
-    iy, ih = (26, 428) if og == 2 else (60, 360)
+    iy, ih = {2: (26, 428), 3: (0, 428)}.get(og, (60, 360))
     rnd = lambda a, b: (a + b // 2) // b
     if an * sd >= sn * ad:
         h = min(rnd(ih * sn * ad, sd * an), ih)
@@ -93,7 +97,7 @@ COL_WHITE = (255, 255, 255, 255)   # solid since a18 (see-through lines blinked 
 
 def thirds(og):
     """Rule of thirds as the HUD draws it: two 1 px vertical lines, then two horizontal, over the picture."""
-    iy, ih = (26, 428) if og == 2 else (60, 360)
+    iy, ih = {2: (26, 428), 3: (0, 428)}.get(og, (60, 360))
     out = []
     for i in (1, 2):
         out += [("rect", COL_WHITE, (640 * i // 3, iy, 1, ih)), ("rect", COL_WHITE, (0, iy + ih * i // 3, 640, 1))]
@@ -151,6 +155,7 @@ class Cam:
             uc.mem_map(va, 0x100000, UC_PROT_READ)
         uc.mem_map(AVCAM_VA, 0x1000, UC_PROT_READ)   # av-cam page: READ-ONLY, any write is a test failure
         uc.mem_map(DSQ_VA, 0x1000, UC_PROT_READ)     # a13: desqueeze branch page, READ-ONLY as well
+        uc.mem_map(TOP_VA, 0x1000, UC_PROT_READ)     # a19: top site page, READ-ONLY as well
         uc.mem_map(GFXENG_VA, 0x1000, UC_PROT_ALL)
         uc.mem_map(CANVAS_VA, 0x1000, UC_PROT_ALL)
         uc.mem_map(LIVE_VU + 0x2ed000, 0x2000, UC_PROT_READ | UC_PROT_EXEC)
@@ -188,6 +193,8 @@ class Cam:
         self.dsq_maps = []        # (open flags, prot, length) of every desqueeze-page map
         self.set_og(OG_STOCK)
         self.set_dsq(DSQ_CTX_STOCK)
+        self.set_top(TOP_CTX_STOCK)
+        self.top_maps = []
 
         uc.hook_add(UC_HOOK_INTR, self._svc)
         uc.hook_add(UC_HOOK_CODE, self._isrec, begin=ISREC, end=ISREC + 1)
@@ -220,6 +227,11 @@ class Cam:
         self.uc.mem_write(AVCAM_VA + 0x798, struct.pack("<I", words[0]))
         self.uc.mem_write(AVCAM_VA + 0x7a0, struct.pack("<I", words[1]))
         self.uc.mem_protect(AVCAM_VA, 0x1000, UC_PROT_READ)
+
+    def set_top(self, ctx):
+        self.uc.mem_protect(TOP_VA, 0x1000, UC_PROT_ALL)
+        self.uc.mem_write(TOP_VA + 0x928, ctx)
+        self.uc.mem_protect(TOP_VA, 0x1000, UC_PROT_READ)
 
     def set_dsq(self, ctx):
         self.uc.mem_protect(DSQ_VA, 0x1000, UC_PROT_ALL)
@@ -311,6 +323,9 @@ class Cam:
             length, prot, flags, fd, pgoff = r[1], r[2], r[3], r[4], r[5]
             if flags & 0x20:  # MAP_ANONYMOUS
                 ret = ANON_BASE
+            elif (pgoff << 12) == TOP_PA:
+                self.top_maps.append((self.files[fd][3], prot, length))
+                ret = TOP_VA
             elif (pgoff << 12) == DSQ_PA:
                 self.dsq_maps.append((self.files[fd][3], prot, length))
                 ret = DSQ_VA
@@ -852,6 +867,39 @@ class TestCinemaHudGpu(unittest.TestCase):
         c.gfx_events.clear()
         c.post_render()
         self.assertEqual([e for e in c.gfx_events if e[0] == "rect"], thirds(2))
+
+    def test_22b_top_layout_geometry(self):
+        """a19: Open Gate a9 LV Desqueeze Top (both sites patched): guides and thirds over the window at rows 0..427;
+        the top page is read only while the branch is patched, read-only, and unmapped again."""
+        self.assertEqual(crop_rect(16, 9, 3), (0, 33, 640, 361))
+        self.assertEqual(crop_rect(9, 16, 3), (200, 0, 240, 428))
+        c = Cam(cfg=[0, 0, 0, 0], in_scene=0)
+        c.set_og(OG_R726)
+        c.set_dsq(DSQ_CTX_STOCK)
+        c.set_top(TOP_CTX_ON)                         # top site alone (branch stock): not desqueezed
+        c.call("hud_life", 1)
+        self.assertTrue(any("hud_area 00000001" in x for x in c.log), c.log)
+        self.assertEqual(c.top_maps, [], "branch stock: the top page is never read")
+        c.set_dsq(DSQ_CTX_ON)
+        c.now_ms += 1100
+        c.call("hud_step", c.now_ms)
+        self.assertTrue(any("hud_area 00000003" in x for x in c.log), c.log)
+        self.assertTrue(c.top_maps and all(m == (0x80000, 1, 4096) for m in c.top_maps))
+        self.assertIn((TOP_VA, 4096), c.munmaps)
+        c.call("hud_grid_set", 1)
+        c.call("hud_tile_set", 4)                     # 16:9 + 9:16
+        c.gfx_events.clear()
+        c.post_render()
+        self.assertEqual([e for e in c.gfx_events if e[0] == "rect"],
+                         thirds(3) + outline(COL_CYAN, crop_rect(16, 9, 3)) + outline(COL_YELLOW, crop_rect(9, 16, 3)))
+        self.assertEqual(thirds(3)[0][2], (213, 0, 1, 428))
+        c.set_top(TOP_CTX_STOCK)                      # Open Gate switched to Centred: next check -> rows 26..453
+        c.now_ms += 1100
+        c.call("hud_step", c.now_ms)
+        self.assertTrue(any("hud_area 00000002" in x for x in c.log), c.log)
+        c.gfx_events.clear()
+        c.post_render()
+        self.assertEqual([e for e in c.gfx_events if e[0] == "rect"][:4], thirds(2))
 
     def test_23_grid_hidden_under_sony_menu(self):
         """The thirds follow the guides' gate: nothing while Sony paints a menu, nothing outside movie mode, and the

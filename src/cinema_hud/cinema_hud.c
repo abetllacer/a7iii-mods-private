@@ -156,30 +156,43 @@ static uint32_t og_read_cls(uint32_t *w0, uint32_t *w1)
 }
 
 /* a13/a17: Open Gate's LV Desqueeze branch in av-cam. a17 (Open Gate a8): the LCD's bar chooser, 0x63D7B22E: 03d0
- * stock, 05d0 = the 16:9 picture is shown in Sony's 3:2 window (the a13 site 0x63D7B33C was the HDMI path). Same
- * read-only route as og_read_cls; the other 10 context bytes must be stock. 1 = desqueezed. */
+ * stock, 05d0 = the 16:9 picture is shown in Sony's 3:2 window (the a13 site 0x63D7B33C was the HDMI path).
+ * a19 (Open Gate a9): the top site 0x63A6E92A (3bd1 408a -> 12d0 3ae0) moves that window to the top, like photo mode
+ * (0/52 bars instead of 26/26). Same read-only route as og_read_cls; the whole 12-byte context must match. The top
+ * page is read only when the branch is patched. Returns 0 not desqueezed, 1 centred, 2 top. */
 #define DSQ_PAGE 0x03d7b000u
 #define DSQ_OFF  0x22au
+#define TOP_PAGE 0x03a6e000u
+#define TOP_OFF  0x928u
 _Static_assert(DSQ_PAGE >= 0x02e68000u && DSQ_PAGE + 0x1000u <= 0x048c6000u, "inside the av-cam memrsv");
+_Static_assert(TOP_PAGE >= 0x02e68000u && TOP_PAGE + 0x1000u <= 0x048c6000u, "inside the av-cam memrsv");
 static const uint8_t DSQ_CTX[12] = { 0x43, 0x68, 0x01, 0x2b, 0x05, 0xd0, 0x06, 0xd3, 0x02, 0x2b, 0x0e, 0xd1 };
+static const uint8_t TOP_CTX[12] = { 0x01, 0x2b, 0x12, 0xd0, 0x3a, 0xe0, 0x12, 0x21, 0x71, 0xf7, 0x06, 0xf3 };
 
-static uint32_t dsq_read(void)
+static uint32_t page_has(uint32_t page, uint32_t off, const uint8_t *ctx)
 {
     long fd = cs_sc3(CS_NR_OPEN, (long)"/dev/mem", CS_O_RDONLY_CLOEXEC, 0);
     if (fd < 0) return 0u;
-    long m = cs_sc6(CS_NR_MMAP2, 0, 4096, 1 /* PROT_READ */, 1 /* MAP_SHARED */, fd, (long)(DSQ_PAGE >> 12));
+    long m = cs_sc6(CS_NR_MMAP2, 0, 4096, 1 /* PROT_READ */, 1 /* MAP_SHARED */, fd, (long)(page >> 12));
     cs_sc3(CS_NR_CLOSE, fd, 0, 0);
     if (cs_is_err(m) || !m) return 0u;
     uint32_t ok = 1u;
-    const volatile uint8_t *p = (const volatile uint8_t *)(uintptr_t)((uint32_t)m + DSQ_OFF);
+    const volatile uint8_t *p = (const volatile uint8_t *)(uintptr_t)((uint32_t)m + off);
     for (int i = 0; i < 12; i++)
-        if (p[i] != DSQ_CTX[i]) ok = 0u;
+        if (p[i] != ctx[i]) ok = 0u;
     cs_sc3(CS_NR_MUNMAP, m, 4096, 0);
     return ok;
 }
 
+static uint32_t dsq_read(void)
+{
+    if (!page_has(DSQ_PAGE, DSQ_OFF, DSQ_CTX)) return 0u;
+    return page_has(TOP_PAGE, TOP_OFF, TOP_CTX) ? 2u : 1u;
+}
+
 /* Update s->og from the Guide Area option (Auto reads av-cam): 0 16:9 video, 1 Open Gate (squeezed in 16:9),
- * 2 Open Gate with LV Desqueeze (3:2 window). Returns 1 when the geometry changed. */
+ * 2 Open Gate with LV Desqueeze (3:2 window centred, rows 26..453), 3 desqueezed at the top (rows 0..427, a19).
+ * Returns 1 when the geometry changed. */
 static int og_update(volatile struct hud_state *s, uint32_t now)
 {
     uint32_t area = CFG(CFG_AREA), og = 0u;

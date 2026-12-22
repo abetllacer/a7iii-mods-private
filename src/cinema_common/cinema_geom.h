@@ -21,8 +21,9 @@
 #define CG_IMG_H   360
 #define CG_K_W     360   /* guide width  = CG_K_W * num / den   (full image height) */
 #define CG_K_H     640   /* guide height = CG_K_H * den / num   (full image width)  */
-#define CG_DSQ_Y   26    /* Open Gate with LV Desqueeze: Sony's 3:2 window */
+#define CG_DSQ_Y   26    /* Open Gate with LV Desqueeze: Sony's 3:2 window (centred, og 2) */
 #define CG_DSQ_H   428
+#define CG_TOP_Y   0     /* a19: the same window at the top, like photo mode (og 3) */
 
 typedef struct { int16_t x, y, w, h; } cg_rect_t;
 
@@ -79,14 +80,17 @@ static inline int cg_guide_rect(int id, cg_rect_t *r)
 }
 
 /* Crop of aspect an:ad on the screen picture, for og = 0 (normal video: 16:9 picture, 640 x 360), og = 1 (Open
- * Gate R726: the whole 3:2 sensor picture squeezed into the same 640 x 360) or og = 2 (Open Gate with LV Desqueeze:
- * the 3:2 picture in Sony's 3:2 window, 640 x 428 from row 26). A crop wider than the picture uses the full width
+ * Gate R726: the whole 3:2 sensor picture squeezed into the same 640 x 360), og = 2 (Open Gate with LV Desqueeze:
+ * the 3:2 picture in Sony's 3:2 window, 640 x 428 from row 26) or og = 3 (the same window from row 0, a19). A crop wider than the picture uses the full width
  * (lines top and bottom), a narrower one the full height (lines left and right). For og = 0 the result equals
  * cg_guide_rect() for 1:1, 4:5 and 9:16. */
+static inline int cg_pic_y(int og) { return og == 3 ? CG_TOP_Y : og == 2 ? CG_DSQ_Y : CG_IMG_Y; }
+static inline int cg_pic_h(int og) { return og >= 2 ? CG_DSQ_H : CG_IMG_H; }
+
 static inline int cg_crop_rect(int an, int ad, int og, cg_rect_t *r)
 {
     int sn = og ? 3 : 16, sd = og ? 2 : 9;
-    int iy = og == 2 ? CG_DSQ_Y : CG_IMG_Y, ih = og == 2 ? CG_DSQ_H : CG_IMG_H;
+    int iy = cg_pic_y(og), ih = cg_pic_h(og);
     if (an <= 0 || ad <= 0) return 0;
     if (an * sd >= sn * ad) {
         int h = cg_div_round(ih * sn * ad, sd * an);
@@ -126,8 +130,8 @@ static inline int cg_social_rects(int set, int og, cg_rect_t *frame, cg_rect_t *
 static inline void cg_picture_rect(int og, cg_rect_t *r)
 {
     r->x = CG_IMG_X; r->w = CG_IMG_W;
-    r->y = (int16_t)(og == 2 ? CG_DSQ_Y : CG_IMG_Y);
-    r->h = (int16_t)(og == 2 ? CG_DSQ_H : CG_IMG_H);
+    r->y = (int16_t)cg_pic_y(og);
+    r->h = (int16_t)cg_pic_h(og);
 }
 
 static inline void cg_image_rect(cg_rect_t *r)

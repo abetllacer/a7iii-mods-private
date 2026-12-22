@@ -14,6 +14,8 @@ Changes, all sha-pinned:
     HDMI path. Cinema HUD reads the new site for its desqueezed guide geometry)
     (a18: Cinema HUD thirds drawn solid white instead of see-through (the a17b grid blinked); Guides / Grid tile
     presses no longer read /dev/mem inside Sony's Fn menu, the HUD's 1 s geometry refresh covers it)
+    (a19: Open Gate a7mods-a9, LV Desqueeze Top | Centred | Off: Top adds 0x63A6E92A 3bd1 408a -> 12d0 3ae0 so the
+    movie window sits at the top like photo mode (0/52 bars); Cinema HUD draws over rows 0..427 then)
   - FnTiles.mod added at the end: Drive Mode tile -> False Color, Flash Mode tile -> Guides, movie mode only
     (src/fn_tiles/build/, 2 hooks in libObj: GEN_Label::setText, image record by index)
     (a15: Guides adds Sony's aspect markers 4:3 .. 2.35:1; Wireless Flash tile -> Grid (Off / Thirds); Cinema HUD v4
@@ -43,7 +45,7 @@ sys.path.insert(0, str(ROOT))
 import build_custom_pack as bcp  # noqa: E402
 
 OUT = ROOT / "experimental" / "fntiles_update"
-VERSION = "fntiles-test-a18"
+VERSION = "fntiles-test-a19"
 BASE = ROOT / "experimental" / "final_update"
 BASE_TAR_SHA = "eab022e2c911c4cfce109585407108c1d3bc2b2e14a6b7c5fec1350bbc1f5cdc"
 CINEMA = ROOT / "experimental" / "cinema_update"
@@ -52,10 +54,10 @@ REPLACE = {   # name: (build output, pinned sha, sha of the final build's copy)
                        "00bf3ad32ca0aa9fd1996db5a0b240bdcbeb020c9aa93a8ab374ae2d26bd83b9",   # v2.12: re-armed every render
                        "ea183ac6eb88986db5a1c085eb0e3999ab2fe068232cdfc82ae57fc0b5226f8d"),
     "CinemaHUD.mod": (ROOT / "src" / "cinema_hud" / "build" / "CinemaHUD.mod",
-                      "e7b38cb61cb1556ed175972dbbea6fa5203a0aa8378a7d38e12fdec7f715d58d",    # a18: solid thirds, no tile /dev/mem
+                      "e21eaffef816f8240c438773ad45e4eba7be1e77772610d7940c2812adf92074",    # a19: top layout geometry (og 3)
                       "31c671641382f3a27820bce6b88467cdf9a0801a09c01c5fbb6a1e0cbe2a642b"),
     "OpenGate7M3.mod": (ROOT / "src" / "opengate_7m3" / "build" / "OpenGate7M3.mod",
-                        "bdebbac6f512018a9e4e4f0e2df61b906ce45f7a90bbbd7e47dd8e7eb92a8e0f",  # a7mods-a8: LCD desqueeze site
+                        "051d8935e099aead5e7c5275c9c7d2b490d38fb598e2f5634ce555c2519e4e9a",  # a7mods-a9: LV Desqueeze Top site
                         "7429210bf237daa7ce37c2c3a1c814c41609d899850284f8fc91928af2ec3499"),
 }
 ADD = [   # (name, build output, pinned sha), appended in this order
@@ -179,7 +181,8 @@ def main():
              " power-on repair at each Playback entry; a15 = 14 Guides + Grid tile (not reported); a16 = a15 +"
              " LCD Check (camera OK: movie LCD bars 60/60, photo 0/52); a17 = Open Gate a8 LV Desqueeze on the LCD bar"
              " chooser 0x63D7B22E (a6 site was HDMI; camera: bars 26/26, one restart on the Guides tile, a17b no"
-             " restart); a18 = Cinema HUD solid thirds + no /dev/mem in tile presses, not camera-tested",
+             " restart); a18 = Cinema HUD solid thirds + no /dev/mem in tile presses (camera OK, no restart, grid fills,"
+             " no blinking); a19 = Open Gate a9 LV Desqueeze Top (0x63A6E92A, 0/52) + HUD top geometry, not camera-tested",
              f"left out for this test only: {', '.join(DROP)} (loader limit {V2_MAX_MODS} mods)",
              f"base: experimental/final_update/MLV2.TAR {BASE_TAR_SHA}",
              f"MLV2.TAR  {len(tar)} B  {tsha}", f"libJit.so {len(lj)} B  {sha(lj)}", f"mods: {n_mods}"]

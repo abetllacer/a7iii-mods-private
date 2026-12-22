@@ -36,6 +36,10 @@
  *      0x63A6E8E4) and photo 0/52 (3:2 case 0x63A6E918, which the HDMI path has no case for). New site VA 0x63D7B22E
  *      (display type 0 = this LCD): beq 16:9 case (0xD003) -> beq 3:2 case (0xD005), so movie gets 26/26 bars and a
  *      428-row window and scaler. Same checks, readback and restore as a6.
+ *   8. (a9, 2026-12-22) LV Desqueeze Top. Camera a17/a18: 26/26 works. The owner wants the photo-mode look, picture at
+ *      the top with Sony's info strip below: a second site in the 3:2 bar function (0x63A6E92A, 4 bytes) sends
+ *      placement 1 (centred) to the placement-9 (top) code: 0/52. Option LV Desqueeze: Top (default) | Centred | Off.
+ *      Both sites are checked before any store, written in a fixed order, read back, and put back at OFF.
  * Never writes 0x6433ccac, 0x635d6106, 0x63957d66, 0x63957fe2, 0x63957624, 0x63689922 (tests check the tables).
  */
 /* Open Gate 7M3 (SMOD v2 + SMNU submenu) -- ILCE-7M3 FW 4.04 only. EXPERIMENTAL, NOT TESTED ON A CAMERA.
@@ -164,7 +168,7 @@
 #ifndef OG_DEV_MENU
 #define OG_DEV_MENU 0
 #endif
-#define OG_A7MODS_BUILD "a7mods-a8"
+#define OG_A7MODS_BUILD "a7mods-a9"
 
 #define OG_MAGIC 0x4f473733u /* "OG73" */
 
@@ -237,7 +241,8 @@ struct og_state {
     uint8_t  pb_prev;            /* og_playback() at the last tick */
     uint8_t  rp_state;           /* RP_*: last repair result; RP_STOPPED ends repairs until the next ON */
     uint8_t  rp_nlog;            /* repair log lines written since ON (bounded) */
-    uint8_t  spare_a7[3];
+    uint8_t  dsq_want;           /* a9: LCD layout the apply asked for: 0 off, 1 centred (26/26), 2 top (0/52) */
+    uint8_t  spare_a9[2];
 };
 
 /* ---------------------------------------------------------------- platform layer */
@@ -958,41 +963,109 @@ static const char *dfe_name(int sel) { return sel == DFE_EVERY ? " dfelog@243" :
 #define OG_DSQ_OFF    4u
 #define OG_DSQ_STOCK  0xD003u
 #define OG_DSQ_PATCH  0xD005u
-enum { DSQ_UNSEEN = 0, DSQ_STOCK = 1, DSQ_PATCHED = 2, DSQ_FOREIGN = 3, DSQ_MAPERR = 4 };
 static const uint8_t OG_DSQ_CTX[12] = {0x43, 0x68, 0x01, 0x2b, 0x03, 0xd0, 0x06, 0xd3, 0x02, 0x2b, 0x0e, 0xd1};
+/* a9: "top" site, Sony's 3:2 bar function 0x63A6E918 (LCD, display type 0). It reads the placement at info+8: 9 = top
+ * (photo: bottom 2*H/18 = 52 on 640x480, top 0), 1 = centred (H/18 = 26 each), 0xa = 800x600 case, else no bars.
+ *   0x63A6E928 012b  cmp r3,#1
+ *   0x63A6E92A 3bd1  bne 0x63A6E9A4   -> 12d0 beq 0x63A6E952 (centred takes the top code)
+ *   0x63A6E92C 408a  ldrh r0,[r0,#0x12] -> 3ae0 b 0x63A6E9A4 (any other placement still leaves with no bars)
+ * Two aligned halfwords, written one at a time: each half alone is valid code (only the margins differ). Unicorn on
+ * the real code (test_top_*): only display type 0 + placement 1 change: 16:9 with the a8 site -> 0/52 (428 rows),
+ * a 3:2 centred picture -> 0/52; photo (placement 9), 4:3, display types 1/2 and placement 0xa unchanged. */
+#define OG_TOP_CTX_PA 0x03A6E928u
+#define OG_TOP_OFF    2u
+static const uint16_t OG_TOP_STOCK[2] = {0xD13Bu, 0x8A40u};
+static const uint16_t OG_TOP_PATCH[2] = {0xD012u, 0xE03Au};
+static const uint8_t OG_TOP_CTX[12] = {0x01, 0x2b, 0x3b, 0xd1, 0x40, 0x8a, 0x12, 0x21, 0x71, 0xf7, 0x06, 0xf3};
+/* Combined state of the two sites (DSQ_PATCHED = the a8 branch alone = centred). MIXED: only stock / patch values but
+ * not one of the three layouts (an interrupted write of ours): writing towards a layout is allowed from it. */
+enum { DSQ_UNSEEN = 0, DSQ_STOCK = 1, DSQ_PATCHED = 2, DSQ_FOREIGN = 3, DSQ_MAPERR = 4, DSQ_TOP = 5, DSQ_MIXED = 6 };
+enum { DSQ_W_OFF = 0, DSQ_W_CENTRED = 1, DSQ_W_TOP = 2 };
 
-/* Live state of the site: DSQ_STOCK / DSQ_PATCHED (the 10 context bytes stock as well), else foreign or maperr. */
-static int dsq_state(pg_t *g) {
+/* LV Desqueeze option -> layout: 0 Top (default), 1 Centred, 2 Off. */
+static int dsq_want_of(uint8_t c) { return c == 0u ? DSQ_W_TOP : c == 1u ? DSQ_W_CENTRED : DSQ_W_OFF; }
+static int dsq_target(int want) { return want == DSQ_W_TOP ? DSQ_TOP : want == DSQ_W_CENTRED ? DSQ_PATCHED : DSQ_STOCK; }
+
+/* One site: 0 stock, 1 patched, 2 between (B only: one halfword each), -1 foreign, -2 maperr. */
+static int a_site(pg_t *g) {
     const volatile uint8_t *p = pg_at(g, OG_DSQ_CTX_PA);
-    if (!p) return DSQ_MAPERR;
+    if (!p) return -2;
     for (uint32_t i = 0; i < sizeof OG_DSQ_CTX; i++)
-        if ((i < OG_DSQ_OFF || i > OG_DSQ_OFF + 1u) && p[i] != OG_DSQ_CTX[i]) return DSQ_FOREIGN;
+        if ((i < OG_DSQ_OFF || i > OG_DSQ_OFF + 1u) && p[i] != OG_DSQ_CTX[i]) return -1;
     uint32_t v = ld_w(p + OG_DSQ_OFF, 2);
-    return v == OG_DSQ_STOCK ? DSQ_STOCK : v == OG_DSQ_PATCH ? DSQ_PATCHED : DSQ_FOREIGN;
+    return v == OG_DSQ_STOCK ? 0 : v == OG_DSQ_PATCH ? 1 : -1;
+}
+static int b_site(pg_t *g) {
+    const volatile uint8_t *p = pg_at(g, OG_TOP_CTX_PA);
+    if (!p) return -2;
+    for (uint32_t i = 0; i < sizeof OG_TOP_CTX; i++)
+        if ((i < OG_TOP_OFF || i > OG_TOP_OFF + 3u) && p[i] != OG_TOP_CTX[i]) return -1;
+    int np = 0;
+    for (uint32_t k = 0; k < 2u; k++) {
+        uint32_t v = ld_w(p + OG_TOP_OFF + 2u * k, 2);
+        if (v == OG_TOP_PATCH[k]) np++;
+        else if (v != OG_TOP_STOCK[k]) return -1;
+    }
+    return np == 0 ? 0 : np == 2 ? 1 : 2;
 }
 
-/* Make the site patched (want 1) or stock (want 0); only from the other one of those two values. Returns 1 written
- * and read back, 0 already so, -1 refused (foreign / maperr: nothing written) or -2 readback mismatch. */
-static int dsq_put(pg_t *g, int want) {
-    int st = dsq_state(g);
-    ST->dsq_st = (uint8_t)st;
-    if (st != DSQ_STOCK && st != DSQ_PATCHED) return -1;
-    if ((st == DSQ_PATCHED) == (want != 0)) return 0;
-    volatile uint8_t *p = pg_at(g, OG_DSQ_CTX_PA);
+/* Live state of both sites (context bytes checked too), DSQ_*. */
+static int dsq_state(pg_t *g) {
+    int a = a_site(g), b = b_site(g);
+    if (a == -2 || b == -2) return DSQ_MAPERR;
+    if (a < 0 || b < 0) return DSQ_FOREIGN;
+    if (a == 0 && b == 0) return DSQ_STOCK;
+    if (a == 1 && b == 0) return DSQ_PATCHED;
+    if (a == 1 && b == 1) return DSQ_TOP;
+    return DSQ_MIXED;
+}
+
+/* Store one halfword only if it differs (the other halfwords of a site are never touched). pg_t holds ONE page, so
+ * the pointer is fetched again for every store (the two sites are on different pages). 0 ok, -1 not mapped. */
+static int dsq_store(pg_t *g, uint32_t pa, uint32_t v) {
+    volatile uint8_t *p = pg_at(g, pa);
     if (!p) return -1;
-    st_w(p + OG_DSQ_OFF, 2, want ? OG_DSQ_PATCH : OG_DSQ_STOCK);
+    if (ld_w(p, 2) == v) return 0;
+    st_w(p, 2, v);
     dmb();
+    return 0;
+}
+
+/* Bring both sites to the layout 'want' (DSQ_W_*). Refused with nothing written when either site is foreign or
+ * unmapped. ON order: the a8 branch, then the top site; OFF order: the top site, then the a8 branch. Returns 1 written
+ * and read back, 0 already so, -1 refused or -2 readback mismatch. */
+static int dsq_put(pg_t *g, int want) {
+    int st = dsq_state(g), tg = dsq_target(want);
+    ST->dsq_st = (uint8_t)st;
+    if (st == DSQ_FOREIGN || st == DSQ_MAPERR || st == DSQ_UNSEEN) return -1;
+    if (st == tg) return 0;
+    const uint16_t *bv = want == DSQ_W_TOP ? OG_TOP_PATCH : OG_TOP_STOCK;
+    const uint32_t a_pa = OG_DSQ_CTX_PA + OG_DSQ_OFF, b_pa = OG_TOP_CTX_PA + OG_TOP_OFF;
+    int e = 0;
+    if (want != DSQ_W_OFF) {
+        e |= dsq_store(g, a_pa, OG_DSQ_PATCH);
+        if (!e) e |= dsq_store(g, b_pa, bv[0]);
+        if (!e) e |= dsq_store(g, b_pa + 2u, bv[1]);
+    } else {
+        e |= dsq_store(g, b_pa, bv[0]);
+        if (!e) e |= dsq_store(g, b_pa + 2u, bv[1]);
+        if (!e) e |= dsq_store(g, a_pa, OG_DSQ_STOCK);
+    }
     dsb();
+    (void)e;                                   /* a page that will not map shows up in the readback below */
     st = dsq_state(g);
     ST->dsq_st = (uint8_t)st;
-    return st == (want ? DSQ_PATCHED : DSQ_STOCK) ? 1 : -2;
+    return st == tg ? 1 : -2;
 }
 
 /* fixed-width names in one string: no pointer table (the loader allows no absolute relocation) */
 static void lb_dsq_name(lbuf_t *l, int st) {
-    static const char nm[] = "unseen\0\0stock\0\0\0patched\0foreign\0maperr\0\0";
-    uint32_t si = st >= 0 && st <= DSQ_MAPERR ? (uint32_t)st : 0u;
+    static const char nm[] = "unseen\0\0stock\0\0\0centred\0foreign\0maperr\0\0top\0\0\0\0\0mixed\0\0\0";
+    uint32_t si = st >= 0 && st <= DSQ_MIXED ? (uint32_t)st : 0u;
     lb_str(l, nm + 8u * si);
+}
+static const char *dsq_want_name(int want) {
+    return want == DSQ_W_TOP ? "top" : want == DSQ_W_CENTRED ? "centred" : "off";
 }
 static void lb_dsq(lbuf_t *l, const char *what, int r) {
     static const char res[] = "written\0\0\0\0\0already\0\0\0\0\0refused\0\0\0\0\0rb_mismatch";
@@ -1237,9 +1310,10 @@ static int og_apply(int m, uintptr_t mpr_base, int mpr_ident) {
             }
         }
         if (m == OG_MODE_R726) {   /* a6: the desqueeze branch follows the option here too */
-            int want = ST->cfg[CFG_DSQ] == 0u;
+            int want = dsq_want_of(ST->cfg[CFG_DSQ]);
             int r = dsq_put(&g, want);
-            lb_dsq(&l, want ? " dsq=on:" : " dsq=off:", r);
+            lb_str(&l, " dsq="); lb_str(&l, dsq_want_name(want)); lb_dsq(&l, ":", r);
+            ST->dsq_want = (uint8_t)want;
             ST->dsq_held = (uint8_t)(want && r >= 0);
         }
         lb_str(&l, " st=ok");
@@ -1302,10 +1376,11 @@ static int og_apply(int m, uintptr_t mpr_base, int mpr_ident) {
         lb_str(&l, r == 0 ? " mpr=applied" : r == -2 ? " mpr=not_stock" : " mpr=write_err_rb");
         if (r) goto fail;
     }
-    if (m == OG_MODE_R726) {   /* a6: LV desqueeze when the option is 1.185x; otherwise make sure it is stock */
-        int want = ST->cfg[CFG_DSQ] == 0u;   /* menu byte itself (og_cfgv locks the others) */
+    if (m == OG_MODE_R726) {   /* a6/a9: LV desqueeze layout from the option (Top / Centred); Off = both sites stock */
+        int want = dsq_want_of(ST->cfg[CFG_DSQ]);   /* menu byte itself (og_cfgv locks the others) */
         int r = dsq_put(&g, want);
-        lb_dsq(&l, want ? " dsq=on:" : " dsq=off:", r);
+        lb_str(&l, " dsq="); lb_str(&l, dsq_want_name(want)); lb_dsq(&l, ":", r);
+        ST->dsq_want = (uint8_t)want;
         ST->dsq_held = (uint8_t)(want && r >= 0);
     }
     lb_str(&l, " maps="); lb_dec(&l, g.maps);
@@ -1818,7 +1893,7 @@ __attribute__((visibility("default"))) void og_ds_col_c(uint32_t cont_mode, uint
 }
 
 static void og_hooks_log(lbuf_t *l) {
-    lb_str(l, " dsq="); lb_str(l, ST->cfg[CFG_DSQ] ? "off" : "1.185x");
+    lb_str(l, " dsq="); lb_str(l, dsq_want_name(dsq_want_of(ST->cfg[CFG_DSQ])));
     lb_str(l, " tag="); lb_str(l, ST->cfg[CFG_TAG] ? "off" : "3:2");
     lb_str(l, " live="); lb_ch(l, (char)('0' + og_hooks_live()));
     lb_str(l, " s4k24="); lb_ch(l, (char)('0' + (ST->s4k24 & 1u)));
@@ -1957,7 +2032,8 @@ static void og_repair(void) {
     }
     int ds = ST->dsq_held ? dsq_state(&g) : DSQ_UNSEEN;
     pg_drop(&g);
-    int ds_need = ds == DSQ_STOCK, ds_bad = ds == DSQ_FOREIGN || ds == DSQ_MAPERR;
+    int ds_bad = ds == DSQ_FOREIGN || ds == DSQ_MAPERR;
+    int ds_need = ST->dsq_held && !ds_bad && ds != dsq_target(ST->dsq_want);   /* a9: either site back at stock */
     int refuse = n_fo || n_err || ds_bad;
     if (!n_st && !ds_need && !refuse) {
         ST->rp_state = RP_CLEAN;
@@ -2042,7 +2118,7 @@ static void og_repair(void) {
     }
     int r_ds = 0;
     if (!bad && ds_need) {
-        r_ds = dsq_put(&g, 1);
+        r_ds = dsq_put(&g, ST->dsq_want);
         if (r_ds < 0) bad = 1;
         else ds_fixed = r_ds == 1;
     }

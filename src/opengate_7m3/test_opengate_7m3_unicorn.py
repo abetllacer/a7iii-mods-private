@@ -223,6 +223,8 @@ def writes_outside(img_before, img_after, allowed):
 
 DSQ_PA = 0x03D7B22E                     # a8: av-cam 0x63D7B22E beq (03d0 stock, 05d0 desqueeze)
 DSQ_STOCK, DSQ_PATCH = b"\x03\xd0", b"\x05\xd0"
+TOP_PA = 0x03A6E92A                     # a9: av-cam 0x63A6E92A, 3:2 centred -> top code (two halfwords)
+TOP_STOCK, TOP_PATCH = bytes.fromhex("3bd1408a"), bytes.fromhex("12d03ae0")
 
 
 def unit_bytes(mode, dsq=False):
@@ -231,17 +233,22 @@ def unit_bytes(mode, dsq=False):
         s.update(range(u["pa"], u["pa"] + u["width"]))
     if dsq:
         s.update((DSQ_PA, DSQ_PA + 1))
+        s.update(range(TOP_PA, TOP_PA + 4))
     return s
 
 
 def expected(mode, dsq=None):
-    """Image after apply. dsq None = the public default (menu byte 0 = LV Desqueeze 1.185x) for R726."""
+    """Image after apply. dsq: None = the public default for R726 (menu byte 0 = LV Desqueeze Top), True = top
+    (both sites), "centred" = the a8 branch alone, False = both stock."""
     img = up.stock_image()
     for u in up.units_of(mode, NTSC):
         o = u["pa"] - PA0
         img[o:o + u["width"]] = u["target"].to_bytes(u["width"], "little")
-    if dsq if dsq is not None else mode == "R726":
+    lay = ("top" if mode == "R726" else None) if dsq is None else ("top" if dsq is True else (dsq or None))
+    if lay:
         img[DSQ_PA - PA0:DSQ_PA - PA0 + 2] = DSQ_PATCH
+    if lay == "top":
+        img[TOP_PA - PA0:TOP_PA - PA0 + 4] = TOP_PATCH
     return img
 
 
@@ -250,7 +257,7 @@ class TestOpenGateA7Mods(unittest.TestCase):
         blob = MOD.read_bytes()
         m = up.parse_mod(blob)
         # a4: R726 only (no Mode item); two options, both On by default; cfg[0] / cfg[1] at bss + 4
-        self.assertEqual(m["items"], [("LV Desqueeze", 0, ["1.185x 3:2", "Off"]), ("3/2 File Tag", 0, ["On", "Off"])])
+        self.assertEqual(m["items"], [("LV Desqueeze", 0, ["Top", "Centred", "Off"]), ("3/2 File Tag", 0, ["On", "Off"])])
         self.assertEqual(m["bss_off"], 4)
         self.assertEqual(m["cfg"], SYMS["symbols"]["og_cfg"])
         self.assertTrue(struct.unpack_from("<I", blob, 8)[0] & 32)       # FLAG_SUBMENU
@@ -279,14 +286,16 @@ class TestOpenGateA7Mods(unittest.TestCase):
                 self.assertIn(f"final_rb=ok units={len(up.units_of(mode, NTSC))} bytes={nbytes}", log)
                 self.assertIn(" st=ok", log)
                 self.assertNotIn(" guard=", log.split("final_rb")[0].split("apply mode")[1])
-                want = expected(mode, dsq=sel == 0)          # public build: cfg[0] is LV Desqueeze (0 = 1.185x)
-                self.assertIn(" dsq=on:written(patched)" if sel == 0 else " dsq=off:already(stock)", log)
+                lay = {0: True, 1: "centred"}.get(sel, False)   # public build: cfg[0] = LV Desqueeze Top|Centred|Off
+                want = expected(mode, dsq=lay)
+                self.assertIn({0: " dsq=top:written(top)", 1: " dsq=centred:written(centred)"}.get(
+                    sel, " dsq=off:already(stock)"), log)
                 self.assertTrue(img == want, up.first_diff(bytes(img), bytes(want)))
                 self.assertEqual(img[GUARD_PA - PA0], up.stock_image()[GUARD_PA - PA0])
                 self.assertEqual(vm.max_live, 1)
                 log = vm.run(vm.m["off"], cfg(mode), reason=0)
                 self.assertIn(f"units restored={len(up.units_of(mode, NTSC))} stock=0 skipped=0 err=0", log)
-                self.assertIn(" dsq=written(stock)" if sel == 0 else " dsq=already(stock)", log)
+                self.assertIn(" dsq=written(stock)" if sel in (0, 1) else " dsq=already(stock)", log)
                 self.assertIn(" st=off", log)
                 self.assertTrue(img == up.stock_image())
 
@@ -515,6 +524,10 @@ def dsq_bytes(img):
     return bytes(img[DSQ_PA - PA0:DSQ_PA - PA0 + 2])
 
 
+def top_bytes(img):
+    return bytes(img[TOP_PA - PA0:TOP_PA - PA0 + 4])
+
+
 class TestOpenGateHooks(unittest.TestCase):
     def on(self, dsq=0, tag=0, **kw):
         img = up.stock_image()
@@ -585,21 +598,50 @@ class TestOpenGateHooks(unittest.TestCase):
 
     def test_dsq_on_written_with_r726_and_off_restores(self):
         vm, img, log = self.on()
-        self.assertIn(" dsq=on:written(patched)", log)
-        self.assertEqual(dsq_bytes(img), DSQ_PATCH)
+        self.assertIn(" dsq=top:written(top)", log)
+        self.assertEqual((dsq_bytes(img), top_bytes(img)), (DSQ_PATCH, TOP_PATCH))
         self.assertTrue(img == expected("R726", dsq=True))
-        self.assertEqual(vm.state()["dsq_st"], 2)
+        self.assertEqual(vm.state()["dsq_st"], 5)
         log = vm.run(vm.m["off"], (0, 0, 0, 0), reason=0)
         self.assertIn(" dsq=written(stock)", log)
         self.assertLess(log.index(" dsq=written(stock)"), log.index("units restored="))   # same restore line
         self.assertTrue(img == up.stock_image())
 
-    def test_dsq_option_off_leaves_branch_stock(self):
+    def test_dsq_centred_writes_the_branch_only(self):
         vm, img, log = self.on(dsq=1)
-        self.assertIn(" dsq=off:already(stock)", log)
-        self.assertEqual(dsq_bytes(img), DSQ_STOCK)
-        self.assertTrue(img == expected("R726", dsq=False))
+        self.assertIn(" dsq=centred:written(centred)", log)
+        self.assertEqual((dsq_bytes(img), top_bytes(img)), (DSQ_PATCH, TOP_STOCK))
+        self.assertTrue(img == expected("R726", dsq="centred"))
+        self.assertEqual(vm.state()["dsq_st"], 2)
         log = vm.run(vm.m["off"], (1, 0, 0, 0), reason=0)
+        self.assertIn(" dsq=written(stock)", log)
+        self.assertTrue(img == up.stock_image())
+
+    def test_dsq_top_from_an_earlier_centred_branch(self):
+        """An earlier session left the a8 branch alone (centred); option Top adds the top site only."""
+        img = expected("R726", dsq="centred")
+        vm = HookCam(img)
+        log = vm.run(vm.m["on"], (0, 0, 0, 0))
+        self.assertIn(" dsq=top:written(top)", log)
+        self.assertTrue(img == expected("R726", dsq=True))
+
+    def test_dsq_half_written_top_site_is_ours(self):
+        """Only one halfword of the top site patched (an interrupted write): mixed, brought to the layout asked."""
+        for half in (0, 2):
+            with self.subTest(half=half):
+                img = up.stock_image()
+                img[TOP_PA + half - PA0:TOP_PA + half - PA0 + 2] = TOP_PATCH[half:half + 2]
+                vm = HookCam(img)
+                log = vm.run(vm.m["on"], (2, 0, 0, 0))
+                self.assertIn(" dsq=off:written(stock)", log)
+                self.assertEqual(top_bytes(img), TOP_STOCK)
+
+    def test_dsq_option_off_leaves_branch_stock(self):
+        vm, img, log = self.on(dsq=2)
+        self.assertIn(" dsq=off:already(stock)", log)
+        self.assertEqual((dsq_bytes(img), top_bytes(img)), (DSQ_STOCK, TOP_STOCK))
+        self.assertTrue(img == expected("R726", dsq=False))
+        log = vm.run(vm.m["off"], (2, 0, 0, 0), reason=0)
         self.assertIn(" dsq=already(stock)", log)
         self.assertTrue(img == up.stock_image())
 
@@ -607,7 +649,7 @@ class TestOpenGateHooks(unittest.TestCase):
         """An earlier session left units and branch applied (bss zeroed by the loader): adopt + option Off -> stock."""
         img = expected("R726", dsq=True)
         vm = HookCam(img)
-        log = vm.run(vm.m["on"], (1, 0, 0, 0))
+        log = vm.run(vm.m["on"], (2, 0, 0, 0))
         self.assertIn(" adopted_already_applied", log)
         self.assertIn(" dsq=off:written(stock)", log)
         self.assertTrue(img == expected("R726", dsq=False))
@@ -617,19 +659,22 @@ class TestOpenGateHooks(unittest.TestCase):
         vm = HookCam(img)
         log = vm.run(vm.m["on"], (0, 0, 0, 0))
         self.assertIn(" adopted_already_applied", log)
-        self.assertIn(" dsq=on:already(patched)", log)
+        self.assertIn(" dsq=top:already(top)", log)
         log = vm.run(vm.m["off"], (0, 0, 0, 0), reason=0)
         self.assertIn(" dsq=written(stock)", log)
         self.assertTrue(img == up.stock_image())
 
     def test_dsq_foreign_context_never_written(self):
-        for name, poke in {"other branch": (DSQ_PA, b"\x07\xd0"), "context": (DSQ_PA - 2, b"\x02\x2b")}.items():
+        for name, poke in {"other branch": (DSQ_PA, b"\x07\xd0"), "context": (DSQ_PA - 2, b"\x02\x2b"),
+                           "top site other": (TOP_PA, b"\x00\xbf"), "top context": (TOP_PA - 2, b"\x02\x2b")}.items():
             with self.subTest(case=name):
                 img = up.stock_image()
                 img[poke[0] - PA0:poke[0] - PA0 + 2] = poke[1]
                 vm = HookCam(img)
                 log = vm.run(vm.m["on"], (0, 0, 0, 0))
-                self.assertIn(" dsq=on:refused(foreign)", log)
+                self.assertIn(" dsq=top:refused(foreign)", log)
+                self.assertTrue(dsq_bytes(img) in (DSQ_STOCK, b"\x07\xd0") and top_bytes(img)[2:] == TOP_STOCK[2:],
+                                "refused: neither site written")
                 self.assertIn(" st=ok", log)                              # Open Gate itself is not refused
                 self.assertEqual(bytes(img[poke[0] - PA0:poke[0] - PA0 + 2]), poke[1])
                 log = vm.run(vm.m["off"], (0, 0, 0, 0), reason=0)
@@ -641,8 +686,8 @@ class TestOpenGateHooks(unittest.TestCase):
         for kw in (dict(stills=False), dict(rec=1), dict(stills=False, pb=1, rec=1)):
             with self.subTest(**kw):
                 vm, img, log = self.on(**kw)
-                self.assertNotIn(" dsq=on:", log)
-                self.assertNotIn(" dsq=off:", log)
+                for w in (" dsq=top:", " dsq=centred:", " dsq=off:"):
+                    self.assertNotIn(w, log)
                 self.assertTrue(img == up.stock_image())
 
     def test_dsq_off_in_movie_keeps_branch_until_photo(self):
@@ -680,7 +725,7 @@ class TestOpenGateHooks(unittest.TestCase):
     def test_off_restores_and_tag_goes_quiet(self):
         vm, img, log = self.on()
         log = vm.run(vm.m["off"], (0, 0, 0, 0), reason=0)
-        self.assertIn(" hooks(off) dsq=1.185x tag=3:2 live=1", log)   # logged before the restore
+        self.assertIn(" hooks(off) dsq=top tag=3:2 live=1", log)   # logged before the restore
         self.assertEqual(vm.state()["applied"], 0)
         self.assertEqual(bytes(img), bytes(up.stock_image()))
         self.assertEqual(vm.tkhd(3840, 2160)[1], 2160 << 16)
@@ -689,7 +734,7 @@ class TestOpenGateHooks(unittest.TestCase):
         vm, img, log = self.on()
         before = bytes(img)
         log = vm.run(SYMS["symbols"]["og_cfg"], (1, 1, 0, 0), reason=2)
-        self.assertIn(" hooks(cfg) dsq=off tag=off live=1", log)
+        self.assertIn(" hooks(cfg) dsq=centred tag=off live=1", log)
         self.assertIn("desqueeze: Mod Status OFF and ON in Playback", log)
         self.assertEqual(bytes(img), before)                     # the branch changes only at OFF / ON
         self.assertEqual(vm.tkhd(3840, 2160)[1], 2160 << 16)     # tag Off now
@@ -761,7 +806,7 @@ class TestOpenGateRepair(unittest.TestCase):
         mixed = bytes(img)
         log = self.enter_playback(vm)
         self.assertIn("OG_FIX playback_check=1 mode=R726 units target=202 stock=7 foreign=0 map_err=0 "
-                      "dsq=patched mmdbg=0", log)
+                      "dsq=top mmdbg=0", log)
         self.assertEqual(log.count(" at_stock pa="), 7)
         for u in REGLIST:
             self.assertIn(f" at_stock pa={u['pa']:08x} cur={u['stock']:08x}", log)
@@ -855,11 +900,17 @@ class TestOpenGateRepair(unittest.TestCase):
     def test_desqueeze_branch_put_back_only_when_held(self):
         vm, img, log = self.on()
         img[DSQ_PA - PA0:DSQ_PA - PA0 + 2] = DSQ_STOCK
+        img[TOP_PA - PA0:TOP_PA - PA0 + 4] = TOP_STOCK
         log = self.enter_playback(vm)
         self.assertIn("units target=209 stock=0 foreign=0 map_err=0 dsq=stock", log)
-        self.assertIn(" repair stored=0 dsq=written(patched) final_rb=ok st=ok", log)
-        self.assertEqual(dsq_bytes(img), DSQ_PATCH)
-        vm, img, log = self.on(dsq=1)                        # option Off: the branch is not ours to put back
+        self.assertIn(" repair stored=0 dsq=written(top) final_rb=ok st=ok", log)
+        self.assertEqual((dsq_bytes(img), top_bytes(img)), (DSQ_PATCH, TOP_PATCH))
+        img[TOP_PA - PA0:TOP_PA - PA0 + 4] = TOP_STOCK       # only the top site back at stock: mixed -> top again
+        log = self.enter_playback(vm)
+        self.assertIn(" dsq=centred", log)
+        self.assertIn(" dsq=written(top)", log)
+        self.assertEqual(top_bytes(img), TOP_PATCH)
+        vm, img, log = self.on(dsq=2)                        # option Off: the branch is not ours to put back
         self.assertEqual(vm.rp()["dsq_held"], 0)
         power_cycle(img)
         log = self.enter_playback(vm)
@@ -952,7 +1003,7 @@ class TestSonyBars(unittest.TestCase):
         cls.Uc, cls.arch, cls.mode = Uc, UC_ARCH_ARM, UC_MODE_THUMB
         cls.code = AVCAM_BIN.read_bytes()
 
-    def bars(self, disp, aspect, place, w, h, patched):
+    def bars(self, disp, aspect, place, w, h, patched, top=False):
         mu = self.Uc(self.arch, self.mode)
         size = (len(self.code) + 0xFFF) & ~0xFFF
         mu.mem_map(AVCAM_VA, size)
@@ -961,6 +1012,10 @@ class TestSonyBars(unittest.TestCase):
         self.assertEqual(bytes(code[o:o + 2]), DSQ_STOCK)
         if patched:
             code[o:o + 2] = DSQ_PATCH
+        t = TOP_PA + 0x60000000 - AVCAM_VA
+        self.assertEqual(bytes(code[t:t + 4]), TOP_STOCK)
+        if top:
+            code[t:t + 4] = TOP_PATCH
         mu.mem_write(AVCAM_VA, bytes(code))
         mu.mem_map(BARS_INFO, 0x1000)
         mu.mem_map(BARS_STACK - 0x10000, 0x10000)
@@ -1000,6 +1055,30 @@ class TestSonyBars(unittest.TestCase):
         self.assertEqual(self.bars(0, 1, 1, 1024, 768, patched=False)["h"], 576)
         r = self.bars(0, 1, 1, 1024, 768, patched=True)
         self.assertEqual((r["top"], r["bottom"], r["h"]), (43, 43, 682))   # 0x63A6E94E: both 0x2b at 1024 x 768
+
+    def test_top_movie_16_9_is_0_52(self):
+        r = self.bars(0, 1, 1, 640, 480, patched=True, top=True)
+        self.assertEqual((r["top"], r["bottom"], r["w"], r["h"]), (0, 52, 640, 428))   # photo-mode look
+
+    def test_top_photo_3_2_unchanged(self):
+        r = self.bars(0, 2, 9, 640, 480, patched=True, top=True)
+        self.assertEqual((r["top"], r["bottom"], r["h"]), (0, 52, 428))
+
+    def test_top_changes_only_display0_placement1(self):
+        """Every display type 0-2 x aspect 0-3 x placement 0-11 x 4 rasters: the top site changes the result only for
+        display type 0 with placement 1 (centred), and there only into Sony's own top (placement 9) bars."""
+        for disp in (0, 1, 2):
+            for aspect in range(4):
+                for place in range(12):
+                    for w, h in ((640, 480), (1024, 768), (720, 480), (800, 600)):
+                        for a8 in (False, True):
+                            a = self.bars(disp, aspect, place, w, h, patched=a8)
+                            b = self.bars(disp, aspect, place, w, h, patched=a8, top=True)
+                            if disp == 0 and place == 1 and (aspect == 2 or (aspect == 1 and a8)):
+                                c = self.bars(disp, 2, 9, w, h, patched=a8)      # what photo mode gets
+                                self.assertEqual(b, c, (disp, aspect, place, w, h, a8))
+                            else:
+                                self.assertEqual(a, b, (disp, aspect, place, w, h, a8))
 
     def test_other_display_types_never_reach_the_site(self):
         for disp in (1, 2):
