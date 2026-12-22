@@ -24,7 +24,15 @@ bionz-x-research `d4d4581`, MIT). R726 reads the full 3:2 sensor area at 4K 23.9
   a 2026-12-09 clip recorded before this Open Gate mod existed, so Open Gate is not the trigger. The exact
   bitstream feature it refuses is not identified.
 
-## a7: power-on repair (2026-12-22, pack a14, not camera-tested)
+## a7: power-on repair (2026-12-22, pack a14, camera-confirmed)
+
+**Camera run a14 (2026-12-22 16:11, log `camera_logs/20261222_161118`, clips C0028–C0031): works.** ON from
+Playback, `final_rb=ok units=209`, `repair_tick=on`. After the power switch OFF/ON the first Playback entry logged
+`OG_FIX playback_check=1 units target=202 stock=7 foreign=0` and named the 7 units: exactly the sensor
+register-list words `0x046F04E0 / 0660 / 0678 / 13C8 / 13E0 / 13F8 / 1410`, all at Sony's value. `repair stored=7
+final_rb=ok st=ok`. Clips: C0029 (before the power cycle) and C0031 (after Playback) have the same full frame;
+C0030 (after the power cycle, before Playback) has a black band of about 324 of 2160 rows at the bottom and
+different framing. The desqueeze branch was still patched after the power cycle (`dsq=patched`).
 
 **Camera run a13 (2026-12-22, logs `20261222_154528` and `20261222_154748`):** after a power switch OFF/ON with
 Open Gate ON, the live view had a black bar at the bottom, and it was in the clips too. Open Gate OFF and ON in
@@ -65,7 +73,16 @@ slot; the hub itself stays installed (never NULL).
   and stops repairs; 6K lockout rechecked before any store). Host simulator builds with and without the developer
   menu.
 
-## a6: LV Desqueeze as one av-cam branch (2026-12-22, pack a13, not camera-tested)
+## a6: LV Desqueeze as one av-cam branch (2026-12-22, pack a13; camera: no visible change)
+
+**Camera a14 (2026-12-22):** the branch was written (`dsq=on:written(patched)`) and Cinema HUD saw it
+(`hud_area 2`), but the movie live view on the LCD never changed, before or after a power switch OFF/ON. The power
+cycle restarts the camera core, so this is not stale I-cache. Offline after the run: the branch's only caller
+(`0x63D7B354`) takes the aspect route only when the layout's manual window (info+0x14 / +0x18, copied from the
+layout context +0x58..+0x5E) is zero; otherwise it goes to `0x63D7B12E`, and HDMI goes to `0x63D7B202`. a5 forced
+the manual window and a6 changed the aspect route: neither moved the picture, so the movie live view on the LCD is
+probably placed by another stage. **Until that is found, set LV Desqueeze to Off**: Cinema HUD draws its guides for
+the desqueezed window whenever the branch is patched, so with it on the guides sit in the wrong place.
 
 **Why a4/a5 did nothing on screen:** they rewrote im.elf's live-view layout message to av-cam as a manual box
 (upstream's method). av-cam queues that message and applies a manual box only past several state gates; the screen
