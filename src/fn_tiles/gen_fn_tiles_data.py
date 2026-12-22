@@ -181,25 +181,32 @@ def icon_pixels(kind, label):
     px = [0] * (W * H)
     if kind[0] == "fc":
         fx, fy, fw, fh, t = 7, 2, 56, 36, 3
-        if kind[1] == "off":
-            bars = [(70, 70, 70), (100, 100, 100), (130, 130, 130), (160, 160, 160), (190, 190, 190)]
-        else:
-            bars = [lift(c) for c in PAL_STRIPS[kind[1]]]
+        # a9: Off keeps the colour bars too (as the a6400 tile does while False Color is off); the label says OFF.
+        # Grey bars looked like a shaded "3D" box on the camera.
+        bars = [lift(c) for c in PAL_STRIPS["rec709" if kind[1] == "off" else kind[1]]]
         ix, iw = fx + t, fw - 2 * t
         for x in range(ix, ix + iw):
             fill(px, x, fy + t, 1, fh - 2 * t, rgba4444(bars[(x - ix) * len(bars) // iw]))
-        rect(px, fx, fy, fw, fh, rgba4444(WHITE if kind[1] != "off" else GREY), t)
+        rect(px, fx, fy, fw, fh, rgba4444(WHITE), t)
         draw_text(px, label, (VIS - text_w(label, 2)) // 2, 44, 2, rgba4444(WHITE))
     else:
         fx, fy, fw, fh = 3, 2, 64, 36
-        rect(px, fx, fy, fw, fh, rgba4444(WHITE if kind[1] else GREY), 2)
-        if kind[1]:
+        rect(px, fx, fy, fw, fh, rgba4444(WHITE), 2)
+        cx, cy = fx + fw // 2, fy + fh // 2
+        if not kind[1]:
+            # a9 Off: the a6400-style guide picture (teal dashed frame lines, centre cross); the label says OFF
+            for y in (fy + 7, fy + fh - 9):
+                for x in range(fx + 6, fx + fw - 6):
+                    if (x - fx - 6) % 6 < 4:
+                        fill(px, x, y, 1, 2, rgba4444(TEAL))
+            fill(px, cx - 5, cy - 1, 10, 2, rgba4444(WHITE))
+            fill(px, cx - 1, cy - 5, 2, 10, rgba4444(WHITE))
+        else:
             a, b = kind[1]
             w = max(6, round(fh * a / b))
             x0 = fx + (fw - w) // 2
             dashed_vline(px, x0, fy + 2, fh - 4, rgba4444(TEAL))
             dashed_vline(px, x0 + w - 2, fy + 2, fh - 4, rgba4444(TEAL))
-            cx, cy = fx + fw // 2, fy + fh // 2
             fill(px, cx - 5, cy - 1, 10, 2, rgba4444(WHITE))
             fill(px, cx - 1, cy - 5, 2, 10, rgba4444(WHITE))
         draw_text(px, label, (VIS - text_w(label, 2)) // 2, 44, 2, rgba4444(WHITE))

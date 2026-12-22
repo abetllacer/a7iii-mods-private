@@ -29,8 +29,8 @@ How to choose (a3, camera-verified with a4):
 - **Turn the front dial** on a tile: Sony's option strip should appear, as for Sony's own tiles (not camera-tested yet).
 
 Icons (80×60 RGBA4444, drawn by `gen_fn_tiles_data.py`; since a7 in the a6400 style the owner asked for): a white
-frame filled with the palette's colour bars (grey bars for Off) over OFF/709/SL3/ATM/SKN, and a 16:9 frame with teal
-dashed 1:1 / 4:5 / 9:16 crop lines and a centre cross. Preview on the normal and the orange (selected) tile:
+frame filled with the palette's colour bars over OFF/709/SL3/ATM/SKN (Off shows the 709 bars, since a9), and a 16:9
+frame with teal dashed 1:1 / 4:5 / 9:16 crop lines and a centre cross (Off: teal dashed top/bottom lines and the cross). Preview on the normal and the orange (selected) tile:
 [fnt_icons_preview.png](fnt_icons_preview.png) (`gen_fn_tiles_data.py --preview out.ppm`).
 
 ## How it works (short)
@@ -218,6 +218,17 @@ this camera, and slots `0x22…0xa0` are empty in Sony's table, so a picture on 
 
 a8: logs `fnt_icon` = (slot << 16) | uses, the first time each icon is handed to Sony after ON (at most 9 lines).
 Camera test 8 = camera test 7 with the a8 pack, plus a photo of the Fn menu.
+
+## Camera test 8 result (2026-12-22, a8, log 20261222_135453)
+
+Owner: "still the old icon showing 3D and the box icon in the Fn". The log proves Sony draws our pictures: six
+`fnt_icon` lines (slots 0x22, 0x46, 0x25, 0x47, 0x2c, 0x33 = False Color Off/709/SL3/SKN, Guides Off/1:1). The
+"3D" picture is our a7 False Color Off icon (grey bars dark to light look like a shaded box when small) and the
+"box" is our a7 Guides Off icon (empty grey frame). `fnt_mgr4 00000000`: the Fn view's manager was not built at ON
+and was patched at the first Fn open (a4 path); picks worked.
+
+a9: both Off icons are colourful (as the owner's a6400 photo, where the icon has colour bars while the live view is
+normal): False Color Off shows the 709 bars, Guides Off the teal dashed frame lines and the cross. Labels say OFF.
 
 ## Camera test 5 (a5; the owner runs every step)
 
