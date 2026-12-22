@@ -14,6 +14,28 @@ bionz-x-research `d4d4581`, MIT). R726 reads the full 3:2 sensor area at 4K 23.9
 3840×2160 file. It is **not** native 3840×2560 and not 6K. To restore the shape in your editor, scale Y to 118.5185 %
 (3840×2560) or scale X to 84.375 % (3240×2160). The sensor/ISP path stays 8-bit.
 
+## a11: FHD24, 1080p 24p 3:2 (2026-12-22, test pack `experimental/opengate_fhd`, NOT camera-tested)
+
+Open Gate ON now picks the mode from the Record Setting: XAVC S 4K 24p → R726 (as a10), XAVC S HD 24p → **FHD24**,
+anything else → refused. FHD24 is the R726 recipe moved to the HD 24p path (drive 0x07):
+
+- Sensor: 208 more rows (the 1080p window bytes in reglist column 17: start 371 → 59, end 569 → 673; registers
+  0x0012 22 → 26, 0x002C 4 → 0, 0x002E 17 → 21). Binning stays as stock HD.
+- Front end: record `0x63E0E218` V step 4096 → 4846 (= 4096 × 1362 / 1154); the output size 2016 × 1136 is kept, so
+  every later stage keeps its stock size (as R726 keeps 2388).
+- DFE lists, ports and dfe_drv: lines +208 (the same unit families as R726, derived by `tools/opengate/gen_og_fhd.py`
+  from the upstream table and av-cam.bin).
+- Timing: ROM row 19 V2 1154 → 1362 and its boot-made T14 copy (slot 19, PA 0x04200954; the mod checks it reads
+  (910, 1154) before writing). Transfer period stays 910 (about 83 % busy).
+- The CalcRC 3:2 byte (shared with R726), the LV Desqueeze sites and the power-on repair work as for R726. The 3:2 file
+  tag rewrites 1920 × 1080 → 1920 × 1280 (only while FHD24 is held).
+
+Guesses, not checked: the front-end origin register `0xFC0A1D14` (start row 0; 2 is the other candidate), and the
+T14 slot 19 values (no QEMU dump of stock HD 24p was made; the emulator tests fill it as a copy of ROM row 19, like the
+rows upstream saw in QEMU). While FHD24 is ON, HD 30p/60p/120p are not safe (shared descriptor, front end and
+sensor column): the owner must stay in HD 24p and turn OFF before changing the Record Setting. Cinema HUD's Guide Area
+"Auto" does not recognise FHD24 yet (set it to "Open Gate 3:2"). Emulator: 80 tests OK, 10 of them for FHD24.
+
 ## Editing in Premiere Pro
 
 - Unsqueeze: 3840 × 2560 sequence (square pixels, 23.976), clip Scale Height 118.52, Width 100 (Uniform Scale off).

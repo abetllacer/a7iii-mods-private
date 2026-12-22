@@ -27,7 +27,7 @@ AVCAM_DEFAULT = ROOT.parent / "emulator" / "a7m3_inputs" / "av-cam.bin"
 AVCAM_SHA = "e1b0f84e8323005a"
 PA0 = 0x035C6000
 PA_DELTA = 0x60000000
-SELECTABLE = 0x8000 | 0x4000 | 0x2000 | 0x0800        # R726 R731 R739 A3rL17
+SELECTABLE = 0x8000 | 0x4000 | 0x2000 | 0x0800 | 0x0040  # R726 R731 R739 A3rL17 FHD24
 MODE_B = 0x4
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))

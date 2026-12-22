@@ -19,6 +19,7 @@
 #include <string.h>
 
 uint8_t og_sim_bss[1024] __attribute__((aligned(8)));
+int og_sim_fhd;   /* a11: 1 = the Record Setting stand-in is XAVC S HD 24p (og_pick_format) */
 
 static uint8_t *mem;
 static uint32_t mem_pa0, mem_len;
