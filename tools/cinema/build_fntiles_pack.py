@@ -12,6 +12,8 @@ Changes, all sha-pinned:
     again only the units a power switch OFF/ON put back at stock)
   - FnTiles.mod added at the end: Drive Mode tile -> False Color, Flash Mode tile -> Guides, movie mode only
     (src/fn_tiles/build/, 2 hooks in libObj: GEN_Label::setText, image record by index)
+    (a15: Guides adds Sony's aspect markers 4:3 .. 2.35:1; Wireless Flash tile -> Grid (Off / Thirds); Cinema HUD v4
+    draws both)
   - NoTvNag.mod ("Remove NTSC/PAL Banner") left out of THIS TEST PACK ONLY: the loader holds at most 12 mods
     (mlv2 core.c V2_MAX_MODS) and core.bin cannot be rebuilt. Which mod makes room in a final pack is the owner's call.
 Every other entry is the final build's own bytes. The production root pack, experimental/cinema_update/ and
@@ -33,7 +35,7 @@ sys.path.insert(0, str(ROOT))
 import build_custom_pack as bcp  # noqa: E402
 
 OUT = ROOT / "experimental" / "fntiles_update"
-VERSION = "fntiles-test-a14"
+VERSION = "fntiles-test-a15"
 BASE = ROOT / "experimental" / "final_update"
 BASE_TAR_SHA = "eab022e2c911c4cfce109585407108c1d3bc2b2e14a6b7c5fec1350bbc1f5cdc"
 CINEMA = ROOT / "experimental" / "cinema_update"
@@ -42,14 +44,14 @@ REPLACE = {   # name: (build output, pinned sha, sha of the final build's copy)
                        "00bf3ad32ca0aa9fd1996db5a0b240bdcbeb020c9aa93a8ab374ae2d26bd83b9",   # v2.12: re-armed every render
                        "ea183ac6eb88986db5a1c085eb0e3999ab2fe068232cdfc82ae57fc0b5226f8d"),
     "CinemaHUD.mod": (ROOT / "src" / "cinema_hud" / "build" / "CinemaHUD.mod",
-                      "eb871b8abbe64ed73f9035f73ca061c9f2708c79161e58f4d636f6131dbee67b",    # a13: 4:3 geometry + desqueeze
+                      "558411f1cf6e90d3c3270aacc0cf3b961456f6fc709787ad8ac10ac3550c7a09",    # a15: aspect markers + Grid
                       "31c671641382f3a27820bce6b88467cdf9a0801a09c01c5fbb6a1e0cbe2a642b"),
     "OpenGate7M3.mod": (ROOT / "src" / "opengate_7m3" / "build" / "OpenGate7M3.mod",
                         "d570969f546e8aa6099fd00056577bccebfdd0795d82f3f2ef4bb095b66780b5",  # a7mods-a7: power-on repair
                         "7429210bf237daa7ce37c2c3a1c814c41609d899850284f8fc91928af2ec3499"),
 }
 ADD = ("FnTiles.mod", ROOT / "src" / "fn_tiles" / "build" / "FnTiles.mod",
-       "130f909a8472b8a7a769d34c9ed621fdb2ba28ac9c01a027be4376370006ed2b")   # a12: Guides 16:9+9:16 / 16:9+4:5 / 16:9+1:1
+       "3b665e15b9b68531e8033c913588fd0978e4fbc1519c28c551947bb101ac3020")   # a15: 14 Guides + Grid tile (Wireless Flash)
 DROP = "NoTvNag.mod"
 V2_MAX_MODS = 12                   # mlv2 core.c V2_MAX_MODS
 PROD = ["MLV2.TAR", "libJit.so", "manifest.json", "run_a7m3_ram_test.py"]

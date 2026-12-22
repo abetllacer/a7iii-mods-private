@@ -5,13 +5,17 @@ battery always returns the camera to stock.
 
 ## What it does
 
-In **movie mode**, two Fn-menu tiles that Sony greys out in movies become MODS controls, drawn by Sony's own Fn menu
+In **movie mode**, three Fn-menu tiles that Sony greys out in movies become MODS controls, drawn by Sony's own Fn menu
 with a title, an icon of the current choice and Sony's option list:
 
 | Sony tile (in movie mode) | Becomes | Options | Controls |
 |---|---|---|---|
 | Drive Mode | **False Color** | Off / Rec709 / S-Log3 / Atomos / Skin | the False Color mod |
-| Flash Mode | **Guides** | Off / 1:1 / 4:5 / 9:16 | Cinema HUD's Social Guide |
+| Flash Mode | **Guides** | Off / 1:1 / 4:5 / 9:16 / 16:9+9:16 / 16:9+4:5 / 16:9+1:1 / 4:3 / 13:9 / 14:9 / 15:9 / 1.66:1 / 1.85:1 / 2.35:1 | Cinema HUD's guide |
+| Wireless Flash (a15) | **Grid** | Off / Thirds | Cinema HUD's rule of thirds (shows with any guide) |
+
+- Wireless Flash is not in Sony's default Fn menu: put it in one slot once (MENU → Camera Settings 2 → Function Menu
+  Set, e.g. in place of Flash Comp.). In photo mode that slot stays Sony's Wireless Flash.
 
 - In photo mode (and every other mode) both tiles are Sony's, unchanged.
 - **a5: no MODS trip needed.** Fn Tiles, False Color and Cinema HUD switch themselves ON when the pack loads (the
@@ -20,8 +24,7 @@ with a title, an icon of the current choice and Sony's option list:
   A mod you turn OFF stays OFF until the next pack load.
 - A choice made on a tile also shows in that mod's MODS submenu, and the other way round.
 - False Color "Off" on the tile puts Sony's screen colours back; the mod stays ON in MODS, ready for the next choice.
-- The tiles appear wherever Drive Mode and Flash Mode sit in your Fn menu (Function Menu Set). Wireless Flash is kept
-  for a future tile.
+- The tiles appear wherever Drive Mode, Flash Mode and Wireless Flash sit in your Fn menu (Function Menu Set).
 
 How to choose (a3, camera-verified with a4):
 - **Press the centre button** on a tile: it steps to the next option (Off → … → Off). The screen and the tile icon
@@ -275,6 +278,35 @@ before a final build.
 - Assumption to check on camera: in Open Gate the live view shows the whole 3:2 picture squeezed into the normal
   16:9 screen area (LV desqueeze had no visible effect, so the screen stays squeezed).
 - FnTiles.mod `130f909a…` (17960 B), CinemaHUD.mod `2c40a774…`. Pack `experimental/fntiles_update` a12: MLV2.TAR `8ba34ce4…`.
+
+## a15 change: aspect markers and Grid tile (2026-12-22, emulator-tested, not camera-tested)
+
+- **Guides** has 14 choices. After the a12 combos come Sony's aspect markers: 4:3, 13:9, 14:9, 15:9, 1.66:1, 1.85:1,
+  2.35:1. Cinema HUD v4 draws them as yellow outlines of that crop of the recorded picture (side lines if narrower than
+  16:9, top/bottom lines if wider; in Open Gate, crops of the 3:2 picture). Icons: free slots 0xdc..0xe2.
+- **Grid** (new): Sony's Wireless Flash tile (Fn list position 65) in movie mode, Off / Thirds. Cinema HUD draws the
+  rule of thirds in 1 px light grey over the recorded picture, under any guide. Icons: free slots 0xe5, 0xe6.
+- Sony builds the Wireless Flash item with the plain `CmnViewSettingNode` constructor (CautionConfig .init at
+  `0x7bb84c` → PLT `0x674b44` → `_ZN18CmnViewSettingNodeC1…`), so its class table is the base one; ON checks it, its
+  property object (`CC +0x9d8f50`) and its list entry like the other two, and refuses on any difference.
+  `gen_fn_tiles_data.py` asserts all three items, property objects and list positions against the firmware.
+- Icons made by an earlier ON are reused only when their version and size match this build.
+- Emulator: Fn Tiles 18/18, Cinema HUD 23/23, False Color 64/64. Page heap 0x1824 of 0x2000.
+
+## Camera test a15 (the owner runs every step)
+
+1. Battery out and in. Camera on, dial on **Movie**, Record Setting XAVC S 4K 24p.
+2. Load the pack (from `experimental/fntiles_update`):
+   `sudo ../../../mods_menu_custom/.venv/bin/python run_a7m3_ram_test.py --run --pmca-dir ~/Movies/Sony-A7III-10bit-Research/mods_menu_custom`
+3. Press **MENU** once, then close it.
+4. MENU → Camera Settings 2 → **Function Menu Set**: put **Wireless Flash** in one slot (e.g. Flash Comp.). Close MENU.
+5. Press **Fn**. Check: Drive Mode slot = False Color, Flash Mode slot = Guides, Wireless Flash slot = **Grid**.
+6. Guides tile: press the centre button through all 14 choices. Each marker should show at once, with no leftover of
+   the one before. Note any that look wrong.
+7. Grid tile: press once (Thirds), then try a few guides with it on. Press again (Off).
+8. Turn the dial to a photo mode, press Fn: all three slots are Sony's own tiles.
+9. Fetch the logs:
+   `sudo ../../../mods_menu_custom/.venv/bin/python run_a7m3_ram_test.py --fetch-logs --pmca-dir ~/Movies/Sony-A7III-10bit-Research/mods_menu_custom`
 
 ## a11 change (emulator-tested, not camera-tested)
 

@@ -24,6 +24,25 @@ bionz-x-research `d4d4581`, MIT). R726 reads the full 3:2 sensor area at 4K 23.9
   a 2026-12-09 clip recorded before this Open Gate mod existed, so Open Gate is not the trigger. The exact
   bitstream feature it refuses is not identified.
 
+## Movie LCD bars: what is ruled out (offline, 2026-12-22)
+
+Goal: show the Open Gate picture taller on the LCD in movie mode (no 16:9 bars), like photo mode. This is the same job
+as LV Desqueeze. Not solved; nothing in pack a15 changes it.
+
+- **Sony's layout messages do not drive the movie LCD picture.** Every movie-mode layout message logged in a4/a5
+  (`opengate_update/camera_logs/20261220_195213`, `_200919`) says aspect 0 (4:3, i.e. no bars from that path), with an
+  empty manual window: `sel/lay/asp=010100 / 020100 / 040100 / 070100 in=0,0,640,480 out=0,0,0,0`. a5 rewrote them to a
+  manual 3:2 window (`MAN 0,27,640,426`, 8 rewrites logged) and a6 changed the aspect branch at `0x63D7B33C`: the LCD
+  did not change in either test. So the 16:9 window is set somewhere else.
+- **`VDF::set_vph_input_info_qfhd` (`0x6373f228`) is the HDMI path**, not the LCD: its size table at `0x646e70c4`
+  (via `[0x647538b4 + 0x42fc]`) holds 3840x2160, 1920x1080 and 1280x720 entries (20 bytes each: w, h, w, h, flag).
+- **The live picture buffer is compressed** (LV probe run 2: VPH ch0, 64-byte blocks), so the earlier snapshots
+  cannot show whether the bars are inside the picture Sony sends to the screen.
+- Still open: the bars are either inside the source picture (made upstream, by the resize step that feeds the
+  screen) or set by VPH registers that no layout message touches. The quickest way to tell is a read-only
+  register snapshot of the screen-output page in photo mode and in movie mode, then a search of av-cam for the
+  code that writes the registers that differ (the movie window is 640x360 at row 60; photo is about 640x427 at row 26).
+
 ## a7: power-on repair (2026-12-22, pack a14, camera-confirmed)
 
 **Camera run a14 (2026-12-22 16:11, log `camera_logs/20261222_161118`, clips C0028–C0031): works.** ON from
