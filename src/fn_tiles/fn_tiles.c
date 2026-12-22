@@ -45,12 +45,7 @@ enum { A_GE, A_ISMOVIE, A_DLOPEN, A_DLSYM, A_TEXTDIRECT, A_IDX, A_TBASE, A_CC_VT
 extern const uint32_t fnt_api[A_N] __attribute__((visibility("hidden")));
 extern uint8_t __smod_bss[] __attribute__((visibility("hidden")));
 
-struct fnt_bss {
-    uint32_t page, texts, icons, err, icon_seen;
-    uint32_t last_ev, win, nlog, seen[16];   /* a10 diagnostic: record lookups right after a Fn open or a press */
-};
-#define FNT_REQ_WIN   40u    /* lookups watched after each Fn open / press */
-#define FNT_REQ_MAX   160u   /* log lines per ON */
+struct fnt_bss { uint32_t page; uint32_t texts; uint32_t icons; uint32_t err; uint32_t icon_seen; };
 #define BS ((volatile struct fnt_bss *)(uintptr_t)__smod_bss)
 #define DATA(page) ((volatile struct fnt_data *)(uintptr_t)((page) + FNT_DATA_OFF))
 
@@ -106,33 +101,9 @@ __attribute__((used)) int fnt_settext(uint32_t label, uint32_t resid)
 }
 
 /* Replaces libObj +0x815a7c (image record by index): our icons first, otherwise exactly Sony's two calls. */
-/* a10 diagnostic: which pictures Sony asks for right after a Fn open or a tile press (the tile shows Sony's
- * "3D" / box pictures, not ours). Logs each new (block, index) once per window: fnt_req = block << 16 | index. */
-static void fnt_req_log(volatile struct fnt_data *d, uint32_t db, uint32_t k)
-{
-    uint32_t ev = d->n_init + d->n_press;
-    if (ev != BS->last_ev) {
-        BS->last_ev = ev;
-        BS->win = FNT_REQ_WIN;
-        for (uint32_t i = 0u; i < 16u; i++) BS->seen[i] = 0u;
-    }
-    if (!BS->win || BS->nlog >= FNT_REQ_MAX) return;
-    BS->win--;
-    uint32_t v = ((uint32_t)*(const volatile uint16_t *)(uintptr_t)(db + 2u) << 16) | (k & 0xffffu);
-    for (uint32_t i = 0u; i < 16u; i++)
-        if (BS->seen[i] == v + 1u) return;
-    BS->seen[BS->nlog & 15u] = v + 1u;
-    BS->nlog++;
-    cs_log(FNT_LOG, "fnt_req", v);
-}
-
 __attribute__((used)) uint32_t fnt_icon_entry(uint32_t db, uint32_t k)
 {
     uint32_t page = BS->page;
-    if (page) {
-        volatile struct fnt_data *d0 = DATA(page);
-        if (d0->magic == FNT_PAGE_MAGIC) fnt_req_log(d0, db, k);
-    }
     if (page && k < 0x100u) {
         volatile struct fnt_data *d = DATA(page);
         if (d->magic == FNT_PAGE_MAGIC && d->icons && *(const volatile uint16_t *)(uintptr_t)(db + 2u) == ICON_BLOCK)
@@ -323,8 +294,6 @@ static void fnt_on(void)
     BS->page = 0u;
     BS->err = 0u;
     BS->icon_seen = 0u;
-    BS->win = 0u;
-    BS->nlog = 0u;
     if (!fw_ok()) return;
     uint32_t cc_vt = fnt_api[A_CC_VT], base_vptr = cc_vt + 8u;
     uint32_t mgr = fnt_api[A_MGR_OBJ], mgr_vt = fnt_api[A_MGR_VT];
@@ -466,7 +435,6 @@ static void fnt_on(void)
         fnt_fail(0x30u, rd32(mgr));
         return;
     }
-    BS->last_ev = DATA(page)->n_init + DATA(page)->n_press;   /* a10: watch from the next Fn open / press */
     BS->page = page;
     cs_log(FNT_LOG, "fnt_on", page);
     cs_log(FNT_LOG, "fnt_heap", (h.top << 16) | (icons ? 1u : 0u));

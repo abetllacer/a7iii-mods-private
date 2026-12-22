@@ -258,6 +258,11 @@ pick; 7 False Color picks shown in 22-241 ms; 11 Guides picks. The `fnt_req` win
 other images (blocks 0x3c, 0x2e, 0x27) before our tiles' lookups; the log is no longer needed and should be removed
 before a final build.
 
+## a11 change (emulator-tested, not camera-tested)
+
+a10 without the `fnt_req` lookup log: `fn_tiles.c` and the build are the a9 code again; only the 64×60 icons stay from
+a10. FnTiles.mod `f7cf634e…` (15744 B). Pack `experimental/fntiles_update` a11: MLV2.TAR `88a1bc33…`.
+
 ## Camera test 5 (a5; the owner runs every step)
 
 1. Pull the battery for 10 s. Power on with the dial on **Movie**. NTSC, **Bluetooth Off**, **USB Mass Storage**.

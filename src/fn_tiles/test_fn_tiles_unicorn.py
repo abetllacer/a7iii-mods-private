@@ -725,27 +725,6 @@ class TestFnTiles(unittest.TestCase):
         c.idx_ret = 0x80
         self.assertEqual(c.run(ICONFN, DB, 0x22), 0x06F00080, "after OFF our slots are Sony's again")
 
-    def test_15b_lookup_diagnostic(self):
-        """a10: after a Fn open or a press, the next 40 record lookups are logged once each (block << 16 | index)."""
-        c = Cam()
-        c.on()
-        c.run(ICONFN, DB, 0x21)
-        self.assertFalse([x for x in c.log if x.startswith("fnt_req")], "nothing before a Fn open / press")
-        page = c.page()
-        names = 20
-        base = page + DATA_OFF + 4 * names + SLOT_SIZE * 4
-        c.w32(base, c.r32(base) + 1)                         # n_init++ (Fn open)
-        for k in (0x22, 0x21, 0x22, 0x46, 0x21):
-            c.run(ICONFN, DB, k)
-        self.assertEqual([x for x in c.log if x.startswith("fnt_req")],
-                         ["fnt_req 00660022", "fnt_req 00660021", "fnt_req 00660046"])
-        for k in range(0x100, 0x140):                        # window of 40 lookups, 5 already used
-            c.run(ICONFN, DB, k)
-        self.assertEqual(len([x for x in c.log if x.startswith("fnt_req")]), 3 + 35)
-        c.w32(base + 4 * 11, c.r32(base + 4 * 11) + 1)       # n_press++ -> new window, same picture logged again
-        c.run(ICONFN, DB, 0x22)
-        self.assertEqual([x for x in c.log if x.startswith("fnt_req")][-1], "fnt_req 00660022")
-
     def test_16_page_layout(self):
         c = Cam()
         c.on()

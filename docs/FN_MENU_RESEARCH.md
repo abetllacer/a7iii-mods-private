@@ -447,4 +447,6 @@ Source, tests and camera steps: `src/fn_tiles/README.md`.
   (`PAS_MenuSelectBeltBaseFn`, `PAS_MenuSelectBeltBaseZako`) and `PAS_DialSelect`, not by the tile.
 - a10: icons 64×60 (≤ 70×60, rows a multiple of 16 px). Not camera-tested. a10 also logs the next 40 picture lookups
   after each Fn open / press (`fnt_req`).
+- Camera test 10 (a10): the tiles show our icons (owner); log has lookups for 8 of 9 icons at their picks.
+  a11 removes the `fnt_req` diagnostic again.
 
