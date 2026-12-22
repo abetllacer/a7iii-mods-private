@@ -1,4 +1,31 @@
-# Open Gate HD 60p test — TEST pack (Open Gate a13t, NOT camera-tested)
+# Open Gate HD 60p test — TEST pack (Open Gate a13t, camera-tested 2026-12-23)
+
+## Camera result (2026-12-23, logs `camera_logs/20261223_002348`, clips C0001-C0004) — ALL THREE WORK
+
+The owner saw clean, smooth live view on all three choices.
+
+- Log:
+  - every ON was `setting=hd60 ... final_rb=ok ... st=ok`;
+  - every OFF was `units restored=86/93 stock=0 skipped=0 err=0`;
+  - the boot values matched the prediction, `fhd row19=910,1154 row18=910,1154 drv18,19=48,48`, so the row-18 twin
+    and derived-byte addresses are right.
+- The first ON, at HD 24p, refused with nothing written (`refused_hd24_needs_6k`), as designed.
+- Sony's camera log has no Lost CAMOUT_V lines, only a lens power-sequence retry.
+- Clips:
+
+  | Clip | Test | Format | Frames | Repeated frames | Bottom rows | 3:2 tag |
+  |---|---|---|---|---|---|---|
+  | C0001 | stock (recorded at HD 24p) | High 1920x1080 23.976p | 120 | — | clean | 1080 |
+  | C0002 | +128 rows | High 1920x1080 59.94p | 510 | 0 | clean | 1280 |
+  | C0003 | Full P860 | High 1920x1080 59.94p | 660 | 0 | clean | 1280 |
+  | C0004 | Full P800 | High 1920x1080 59.94p | 390 | 0 | clean | 1280 |
+
+- Motion is spread evenly over even and odd frames, with no isolated motion frames: real 60p, not 30p doubled.
+- C0003 and C0004 have the same vertical scale (1.00; the camera shifted a few pixels), so pace 860 and pace 800
+  give the same picture.
+- The squeeze against stock was not measured: C0001 is out of focus and framed differently. The front-end setting
+  (step 4846) is the one that measured 1.184 at HD 24p (a12u tripod pair).
+
 
 Never the final pack. Base: final pack 2026-12-22b (`experimental/final_update_v2`), with one change:
 `OpenGate7M3.mod` a10 → a7mods-a13t. The other 11 mods are the final pack's own bytes.

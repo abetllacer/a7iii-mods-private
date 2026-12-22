@@ -1,5 +1,17 @@
 # Open Gate 1080p 60p — test plan (2026-12-22; built 2026-12-23 as test pack `experimental/opengate_hd60`, a13t)
 
+## Camera result (2026-12-23)
+
+All three variants work at XAVC S HD 59.94p:
+- clean live view;
+- 0 repeated frames, real 60p cadence;
+- clean bottom rows;
+- restore err=0;
+- no Lost CAMOUT_V.
+
+The predicted boot values were confirmed. Details: `experimental/opengate_hd60/README.md`. The squeeze against stock
+is not yet measured on a tripod.
+
 ## Starting point
 
 - 1080p 24p Open Gate works on Sony's HD 24p drive 0x07 (test a12u "Full fixed", tripod-verified 2026-12-22:
