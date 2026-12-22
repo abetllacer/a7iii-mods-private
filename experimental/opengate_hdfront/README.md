@@ -1,4 +1,27 @@
-# Open Gate HD 24p front-end test — TEST pack (Open Gate a12u, NOT camera-tested)
+# Open Gate HD 24p front-end test — TEST pack (Open Gate a12u, camera-tested 2026-12-22)
+
+## Camera result (2026-12-22, logs `camera_logs/20261222_232428`) — SMOOTH, but no squeeze
+
+All three applied and restored cleanly (HD16f 80 units / 82 bytes, HD208f 85 / 163, FEstk 41 / 43; every restore
+err=0). You saw a clean live view in all three.
+
+| HD Test | Clip | Frames | Repeated frames | Bottom rows |
+|---|---|---|---|---|
+| +16 fixed | C0061 | 168 | **0 %** | clean |
+| Full fixed | C0062 | 180 | **0 %** | clean |
+| FE stock | C0063 | 120 | **0 %** | clean |
+
+Sony's log copy has **no** `Lost CAMOUT_V` line, the first clean log on the HD drive with extra rows.
+
+**The front-end fix works:** the 26 after-scaler fields were the cause of every repeated frame and the damaged
+bottom rows in a11-a12t.
+
+**But Full fixed is not squeezed.** The 16:9 TV in the shot (handheld) measures width/height about 1.86 in C0062
+and 1.89 in C0063; a 0.845 vertical squeeze would give about 2.2. The front end most likely kept rows 1:1 and
+dropped the extra rows: its vertical step (4846) is not applied on the HD drive. Record 28 shows that this
+record class can scale vertically, so something else on the HD path (another field, the drive descriptor or the
+code that programs the front end) leaves the vertical scaler off. Not yet found.
+
 
 Test pack only, never the final pack. It is the final pack 2026-12-22b with one change: `OpenGate7M3.mod`
 a10 → **a7mods-a12u**, the HD test build.
