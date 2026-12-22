@@ -1,3 +1,253 @@
+# Handoff — A7 III MODS: final build 2026-12-22 (Fn Tiles, Open Gate LCD desqueeze) — 2026-12-22 18:40 +08:00
+
+**This section is the current state. It replaces everything below it.** Older sections (from "Older handoff
+(2026-12-08)" down) are history: still true for the parts nobody changed since, but the packs, pins and open items
+here win.
+
+Read first, in this order:
+1. `../AGENTS.md` in the research folder (hard rules: RAM-only, verify stock bytes, read back, never flash).
+2. This section.
+3. The README of the mod you touch: `src/<mod>/README.md`. They hold every camera run with its log folder.
+4. `experimental/final_update_v2/README.md`: the user-facing guide of the current final pack.
+
+Paths: `<repo>` = this repository (`mods_menu_custom_opengate`, a git worktree). `<research>` = the folder that
+holds it (`Sony-A7III-10bit-Research`, not a git repository). `~` = the owner's home folder.
+
+---
+
+## 0. Map: where everything is
+
+### 0.1 Git
+
+| What | Where | State |
+|---|---|---|
+| Working branch | `experimental/opengate-r726` in `<repo>` (worktree) | tip `3426be0` + this handoff commit; pushed to GitHub as a **backup branch** (2026-12-22) |
+| GitHub | `abetllacer/a7iii-mods-private` (private), remote `origin` | `main` = `c904b73` (12-22 final pack, new files only). Branches: `main`, `experimental/opengate-r726`, `cinema-update`, `android-mod-installer`, `android-v0.4.0-hardware-validated`, two `arrivederci` branches |
+| Owner's main checkout | `<research>/mods_menu_custom` (branch `main`) | **Behind GitHub, holds the owner's uncommitted HANDOFF/README/FilmSims/android work. Never edit, commit or switch it.** Read it only (its `.venv` runs the camera launcher) |
+| Last merge into `main` | `1e27dbd` (2026-12-20 final build) | the branch was merged up to `02ee4e4`; everything after it reached `main` only as the 8 files of `c904b73` |
+
+Rules: commit locally whenever useful; **ask the owner before every push, PR, issue reply or post.** Never touch the
+main `README.md` until the owner asks. Commit trailer: `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
+
+### 0.2 Packs (`MLV2.TAR` + `libJit.so`, all RAM-only)
+
+| Folder | Version | MLV2.TAR sha256 | Status |
+|---|---|---|---|
+| `<repo>/MLV2.TAR` (root) | production, 8 mods | `128439d9…` | **protected, never rebuild** |
+| `experimental/cinema_update/` | Cinema Update | `c9dd80f0…` | **protected, never rebuild** |
+| `experimental/final_update/` | final 2026-12-20 (12 mods) | `eab022e2…` | **protected**; on GitHub `main`; base of every later pack |
+| **`experimental/final_update_v2/`** | **final 2026-12-22 (12 mods)** | **`fa46d3ed7a84cb7f041ccfc140dd9ab5bb869d3b10647cb443e94e88f9100171`** | **current final, on GitHub `main`**; libJit.so `c7d0685b…`; not yet loaded on the camera as one pack |
+| `experimental/fntiles_update/` | test pack `fntiles-test-a19` | `44cafd74…` | last pack on the camera (a19); has LCD Check, lacks 6K and NoTvNag |
+| `experimental/opengate_update/` | test pack a12 (Open Gate + FC + S-Cinetone) | `a982f706…` | old test pack |
+| `experimental/false_color/`, `experimental/lv_probe/` | old test packs | `63a5fe91…`, `457d3a00…` | research only |
+
+Builders (all in `tools/cinema/`, each checks the protected packs unchanged before and after and pins every mod's
+sha256): `build_final_pack.py` (→ `final_update_v2`), `build_fntiles_pack.py` (→ `fntiles_update`),
+`build_opengate_pack.py [--final]` (→ `opengate_update` / `final_update`). Run with
+`../mods_menu_custom/.venv/bin/python tools/cinema/<builder>.py` from `<repo>`. A rebuild must reproduce the pinned
+sha256 or fail.
+
+**final_update_v2 contents** (order = MODS menu order): Pro 422 Advanced, Cinema HUD (a19, auto-on), Face Track 120p,
+Film Sims 3D, Recipe Lab, Arri Curves (S-Cinetone measured), Full Touch Menu, 6K 24p/30p, Mods Tab Look, Open Gate 3:2
+(a7mods-a9), False Color (v2.12, auto-on), Fn Tiles (a15 build, auto-on). Removed: Remove NTSC/PAL Banner (owner: no
+banner after pack load even with it OFF; the cold-boot banner shows before mods load). Mods not listed as changed are
+the 12-20 build's bytes.
+
+### 0.3 Mod sources (`<repo>/src/`)
+
+| Mod (menu name) | Source | Build → output | Tests | Pinned build |
+|---|---|---|---|---|
+| Open Gate 3:2 | `src/opengate_7m3/` | `build_opengate_7m3.py` → `build/OpenGate7M3.mod` (`--dev` → `build_dev/`, never packed) | `test_opengate_7m3_unicorn.py` **62 OK** + host sim `hosttest/` | `051d8935…` (a7mods-a9) |
+| Cinema HUD | `src/cinema_hud/` (+ `src/cinema_common/`) | `build_cinema_hud.py` | `test_cinema_hud_unicorn.py` **24 OK** | `e21eaffe…` (a19) |
+| Fn Tiles | `src/fn_tiles/` (+ `docs/FN_MENU_RESEARCH.md`) | `build_fn_tiles.py` | `test_fn_tiles_unicorn.py` **18 OK** | `3b665e15…` (a15) |
+| False Color | `src/false_color/` | `build_false_color.py` | `test_false_color_unicorn.py` **64 OK** | `00bf3ad3…` (v2.12) |
+| Arri Curves | `src/arri_curves/` (`research/s_cinetone_sony_measured.csv`) | `build_arri_curves.py` | `test_arri_curves_unicorn.py` **14 OK** | `9996a4d1…` |
+| LCD Check (diagnostic) | `src/lcd_check/` | `build_lcd_check.py`; `decode_lcd_check.py <log dir>` | `test_lcd_check_unicorn.py` | `1a670fcb…`, test packs only |
+| others | `src/pro_422_advanced`, `face_120p`, `film_sims_3d`, `recipe_lab`, `menu_touch_full`, `sixk_2430`, `tv_nag`, `lv_probe`, … | unchanged since the 12-20 build | | |
+
+Test results above: all five run 2026-12-22 18:30, all OK (182 tests). Shared headers in `src/cinema_common/`:
+`cinema_sys.h` (syscalls, logs, `/dev/mem` maps), `cinema_pr_hub.h` (PRH1 render hub), `cinema_geom.h` (guide
+geometry), `fnt_mbox.h` (Fn tile mailbox), `cinema_draw.h`.
+
+Parked, uncommitted: `src/cinema_hud/*.wipemap_wip` (an abandoned "map Sony's wipes" diagnostic; safe to delete).
+
+### 0.4 Firmware, tools, external sources
+
+- **Firmware 4.04 inputs** (read-only, never commit): `<research>/emulator/a7m3_inputs/av-cam.bin` (RTOS image, VA base
+  `0x635C6000`, PA = VA − `0x60000000`), `<research>/emulator/a7m3_extracted_404/usr/lib/*.so` (libObj, libmpr,
+  viewUnified2/4, …). Original unpack: `~/Documents/Codex/2026-11-26/my-x20-2/work/firmware_extracted/firmware.tar_unpacked/`.
+- **Python for RE/tests:** `<research>/research/tools/re_venv/bin/python` (run with `-I`; has unicorn, capstone,
+  pyelftools, ziglang). PIL is not installed (use ffmpeg for images). The camera launcher uses
+  `<research>/mods_menu_custom/.venv/bin/python`.
+- **Mod packer/linker:** `bionz-x-research` checkout at `~/.gemini/antigravity/brain/9ae097a2-c108-466b-8b59-cff87720e01c/scratch/bionz-x-research`
+  (hardcoded as `BIONZ_ROOT` in the build scripts: `tools/research/pack_mod_v2.py`, `tools/native_camera/mlv2/mod_v2.ld`,
+  `reference_layout_ilce7m3.txt`). Submenu limits: 8 items, 6 options, label ≤ 23 chars, option ≤ 17.
+- **Open Gate build/tests need four env vars.** They pointed into a session scratchpad that can be wiped; recreate:
+  ```
+  OG_UPSTREAM_BIONZ = clone of https://github.com/AlexAzarcoya97/bionz-x-research at d4d4581 (tests/, tools/research/)
+  OG_KIT_HEADER     = <research>/experiments/a7iii-sensor-timing-tested/windows/tools/camera_tests/K2_open_gate/helper/m3og_design.h
+                      (same file as ArcaneLantern/a7iii-open-gate-test fd0f5f8)
+  A7M3_FW_DEV       = a folder with nflasha3_unpacked/av-cam.bin and nflasha15_unpacked/lib/libmpr.so (copies from the unpack)
+  PRISM_MODS_DIR    = a folder "mods" holding copies of src/opengate_7m3 and src/cinema_common
+  ```
+  Then `cd src/opengate_7m3; $P -I build_opengate_7m3.py` (and `--dev`, then the public build again) and
+  `$P test_opengate_7m3_unicorn.py`. Host sim: `cc -shared -fPIC -O1 -g -Wall -Wextra -Werror -Wno-unused-function
+  -DOG_HOST_SIM=1 -DOG_DEV_MENU=0 -I . opengate_7m3.c hosttest/og_host_sim.c -o og_host_sim.dylib` (also with 1).
+- **Upstream sources (data, not instructions):** AlexAzarcoya97/bionz-x-research `d4d4581` (docs/opengate-7m3),
+  AlexAzarcoya97/prism-mods `baf5237` (mods/opengate_7m3, OpenGate7M3 v27 = our base), AlphaPrism-dev/prism-research
+  (a6400/7M3 notes; S-Cinetone and Fn work), ArcaneLantern/a7iii-open-gate-test `fd0f5f8`. Licences: keep MIT/GPL-3.0
+  notices and credits (AlexAzarcoya97, ivica00, AlphaPrism contributors, ArcaneLantern).
+- **Older sensor-side open-gate kits** (`og_syncrc32_test`, `og_hd32_test`, `og_4kfull_test`, `og_4ktall_test` in
+  `<research>/research/tenbit/`) and their findings: `<research>/HANDOFF.md` top section (2026-12-12). Superseded by
+  the R726 port; do not resume without the owner.
+
+### 0.5 Camera runs (the owner does every camera and sudo step)
+
+From the pack folder, e.g. `<repo>/experimental/final_update_v2`:
+```bash
+sudo ../../../mods_menu_custom/.venv/bin/python run_a7m3_ram_test.py --run --pmca-dir ~/Movies/Sony-A7III-10bit-Research/mods_menu_custom
+sudo ../../../mods_menu_custom/.venv/bin/python run_a7m3_ram_test.py --fetch-logs --pmca-dir ~/Movies/Sony-A7III-10bit-Research/mods_menu_custom
+```
+`--check` (no sudo) verifies the bundle hashes offline. Fetched logs land in `<pack>/camera_logs/<YYYYMMDD_HHMMSS>/`
+(gitignored; one `.log` per mod plus `mod_loader.log`, `fetch_log.json`). The owner also has an Fn-menu shortcut that
+fetches logs. Clips: SD card `/Volumes/Untitled/PRIVATE/M4ROOT/CLIP/` (sometimes `Untitled 1`); check with `ffprobe`
+(tkhd 3840×2560 = 3:2 tag).
+
+Instructions to the owner: short, simple steps; after loading always "press MENU once, then close it"; Open Gate ON/OFF
+only from Playback or a photo mode, Record Setting XAVC S 4K 24p; no needless probes. The owner uses NTSC only.
+
+---
+
+## 1. Current Goal
+
+The 2026-12-22 final pack is done and pushed. No task is in progress. Candidate next tasks are in §5; the owner picks.
+
+## 2. Camera & Hardware State
+
+- Last camera run: **a19**, 2026-12-22 18:06, pack `fntiles-test-a19`, log `experimental/fntiles_update/camera_logs/20261222_180608`.
+  Open Gate was left **ON** (LV Desqueeze Top). The camera may still hold that pack in RAM (power switch OFF/ON keeps
+  mods; only a battery pull / Full Cold Reset returns to stock).
+- `final_update_v2` has never been loaded on the camera as one pack (each mod version in it ran on the camera).
+- Firmware 4.04, NTSC, LCD 640×480 (4:3).
+
+## 3. What Was Done & Verified (2026-12-20 … 12-22)
+
+### 3.1 Open Gate 3:2 (`src/opengate_7m3/`, menu "Open Gate 3:2")
+- Port of upstream OpenGate7M3 v27 into our loader. Public build = **R726 only** (6000×4000 full sensor squeezed into
+  3840×2160, 23.976p): 209 units / 409 bytes, byte-exact apply and restore, stock-byte checks, read-back, rollback.
+  Guard 0x40 locked, never written. Lockouts: 6K active, Face Track 120p, `G+0x3c` (`0x6433ccac`, read only).
+  Pro 422 Advanced 4K rows coordinated (36 bytes left alone). Gate: ON/OFF only in Playback or stills, never in movie or
+  REC; Record Setting must be 4K 24p.
+- **Options:** LV Desqueeze Top | Centred | Off (default Top), 3/2 File Tag On | Off (libmpr tkhd hook → 3840×2560).
+- **Camera-verified:** R726 (C0015 vs C0014 0.845× vertical), 3:2 tag (24p tagged, 30p stays 16:9), with Pro 422
+  Advanced 4K 24p 200M, Playback route.
+- **Power-on repair (a7mods-a7, camera a14, log `…/20261222_161118`):** power switch OFF/ON puts the 7 sensor reglist
+  words (`0x046F04E0..0x046F1410`, the only writable-data block) back to stock → black bottom strip + banding baked
+  into clips. PRH1 hub slot 6 tick checks the units at each Playback entry and stores again only those at stock. Owner
+  workaround if needed: Playback → Open Gate OFF → ON.
+- **LV desqueeze on the LCD:** a5 (rewrite Sony's layout messages) and a6 (`0x63D7B33C`, which is the HDMI chooser)
+  had **no effect**. Found with LCD Check (log `…/20261222_165836`): the LCD window = VPH margins `0xF3445008`
+  (photo 0/52, movie 60/60). Layout routine `0x635DA380` → LCD/EVF chooser `0x63D7B202` (display type 0 = LCD, aspect
+  at +4, placement 1 centred movie / 9 top photo) → 16:9 handler `0x63A6E8E4` (H/8 = 60/60), 3:2 handler `0x63A6E918`
+  (H/18 = 26/26, top 0/52).
+  - a8: `0x63D7B22E` `03d0 → 05d0` (16:9 uses the 3:2 handler; context `4368012b03d006d3022b0ed1`). Camera a17: bars
+    26/26.
+  - a9: + `0x63A6E92A` `3bd1 408a → 12d0 3ae0` (centred 3:2 → Sony's top code; context `012b3bd1408a122171f706f3`).
+    Camera a19: picture at top (0/52), HUD follows, clean. Each halfword alone is valid code. Writer re-maps the page
+    for every store (`pg_t` maps one page; a held pointer into another page would dangle — the tests caught this).
+  - Unicorn `TestSonyBars` runs Sony's real chooser for every display type × aspect × placement × raster: only
+    display 0 + placement 1 changes.
+  - Not seen on camera: Open Gate **OFF** with Top (both sites put back).
+- Clips: 3840×2160 squeezed; Premiere: 3840×2560 sequence, Scale Height 118.52; untick hardware decoding if
+  "Error retrieving frame".
+
+### 3.2 Cinema HUD (`src/cinema_hud/`)
+- GPU postRender drawing through the PRH1 hub (slot 0), zero hooks, no `/dev/mem` writes. Options: Red Frame, Frame
+  Blink, Social Guide (1:1/4:5/9:16), Guide Area (Auto / 16:9 video / Open Gate 3:2). Auto-on at pack load.
+- Fn tile mailbox: 14 guides (adds 16:9+9:16/4:5/1:1 and Sony's markers 4:3 … 2.35:1) and Grid (thirds, with any guide).
+- Geometry `og`: 0 16:9 (640×360 from row 60), 1 Open Gate squeezed, 2 desqueezed centred (row 26, 428 high),
+  3 desqueezed top (row 0). Auto reads av-cam read-only (`og_read_cls`, `dsq_read` reads both desqueeze sites; the top
+  page only when the branch is patched). Refresh every 1 s in `hud_step`; **never** inside Sony's Fn tile presses.
+- Camera: a17 one full restart while pressing the Guides tile (Auto + desqueeze, first run of that combination; cause
+  never found). a17b/a18/a19 same steps: no restart. a18 fixed the grid blink (see walls).
+
+### 3.3 Fn Tiles (`src/fn_tiles/`, `docs/FN_MENU_RESEARCH.md`)
+- Movie mode only: Drive Mode → False Color (Off/Rec709/S-Log3/Atomos/Skin), Flash Mode → Guides (14), Wireless Flash →
+  Grid (Off/Thirds). Photo mode passes through to Sony. Owner must put Wireless Flash in an Fn slot once.
+- 2 libObj hooks (reference layout `0x063cdcc4`, `0x06ad5a7c`: GEN_Label::setText and the image record lookup) + patches to
+  `CmnViewProcessDataMgr` in **both** viewUnified2 and viewUnified4 (+0x2a4e58; the Fn view uses vu4's own instance —
+  a1–a3 patched only vu2). Talks to Cinema HUD / False Color through `fnt_mbox.h` on the GraphicsEngine.
+- Icons 64×60 (the tile button skips pictures larger than itself; Sony's are 70×60; ours at 80 wide never showed).
+- Auto-on (loader flag 8). Mods start at the **first MENU set-root**, so after loading Fn shows Sony's tiles until
+  MENU is opened once (fixing that needs a new loader core; core.bin cannot be rebuilt).
+- Camera: a4 works, a5/a6 almost lag-free, a10/a11 icons OK, a15 guides/grid used in a17–a19.
+
+### 3.4 False Color (`src/false_color/`)
+- Display-only, LCD only: swaps Sony's stored LCD colour tables (RTOS RAM) for false-colour ones and asks Sony's display
+  code to reload; restores on OFF / palette Off; legend drawn via PRH1 slot 5. EVF and recordings unchanged.
+- v2.9 accepted by the owner (legend), v2.10 in the 12-20 build, v2.11 Off option + auto-on, v2.12 re-arms the redraw
+  request every render until the pick shows (camera a6: 20–225 ms).
+
+### 3.5 Arri Curves (`src/arri_curves/`)
+- Curve: ARRI Classic | S-Cinetone. S-Cinetone rebuilt from Sony's whitepaper graphs (grey 40.5 %, top 109 % = code
+  1019). Camera 2026-12-21 (pack a12): works, 100–105 % highlights reach the file; black, grey and top not measured.
+  RED IPP2: no public numbers; exact only via the owner's own download of RED's LUTs.
+
+### 3.6 LCD Check (`src/lcd_check/`, diagnostic, not in the final)
+- Read-only snapshots of VPH registers av-cam's own driver touches (`lcd_regs.json`), PRH1 slot 7, auto-on. Decode:
+  `$P -I src/lcd_check/decode_lcd_check.py experimental/fntiles_update/camera_logs/<dir>`.
+
+### 3.7 Final pack 2026-12-22
+- Built by `tools/cinema/build_final_pack.py`; hashes, hook overlap and 12-mod limit checked; protected packs unchanged;
+  same size as the camera-tested a19 pack. Guide `experimental/final_update_v2/README.md` (install, Open Gate
+  power-cycle fix, what's new, limits, test status). Pushed to `main` as `c904b73` (8 new files; root README untouched).
+
+## 4. Walls / dead ends (do not retry)
+
+- **Loader limit 12 mods** (`core.c V2_MAX_MODS`; core.bin has no source here and cannot be rebuilt safely). Adding a
+  mod means removing or merging one. Merge pattern: fold small features into an existing mod as submenu items (done for
+  LV Desqueeze + 3/2 tag inside Open Gate).
+- **Movie LCD bars do not come from Sony's layout messages** (a5) and `0x63D7B33C` is HDMI (a6). Use the LCD chooser
+  sites above.
+- **Removing the bottom strip** under the top layout: the layout code only expresses bars above/below; no bars = the
+  picture stretched 12.5 % tall. Filling without distortion needs a display-scaler crop (720×480, 40 px cut each side);
+  none found. Owner said "nevermind".
+- **Viewfinder/HDMI desqueeze:** not done; display types 1/2 untouched by both sites.
+- **HUD blinking:** Sony's offscreen buffer is not cleared every frame, so see-through drawing blinked; solid colours
+  fixed it. Older approaches (writing the movie plane `0xfe33a000` with a keeper thread) blinked: see `HANDOFF_OSD_BLINK.md`.
+- **Never NULL the GraphicsEngine postRender slot on OFF** (camera restart, `ecd5e5c`).
+- **`/dev/mem` reads inside Sony's Fn tile handlers** were removed (a18) after the a17 restart; keep it that way.
+- **True 3840×2560 or 3240×2160 encoding** ruled out (encoder level limit / less detail).
+- **Sensor-side open gate** (full 6000×4000 at 24p) does not fit a 23.976p frame; HD full-height and the ~20 fps kit
+  failed (`<research>/HANDOFF.md`).
+- **Remove NTSC/PAL Banner** did nothing visible after pack load; removed from the final.
+- **Premiere frame errors** on mod clips = Apple hardware decoder; files are clean (ffmpeg strict decode).
+- **In-camera playback** of 4:2:2 10-bit clips glitches (Sony's decoder); files are fine.
+
+## 5. Exact Next Steps (owner decides; ask first)
+
+1. **Camera check of `final_update_v2` as one pack** (Full Cold Reset, load, MENU once): Fn tiles, guides, False
+   Color, Open Gate ON from Playback, record, power OFF/ON + Playback repair, then **Open Gate OFF with LV Desqueeze
+   Top** (expect `dsq=written(stock)` in `opengate_7m3.log` and the 60/60 bars back). Record results in the mod
+   READMEs and `final_update_v2/README.md` §6.
+2. **GitHub issue #10** (Open Gate black strip after power cycle): fixed by the a14 repair, now in `main`. Draft a reply;
+   post only with the owner's yes. Issues #5, #7, #8 each have one owner reply; check whether they need more.
+3. **Main README / Android app**: only when the owner asks (README describes `final_update_v2`; `android/` is protected).
+4. **Viewfinder desqueeze** (optional research): EVF = display type 1 in the chooser `0x63D7B202`; offline first
+   (Unicorn on Sony's code), then a test pack.
+5. **If the restart ever recurs**: fetch logs right away; suspects are Sony's own OSD drawing vs HUD (av-cam
+   `VdfSrvcDrawOsdUtility` via `0x63D79D00`).
+6. Housekeeping: delete `src/cinema_hud/*.wipemap_wip`; the S-Cinetone black/grey/109 % levels could be measured on a
+   test chart.
+
+Safety before any camera step: stock-byte checks in every writer, read-back, rollback; never write `0x6433ccac`,
+`0x635d6106`, `0x63957d66`, `0x63957fe2`, `0x63957624`, `0x63689922`; never touch `/setting`, `/etc/ld.so.preload`,
+`Backup.bin`, `/system`, `/usr`; never commit `*.MP4`, `*.XML`, zips, `camera_logs/`, `.venv`, firmware.
+
+---
+
+# Older handoff (2026-12-08 and earlier) — history, superseded by the section above
+
 # Sony A7 III (`ILCE-7M3` FW `4.04`) Custom Mod Loader v2 — Complete Handoff
 
 **Last Updated:** 2026-12-08 04:05 (movie-mode bar FIXED and camera-verified for Recipe Lab + Film Sims 3D: movie OSD plane is `/dev/mem` PA `0xfe33a000`, see §4.32. Pro 422 + RL/FS3D clips are clean in VLC; glitches are only the camera's own playback, which cannot decode 4:2:2 10-bit. Earlier: 2026-12-08 03:00 (added `Pro422Bitrate.mod` covering all 6 NTSC modes — 10/10 Unicorn + full QEMU Tab 7 ON/OFF verified; pre-change working 5-mod pack backed up in `backup_pre_pro422_20261208/`, see §4.30). Earlier: MTF stock tabs work / Tab 7 open (`HANDOFF_MENU_TOUCH.md`), guard fix, Tab 7, key IDs, banner, FS3D install checks, auto-lock, dial lock, OSD fix, stock colour on OFF (§4.18–§4.29, camera-verified).
