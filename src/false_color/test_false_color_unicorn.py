@@ -587,6 +587,14 @@ class Cam:
     def log(self):
         return self.fdata.get("/tmp_bt/mods/false_color.log", b"").decode().splitlines()
 
+    def requests(self):
+        """Requests armed so far (each sets Sony's commit-again flag)."""
+        return sum(1 for pa, size, val in self.writes if pa == DEF_FLAG and val == 1)
+
+    def shown(self):
+        """fc_shown lines as (ms since the pick, requests for that pick, pick)."""
+        return [(v >> 16, (v >> 8) & 0xff, v & 0xff) for v in self.logv("fc_shown")]
+
     def logv(self, tag):
         return [int(l.split()[1], 16) for l in self.log() if l.split()[0] == tag]
 
@@ -847,29 +855,25 @@ class FalseColorTest(unittest.TestCase):
         cam.assert_closed(self)
         self.assertTrue(cam.is_stock())
 
-    def test_23_request_then_watcher_until_the_lcd_shows_it(self):
-        """ON: one direct request (taken without a redraw here); the watcher asks again 250 ms after Sony took it."""
+    def test_23_passed_over_request_is_rearmed_in_the_same_tick(self):
+        """v2.12: ON's request is taken without effect; the first render re-arms at once (no 250 ms wait)."""
         cam = Cam()
         cam.on(0)
         self.assertEqual(len(cam.logv("fc_req")), 1)
         self.assertEqual(cam.redraws, 1, "Sony asked to redraw after the pick")
         cam.writes.clear()
-        cam.tick(100)
-        self.assertEqual(cam.writes, [], "first tick only observes")
-        self.assertEqual(cam.logv("fc_hw"), [(1 << 28) | (0 << 24) | (5 << 16) | 1])
-        self.assertEqual(len(cam.logv("fc_kick_taken")), 1)
-        cam.tick(200, sony=False)
-        cam.tick(300, sony=False)
-        self.assertFalse(cam.logv("fc_kick"), "250 ms after Sony took it")
-        cam.tick(400, sony=False)
+        cam.tick(20, sony=False)
         self.assertEqual(cam.writes, [(PEND_ID, 4, 0), (PEND_FLAG, 1, 1), (DEF_FLAG, 1, 1)],
-                         "mode word, then flag, then Sony's retry flag")
-        self.assertEqual(cam.logv("fc_kick"), [(2 << 16) | (1 << 8) | 0])
+                         "re-armed in the tick that saw Sony took the first: mode word, flag, Sony's retry flag")
+        self.assertEqual(cam.logv("fc_hw"), [(1 << 28) | (0 << 24) | (5 << 16) | 1])
         self.assertTrue(cam.sony_commit())
         self.assertTrue(cam.panel_shows(0))
-        cam.ticks(500, 3000)
-        self.assertEqual(len(cam.logv("fc_kick")), 1, "no more requests once the exact palette shows")
-        self.assertEqual(len(cam.logv("fc_shown")), 1)
+        cam.tick(40)
+        self.assertEqual(cam.shown(), [(39, 2, 1)], "on the LCD ~40 ms after the pick (picked at t=0, stored as 1), 2 requests")
+        cam.writes.clear()
+        cam.ticks(100, 3000)
+        self.assertEqual(cam.requests(), 0, "nothing more once the exact palette shows")
+        self.assertFalse(cam.logv("fc_kick"), "per-pick requests are not logged one by one")
         cam.assert_palette(self, 0)
         cam.off()
         cam.assert_closed(self)
@@ -917,47 +921,59 @@ class FalseColorTest(unittest.TestCase):
 
     def test_26_sony_change_waiting_is_left_alone(self):
         cam = Cam()
-        cam.on(0)
-        cam.tick(100)                                       # Sony took ON's request (no redraw)
-        cam.poke(PEND_ID, struct.pack("<I", 2))
+        cam.on(0, sync=True)
+        cam.tick(100)                                       # on the LCD: nothing pending
+        cam.sony_reread()                                   # display switch: Sony's tables back
+        cam.tick(200)                                       # re-apply, then 150 ms settle
+        cam.poke(PEND_ID, struct.pack("<I", 2))             # Sony's own change waiting
         cam.poke(PEND_FLAG, b"\1")
         cam.writes.clear()
         cam.tick(400, sony=False)
         self.assertEqual(cam.writes, [(DEF_FLAG, 1, 1)], "only the retry flag")
         self.assertEqual(cam.u32(PEND_ID), 2)
-        self.assertEqual(cam.logv("fc_kick")[0] >> 12 & 1, 1)
+        self.assertEqual(cam.logv("fc_kick")[-1] >> 12 & 1, 1)
         cam.sony_commit()
         self.assertEqual(cam.mode(), 2)
         self.assertTrue(cam.panel_shows(0))
 
     def test_27_request_never_taken_pauses(self):
         cam = Cam()
-        cam.on(0)
         cam.commit_blocked = True
+        cam.on(0)
         cam.ticks(100, 20000)
-        self.assertEqual(len(cam.logv("fc_kick")), 3)
-        self.assertEqual(len(cam.logv("fc_kick_slow")), 3)
+        self.assertEqual(len(cam.logv("fc_kick_slow")), 3, "3 s each, then backoff")
+        self.assertEqual(cam.requests(), 3)
+        self.assertEqual(len(cam.logv("fc_kick_pause")), 1)
         cam.off()
         self.assertTrue(cam.is_stock())
         cam.assert_closed(self)
 
     def test_27b_requests_without_effect_capped_until_next_display_switch(self):
-        """Taken without a redraw: ask again every 250 ms, 12 per change, then wait for Sony's next display set-up."""
+        """Taken without a redraw every time: re-armed at every render, 30 per pick (or 4 s), then wait for Sony's
+        next display set-up."""
         cam = Cam()
         cam.on(0)
         cam.noeffect = True
-        cam.ticks(100, 12000)
-        self.assertEqual(len(cam.logv("fc_req")) + len(cam.logv("fc_kick")), 12)
+        cam.ticks(20, 12000, step=20)
+        self.assertEqual(cam.requests(), 30)
         self.assertEqual(len(cam.logv("fc_kick_pause")), 1)
         self.assertEqual(len(cam.logv("fc_app")), 1)
-        k = [int(l.split()[1], 16) for l in cam.log() if l.startswith("fc_kick ")]
+        cam.writes.clear()
         cam.ticks(12100, 30000)
-        self.assertEqual(len(cam.logv("fc_kick")), len(k), "paused: no requests without Sony activity")
+        self.assertEqual(cam.requests(), 0, "paused: no requests without Sony activity")
         cam.noeffect = False
         cam.sony_reread()                                   # back from the EVF: Sony's display set-up ran
         cam.ticks(30100, 31000)
-        self.assertEqual(len(cam.logv("fc_kick")), len(k) + 1)
+        self.assertGreaterEqual(cam.requests(), 1)
         self.assertTrue(cam.panel_shows(0))
+
+    def test_27e_slow_renders_hit_the_time_cap(self):
+        cam = Cam()
+        cam.on(0)
+        cam.noeffect = True
+        cam.ticks(500, 12000, step=500)                     # a render every 0.5 s
+        self.assertLessEqual(cam.requests(), 10, "4 s per pick at 2 renders/s")
+        self.assertEqual(len(cam.logv("fc_kick_pause")), 1)
 
     def test_27c_late_apply_still_ends_on_the_palette(self):
         cam = Cam()
@@ -970,19 +986,26 @@ class FalseColorTest(unittest.TestCase):
         cam.ticks(4100, 8000)
         self.assertEqual(len(cam.logv("fc_kick")), n)
 
-    def test_27d_retries_are_250ms_apart(self):
+    def test_27d_rearmed_at_every_render_while_pending(self):
         cam = Cam()
         cam.on(0)
         cam.noeffect = True
         times = []
-        for t in range(100, 3001, 50):
-            n = len(cam.logv("fc_kick"))
+        for t in range(50, 1001, 50):
+            n = cam.requests()
             cam.tick(t)
-            if len(cam.logv("fc_kick")) > n:
+            if cam.requests() > n:
                 times.append(t)
-        self.assertGreaterEqual(len(times), 4)
-        gaps = [b - a for a, b in zip(times, times[1:])]
-        self.assertTrue(all(250 <= g <= 400 for g in gaps), gaps)
+        self.assertEqual(times, list(range(50, 1001, 50)), "one request per render, 50 ms apart here")
+
+    def test_27f_watcher_tick_floor_while_pending(self):
+        cam = Cam()
+        cam.on(0)
+        cam.noeffect = True
+        n = cam.requests()
+        for t in (10, 15, 25, 30, 45):                      # renders closer than 20 ms are skipped
+            cam.tick(t)
+        self.assertEqual(cam.requests() - n, 2, "watcher at 10 and 30 only (20 ms floor)")
 
     def test_28_off_puts_sonys_picture_back(self):
         cam = Cam()
@@ -1039,13 +1062,13 @@ class FalseColorTest(unittest.TestCase):
         cam.assert_palette(self, 0)
         self.assertFalse(cam.logv("fc_kick"))
 
-    def test_31_watcher_runs_at_most_every_100ms(self):
+    def test_31_watcher_runs_at_most_every_100ms_when_nothing_is_pending(self):
         cam = Cam()
-        cam.on(0)
+        cam.on(0, sync=True)                                # on the LCD at once
         for t in (100, 130, 160, 199, 200, 230, 299, 300):
             cam.tick(t, sony=False)
         cam.off()
-        self.assertEqual(cam.logv("fc_stats2")[-1] & 0xffff, 3, "ticks at 100, 200, 300 only")
+        self.assertEqual(cam.logv("fc_stats2")[-1] & 0xffff, 3, "ticks at 100 (pick seen on the LCD), 200, 300")
 
     def test_32_postrender_fingerprint_mismatch_refused(self):
         cam = Cam()
@@ -1081,7 +1104,7 @@ class FalseColorTest(unittest.TestCase):
             cam.sony_reread(evf=False)
         cam.ticks(t, t + 600)
         self.assertTrue(cam.panel_shows(0))
-        self.assertEqual(len(cam.logv("fc_kick")), 16, "first one + one per return to the LCD")
+        self.assertEqual(len(cam.logv("fc_kick")), 15, "one per return to the LCD (ON's follow-up is per pick)")
         cam.sony_auto = True
         cam.off()
         self.assertTrue(cam.is_stock())
@@ -1269,15 +1292,17 @@ class FalseColorTest(unittest.TestCase):
         cam.tile(4)                                   # Skin
         self.assertTrue(cam.panel_shows(3))
         cam.ticks(100, 500)
+        n = cam.requests()
         cam.tile(0, sync=False)                       # Sony takes the Off request without a redraw
         self.assertTrue(cam.is_stock())
         self.assertEqual(cam.panel_class(), "ours")
-        cam.ticks(600, 1500)
+        cam.ticks(520, 1500, step=20)
         self.assertTrue(cam.panel_shows(None))
-        n = len(cam.logv("fc_kick"))
-        self.assertGreaterEqual(n, 1)
+        self.assertEqual(cam.shown()[-1], (40, 2, 0), "Sony's picture 40 ms after the pick, 2 requests")
+        k = cam.requests()
+        self.assertEqual(k - n, 2)
         cam.ticks(1600, 4000)
-        self.assertEqual(len(cam.logv("fc_kick")), n, "idle once Sony's picture is back")
+        self.assertEqual(cam.requests(), k, "idle once Sony's picture is back")
         self.assertTrue(cam.is_stock())
 
     def test_51_legend_change_in_mods_keeps_the_tile_palette(self):
@@ -1304,6 +1329,20 @@ class FalseColorTest(unittest.TestCase):
         self.assertTrue(cam.panel_shows(0))
         cam.tile(0)
         self.assertTrue(cam.panel_shows(None))
+
+    def test_54_camera_slow_case_three_passed_over(self):
+        """Camera Fn test a5, pick 0x11: Sony passed over 2-3 requests; v2.11 showed it after 3.9 s. With a render every
+        100 ms, v2.12 has it on the LCD at the 4th render."""
+        cam = Cam()
+        cam.on(None)
+        cam.tile(3)                                   # Atomos, shown
+        cam.ticks(100, 400)
+        cam.noeffect_left = 3
+        cam.now_ms = 1000
+        cam.tile(4)                                   # Skin: direct request passed over
+        cam.ticks(1100, 2000)
+        self.assertEqual(cam.shown()[-1], (400, 4, 4), "4 requests, on the LCD 400 ms after the pick")
+        self.assertTrue(cam.panel_shows(3))
 
     def test_53_tile_without_on_is_refused(self):
         cam = Cam()

@@ -3,6 +3,11 @@
 `FalseColor.mod`, menu name **False Color**. While ON, the **rear LCD** shows a black-and-white picture with exposure
 bands in colour. It is display-only: recordings, HDMI and the EVF are not changed.
 
+Status (2026-12-22): **v2.12** (Fn Tiles a6 pack, emulator-tested, not camera-tested): after a pick, the watcher runs
+at every render and re-arms the request as soon as Sony took the last one (no 250 ms wait), up to 30 requests or 4 s
+per pick. Fixes the owner's report with a5: "sometimes theres still lag" (about half the picks needed 2–4 requests,
+0.4–3.9 s). One log line per pick: `fc_shown` = ms << 16 | requests << 8 | pick. 64 Unicorn tests.
+
 Status (2026-12-22): **v2.11** (Fn Tiles a5 test pack, emulator-tested, not camera-tested): Palette gains **Off**
 (the default; the mod switches itself ON when the pack loads and shows nothing until a palette is picked on the Fn
 tile or in MODS). A palette change never blocks Sony's UI thread: tables written, one request, then the watcher repeats

@@ -411,3 +411,19 @@ Source, tests and camera steps: `src/fn_tiles/README.md`.
 - **Render rate**: Cinema HUD's `hud_pr` counters show about 1.4–2 renders/s in idle movie standby, about 10/s while
   the user moves through menus. So the HUD's postRender-driven state can lag a pick by a frame; v2.x HUD now reads
   the guide at draw time.
+
+## 15. Why a request is passed over (2026-12-22, after camera test 5; static)
+
+- Commit `0x63a53028` (called by `0x63728c74` when the commit-again flag `0x64653192` is set; the wrapper skips while
+  its state word is 0..3, 0xd, 0xf or 0xff): if `0x63a5d838()` (a word) is 0 it queues the whole 0x4a4-byte pending
+  block (message `0x6605d9`) and clears the pending flags (`0x63d7992c`); otherwise the block stays pending.
+- The VPH frame iteration `0x63d7f9d8` (run on event-flag 10 bits 0x3 / 0x100) calls `0x63a548a0` → apply step
+  `0x63a53fd8`. That step memcpys the latched block into its apply context (0xcb8 bytes) only when
+  `0x63a5d5b4(1)` or `0x63d7ad36(1)` returns 1 (both read VPH state words), then applies each flagged change
+  (`+0xc20` monitor LUT → `0x63a7f290` programs the panel tables).
+- So a queued request is used only on a frame where those state checks pass; a later block without our flag can
+  replace it first. Camera test 5 matches: about half the picks needed 2–4 requests. v2.12 keeps a request armed at
+  every render until the panel registers show the pick.
+- A redraw request from inside postRender does not survive: libObj's per-frame render `0x5e8490` renders, then
+  `0x829b26` advances to the next buffer's dirty entry and clears it, and clears `gfxeng+0x232`. So the watcher
+  cannot make Sony render more often; it can only act at the renders Sony makes.

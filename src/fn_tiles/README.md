@@ -76,9 +76,9 @@ Details and firmware evidence: `docs/FN_MENU_RESEARCH.md`.
 |---|---|
 | Build | `build_fn_tiles.py`: FnTiles.mod a5 (= a4 + auto-on), 13980 B, sha256 `d9255fc1…`, 2 hooks, 21 relocated words |
 | Emulator | `test_fn_tiles_unicorn.py`: 18/18 pass (real FW 4.04 libObj, viewUnified2, CautionConfig and viewUnified4 mapped) |
-| False Color tile | `test_false_color_unicorn.py` tests 46, 49–53 (61/61 pass); FalseColor.mod v2.11 `c425b56e…` |
+| False Color tile | `test_false_color_unicorn.py` tests 46, 49–54 (64/64 pass); FalseColor.mod v2.12 `00bf3ad3…` |
 | Guides tile | `test_cinema_hud_unicorn.py` tests 12–14 (14/14 pass); CinemaHUD.mod `17202c94…` |
-| Camera | a1 refused safely; a2 tiles show, press dead; a3 select but no effect; **a4 works** (owner, 2026-12-22); a5 **not tested** |
+| Camera | a1 refused safely; a2 tiles show, press dead; a3 select but no effect; **a4, a5 work** (owner, 2026-12-22); a6 **not tested** |
 
 The emulator can't run Sony's Fn menu screens. Whether the press redraw and the dial strip look right needs the camera.
 
@@ -166,6 +166,25 @@ Owner: "its working". Both tiles change False Color and the guides. Three things
   only the new guide. A Red Frame change in MODS no longer undoes a guide picked on the tile.
 - The full-redraw request is Sony's own (libObj `+0x5e1320`, the call `GraphicsEngine::updateResource` makes),
   checked against 32 bytes of FW 4.04 code at ON and never called if they differ.
+
+## Camera test 5 result (2026-12-22, a5, log 20261222_124859)
+
+Owner: "its working but sometimes theres still lag in changing the false color". All three mods came ON at pack load
+(4 `auto_on` lines in the loader log). False Color log, about 45 picks: about half were on the LCD 20–130 ms after
+the pick with one request; the rest needed 2–4 requests and showed 0.4–3.9 s after the pick. Each extra request
+waited 250 ms after Sony took the previous one, plus the next render (the watcher runs only when Sony redraws, at
+most every 100 ms). Sony's display task copies a queued request only on frames where its state checks pass (av-cam
+`0x63a53fd8`, checks `0x63a5d5b4` / `0x63d7ad36`), so a request can be passed over. Fn Tiles was not turned OFF
+before the fetch, so its counters are missing again.
+
+## a6 change: False Color v2.12 (emulator-tested, not camera-tested)
+
+While a pick is not on the LCD yet, the watcher runs at every render (at most every 20 ms) and arms the next request
+in the same render it sees Sony took the last one, with no 250 ms wait, up to 30 requests or 4 s per pick. Emulator
+replay of the slowest camera case (3 requests passed over, a render every 100 ms): on the LCD after 400 ms instead of
+3.9 s. The log now has one line per pick: `fc_shown` = ms since the pick << 16 | requests << 8 | pick.
+
+Camera test 6 = camera test 5 with the a6 pack (same steps).
 
 ## Camera test 5 (a5; the owner runs every step)
 

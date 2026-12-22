@@ -53,6 +53,12 @@
  *     class AND all 3 x 33 panel table registers (0xF3445400/450/4A0, two 11-bit values per word) against the RAM
  *     copies of the active mode, and asks again every 250 ms until they match (12 per change, then wait for Sony's
  *     next display set-up).
+ * v2.12 (camera Fn test a5: works, but about half the picks needed 2-4 requests and showed after 0.4-3.9 s): while a
+ *   pick is not on the LCD, the watcher runs at every render (at most every 20 ms instead of 100 ms) and arms the next
+ *   request in the same tick it sees Sony took the last one, with no 250 ms wait; up to 30 requests or 4 s per pick.
+ *   Sony's display task (av-cam 0x63a53fd8) copies a queued request into its apply context only on frames where its
+ *   state checks pass (0x63a5d5b4 / 0x63d7ad36), so one request can be passed over; one re-armed every render keeps a
+ *   request waiting until a frame takes it. Per-pick requests are summed into fc_shown (ms << 16 | requests << 8 | pick).
  * Logs: /tmp_bt/mods/false_color.log.
  */
 #include <stdint.h>
@@ -96,14 +102,16 @@
 #define FC_APP_FLAG  0x0f0u        /* (log only, read by the apply step 0x63a5415a) */
 #define FC_OFF_TRIES 3u            /* MODS OFF: requests to put Sony's picture back before giving up */
 #define FC_PANEL_RGB 0x400u        /* panel tables: ch c at 0x400 + c * 0x50, 17 words, value 2i | value 2i+1 << 16 */
-#define FC_RETRY_MS  250u          /* Sony took the last request, the LCD still differs: ask again after this long */
-#define FC_CHG_KICKS 12u           /* requests per change, then wait for Sony's next display set-up (re-read) */
+#define FC_RETRY_MS  250u          /* display-switch rounds: Sony took the last request, LCD differs: ask again after */
+#define FC_CHG_KICKS 30u           /* requests per pick, then wait for Sony's next display set-up (re-read) */
+#define FC_CHG_MS    4000u         /* ... or this long after the pick */
+#define FC_PEND_TICK_MS 20u        /* v2.12: while a pick is not on the LCD yet, the watcher runs at every render */
 
 #define PR_HUB_SLOT_FC 5u          /* shared PRH1 hub: 0 HUD, 1 Recipe Lab, 2 FS3D, 3 AC, 4 LV Probe, 5 False Color */
 #define FC_TICK_MS   100u
 #define FC_SETTLE_MS 150u          /* no re-apply for this long before asking Sony to reprogram */
 #define FC_WAIT_MS   3000u         /* a request Sony has not taken by then counts as without effect */
-#define FC_MAX_KICK  400u
+#define FC_MAX_KICK  2000u
 #define FC_MAX_NOEFF 3u            /* per display episode: then wait for Sony's next display set-up (re-read) */
 #define FC_EFFECT_MS 1500u         /* after Sony took a request, give its display task this long to apply it */
 #define FC_BACKOFF_MS 1500u        /* wait before the next request after one without effect, doubled each time */
@@ -642,9 +650,13 @@ static __attribute__((noinline)) uint32_t fc_sync(volatile struct fc_state *s, u
  *   2. is the wanted picture on the LCD? Showing: the panel's chroma is ours AND its 3 x 33 tables equal the RAM copies
  *      of the active mode (the exact palette). Off: the panel's chroma is Sony's stock LCD data (Sony's tables are back
  *      in RAM, so a reprogram can only give Sony's picture);
- *   3. if not, and the panel is on the LCD (never the EVF or a transition): one request in flight; once Sony took it,
- *      ask again every FC_RETRY_MS while the LCD still differs, FC_CHG_KICKS per change, then wait for Sony's next
- *      display set-up (a re-read starts a new round). */
+ *   3. if not, and the panel is on the LCD (never the EVF or a transition): one request in flight. After a pick
+ *      (v2.12, camera Fn test a5: about half the picks needed 2-4 requests, each 250 ms + a render apart): as soon as
+ *      Sony took a request and the LCD still differs, ask again in the same tick, at every render, up to FC_CHG_KICKS
+ *      or FC_CHG_MS per pick. Sony's display task copies a waiting request only on some frames, and a request can be
+ *      passed over; one armed at every render is not. Other rounds (display switch): again every FC_RETRY_MS.
+ *      Then wait for Sony's next display set-up (a re-read starts a new round). Per-pick requests are not logged one
+ *      by one: fc_shown = ms since the pick << 16 | requests << 8 | pick. */
 static __attribute__((noinline)) void fc_watch(volatile struct fc_state *s, uint32_t now)
 {
     uint32_t mode = fc_mode(s);
@@ -672,7 +684,10 @@ static __attribute__((noinline)) void fc_watch(volatile struct fc_state *s, uint
             fc_tlog(s, "fc_hw_m2", *(const volatile uint32_t *)(uintptr_t)(s->pnl_va + FC_PANEL_M2));
             s->post_ms = 0u;
         }
-        if (!s->show && hw == FC_HW_STOCK && s->hw_last != 0xffu) { s->noeff = 0u; s->chg_kicks = 0u; }
+        if (!s->show && hw == FC_HW_STOCK && s->hw_last != 0xffu) {
+            s->noeff = 0u;
+            if (!s->pend) s->chg_kicks = 0u;   /* a pick keeps its count for fc_shown */
+        }
         s->hw_last = hw;
         s->stable = 0u;
     } else if (s->stable < 0xffu) {
@@ -685,16 +700,20 @@ static __attribute__((noinline)) void fc_watch(volatile struct fc_state *s, uint
         s->post_ms = 0u;
         if (s->pend) {
             s->pend = 0u;
-            fc_tlog(s, "fc_shown", ((now - s->chg_ms) << 8) | (s->sel & 0xffu));
+            uint32_t ms = now - s->chg_ms;
+            fc_tlog(s, "fc_shown", ((ms > 0xffffu ? 0xffffu : ms) << 16) | ((s->chg_kicks & 0xffu) << 8) |
+                                   (s->sel & 0xffu));
         }
     }
 
     if (s->kick_ms) {
         if (fc_taken(s)) {
             s->kick_ok++;
-            fc_tlog(s, "fc_kick_taken", ((now - s->kick_ms) << 8) | hw);
+            if (!s->pend) fc_tlog(s, "fc_kick_taken", ((now - s->kick_ms) << 8) | hw);
             s->kick_ms = 0u;
             s->post_ms = now ? now : 1u;
+            if (!s->pend || done) return;
+            /* a pick still not on the LCD: arm the next request in this same tick (below) */
         } else if (now - s->kick_ms > FC_WAIT_MS) {
             const volatile uint8_t *pb = (const volatile uint8_t *)(uintptr_t)s->pend_va;
             fc_tlog(s, "fc_kick_slow", ((uint32_t)pb[FC_PEND_FLAG] << 8) |
@@ -703,17 +722,19 @@ static __attribute__((noinline)) void fc_watch(volatile struct fc_state *s, uint
             s->noeff++;
             s->due_ms = now + FC_BACKOFF_MS;
             if (s->noeff >= FC_MAX_NOEFF) fc_tlog(s, "fc_kick_pause", s->kicks);
+            return;
+        } else {
+            return;
         }
-        return;
     }
     if (done) return;
     if (mode >= FC_NMODE || hw == FC_HW_OTHER || s->kicks >= FC_MAX_KICK || s->noeff >= FC_MAX_NOEFF) return;
     if ((int32_t)(now - s->due_ms) < 0) return;
     if (!s->pend && s->stable < 1u) return;   /* not a fresh change: let a display switch settle first */
     if (s->post_ms) {
-        if (now - s->post_ms < FC_RETRY_MS) return;
+        if (!s->pend && now - s->post_ms < FC_RETRY_MS) return;
         s->post_ms = 0u;
-        if (s->chg_kicks >= FC_CHG_KICKS) {
+        if (s->chg_kicks >= FC_CHG_KICKS || (s->pend && now - s->chg_ms >= FC_CHG_MS)) {
             s->noeff = FC_MAX_NOEFF;            /* until Sony's next re-read */
             fc_tlog(s, "fc_kick_pause", s->kicks);
             fc_tlog(s, "fc_app", fc_app(s));
@@ -725,8 +746,10 @@ static __attribute__((noinline)) void fc_watch(volatile struct fc_state *s, uint
     s->kicks++;
     s->chg_kicks++;
     s->kick_ms = now ? now : 1u;
-    fc_tlog(s, "fc_kick", (s->kicks << 16) | (sony << 12) | (hw << 8) | (mode & 0xffu));
-    if (s->chg_kicks == 1u) fc_tlog(s, "fc_wake", fc_wake(s));
+    if (!s->pend) {
+        fc_tlog(s, "fc_kick", (s->kicks << 16) | (sony << 12) | (hw << 8) | (mode & 0xffu));
+        if (s->chg_kicks == 1u) fc_tlog(s, "fc_wake", fc_wake(s));
+    }
 }
 
 /* ---------------- on-screen legend ---------------- */
@@ -838,7 +861,7 @@ __attribute__((used)) void fc_tick_cb(void)
     volatile struct fc_state *s = S;
     if (!s->live) return;
     uint32_t now = cs_now_ms();
-    if (!s->last_tick || now - s->last_tick >= FC_TICK_MS) {
+    if (!s->last_tick || now - s->last_tick >= (s->pend ? FC_PEND_TICK_MS : FC_TICK_MS)) {
         s->last_tick = now ? now : 1u;
         s->ticks++;
         fc_watch(s, now);
@@ -887,6 +910,7 @@ static void fc_request(volatile struct fc_state *s, uint32_t now)
     s->post_ms = 0u;
     s->chg_kicks = 0u;
     s->due_ms = now;
+    s->last_tick = 0u;         /* the next render runs the watcher */
     s->pend = 1u;
     s->chg_ms = now ? now : 1u;
     if (mode < FC_NMODE && hw != FC_HW_OTHER && s->kicks < FC_MAX_KICK) {
