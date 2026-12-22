@@ -14,7 +14,14 @@ bionz-x-research `d4d4581`, MIT). R726 reads the full 3:2 sensor area at 4K 23.9
 3840×2160 file. It is **not** native 3840×2560 and not 6K. To restore the shape in your editor, scale Y to 118.5185 %
 (3840×2560) or scale X to 84.375 % (3240×2160). The sensor/ISP path stays 8-bit.
 
-## a11: FHD24, 1080p 24p 3:2 (2026-12-22, test pack `experimental/opengate_fhd`, NOT camera-tested)
+## a11: FHD24, 1080p 24p 3:2 (2026-12-22, test pack `experimental/opengate_fhd`)
+
+**Camera a11 (clip C0043):** applies cleanly and records 1920 × 1080 tagged 1920 × 1280, but every second frame is
+a repeat (~12 new pictures/s, shutter 1/125, so not Auto Slow Shutter) and the last 2 rows are green. Same family as
+our December 4K full-gate `Lost CAMOUT_V` stutter (this body keeps bit 0x40, so a lost sync stutters). **a11b**
+(diagnostic) copies the camera's own log area (PA 0x031a20e4, 8 KiB, header-checked, read-only, the area the K2
+dump kit read in December) to `/tmp_bt/mods/og_camlog.txt` at up to 8 Playback entries per ON, FHD24 only.
+
 
 Open Gate ON now picks the mode from the Record Setting: XAVC S 4K 24p → R726 (as a10), XAVC S HD 24p → **FHD24**,
 anything else → refused. FHD24 is the R726 recipe moved to the HD 24p path (drive 0x07):

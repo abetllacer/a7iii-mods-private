@@ -1,8 +1,9 @@
-Open Gate FHD24 TEST pack (a11) = final pack 2026-12-22b with OpenGate7M3.mod a10 -> a11. NOT camera-tested.
+Open Gate FHD24 TEST pack (a11b) = final pack 2026-12-22b with OpenGate7M3.mod a10 -> a11b.
+a11 camera run 2026-12-22: FHD24 records 1920x1080 tagged 1920x1280, but every second frame repeats and the last 2 rows are green. a11b adds a read-only copy of the camera's own log at each Playback entry while FHD24 is held (/tmp_bt/mods/og_camlog.txt, fetched with the logs).
 a11: Open Gate ON with XAVC S HD 24p applies FHD24 (1080p 3:2, 208 extra sensor rows, tag 1920x1280); with XAVC S 4K 24p it applies R726 as a10. Any other Record Setting refuses.
 base: experimental/final_update_v2/MLV2.TAR 86d2715f3efd6ccf465101c3d7dd47c860bbeb8d3ae8a3a7dc9e8297dec99e14
-MLV2.TAR  399360 B  382d11d000d99f2f98b5b459a98aca4af7d91ef14d769b02c759c912725a15ea
-libJit.so 17116 B  5ae79486a7c1a4e8e8070e7272c06c561071dd64beffecdc2f760ee875f20b7e
+MLV2.TAR  399360 B  5ba158dc025db1995c83a9059d97c329cda971358aa1167536af40fa4d6e45b5
+libJit.so 17116 B  ab2d74d693fa7a46cd9b225d27824819fa1f3b3d1ef7dd39c7fbc89b53805e3a
 mods: 12
   Pro422Advanced.mod     Pro 422 Advanced          6220 B  39aac775fcbbf110  hooks []
   CinemaHUD.mod          Cinema HUD                8332 B  e21eaffef816f824  hooks []
@@ -13,6 +14,6 @@ mods: 12
   MenuTouchFull.mod      Full Touch Menu           5104 B  24ec76dc39f1908a  hooks ['0x068a6dd8', '0x068a6ee4']
   Sixk2430.mod           6K 24p/30p                2200 B  462a18e66b3aaadb  hooks []
   ModsTabLook.mod        Mods Tab Look             1996 B  d3c6cf786da79235  hooks ['0x06ad59fe']
-  OpenGate7M3.mod        Open Gate 3:2            58380 B  08e3bb4fe210db2f  hooks ['0x06562da4', '0x07e06914']
+  OpenGate7M3.mod        Open Gate 3:2            59532 B  daeb83798e8ed618  hooks ['0x06562da4', '0x07e06914']
   FalseColor.mod         False Color              13452 B  00bf3ad32ca0aa9f  hooks []
   FnTiles.mod            Fn Tiles                 24296 B  3b665e15b9b68531  hooks ['0x063cdcc4', '0x06ad5a7c']

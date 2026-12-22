@@ -179,7 +179,7 @@
 #ifndef OG_DEV_MENU
 #define OG_DEV_MENU 0
 #endif
-#define OG_A7MODS_BUILD "a7mods-a11"
+#define OG_A7MODS_BUILD "a7mods-a11b"
 
 #define OG_MAGIC 0x4f473733u /* "OG73" */
 
@@ -253,7 +253,8 @@ struct og_state {
     uint8_t  rp_state;           /* RP_*: last repair result; RP_STOPPED ends repairs until the next ON */
     uint8_t  rp_nlog;            /* repair log lines written since ON (bounded) */
     uint8_t  dsq_want;           /* a9: LCD layout the apply asked for: 0 off, 1 centred (26/26), 2 top (0/52) */
-    uint8_t  spare_a9[2];
+    uint8_t  cl_n;               /* a11b: camera-log copies made since ON (FHD24 only, bounded by OG_CAMLOG_MAX) */
+    uint8_t  spare_a11;
 };
 
 /* ---------------------------------------------------------------- platform layer */
@@ -2214,6 +2215,81 @@ static void og_repair(void) {
 /* Shared PRH1 postRender hub, slot 6 (render thread, every frame; throttled to OG_TICK_MS). Hidden like
  * fc_tick_cb: its address is taken PC-relative. A default-visibility symbol goes through a GOT word that nothing
  * relocates (the emulator caught the slot holding the function's first instruction word). */
+/* a11b (diagnostic, FHD24 only): read-only copy of the camera core's own log, the "latest lines" area of the kernel log
+ * module (subsystem 3 area 1; layout from ArcaneLantern K2 dump v10/v11, read on this camera model 2026-12-08..11),
+ * to /tmp_bt/mods/og_camlog.txt at a Playback entry. It holds Sony's own lines such as Lost CAMOUT_V / S-Ele Refresh
+ * and the generator states, which say why FHD24 drops every second frame. The area header must read "RBUF", its own
+ * data address as av-cam sees it and its size before one byte is copied. PROT_READ maps only; nothing is stored. */
+#define OG_CAMLOG_PA    0x031a20e4u
+#define OG_CAMLOG_SIZE  0x2024u
+#define OG_CAMLOG_DATA  (OG_CAMLOG_SIZE - 0x24u)
+#define OG_CAMLOG_MAGIC 0x46554252u               /* "RBUF" */
+#define OG_CAMLOG_MAX   8u
+_Static_assert(OG_CAMLOG_PA >= OG_AV_MEMRSV_LO && OG_CAMLOG_PA + OG_CAMLOG_SIZE <= OG_AV_MEMRSV_HI,
+               "camera log area inside the av-cam memrsv");
+_Static_assert((OG_CAMLOG_DATA & (OG_CAMLOG_DATA - 1u)) == 0, "ring size is a power of two");
+
+static void og_camlog(void) {
+    if (ST->cl_n >= OG_CAMLOG_MAX || og_recording() != 0) return;
+    ST->cl_n++;
+    lbuf_t l;
+    l.n = 0;
+    lb_str(&l, "OG_CAMLOG" OG_BUILD_TAG " n="); lb_dec(&l, ST->cl_n);
+    lb_str(&l, " mode="); lb_mode(&l, ST->applied);
+    lbuf_t m;
+    m.n = 0;
+    pg_t g;
+    g.page = 0xffffffffu;
+    g.va = (volatile uint8_t *)0;
+    g.maps = 0;
+    g.prot = 1;                                     /* read only */
+    g.fd = open_devmem(&m);
+    if (g.fd < 0) {
+        lb_str(&l, " st=open_err");
+        lb_flush(&l);
+        return;
+    }
+    uint32_t h[6];
+    int ok = 1;
+    for (int i = 0; i < 6 && ok; i++) {
+        const volatile uint8_t *p = pg_at(&g, OG_CAMLOG_PA + 4u * (uint32_t)i);
+        if (!p) ok = 0;
+        else h[i] = ld_w(p, 4);
+    }
+    if (!ok) {
+        lb_str(&l, " st=map_err");
+    } else if (h[0] != OG_CAMLOG_MAGIC || h[1] != OG_CAMLOG_PA + 0x24u + 0x60000000u || h[2] != OG_CAMLOG_DATA) {
+        lb_str(&l, " st=header_not_as_expected h=");
+        lb_hex(&l, h[0]); lb_ch(&l, ' '); lb_hex(&l, h[1]); lb_ch(&l, ' '); lb_hex(&l, h[2]);
+    } else {
+        uint32_t wp = h[5] - h[1];                  /* written up to (offset in the ring) */
+        if (wp >= OG_CAMLOG_DATA) wp = 0;
+        long fd = sc3(5, (long)"/tmp_bt/mods/og_camlog.txt", 0x241 /* O_WRONLY|O_CREAT|O_TRUNC */, 0644);
+        if (fd < 0) {
+            lb_str(&l, " st=file_err");
+        } else {
+            char buf[128];
+            int bn = 0;
+            uint32_t total = 0;
+            for (uint32_t k = 0; k < OG_CAMLOG_DATA; k++) {            /* oldest first: from wp round to wp */
+                const volatile uint8_t *p = pg_at(&g, OG_CAMLOG_PA + 0x24u + ((wp + k) & (OG_CAMLOG_DATA - 1u)));
+                if (!p) { ok = 0; break; }
+                uint8_t c = *p;
+                if (!c) continue;
+                buf[bn++] = (char)c;
+                if (bn == (int)sizeof buf) { sc3(4, fd, (long)buf, bn); total += (uint32_t)bn; bn = 0; }
+            }
+            if (bn) { sc3(4, fd, (long)buf, bn); total += (uint32_t)bn; }
+            sc3(6, fd, 0, 0);
+            lb_str(&l, ok ? " st=ok wp=" : " st=map_err_mid wp="); lb_hex(&l, wp);
+            lb_str(&l, " bytes="); lb_dec(&l, total);
+        }
+    }
+    pg_drop(&g);
+    sc3(6, g.fd, 0, 0);
+    lb_flush(&l);
+}
+
 __attribute__((used)) void og_tick_cb(void) {
     if (ST->magic != OG_MAGIC || !ST->tick_live) return;
     uint32_t now = og_now_ms();
@@ -2228,6 +2304,7 @@ __attribute__((used)) void og_tick_cb(void) {
     if (!og_lock_try()) return;                     /* og_run is busy: the entry is seen again next tick */
     ST->pb_prev = 1u;
     if (ST->tick_live) og_repair();
+    if (ST->tick_live && ST->applied == OG_MODE_FHD) og_camlog();   /* a11b: diagnostic, FHD24 only */
     og_lock_give();
 }
 
@@ -2251,6 +2328,7 @@ static void og_tick_in(void) {
     ST->pb_prev = (uint8_t)og_playback();           /* ON happens in Playback or a photo mode */
     ST->tick_ms = 0;
     ST->rp_state = RP_NONE;
+    ST->cl_n = 0;
     ST->tick_live = 1u;
     dmb();
     if (!pr_hub_register(ge, OG_HUB_SLOT, (uint32_t)(uintptr_t)&og_tick_cb)) {

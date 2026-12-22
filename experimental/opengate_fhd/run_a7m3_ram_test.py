@@ -28,11 +28,11 @@ import time
 PINNED_FILES = {
     "MLV2.TAR": (
         399360,
-        "382d11d000d99f2f98b5b459a98aca4af7d91ef14d769b02c759c912725a15ea",
+        "5ba158dc025db1995c83a9059d97c329cda971358aa1167536af40fa4d6e45b5",
     ),
     "libJit.so": (
         17116,
-        "5ae79486a7c1a4e8e8070e7272c06c561071dd64beffecdc2f760ee875f20b7e",
+        "ab2d74d693fa7a46cd9b225d27824819fa1f3b3d1ef7dd39c7fbc89b53805e3a",
     ),
 }
 
@@ -335,6 +335,7 @@ FETCH_LOG_PATHS = (
     "/tmp_bt/mods/sixk_2430.log",
     "/tmp_bt/mods/fn_tiles.log",
     "/tmp_bt/mods/opengate_7m3.log",
+    "/tmp_bt/mods/og_camlog.txt",
     "/tmp_bt/mods/false_color.log",
     "/tmp_bt/mods/cinema_hud.log",
     "/tmp_bt/mods/pro_422_advanced.log",

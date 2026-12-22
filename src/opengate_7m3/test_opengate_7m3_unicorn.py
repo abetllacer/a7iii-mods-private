@@ -108,6 +108,8 @@ class Cam(up.ArmMachine):
         super().__init__(MOD.read_bytes(), img, None)
         assert SYMS["symbols"]["__smod_bss"] == len(self.m["code"]), "bss must follow code"
         self.stills, self.rec, self.fmt, self.fps, self.backup, self.pb = stills, rec, fmt, fps, backup, pb
+        self.low_mem = {}          # a11b: pages below the av-cam image (camera log area), PA -> 4096 bytes
+        self.files = {}            # a11b: files other than the log written by the mod, path -> bytes
         mu = self.mu
         mu.mem_map(ISREC & ~0xFFF, 0x2000)
         mu.mem_write(ISREC, ISREC_FP if isrec_fp else b"\x70\x47" * 8)
@@ -175,6 +177,25 @@ class Cam(up.ArmMachine):
             self.naps.append(sec * 1000 + nsec // 1000000)
             mu.reg_write(A.UC_ARM_REG_R0, 0)
             return
+        if nr == 192 and r[4] in self.fds and self.fds[r[4]][0] == "/dev/mem" and (r[5] << 12) < PA0:
+            assert r[1] == 4096 and r[2] == 1 and r[3] == 1, r          # a11b: below the image: read-only maps only
+            va = self.next_va
+            self.next_va += 0x1000
+            mu.mem_map(va, 0x1000, 1)
+            mu.mem_write(va, bytes(self.low_mem.get(r[5] << 12, bytes(0x1000))))
+            self.maps[va] = r[5] << 12
+            self.prots.append(1)
+            mu.reg_write(A.UC_ARM_REG_R0, va)
+            return
+        if nr == 91 and self.maps.get(r[0], PA0) < PA0:
+            self.maps.pop(r[0])
+            mu.mem_unmap(r[0], 0x1000)
+            mu.reg_write(A.UC_ARM_REG_R0, 0)
+            return
+        if nr == 4 and r[0] in self.fds and self.fds[r[0]][0] in self.files:
+            self.files[self.fds[r[0]][0]] += bytes(mu.mem_read(r[1], r[2]))
+            mu.reg_write(A.UC_ARM_REG_R0, r[2])
+            return
         if nr == 192 and r[2] == 3 and self.map3_hook:       # a test changes memory as a page is mapped for stores
             self.map3_hook(r[5] << 12)
         if nr == 263:                                        # clock_gettime(CLOCK_MONOTONIC)
@@ -184,6 +205,15 @@ class Cam(up.ArmMachine):
             return
         if nr == 5:
             path = bytes(mu.mem_read(mu.reg_read(A.UC_ARM_REG_R0), 64)).split(b"\0", 1)[0].decode()
+            if path == "/tmp_bt/mods/og_camlog.txt":
+                assert r[1] == 0x241, hex(r[1])                     # O_WRONLY|O_CREAT|O_TRUNC
+                fd = 3 + len(self.fds)
+                while fd in self.fds:
+                    fd += 1
+                self.fds[fd] = [path, b"", 0]
+                self.files[path] = b""
+                mu.reg_write(A.UC_ARM_REG_R0, fd)
+                return
             if path == "/proc/self/maps":
                 txt = "00008000-00100000 r-xp 00000000 1f:00 1 /usr/bin/im.elf\n"
                 if self.backup:
@@ -1394,6 +1424,72 @@ class TestOpenGateFHD(unittest.TestCase):
         self.assertIn(f"OG_FIX playback_check=1 mode=FHD24 units target={len(FHD) - 6} stock=6 foreign=0", log)
         self.assertIn(" repair stored=6 final_rb=ok st=ok", log)
         self.assertTrue(img == expected_fhd(True), up.first_diff(bytes(img), bytes(expected_fhd(True))))
+
+
+# ---------------------------------------------------------------- a11b: camera-log copy (FHD24 diagnostic)
+CAMLOG_PA, CAMLOG_SIZE = 0x031A20E4, 0x2024
+CAMLOG_DATA = CAMLOG_SIZE - 0x24
+
+
+def camlog_pages(wp, magic=0x46554252, new=b"", old=b""):
+    """The log area as av-cam leaves it: 0x24-byte header, then the ring; new lines before wp, old ones after it."""
+    ring = bytearray(CAMLOG_DATA)
+    ring[:len(new)] = new
+    ring[wp:wp + len(old)] = old
+    head = struct.pack("<6I", magic, CAMLOG_PA + 0x24 + 0x60000000, CAMLOG_DATA, 0x1234, 0, CAMLOG_PA + 0x24 + 0x60000000 + wp)
+    area = head + bytes(0x24 - len(head)) + bytes(ring)
+    base = CAMLOG_PA & ~0xFFF
+    blob = bytes(CAMLOG_PA - base) + area
+    blob += bytes(-len(blob) % 0x1000)
+    return {base + o: blob[o:o + 0x1000] for o in range(0, len(blob), 0x1000)}
+
+
+class TestOpenGateCamlog(unittest.TestCase):
+    def on(self, fmt=1):
+        img = up.stock_image()
+        vm = Cam(img, fmt=fmt, fps=3, stills=False, pb=1)
+        self.assertIn(" st=ok", vm.run(vm.m["on"], (0, 0, 0, 0)))
+        return vm, img
+
+    def entry(self, vm):
+        vm.pb = 0
+        vm.tick()
+        vm.pb = 1
+        return vm.tick()
+
+    def test_copied_oldest_first_at_playback_entry(self):
+        vm, img = self.on()
+        snap = bytes(img)
+        old = b"[DrvSgc0Start]mode7,syncMode1,H455,V3300,VdNum1\n" + b"Lost CAMOUT_V\x00\n" * 4
+        vm.low_mem = camlog_pages(wp=0x40, new=b"S-Ele Refresh!\n", old=old)
+        log = self.entry(vm)
+        want = old.replace(b"\x00", b"") + b"S-Ele Refresh!\n"
+        self.assertEqual(vm.files["/tmp_bt/mods/og_camlog.txt"], want)
+        self.assertIn(f"OG_CAMLOG n=1 mode=FHD24 st=ok wp=00000040 bytes={len(want)}", log)
+        self.assertEqual(bytes(img), snap)                           # reads only
+
+    def test_header_not_as_expected_copies_nothing(self):
+        vm, img = self.on()
+        vm.low_mem = camlog_pages(wp=0, magic=0x12345678, old=b"x\n")
+        log = self.entry(vm)
+        self.assertNotIn("/tmp_bt/mods/og_camlog.txt", vm.files)
+        self.assertIn("OG_CAMLOG n=1 mode=FHD24 st=header_not_as_expected h=12345678 ", log)
+
+    def test_bounded_and_fhd_only(self):
+        vm, img = self.on()
+        vm.low_mem = camlog_pages(wp=0, old=b"line\n")
+        logs = "".join(self.entry(vm) for _ in range(10))
+        self.assertEqual(logs.count("OG_CAMLOG"), 8)
+        vm, img = self.on(fmt=6)                                     # R726 held: no copy, no line
+        vm.low_mem = camlog_pages(wp=0, old=b"line\n")
+        self.assertNotIn("OG_CAMLOG", self.entry(vm))
+        self.assertEqual(vm.files, {})
+
+    def test_area_inside_memrsv_and_not_forbidden(self):
+        self.assertTrue(0x02E68000 <= CAMLOG_PA and CAMLOG_PA + CAMLOG_SIZE <= 0x048C6000)
+        for f in FORBIDDEN:
+            self.assertFalse(CAMLOG_PA <= f - 0x60000000 < CAMLOG_PA + CAMLOG_SIZE)
+
 
 
 if __name__ == "__main__":

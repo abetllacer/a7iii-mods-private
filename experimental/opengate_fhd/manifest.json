@@ -1,17 +1,17 @@
 {
   "target": "ILCE-7M3",
   "firmware": "4.04",
-  "version": "opengate-fhd24-a11-test",
+  "version": "opengate-fhd24-a11b-test",
   "stable": false,
   "base": "final_update_v2 MLV2.TAR 86d2715f3efd6ccf465101c3d7dd47c860bbeb8d3ae8a3a7dc9e8297dec99e14",
   "files": {
     "MLV2.TAR": {
       "bytes": 399360,
-      "sha256": "382d11d000d99f2f98b5b459a98aca4af7d91ef14d769b02c759c912725a15ea"
+      "sha256": "5ba158dc025db1995c83a9059d97c329cda971358aa1167536af40fa4d6e45b5"
     },
     "libJit.so": {
       "bytes": 17116,
-      "sha256": "5ae79486a7c1a4e8e8070e7272c06c561071dd64beffecdc2f760ee875f20b7e"
+      "sha256": "ab2d74d693fa7a46cd9b225d27824819fa1f3b3d1ef7dd39c7fbc89b53805e3a"
     },
     "Pro422Advanced.mod": {
       "display_name": "Pro 422 Advanced",
@@ -60,8 +60,8 @@
     },
     "OpenGate7M3.mod": {
       "display_name": "Open Gate 3:2",
-      "bytes": 58380,
-      "sha256": "08e3bb4fe210db2feeec8a8ed348eaac9bb5a1f2b9c8dda2889dd1a78fcf2622"
+      "bytes": 59532,
+      "sha256": "daeb83798e8ed618506335fe8f3b3d06613bf8c205117da58933bfc5bf5bb5db"
     },
     "FalseColor.mod": {
       "display_name": "False Color",

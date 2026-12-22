@@ -1,7 +1,21 @@
-# Open Gate 1080p 24p — TEST pack (Open Gate a11)
+# Open Gate 1080p 24p — TEST pack (Open Gate a11b)
 
-**Not camera-tested yet.** Test pack, not the final pack. It is the final pack 2026-12-22b with one change:
-Open Gate a10 → a11. All other 11 mods are byte-for-byte the final pack's.
+Test pack, not the final pack. It is the final pack 2026-12-22b with one change: Open Gate a10 → a11b. All other
+11 mods are byte-for-byte the final pack's.
+
+## Camera result of a11 (2026-12-22, clip C0043, log 20261222_211155)
+
+- ON from Playback applied FHD24 cleanly: 111 units, 213 bytes, every readback OK, T14 slot 19 read (910, 1154).
+- The clip records: 1920 × 1080, 23.976p, 50 Mb/s, tagged **1920 × 1280** (3:2), shutter 1/125 throughout.
+- **Every second frame is a repeat** (all 77 frame pairs; frame-to-frame change alternates large / almost zero),
+  so motion runs at about 12 new pictures per second: the "laggy" live view and clip. The pictures themselves are
+  whole, with no tearing.
+- The **last 2 rows** of every frame are green (no picture data).
+- Upstream reports that this camera model keeps the "no forced restart" bit 0x40 set (our log: `guard_ro=40`), so
+  a lost frame sync (`Lost CAMOUT_V`) stutters instead of restarting. Our December 4K full-gate test had the same
+  pattern (new picture every few frames, bottom cut off) with `Lost CAMOUT_V` in the camera's own log.
+- a11b adds a **read-only copy of the camera's own log** (Sony's lines, e.g. Lost CAMOUT_V, frame timing) at each
+  Playback entry while FHD24 is held, saved as `og_camlog.txt` and fetched with the other logs. Nothing else changed.
 
 ## What a11 adds
 
@@ -31,9 +45,10 @@ what this test is for.
 - Cinema HUD guides: set **MODS → Cinema HUD → Guide Area: Open Gate 3:2**. "Auto" only recognises the 4K Open Gate
   for now.
 
-## Camera steps
+## Camera steps (a11b)
 
-Before you start: battery in, USB cable connected, Pro 422 Advanced **OFF** for this first test. NTSC.
+Before you start: if a11 is still loaded, press **Playback → MODS → Open Gate 3:2 → OFF**, then **pull the
+battery** (that unloads the old pack). Battery back in, USB connected, Pro 422 Advanced **OFF**. NTSC.
 
 1. On the camera: **MENU → Record Setting → XAVC S HD 24p 50M**.
 2. On the Mac, load the pack:
@@ -50,19 +65,20 @@ Before you start: battery in, USB cable connected, Pro 422 Advanced **OFF** for 
 4. Press **Playback**. **MENU → MODS → Open Gate 3:2 → ON**. Leave Playback.
 5. Mode dial to **Movie**. Look at the live view: it should look squeezed (shorter, wider), with more picture
    at the top and bottom than stock.
-6. Record a **10-second clip**. Use a tripod if you can, aimed at something with straight lines.
-7. Fetch the logs (your Fn shortcut, or `--fetch-logs`).
-8. Press **Playback** → **Open Gate OFF**. Then record a **10-second stock HD 24p clip** of the same scene.
-9. Fetch the logs again. Put the card in the Mac and tell me.
+6. Record a **10-second clip**. Use a tripod if you can, aimed at something with straight lines and in focus.
+7. Press **Playback** and wait 2 seconds (this is when the camera log is copied).
+8. Fetch the logs (your Fn shortcut, or `--fetch-logs`).
+9. In Playback: **Open Gate OFF**. Then record a **10-second stock HD 24p clip** of the same scene.
+10. Put the card in the Mac and tell me.
 
 If the live view or the clip looks broken, or the camera restarts, stop there and fetch the logs if you can.
 A battery pull puts everything back to stock.
 
 ## Files
 
-`MLV2.TAR` 399360 B `382d11d000d99f2f98b5b459a98aca4af7d91ef14d769b02c759c912725a15ea`;
-`OpenGate7M3.mod` a7mods-a11 58380 B `08e3bb4fe210db2feeec8a8ed348eaac9bb5a1f2b9c8dda2889dd1a78fcf2622`.
+`MLV2.TAR` 399360 B `5ba158dc025db1995c83a9059d97c329cda971358aa1167536af40fa4d6e45b5`;
+`OpenGate7M3.mod` a7mods-a11b 59532 B `daeb83798e8ed618506335fe8f3b3d06613bf8c205117da58933bfc5bf5bb5db`.
 Built by `tools/cinema/build_ogfhd_pack.py` (checks the production pack and the cinema_update, final_update,
 final_update_v2 and fntiles_update folders are unchanged). Tables: `tools/opengate/gen_og_fhd.py`
-(110 FHD24 units + the shared CalcRC byte, table sha 8047a5b64a069848). Emulator: 80 tests OK
-(70 earlier + 10 FHD24).
+(110 FHD24 units + the shared CalcRC byte, table sha 8047a5b64a069848). Emulator: 84 tests OK
+(70 earlier + 10 FHD24 + 4 camera-log copy).
