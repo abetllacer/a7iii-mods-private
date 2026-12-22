@@ -22,6 +22,22 @@ dropped the extra rows: its vertical step (4846) is not applied on the HD drive.
 record class can scale vertically, so something else on the HD path (another field, the drive descriptor or the
 code that programs the front end) leaves the vertical scaler off. Not yet found.
 
+### Offline trace after the test (2026-12-22)
+
+- Each mode set, `0x63ccb740` -> `0x63cccbc8` picks the record (`0x637872C4`) and `0x63ccca90` copies it into the
+  front-end setup struct. Then `0x63ccb252` -> `0x635c96e8` -> `0x63783510` writes 13 registers straight from that
+  copy (record `+0x1E4..+0x214`): `0x820, 0x828, 0x82C, 0x804, 0x808, 0x884`, and the scaler block
+  `0x11200` (phase), `0x11204` (input), `0x11208` (crop), `0x1120C` (output), **`0x11210` (V/H step)**,
+  `0x11218`, `0x1121C`.
+- No check sits between the record's step and the register, and no record field separates the vertically
+  scaled records (4, 7, 15, 22, 24, 27, 28, 29) from the 1:1 ones other than the step itself. So the 4846 step
+  should have reached the scaler.
+- A second, rougher measurement of the lit TV screen agrees: width/height 2.19 (Full fixed) vs 2.11 (FE stock),
+  a 4 % difference against the 18 % a squeeze would give.
+- Still unknown: does the HD front end ignore the step and keep the top 1136 of 1344 rows (picture shifted up
+  about 9 %, same scale), or does a later stage undo the squeeze? A tripod pair (stock vs Full fixed, same
+  spot) tells these apart without a new build.
+
 
 Test pack only, never the final pack. It is the final pack 2026-12-22b with one change: `OpenGate7M3.mod`
 a10 → **a7mods-a12u**, the HD test build.
