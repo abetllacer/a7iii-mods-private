@@ -208,6 +208,17 @@ photo". New icons only (same slots, same record format, same code): see the Icon
 (was 5408 B); FnTiles.mod 15428 B. Test 15 unpacks all 9 icons in the emulator and compares them pixel by pixel
 with the generator. Camera test 7 = camera test 5 with the a7 pack; after loading, press MENU once and close it.
 
+## Camera test 7 result (2026-12-22, a7, log 20261222_134839)
+
+Owner: "check logs. nothing changed". The camera loaded pack a7 (runner pins its digest; FnTiles.mod 15428 B in the
+TAR), `fnt_heap 10340001` = icons built, and the tiles worked (False Color picks in the log). Whether Sony draws our
+pictures at all is not in the log: the icon counter (`fnt_hooks`) is only written at OFF, which no test reached.
+Static check: our icon hook uses the same block test as Mods Tab Look (`db + 2` == block `0x66`), which works on
+this camera, and slots `0x22…0xa0` are empty in Sony's table, so a picture on our tiles can only come from us.
+
+a8: logs `fnt_icon` = (slot << 16) | uses, the first time each icon is handed to Sony after ON (at most 9 lines).
+Camera test 8 = camera test 7 with the a8 pack, plus a photo of the Fn menu.
+
 ## Camera test 5 (a5; the owner runs every step)
 
 1. Pull the battery for 10 s. Power on with the dial on **Movie**. NTSC, **Bluetooth Off**, **USB Mass Storage**.

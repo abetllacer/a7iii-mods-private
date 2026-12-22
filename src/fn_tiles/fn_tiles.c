@@ -45,7 +45,7 @@ enum { A_GE, A_ISMOVIE, A_DLOPEN, A_DLSYM, A_TEXTDIRECT, A_IDX, A_TBASE, A_CC_VT
 extern const uint32_t fnt_api[A_N] __attribute__((visibility("hidden")));
 extern uint8_t __smod_bss[] __attribute__((visibility("hidden")));
 
-struct fnt_bss { uint32_t page; uint32_t texts; uint32_t icons; uint32_t err; };
+struct fnt_bss { uint32_t page; uint32_t texts; uint32_t icons; uint32_t err; uint32_t icon_seen; };
 #define BS ((volatile struct fnt_bss *)(uintptr_t)__smod_bss)
 #define DATA(page) ((volatile struct fnt_data *)(uintptr_t)((page) + FNT_DATA_OFF))
 
@@ -108,7 +108,14 @@ __attribute__((used)) uint32_t fnt_icon_entry(uint32_t db, uint32_t k)
         volatile struct fnt_data *d = DATA(page);
         if (d->magic == FNT_PAGE_MAGIC && d->icons && *(const volatile uint16_t *)(uintptr_t)(db + 2u) == ICON_BLOCK)
             for (uint32_t i = 0u; i < FNT_NICON; i++)
-                if (FNT_ICON_IDX[i] == k) { BS->icons++; return d->icons + i * ICON_STRIDE; }
+                if (FNT_ICON_IDX[i] == k) {
+                    BS->icons++;
+                    if (!(BS->icon_seen & (1u << i))) {   /* a8: once per icon and ON, proof Sony draws our picture */
+                        BS->icon_seen |= 1u << i;
+                        cs_log(FNT_LOG, "fnt_icon", (k << 16) | (BS->icons & 0xffffu));
+                    }
+                    return d->icons + i * ICON_STRIDE;
+                }
     }
     int (*idx)(uint32_t, uint32_t) = (int (*)(uint32_t, uint32_t))(uintptr_t)fnt_api[A_IDX];
     uint32_t (*tbase)(uint32_t) = (uint32_t (*)(uint32_t))(uintptr_t)fnt_api[A_TBASE];
@@ -286,6 +293,7 @@ static void fnt_on(void)
 {
     BS->page = 0u;
     BS->err = 0u;
+    BS->icon_seen = 0u;
     if (!fw_ok()) return;
     uint32_t cc_vt = fnt_api[A_CC_VT], base_vptr = cc_vt + 8u;
     uint32_t mgr = fnt_api[A_MGR_OBJ], mgr_vt = fnt_api[A_MGR_VT];

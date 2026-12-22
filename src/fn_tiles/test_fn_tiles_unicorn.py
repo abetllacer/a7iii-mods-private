@@ -707,6 +707,11 @@ class TestFnTiles(unittest.TestCase):
             self.assertEqual(hdr, (0x1A000000 | (0x66 << 13) | k, 0x80000000, 80 | (60 << 16), 9600, 28))
             px = struct.unpack("<4800H", c.uc.mem_read(rec + 4 + 28, 9600))
             self.assertEqual(list(px), gen.icon_pixels(kind, label), label)
+        # a8: one "fnt_icon" line per icon (first use only), even when Sony asks again
+        for k, kind, label in gen.ICONS:
+            c.run(ICONFN, DB, k)
+        lines = [x for x in c.log if x.startswith("fnt_icon ")]
+        self.assertEqual(lines, ["fnt_icon %08x" % ((k << 16) | (n + 1)) for n, (k, _, _) in enumerate(gen.ICONS)])
         # Sony's images: other block, other index -> Sony's two helpers, same answer as Sony's function
         self.assertEqual(c.run(ICONFN, DB, 0x21), 0x06F00000 + 0x40)
         c.w32(DB, 0x00650000)
