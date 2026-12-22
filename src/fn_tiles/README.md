@@ -14,13 +14,16 @@ with a title, an icon of the current choice and Sony's option list:
 | Flash Mode | **Guides** | Off / 1:1 / 4:5 / 9:16 | Cinema HUD's Social Guide |
 
 - In photo mode (and every other mode) both tiles are Sony's, unchanged.
+- **a5: no MODS trip needed.** Fn Tiles, False Color and Cinema HUD switch themselves ON when the pack loads (the
+  loader's auto-on, at the `--run` step, not at camera power-on). False Color starts on **Off**, Guides on **Off**.
 - The MODS menu stays the master switch: a tile is **grey** while its mod (False Color, Cinema HUD) is OFF in MODS.
+  A mod you turn OFF stays OFF until the next pack load.
 - A choice made on a tile also shows in that mod's MODS submenu, and the other way round.
 - False Color "Off" on the tile puts Sony's screen colours back; the mod stays ON in MODS, ready for the next choice.
 - The tiles appear wherever Drive Mode and Flash Mode sit in your Fn menu (Function Menu Set). Wireless Flash is kept
   for a future tile.
 
-How to choose (a3):
+How to choose (a3, camera-verified with a4):
 - **Press the centre button** on a tile: it steps to the next option (Off → … → Off). The screen and the tile icon
   follow each press. Sony opens a setting's own screen on a press; our settings have none, so a press steps instead.
 - **Turn the front dial** on a tile: Sony's option strip should appear, as for Sony's own tiles (not camera-tested yet).
@@ -71,11 +74,11 @@ Details and firmware evidence: `docs/FN_MENU_RESEARCH.md`.
 
 | Part | State |
 |---|---|
-| Build | `build_fn_tiles.py`: FnTiles.mod a4, 13980 B, sha256 `7f9f39a4…`, 2 hooks, 21 relocated words, stubs 1194 B |
+| Build | `build_fn_tiles.py`: FnTiles.mod a5 (= a4 + auto-on), 13980 B, sha256 `d9255fc1…`, 2 hooks, 21 relocated words |
 | Emulator | `test_fn_tiles_unicorn.py`: 18/18 pass (real FW 4.04 libObj, viewUnified2, CautionConfig and viewUnified4 mapped) |
-| False Color tile | `test_false_color_unicorn.py` test 46 (56/56 pass); FalseColor.mod `61b604f1…` |
-| Guides tile | `test_cinema_hud_unicorn.py` test 12 (12/12 pass); CinemaHUD.mod `72c341be…` |
-| Camera | a1 refused safely; a2 shows the tiles, press dead; a3 tiles select but no choice reaches the mods (results below); a4 **not tested** |
+| False Color tile | `test_false_color_unicorn.py` tests 46, 49–53 (61/61 pass); FalseColor.mod v2.11 `c425b56e…` |
+| Guides tile | `test_cinema_hud_unicorn.py` tests 12–14 (14/14 pass); CinemaHUD.mod `17202c94…` |
+| Camera | a1 refused safely; a2 tiles show, press dead; a3 select but no effect; **a4 works** (owner, 2026-12-22); a5 **not tested** |
 
 The emulator can't run Sony's Fn menu screens. Whether the press redraw and the dial strip look right needs the camera.
 
@@ -143,21 +146,40 @@ Stop and pull the battery if the camera freezes, restarts, shows an error, or ge
 - a4: patches viewUnified4's instance too (see "How it works"); refuses (`fnt_fail 07`) if it holds anything but
   Sony's vptr or "not built yet", and (`fnt_fail 16`) if the getter, the `+0x13c` store or the GOT words differ.
 
-## Camera test 4 (a4; the owner runs every step)
+## Camera test 4 result (2026-12-22, a4)
+
+Owner: "its working". Both tiles change False Color and the guides. Three things to fix, all done in a5:
+- Fn Tiles, False Color and Cinema HUD had to be turned ON in MODS first. The Fn tiles should be the shortcut.
+- False Color was slow and unreliable: sometimes one press, sometimes OFF/ON needed. The log shows why: v2.10
+  blocked Sony's UI thread for up to 2 s per change waiting for the LCD, and Sony's display task only applies the
+  change while the UI keeps drawing, so the wait itself held it up (`fc_off_stuck`, `fc_app 00020002`).
+- Changing guide left a piece of the old guide on screen for a moment: the HUD drew the guide chosen at its last
+  50 ms step, and Sony redrew only part of the screen.
+
+## a5 changes (emulator-tested, not camera-tested)
+
+- All three mods carry the loader's auto-on flag: ON as soon as the pack loads.
+- False Color v2.11: a pick never waits. It writes the tables, makes one request to Sony and returns; the watcher
+  repeats the request every 250 ms (up to 12 times) until the panel's own table registers match the chosen palette
+  exactly. Off keeps the mod ON (instant next pick). Sony's full-screen redraw is requested after each pick.
+- Cinema HUD: the guide is read at draw time, and a pick requests Sony's full-screen redraw, so the next frame shows
+  only the new guide. A Red Frame change in MODS no longer undoes a guide picked on the tile.
+- The full-redraw request is Sony's own (libObj `+0x5e1320`, the call `GraphicsEngine::updateResource` makes),
+  checked against 32 bytes of FW 4.04 code at ON and never called if they differ.
+
+## Camera test 5 (a5; the owner runs every step)
 
 1. Pull the battery for 10 s. Power on with the dial on **Movie**. NTSC, **Bluetooth Off**, **USB Mass Storage**.
 2. Plug in USB, unmount only Sony DSC Media, then run the `--run` command from camera test 1 (same folder).
-3. Unplug USB. MENU → MODS: turn **False Color** ON, **Cinema HUD** ON, then **Fn Tiles** ON.
-4. Press **Fn**, move to the **False Color** tile and **press the centre button** five times: Off → 709 → SL3 → ATM →
-   SKN → Off. The screen colour and the tile icon should follow each press.
-5. Move to the **Guides** tile and press four times: 1:1 → 4:5 → 9:16 → Off. The yellow guide should follow.
-6. On the False Color tile, **turn the front dial** one click. Note whether Sony's option strip appears and whether
-   the colour changes when you stop or press the centre button.
-7. MENU → MODS → False Color **OFF**. Press Fn: the tile is grey and a press does nothing. Turn False Color ON again.
-8. Dial to **P**, press Fn: Sony's Drive Mode and Flash Mode work as normal. Back to **Movie**.
-9. MENU → MODS → **Fn Tiles OFF** (this writes the press counters to the log).
-10. Plug in USB, unmount, run the same command with `--fetch-logs`.
-11. Pull the battery for 10 s.
+3. Unplug USB. **Don't open MODS.** Press **Fn**: the False Color and Guides tiles should already work.
+4. False Color tile: press the centre button five times (Off → 709 → SL3 → ATM → SKN → Off). Each press should change
+   the screen at once, with no OFF/ON needed.
+5. Guides tile: press four times (1:1 → 4:5 → 9:16 → Off). No piece of the old guide should stay.
+6. Record a few seconds: the red frame shows while recording (Cinema HUD default, Medium).
+7. Dial to **P**, press Fn: Sony's Drive Mode and Flash Mode. Back to **Movie**.
+8. MENU → MODS → **Fn Tiles OFF** (writes the press counters to the log; don't skip).
+9. Plug in USB, unmount, run the same command with `--fetch-logs`.
+10. Pull the battery for 10 s.
 
 Log line `fnt_press PPRRSSGG`: PP presses that stepped a tile, RR tile redraws, SS press calls refused (not from the
 Fn grid press), GG value reads (capped at 0xff). `fnt_mgr4 00000008` at ON = viewUnified4's manager already built and

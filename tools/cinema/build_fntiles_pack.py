@@ -3,8 +3,8 @@
 
 Base: the final build (experimental/final_update/MLV2.TAR, sha-pinned: loader core + 12 mods, byte for byte).
 Changes, all sha-pinned:
-  - FalseColor.mod replaced in place: v2.10 + Fn tile mailbox (src/false_color/build/)
-  - CinemaHUD.mod replaced in place: shipped HUD + Fn tile mailbox (src/cinema_hud/build/)
+  - FalseColor.mod replaced in place: v2.11 (instant palette change, Off option, ON at pack load) + Fn tile mailbox
+  - CinemaHUD.mod replaced in place: shipped HUD + Fn tile mailbox, guide read at draw time, ON at pack load
   - FnTiles.mod added at the end: Drive Mode tile -> False Color, Flash Mode tile -> Guides, movie mode only
     (src/fn_tiles/build/, 2 hooks in libObj: GEN_Label::setText, image record by index)
   - NoTvNag.mod ("Remove NTSC/PAL Banner") left out of THIS TEST PACK ONLY: the loader holds at most 12 mods
@@ -28,20 +28,20 @@ sys.path.insert(0, str(ROOT))
 import build_custom_pack as bcp  # noqa: E402
 
 OUT = ROOT / "experimental" / "fntiles_update"
-VERSION = "fntiles-test-a4"
+VERSION = "fntiles-test-a5"
 BASE = ROOT / "experimental" / "final_update"
 BASE_TAR_SHA = "eab022e2c911c4cfce109585407108c1d3bc2b2e14a6b7c5fec1350bbc1f5cdc"
 CINEMA = ROOT / "experimental" / "cinema_update"
 REPLACE = {   # name: (build output, pinned sha, sha of the final build's copy)
     "FalseColor.mod": (ROOT / "src" / "false_color" / "build" / "FalseColor.mod",
-                       "61b604f16d3bc53b9a176e428dfbf7248ac5293f761bfaaa6749bfad6af3703c",
+                       "c425b56ef5f98a2a53e95eb70f682294bc0f421eed2b6afc36dff8df34c5f65a",   # v2.11: instant, no sleeps
                        "ea183ac6eb88986db5a1c085eb0e3999ab2fe068232cdfc82ae57fc0b5226f8d"),
     "CinemaHUD.mod": (ROOT / "src" / "cinema_hud" / "build" / "CinemaHUD.mod",
-                      "72c341be4726739f615dbb8ccd65cd507691f054b0fc9cd74aaa34d952a716a2",
+                      "17202c943d70515cc091229b5bb4b97719a080ef8fe4fa608f094ea2537be7cb",    # tile v2: live guide + redraw
                       "31c671641382f3a27820bce6b88467cdf9a0801a09c01c5fbb6a1e0cbe2a642b"),
 }
 ADD = ("FnTiles.mod", ROOT / "src" / "fn_tiles" / "build" / "FnTiles.mod",
-       "7f9f39a43091581afeea8b430ba97e0aaed08c81c2d6a34a6887c16bb0e3471e")   # a4: also patch viewUnified4's own manager
+       "d9255fc18a05a363ea19bc60e65bf466958e881e7219609e15fb897c6976c4f0")   # a5: a4 + switched ON at pack load
 DROP = "NoTvNag.mod"
 V2_MAX_MODS = 12                   # mlv2 core.c V2_MAX_MODS
 PROD = ["MLV2.TAR", "libJit.so", "manifest.json", "run_a7m3_ram_test.py"]
@@ -150,7 +150,7 @@ def main():
     (OUT / "run_a7m3_ram_test.py").write_text(runner)
     lines = ["EXPERIMENTAL Fn Tiles test pack (final build + Fn Tiles; False Color and Cinema HUD with the Fn tile"
              " mailbox). Not a release.",
-             "camera: Fn Tiles a3 tiles show and select, but no choice reached the mods (Fn view uses viewUnified4's own manager); a4 not camera-tested",
+             "camera: Fn Tiles a4 works (tiles pick False Color and Guides); a5 (ON at pack load, instant changes) not camera-tested",
              f"left out for this test only: {DROP} (loader limit {V2_MAX_MODS} mods)",
              f"base: experimental/final_update/MLV2.TAR {BASE_TAR_SHA}",
              f"MLV2.TAR  {len(tar)} B  {tsha}", f"libJit.so {len(lj)} B  {sha(lj)}", f"mods: {n_mods}"]

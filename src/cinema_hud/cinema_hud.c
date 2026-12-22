@@ -16,6 +16,10 @@
  *   - State polling (read-only movie plane check at 2 Hz, WrapperSettingUtil::isMovieRecording at 4 Hz, and
  *     overlay_busy at 20 Hz) runs synchronously on Sony's own UI thread inside hud_post_render_cb() — zero
  *     raw clone() threads, zero /dev/mem writes, zero spin-waits on OFF.
+ *   - Fn tile v2 (2026-12-22, camera Fn test a4: the old guide stayed on screen after a change): the guide is read at
+ *     draw time from s->guide (not from the 50 ms step), and a tile pick asks Sony to redraw the whole screen at once
+ *     (GraphicsEngine full-redraw request, libObj +0x5e1320, the call Sony's updateResource makes on its UI thread),
+ *     so the frame after the pick shows only the new guide. The mod is switched ON by the loader when the pack loads.
  */
 #include <stdint.h>
 #include "../cinema_common/cinema_sys.h"
@@ -41,8 +45,12 @@ extern long hud_spawn_thread(void (*entry)(void), uint32_t stack_top) __attribut
 /* viewUnified2.so API table (RLC1): [0] WrapperSettingUtil::isMovieRecording */
 extern const uint32_t hud_vu_api[] __attribute__((visibility("hidden")));
 /* libObj.so API table (RLC1): [0] sys_getInstance, [1] postRender (fp only), [2] ux_get_canvas,
- * [3] ux_set_scissor, [4] ux_begin_scene, [5] ux_end_scene, [6] GraphicsContext3DOGL::fillRect */
+ * [3] ux_set_scissor, [4] ux_begin_scene, [5] ux_end_scene, [6] GraphicsContext3DOGL::fillRect,
+ * [7] GraphicsEngine full-redraw request (+0x5e1320, no symbol; 32-byte fingerprint below) */
 extern const uint32_t hud_obj_api[] __attribute__((visibility("hidden")));
+static const uint8_t REDRAW_FP[32] = {
+    0x98, 0xb5, 0x00, 0xaf, 0x1e, 0xf7, 0x2c, 0xe5, 0x04, 0x46, 0x40, 0xb1, 0x00, 0xf1, 0x74, 0x00,
+    0x24, 0xf2, 0x76, 0xfa, 0x48, 0xf2, 0x09, 0xfc, 0x01, 0x23, 0x84, 0xf8, 0x24, 0x32, 0x98, 0xbd };
 
 typedef struct {
     uint8_t frame_t;        /* 0 = none, else border px */
@@ -80,6 +88,9 @@ struct hud_state {
     uint32_t win_ms, win_left;
     uint32_t pr_calls, pr_drawn, pr_in_scene;
     uint32_t tile_ge;       /* GraphicsEngine the Fn tile was published with (FnTiles mailbox), 0 = not published */
+    uint32_t guide;         /* active Social Guide 0 Off, 1 1:1, 2 4:5, 3 9:16 (Fn tile or MODS) */
+    uint32_t social_seen;   /* Social Guide byte as the loader last wrote it (a tile pick does not touch it) */
+    uint32_t redraw_ok;     /* 1 = hud_obj_api[7] holds the 4.04 bytes */
 };
 _Static_assert(sizeof(struct hud_state) + STATE_OFF <= 16 + 256, "hud_state must fit the BSS");
 #define S ((volatile struct hud_state *)(__smod_bss + STATE_OFF))
@@ -95,12 +106,26 @@ static const uint8_t ISREC_FP[16] = { 0x80, 0xb5, 0x16, 0x22, 0x00, 0xaf, 0x03, 
 static const uint8_t POSTRENDER_FP[16] = { 0x90, 0xf8, 0x31, 0x32, 0xb0, 0xb5, 0x05, 0x46,
                                            0x00, 0xaf, 0x9b, 0xb1, 0xd0, 0xf8, 0x2c, 0x32 };
 
-static uint32_t fp_match(uint32_t fn_addr, const uint8_t *expected)
+static uint32_t fp_match_n(uint32_t fn_addr, const uint8_t *expected, int len)
 {
     const volatile uint8_t *p = (const volatile uint8_t *)(uintptr_t)(fn_addr & ~1u);
-    for (int i = 0; i < 16; i++)
+    for (int i = 0; i < len; i++)
         if (p[i] != expected[i]) return 0u;
     return 1u;
+}
+#define fp_match(fn, expected) fp_match_n((fn), (expected), 16)
+
+/* cg guide id of the active Social Guide, 0 = none. */
+static uint8_t hud_guide_id(volatile struct hud_state *s)
+{
+    uint32_t g = s->guide;
+    return (uint8_t)(s->on && g && g <= 3u ? CG_GUIDE_11 + g - 1u : 0u);
+}
+
+/* Sony's full-redraw request: UI thread only, outside a render (tile pick / MODS callbacks). */
+static void hud_redraw(volatile struct hud_state *s)
+{
+    if (s->redraw_ok) ((void (*)(void))hud_obj_api[7])();
 }
 
 /* ---------------- GPU drawing (runs inside GraphicsEngine::postRender) ---------------- */
@@ -147,7 +172,7 @@ void hud_post_render_cb(void)
     s->pr_calls++;
     if (!s->plane_pa || s->busy) return;
     uint8_t ft = s->want.frame_t;
-    uint8_t soc = s->want.social;
+    uint8_t soc = s->want.social ? hud_guide_id(s) : 0u;   /* plane/menu gate from the step, guide read now */
     if (!(ft | soc)) return;
 
     void *(*get_canvas)(void) = (void *(*)(void))hud_obj_api[2];
@@ -283,9 +308,8 @@ __attribute__((used)) void hud_step(uint32_t now)
         int blink_off = CFG(CFG_BLINK) && ((now / 500u) & 1u);
         if (!blink_off) ft = (uint8_t)frame_px(CFG(CFG_FRAME));
     }
-    uint8_t soc = (uint8_t)(s->on && CFG(CFG_SOCIAL) && CFG(CFG_SOCIAL) <= 3u ? CG_GUIDE_11 + CFG(CFG_SOCIAL) - 1u : 0u);
     s->want.frame_t = ft;
-    s->want.social = soc;
+    s->want.social = 1u;    /* guides allowed (plane shown, no Sony menu); which one is read at draw time */
 }
 
 /* ---------------- postRender registration & lifecycle (zero threads) ---------------- */
@@ -303,19 +327,25 @@ static void pr_register(volatile struct hud_state *s)
     }
 }
 
-/* Fn tile (FnTiles: Flash Mode tile in movie mode) = the Social Guide option: 0 Off, 1 1:1, 2 4:5, 3 9:16. Called by
- * Sony's Fn menu on its UI thread; hud_step reads the option byte every step, as for the MODS submenu. */
+/* Fn tile (FnTiles: Flash Mode tile in movie mode) = the Social Guide: 0 Off, 1 1:1, 2 4:5, 3 9:16. Called by Sony's
+ * Fn menu on its UI thread. The pick takes effect in the very next frame (read at draw time), and Sony is asked to
+ * redraw the whole screen so no part of the old guide stays. */
 __attribute__((used)) int hud_tile_get(void)
 {
     volatile struct hud_state *s = S;
-    return (s->magic == HUD_MAGIC && s->on && CFG(CFG_SOCIAL) <= 3u) ? (int)CFG(CFG_SOCIAL) : 0;
+    return (s->magic == HUD_MAGIC && s->on && s->guide <= 3u) ? (int)s->guide : 0;
 }
 
 __attribute__((used)) int hud_tile_set(int v)
 {
+    volatile struct hud_state *s = S;
     if (v < 0 || v > 3) return 0;
-    CFG(CFG_SOCIAL) = (uint8_t)v;
-    cs_log(HUD_LOG, "hud_tile", (uint32_t)v);
+    if (s->magic != HUD_MAGIC || !s->on) return 0;
+    uint32_t old = s->guide;
+    s->guide = (uint32_t)v;
+    __sync_synchronize();
+    cs_log(HUD_LOG, "hud_tile", ((uint32_t)v << 8) | (old & 0xffu));
+    if (old != (uint32_t)v) hud_redraw(s);
     return 1;
 }
 
@@ -353,6 +383,11 @@ __attribute__((used)) void hud_life(int on)
     s->last_q_ms = s->last_scan_ms = s->last_step_ms = 0u;
     s->win_left = 12u; s->win_ms = 0u;
     s->pr_calls = s->pr_drawn = s->pr_in_scene = 0u;
+    s->guide = s->social_seen = CFG(CFG_SOCIAL) <= 3u ? CFG(CFG_SOCIAL) : 0u;
+    if (!s->redraw_ok) {
+        s->redraw_ok = fp_match_n(hud_obj_api[7], REDRAW_FP, 32);
+        if (!s->redraw_ok) cs_log(HUD_LOG, "hud_redraw_fp", 0u);   /* no redraw request; guides still switch */
+    }
     s->on = 1u;
     __sync_synchronize();
     pr_register(s);
@@ -362,9 +397,20 @@ __attribute__((used)) void hud_life(int on)
     cs_log(HUD_LOG, "hud_on", ((uint32_t)CFG(CFG_FRAME) << 8) | ((uint32_t)CFG(CFG_BLINK) << 4) | CFG(CFG_SOCIAL));
 }
 
-/* Option changed while ON (reason 2): the keeper reads the option bytes every step; this only logs. */
+/* Option changed while ON (reason 2). The loader rewrites every option byte from its own copy, so the Social Guide byte
+ * counts as a change only when it differs from what the loader last wrote: a guide picked on the Fn tile survives a
+ * Red Frame change in MODS. Red Frame / Blink are read every step. */
 __attribute__((used)) void hud_cfg(int reason)
 {
+    volatile struct hud_state *s = S;
+    uint32_t c = CFG(CFG_SOCIAL) <= 3u ? CFG(CFG_SOCIAL) : 0u;
     cs_log(HUD_LOG, "hud_cfg", ((uint32_t)reason << 16) | ((uint32_t)CFG(CFG_FRAME) << 8) |
-                               ((uint32_t)CFG(CFG_BLINK) << 4) | CFG(CFG_SOCIAL));
+                               ((uint32_t)CFG(CFG_BLINK) << 4) | c);
+    if (s->magic != HUD_MAGIC || !s->on || c == s->social_seen) return;
+    s->social_seen = c;
+    if (c != s->guide) {
+        s->guide = c;
+        __sync_synchronize();
+        hud_redraw(s);
+    }
 }

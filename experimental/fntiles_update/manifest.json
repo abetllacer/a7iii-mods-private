@@ -1,17 +1,17 @@
 {
   "target": "ILCE-7M3",
   "firmware": "4.04",
-  "version": "fntiles-test-a4",
+  "version": "fntiles-test-a5",
   "stable": false,
   "base": "final_update MLV2.TAR eab022e2c911c4cfce109585407108c1d3bc2b2e14a6b7c5fec1350bbc1f5cdc",
   "files": {
     "MLV2.TAR": {
       "bytes": 368640,
-      "sha256": "6d9c2fe9683a32f7fdf60fb75df4d562c4005cb049fd242b412301d92146ef8a"
+      "sha256": "c1c42afdf1f4b45b786b2064c77d61806e95867d009d91367f210c1415d16cf5"
     },
     "libJit.so": {
       "bytes": 17116,
-      "sha256": "27ffbeb0a410d6c32bf4cac98466659dac195f98e7a277ab6d1513cff62e8bc1"
+      "sha256": "2a33d0a611dd3272d94acacd114a03c2f6459a9c72ae46e39439b9f7c071e008"
     },
     "Pro422Advanced.mod": {
       "display_name": "Pro 422 Advanced",
@@ -20,8 +20,8 @@
     },
     "CinemaHUD.mod": {
       "display_name": "Cinema HUD",
-      "bytes": 5596,
-      "sha256": "72c341be4726739f615dbb8ccd65cd507691f054b0fc9cd74aaa34d952a716a2"
+      "bytes": 5976,
+      "sha256": "17202c943d70515cc091229b5bb4b97719a080ef8fe4fa608f094ea2537be7cb"
     },
     "Face120p.mod": {
       "display_name": "Face Track 120p",
@@ -65,13 +65,13 @@
     },
     "FalseColor.mod": {
       "display_name": "False Color",
-      "bytes": 12852,
-      "sha256": "61b604f16d3bc53b9a176e428dfbf7248ac5293f761bfaaa6749bfad6af3703c"
+      "bytes": 13364,
+      "sha256": "c425b56ef5f98a2a53e95eb70f682294bc0f421eed2b6afc36dff8df34c5f65a"
     },
     "FnTiles.mod": {
       "display_name": "Fn Tiles",
       "bytes": 13980,
-      "sha256": "7f9f39a43091581afeea8b430ba97e0aaed08c81c2d6a34a6887c16bb0e3471e"
+      "sha256": "d9255fc18a05a363ea19bc60e65bf466958e881e7219609e15fb897c6976c4f0"
     }
   }
 }

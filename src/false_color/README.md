@@ -3,6 +3,13 @@
 `FalseColor.mod`, menu name **False Color**. While ON, the **rear LCD** shows a black-and-white picture with exposure
 bands in colour. It is display-only: recordings, HDMI and the EVF are not changed.
 
+Status (2026-12-22): **v2.11** (Fn Tiles a5 test pack, emulator-tested, not camera-tested): Palette gains **Off**
+(the default; the mod switches itself ON when the pack loads and shows nothing until a palette is picked on the Fn
+tile or in MODS). A palette change never blocks Sony's UI thread: tables written, one request, then the watcher repeats
+the request every 250 ms (up to 12) until the panel's table registers equal the chosen palette, and Sony is asked for a
+full-screen redraw. Fixes the owner's camera report with Fn Tiles a4: slow, sometimes needed OFF/ON. MODS OFF still
+waits (up to ~2 s) for Sony's picture. 61 Unicorn tests.
+
 Status (2026-12-20): **v2.10** = v2.9 without the **Legend: Test** option (owner's request; Legend is now Off / On,
 and a stale Test setting draws the normal legend). Built and emulator-tested only (55 Unicorn tests); nothing
 else changed. **v2.9 accepted by the owner** on the camera (pack a7: "our legend now accurate i think. i like
@@ -98,6 +105,8 @@ Evidence:
 
 ## Use
 
+0. v2.11: False Color is ON after the pack loads, with Palette **Off**. Pick a palette on the Fn menu's False Color
+   tile (Drive Mode's place in movie mode) or here.
 1. MODS → **False Color** → Palette **Rec709** (standard picture profiles), **S-Log3** (PP8/PP9 S-Log3),
    **Atomos** (Ninja V style) or **Skin** (faces pink to orange, the default) → ON.
 2. False Color should appear on the LCD within about half a second.

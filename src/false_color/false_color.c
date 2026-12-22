@@ -43,6 +43,16 @@
  * OFF: watcher out first (hub slot cleared + drain), then every entry that still holds one of our values gets Sony's
  *      original back, and re-applies (up to 3, each checked on the panel) put Sony's picture back on the LCD at once.
  * CFG: palette change while ON rewrites the entries that hold our values (or Sony's original) and re-applies.
+ * v2.11 (Fn tile as the shortcut; FalseColor.mod is switched ON by the loader when the pack loads, palette Off):
+ *   - Submenu byte 0 = Fn tile value: 0 Off, 1 Rec709, 2 S-Log3, 3 Atomos, 4 Skin. ON with Off writes nothing; the
+ *     mod only holds its backup and watcher until a palette is picked.
+ *   - A tile or submenu change never waits on Sony's UI thread (camera Fn test a4: OFF slept 3 x 1.1 s and Sony's
+ *     display task never ran meanwhile, fc_off_stuck). It rewrites the RAM copies (palette, or Sony's originals for
+ *     Off, mod still ON), sends one request and asks Sony to redraw the screen (GraphicsEngine full-redraw request,
+ *     libObj +0x5e1320, the call Sony's own updateResource makes). The watcher then checks the LCD exactly: chroma
+ *     class AND all 3 x 33 panel table registers (0xF3445400/450/4A0, two 11-bit values per word) against the RAM
+ *     copies of the active mode, and asks again every 250 ms until they match (12 per change, then wait for Sony's
+ *     next display set-up).
  * Logs: /tmp_bt/mods/false_color.log.
  */
 #include <stdint.h>
@@ -84,14 +94,16 @@
 #define FC_PANEL_M2  0x340u        /* last matrix, first word (log only) */
 #define FC_APP_PG    0x04399000u   /* VPH apply context 0x643984d0: +0xc20 byte = monitor-LUT change to apply, +0xc24 mode */
 #define FC_APP_FLAG  0x0f0u        /* (log only, read by the apply step 0x63a5415a) */
-#define FC_OFF_TRIES 3u            /* OFF: requests to put Sony's picture back before giving up */
-#define FC_ON_TRIES  2u            /* ON / palette change: direct requests before leaving it to the watcher */
+#define FC_OFF_TRIES 3u            /* MODS OFF: requests to put Sony's picture back before giving up */
+#define FC_PANEL_RGB 0x400u        /* panel tables: ch c at 0x400 + c * 0x50, 17 words, value 2i | value 2i+1 << 16 */
+#define FC_RETRY_MS  250u          /* Sony took the last request, the LCD still differs: ask again after this long */
+#define FC_CHG_KICKS 12u           /* requests per change, then wait for Sony's next display set-up (re-read) */
 
 #define PR_HUB_SLOT_FC 5u          /* shared PRH1 hub: 0 HUD, 1 Recipe Lab, 2 FS3D, 3 AC, 4 LV Probe, 5 False Color */
 #define FC_TICK_MS   100u
 #define FC_SETTLE_MS 150u          /* no re-apply for this long before asking Sony to reprogram */
 #define FC_WAIT_MS   3000u         /* a request Sony has not taken by then counts as without effect */
-#define FC_MAX_KICK  100u
+#define FC_MAX_KICK  400u
 #define FC_MAX_NOEFF 3u            /* per display episode: then wait for Sony's next display set-up (re-read) */
 #define FC_EFFECT_MS 1500u         /* after Sony took a request, give its display task this long to apply it */
 #define FC_BACKOFF_MS 1500u        /* wait before the next request after one without effect, doubled each time */
@@ -138,8 +150,14 @@ static const uint32_t FC_FP[FC_NFP][3] = {
     { 0x03a543ecu, 0x004u, 0xfc0e1c54u },   /* its pool word: apply context 0x643984d0 */
 };
 
-/* libObj.so (RLC1-relocated, false_color_api.S): [0] GraphicsEngine::sys_getInstance, [1] postRender (fingerprint) */
+/* libObj.so (RLC1-relocated, false_color_api.S): [0] GraphicsEngine::sys_getInstance, [1] postRender (fingerprint),
+ * [2..6] legend GPU calls, [7] GraphicsEngine full-redraw request (+0x5e1320, no symbol): sys_getInstance, dirty
+ * region of gfxeng+0x74 = whole screen (0x829b4a), gfxeng+0x224 = 1. Sony calls it from updateResource (0x5e1bb6) on
+ * its UI thread; we call it only there too (Fn tile / MODS callbacks), never inside a render. */
 extern const uint32_t fc_obj_api[] __attribute__((visibility("hidden")));
+static const uint8_t REDRAW_FP[32] = {
+    0x98, 0xb5, 0x00, 0xaf, 0x1e, 0xf7, 0x2c, 0xe5, 0x04, 0x46, 0x40, 0xb1, 0x00, 0xf1, 0x74, 0x00,
+    0x24, 0xf2, 0x76, 0xfa, 0x48, 0xf2, 0x09, 0xfc, 0x01, 0x23, 0x84, 0xf8, 0x24, 0x32, 0x98, 0xbd };
 /* Legend GPU calls (fc_obj_api[2..6]): first 16 bytes of each in libObj.so 4.04 (file offset = ref VA - 0x062c0000). */
 static const uint8_t LEG_FP[5][16] = {
     { 0x02, 0x48, 0x80, 0xb5, 0x78, 0x44, 0x00, 0x68, 0x00, 0xaf, 0x80, 0xbd, 0xdc, 0x53, 0xce, 0x00 },   /* get_canvas */
@@ -263,10 +281,17 @@ struct fc_state {
     uint16_t orig_rgb[FC_NMODE][FC_NCH][FC_NK];
     uint8_t orig_yc[FC_NMODE][FC_NYC];
     uint32_t tile_ge;     /* GraphicsEngine the Fn tile was published with (FnTiles mailbox), 0 = not published */
+    uint32_t sel;         /* v2.11: what the user picked: 0 Off, 1.. palette + 1 (Fn tile value) */
+    uint32_t show;        /* 1 = the RAM copies hold our palette (s->pal), 0 = Sony's originals */
+    uint32_t cfg0_seen;   /* submenu byte 0 as the loader last wrote it (a tile change does not touch it) */
+    uint32_t chg_kicks;   /* requests since the last change / re-read */
+    uint32_t pend;        /* 1 from a change until the LCD shows it */
+    uint32_t chg_ms;      /* time of that change */
+    uint32_t redraw_ok;   /* 1 = fc_obj_api[7] holds the 4.04 bytes */
 };
 
-/* Submenu option bytes at __smod_bss + 0 (pack: --submenu-bss-off 0): [0] palette 0 Rec709, 1 S-Log3, 2 Atomos,
- * 3 Skin; [1] legend 0 Off, 1 On. */
+/* Submenu option bytes at __smod_bss + 0 (pack: --submenu-bss-off 0): [0] 0 Off, 1 Rec709, 2 S-Log3, 3 Atomos,
+ * 4 Skin (= Fn tile value); [1] legend 0 Off, 1 On. */
 #define STATE_OFF 8u
 #define S ((volatile struct fc_state *)(__smod_bss + STATE_OFF))
 #define CFG(i) (__smod_bss[(i)])
@@ -292,10 +317,10 @@ static inline volatile uint8_t *fc_yc(uint32_t win, uint32_t m, uint32_t j)
     return (volatile uint8_t *)(uintptr_t)(win + (FC_MAT[m] - FC_WIN_PA) + FC_YC_OFF + j);
 }
 
-static uint32_t fc_pal_now(void)
+static uint32_t fc_sel_cfg(void)
 {
-    uint32_t p = CFG(0);
-    return p < FC_NPAL ? p : 0u;
+    uint32_t v = CFG(0);
+    return v <= FC_NPAL ? v : 0u;
 }
 
 /* Value palette p puts at (m, c, k). Every value is <= 1023, so it always fits the panel's 11 bits. */
@@ -499,6 +524,48 @@ static __attribute__((noinline)) uint32_t fc_apply(volatile struct fc_state *s, 
     return n;
 }
 
+/* Put Sony's original back into every entry that holds one of our values, tables first, chroma second (a panel set-up
+ * landing in between shows grey with Sony's own curve). Anything else is left alone and counted. */
+static __attribute__((noinline)) uint32_t fc_unapply(volatile struct fc_state *s, uint32_t *foreign, uint32_t *bad)
+{
+    uint32_t win = s->win, n = 0u;
+    for (uint32_t m = 0u; m < FC_NMODE; m++)
+        for (uint32_t c = 0u; c < FC_NCH; c++)
+            for (uint32_t k = 0u; k < FC_NK; k++) {
+                volatile uint16_t *p = fc_rgb(win, m, c, k);
+                uint16_t cur = *p, o = s->orig_rgb[m][c][k];
+                if (cur == o) continue;
+                if (!fc_is_ours(s, m, c, k, cur)) { (*foreign)++; continue; }
+                *p = o;
+                if (*p != o) (*bad)++; else n++;
+            }
+    for (uint32_t m = 0u; m < FC_NMODE; m++)
+        for (uint32_t j = 0u; j < FC_NYC; j++) {
+            volatile uint8_t *p = fc_yc(win, m, j);
+            uint8_t cur = *p, o = s->orig_yc[m][j];
+            if (cur == o) continue;
+            if (cur != 0u) { (*foreign)++; continue; }
+            *p = o;
+            if (*p != o) (*bad)++; else n++;
+        }
+    __sync_synchronize();
+    return n;
+}
+
+/* 1 if the LCD panel's 3 x 33 table registers equal the RAM copies of mode m (what Sony programs from), 11 bits each.
+ * LV Probe camera run 2: on the LCD they always equalled the stored table of the active mode. Read-only. */
+static __attribute__((noinline)) uint32_t fc_pnl_tables(volatile struct fc_state *s, uint32_t m)
+{
+    const volatile uint32_t *r = (const volatile uint32_t *)(uintptr_t)(s->pnl_va + FC_PANEL_RGB);
+    for (uint32_t c = 0u; c < FC_NCH; c++)
+        for (uint32_t k = 0u; k < FC_NK; k++) {
+            uint32_t w = r[c * (FC_CH_STEP / 4u) + (k >> 1)];
+            uint32_t v = ((k & 1u) ? (w >> 16) : w) & 0x7ffu;
+            if (v != ((uint32_t)*fc_rgb(s->win, m, c, k) & 0x7ffu)) return 0u;
+        }
+    return 1u;
+}
+
 /* Re-apply Sony's current Gamma Disp. Assist mode the way its own setter 0x63a53180 does, then ask for the commit via
  * Sony's own retry flag. If a change of Sony's is already waiting, leave it: its commit reprograms from RAM too. */
 static __attribute__((noinline)) uint32_t fc_kick(volatile struct fc_state *s, uint32_t mode)
@@ -540,11 +607,10 @@ static uint32_t fc_taken(volatile struct fc_state *s)
            !*(const volatile uint8_t *)(uintptr_t)(s->def_va + FC_DEF_OFF);
 }
 
-/* Ask Sony to reprogram the LCD now and wait for it, from the loader's thread (watcher out). OFF has done this since
- * v2.1 and Sony answered in 20-60 ms in 4 of 5 camera runs; the watcher only runs when Sony redraws its OSD, which in
- * a still standby screen is rare (camera test 4: 17 ticks in a whole session), so ON and palette changes now ask
- * directly too. want = FC_HW_OURS or FC_HW_STOCK; requests only while the panel shows the other LCD class (never the
- * EVF). force: the panel already shows ours (palette change): one request, success not visible. *took = taken. */
+/* MODS OFF only (the watcher is gone afterwards): ask Sony to reprogram the LCD now and wait for it. In the MODS menu
+ * Sony answered in 20-60 ms in 4 of 5 camera runs. v2.11: never used on a Fn tile press (camera Fn test a4: in live
+ * view Sony's display task did not run while we slept on its UI thread). want = FC_HW_OURS or FC_HW_STOCK; requests
+ * only while the panel shows the other LCD class (never the EVF). *took = taken. */
 static __attribute__((noinline)) uint32_t fc_sync(volatile struct fc_state *s, uint32_t want, uint32_t tries,
                                                   const char *tag, uint32_t force, uint32_t *took)
 {
@@ -571,18 +637,29 @@ static __attribute__((noinline)) uint32_t fc_sync(volatile struct fc_state *s, u
     return hw;
 }
 
+/* Every watcher tick (Sony's render thread, at most every FC_TICK_MS):
+ *   1. while showing: every entry Sony re-read (its original again) gets our value back;
+ *   2. is the wanted picture on the LCD? Showing: the panel's chroma is ours AND its 3 x 33 tables equal the RAM copies
+ *      of the active mode (the exact palette). Off: the panel's chroma is Sony's stock LCD data (Sony's tables are back
+ *      in RAM, so a reprogram can only give Sony's picture);
+ *   3. if not, and the panel is on the LCD (never the EVF or a transition): one request in flight; once Sony took it,
+ *      ask again every FC_RETRY_MS while the LCD still differs, FC_CHG_KICKS per change, then wait for Sony's next
+ *      display set-up (a re-read starts a new round). */
 static __attribute__((noinline)) void fc_watch(volatile struct fc_state *s, uint32_t now)
 {
     uint32_t mode = fc_mode(s);
-    uint32_t foreign = 0u, bad = 0u;
-    uint32_t n = fc_apply(s, s->pal, &foreign, &bad);
-    if (n || bad) {
-        s->reapply++;
-        s->due_ms = now + FC_SETTLE_MS;
-        s->post_ms = 0u;   /* Sony re-read: an earlier request's effect was wiped, not missed */
-        s->noeff = 0u;     /* ... and its display task ran: a new episode, so requests may be tried again */
-        fc_tlog(s, "fc_reapply", (n << 16) | (foreign & 0xffffu));
-        if (bad) fc_tlog(s, "fc_reapply_bad", bad);
+    if (s->show) {
+        uint32_t foreign = 0u, bad = 0u;
+        uint32_t n = fc_apply(s, s->pal, &foreign, &bad);
+        if (n || bad) {
+            s->reapply++;
+            s->due_ms = now + FC_SETTLE_MS;
+            s->post_ms = 0u;     /* Sony re-read: an earlier request's effect was wiped, not missed */
+            s->noeff = 0u;       /* ... and its display task ran: a new round */
+            s->chg_kicks = 0u;
+            fc_tlog(s, "fc_reapply", (n << 16) | (foreign & 0xffffu));
+            if (bad) fc_tlog(s, "fc_reapply_bad", bad);
+        }
     }
     uint32_t y2 = 0u, y3 = 0u;
     uint32_t hw = fc_hw(s, mode, &y2, &y3);
@@ -595,12 +672,22 @@ static __attribute__((noinline)) void fc_watch(volatile struct fc_state *s, uint
             fc_tlog(s, "fc_hw_m2", *(const volatile uint32_t *)(uintptr_t)(s->pnl_va + FC_PANEL_M2));
             s->post_ms = 0u;
         }
+        if (!s->show && hw == FC_HW_STOCK && s->hw_last != 0xffu) { s->noeff = 0u; s->chg_kicks = 0u; }
         s->hw_last = hw;
         s->stable = 0u;
     } else if (s->stable < 0xffu) {
         s->stable++;
     }
-    if (hw == FC_HW_OURS) { s->noeff = 0u; s->post_ms = 0u; }
+    uint32_t done = mode < FC_NMODE &&
+                    (s->show ? (hw == FC_HW_OURS && fc_pnl_tables(s, mode)) : hw == FC_HW_STOCK);
+    if (done) {
+        s->noeff = 0u;
+        s->post_ms = 0u;
+        if (s->pend) {
+            s->pend = 0u;
+            fc_tlog(s, "fc_shown", ((now - s->chg_ms) << 8) | (s->sel & 0xffu));
+        }
+    }
 
     if (s->kick_ms) {
         if (fc_taken(s)) {
@@ -619,29 +706,27 @@ static __attribute__((noinline)) void fc_watch(volatile struct fc_state *s, uint
         }
         return;
     }
-    if (mode >= FC_NMODE || s->kicks >= FC_MAX_KICK || s->noeff >= FC_MAX_NOEFF) return;
-    if ((int32_t)(now - s->due_ms) < 0 || s->stable < 1u) return;
-    if (!(hw == FC_HW_STOCK || (s->force && hw == FC_HW_OURS))) return;
-    if (s->post_ms && hw == FC_HW_STOCK) {
-        /* Sony took the last request but the LCD still shows its stock chroma. Its display task applies a taken
-         * request on its next run, which can come later (camera test 3: judged after 100 ms, three requests in 1 s,
-         * then no more for the session). Wait, then back off; after FC_MAX_NOEFF, wait for Sony's next re-read. */
-        if (now - s->post_ms < FC_EFFECT_MS) return;
+    if (done) return;
+    if (mode >= FC_NMODE || hw == FC_HW_OTHER || s->kicks >= FC_MAX_KICK || s->noeff >= FC_MAX_NOEFF) return;
+    if ((int32_t)(now - s->due_ms) < 0) return;
+    if (!s->pend && s->stable < 1u) return;   /* not a fresh change: let a display switch settle first */
+    if (s->post_ms) {
+        if (now - s->post_ms < FC_RETRY_MS) return;
         s->post_ms = 0u;
-        s->noeff++;
-        fc_tlog(s, "fc_kick_noeff", s->noeff);
-        fc_tlog(s, "fc_app", fc_app(s));
-        fc_tlog(s, "fc_wake", fc_wake(s));
-        s->due_ms = now + (FC_BACKOFF_MS << (s->noeff - 1u));
-        if (s->noeff >= FC_MAX_NOEFF) fc_tlog(s, "fc_kick_pause", s->kicks);
-        return;
+        if (s->chg_kicks >= FC_CHG_KICKS) {
+            s->noeff = FC_MAX_NOEFF;            /* until Sony's next re-read */
+            fc_tlog(s, "fc_kick_pause", s->kicks);
+            fc_tlog(s, "fc_app", fc_app(s));
+            fc_tlog(s, "fc_wake", fc_wake(s));
+            return;
+        }
     }
     uint32_t sony = fc_kick(s, mode);
-    s->force = 0u;
     s->kicks++;
+    s->chg_kicks++;
     s->kick_ms = now ? now : 1u;
     fc_tlog(s, "fc_kick", (s->kicks << 16) | (sony << 12) | (hw << 8) | (mode & 0xffu));
-    fc_tlog(s, "fc_wake", fc_wake(s));
+    if (s->chg_kicks == 1u) fc_tlog(s, "fc_wake", fc_wake(s));
 }
 
 /* ---------------- on-screen legend ---------------- */
@@ -716,7 +801,7 @@ static __attribute__((noinline)) void fc_leg_step(volatile struct fc_state *s, u
     if (s->osd_va) {
         uint32_t busy = fc_osd_busy((const volatile uint16_t *)(uintptr_t)s->osd_va);
         if (busy != s->leg_busy) { s->leg_busy = busy; fc_tlog(s, "fc_leg_busy", busy); }
-        want = !busy && s->hw_last == FC_HW_OURS;
+        want = s->show && !busy && s->hw_last == FC_HW_OURS;
     }
     s->leg_want = want;
 }
@@ -762,13 +847,14 @@ __attribute__((used)) void fc_tick_cb(void)
     if (s->leg_want) fc_leg_draw(s);
 }
 
-static int fc_fp16(uint32_t fn, const uint8_t *want)
+static int fc_fpn(uint32_t fn, const uint8_t *want, int len)
 {
     const volatile uint8_t *p = (const volatile uint8_t *)(uintptr_t)(fn & ~1u);
-    for (int i = 0; i < 16; i++)
+    for (int i = 0; i < len; i++)
         if (p[i] != want[i]) return 0;
     return 1;
 }
+#define fc_fp16(fn, want) fc_fpn((fn), (want), 16)
 
 static void fc_hub_out(volatile struct fc_state *s)
 {
@@ -786,6 +872,55 @@ static int fc_hub_in(volatile struct fc_state *s)
     return 0;
 }
 
+/* Sony's full-redraw request (UI thread only, outside a render): the Fn menu and our watcher run in the next frame. */
+static void fc_redraw(volatile struct fc_state *s)
+{
+    if (s->redraw_ok) ((void (*)(void))fc_obj_api[7])();
+}
+
+/* One request for the active mode, no waiting; the watcher checks the LCD and asks again if needed. */
+static void fc_request(volatile struct fc_state *s, uint32_t now)
+{
+    uint32_t mode = fc_mode(s), y2 = 0u, y3 = 0u;
+    uint32_t hw = fc_hw(s, mode, &y2, &y3);
+    s->noeff = 0u;
+    s->post_ms = 0u;
+    s->chg_kicks = 0u;
+    s->due_ms = now;
+    s->pend = 1u;
+    s->chg_ms = now ? now : 1u;
+    if (mode < FC_NMODE && hw != FC_HW_OTHER && s->kicks < FC_MAX_KICK) {
+        uint32_t sony = fc_kick(s, mode);
+        s->kicks++;
+        s->chg_kicks = 1u;
+        s->kick_ms = now ? now : 1u;
+        cs_log(FC_LOG, "fc_req", (s->kicks << 16) | (sony << 12) | (hw << 8) | (mode & 0xffu));
+    }
+}
+
+/* What the user picked, v = 0 Off or palette + 1: rewrite the RAM copies and request, never waiting (UI thread). */
+static __attribute__((noinline)) void fc_set(volatile struct fc_state *s, uint32_t v, const char *tag)
+{
+    uint32_t foreign = 0u, bad = 0u, n;
+    s->live = 0u;              /* the watcher never sees a half-written palette */
+    __sync_synchronize();
+    if (v) {
+        n = fc_apply(s, v - 1u, &foreign, &bad);
+        s->pal = v - 1u;
+        s->show = 1u;
+    } else {
+        n = fc_unapply(s, &foreign, &bad);
+        s->show = 0u;
+    }
+    s->sel = v;
+    cs_log(FC_LOG, tag, (v << 24) | ((n & 0xfffu) << 12) | (foreign & 0xfffu));
+    if (bad) cs_log(FC_LOG, "fc_set_bad", bad);
+    fc_request(s, cs_now_ms());
+    __sync_synchronize();
+    s->live = 1u;
+    fc_redraw(s);
+}
+
 static void fc_on(void)
 {
     volatile struct fc_state *s = S;
@@ -795,12 +930,13 @@ static void fc_on(void)
     s->live = 0u;
     s->gfxeng = 0u;
     s->win = s->mode_va = s->vst_va = s->pend_va = s->def_va = s->pnl_va = s->app_va = 0u;
-    s->last_tick = s->due_ms = s->kick_ms = s->post_ms = 0u;
+    s->last_tick = s->due_ms = s->kick_ms = s->post_ms = s->force = 0u;
     s->kicks = s->kick_ok = s->noeff = s->stable = s->tlogs = s->ticks = s->reapply = 0u;
     s->hw_last = 0xffu;
-    s->force = 1u;
     s->leg_ok = s->leg_want = s->leg_busy = s->osd_pa = s->osd_va = s->scan_ms = s->leg_frames = s->leg_ms_max = 0u;
-    uint32_t pal = fc_pal_now();
+    s->sel = s->show = s->chg_kicks = s->pend = s->chg_ms = s->redraw_ok = 0u;
+    uint32_t sel = fc_sel_cfg();
+    s->cfg0_seen = sel;
     if (!fc_fingerprint_ok()) { fc_fail(s, FC_E_FP); return; }
     if (!fc_fp16(fc_obj_api[1], POSTRENDER_FP)) { cs_log(FC_LOG, "fc_pr_fp", 0u); fc_fail(s, FC_E_FP); return; }
     uint32_t lfp = 0u;
@@ -808,6 +944,8 @@ static void fc_on(void)
         if (!fc_fp16(fc_obj_api[2u + i], LEG_FP[i])) lfp |= 1u << i;
     s->leg_ok = lfp == 0u;
     if (lfp) cs_log(FC_LOG, "fc_leg_fp", lfp);   /* legend off; False Color itself still works */
+    s->redraw_ok = (uint32_t)fc_fpn(fc_obj_api[7], REDRAW_FP, 32);
+    if (!s->redraw_ok) cs_log(FC_LOG, "fc_redraw_fp", 0u);   /* no redraw request; the watcher still follows up */
     uint32_t mode = 0u;
     int fl = fc_flags(&mode);
     cs_log(FC_LOG, "fc_flags", ((uint32_t)(fl & 0xff) << 16) | (mode & 0xffffu));
@@ -824,55 +962,43 @@ static void fc_on(void)
         for (uint32_t j = 0u; j < FC_NYC; j++) s->orig_yc[m][j] = *fc_yc(win, m, j);
     }
 
-    /* Chroma first, tables second: a panel set-up landing in between shows grey with Sony's own curve. */
-    uint32_t bad = 0u, n = 0u;
-    for (uint32_t m = 0u; m < FC_NMODE; m++)
-        for (uint32_t j = 0u; j < FC_NYC; j++) {
-            volatile uint8_t *p = fc_yc(win, m, j);
-            if (*p == 0u) continue;
-            *p = 0u;
-            if (*p != 0u) bad++;
-            n++;
+    /* Palette picked: chroma first, tables second (a panel set-up landing in between shows grey with Sony's own
+     * curve). Off: nothing is written until a palette is picked. */
+    uint32_t bad = 0u, foreign = 0u, n = 0u;
+    if (sel) {
+        n = fc_apply(s, sel - 1u, &foreign, &bad);
+        if (bad || foreign) {
+            cs_log(FC_LOG, "fc_rb_bad", (bad << 16) | (foreign & 0xffffu));
+            uint32_t left = fc_restore_all(s, win);
+            if (left) cs_log(FC_LOG, "fc_restore_bad", left);
+            fc_unmap_all(s);
+            fc_fail(s, FC_E_RB);
+            return;
         }
-    for (uint32_t m = 0u; m < FC_NMODE; m++)
-        for (uint32_t c = 0u; c < FC_NCH; c++)
-            for (uint32_t k = 0u; k < FC_NK; k++) {
-                volatile uint16_t *p = fc_rgb(win, m, c, k);
-                uint16_t v = fc_val(s, pal, m, c, k);
-                if (*p == v) continue;
-                *p = v;
-                if (*p != v) bad++;
-                n++;
-            }
-    __sync_synchronize();
-    if (bad) {
-        cs_log(FC_LOG, "fc_rb_bad", bad);
-        uint32_t left = fc_restore_all(s, win);
-        if (left) cs_log(FC_LOG, "fc_restore_bad", left);
-        fc_unmap_all(s);
-        fc_fail(s, FC_E_RB);
-        return;
+        s->pal = sel - 1u;
+        s->show = 1u;
     }
+    s->sel = sel;
     void *(*get_inst)(void) = (void *(*)(void))fc_obj_api[0];
     s->gfxeng = (uint32_t)(uintptr_t)get_inst();
-    s->pal = pal;
     s->armed = 1u;
-    uint32_t took = 0u;
-    if (s->gfxeng) (void)fc_sync(s, FC_HW_OURS, FC_ON_TRIES, "fc_on_kick", 0u, &took);
-    if (took) s->force = 0u;   /* Sony took a direct request: no forced watcher request over ours */
     if (!s->gfxeng || !fc_hub_in(s)) {
         cs_log(FC_LOG, "fc_hub_err", s->gfxeng);
         uint32_t left = fc_restore_all(s, win);
         if (left) cs_log(FC_LOG, "fc_restore_bad", left);
-        if (s->gfxeng) (void)fc_sync(s, FC_HW_STOCK, FC_OFF_TRIES, "fc_off_kick", 0u, &took);
+        uint32_t took = 0u;
+        if (s->gfxeng && sel) (void)fc_sync(s, FC_HW_STOCK, FC_OFF_TRIES, "fc_off_kick", 0u, &took);
         s->gfxeng = 0u;
+        s->show = 0u;
         fc_unmap_all(s);
         fc_fail(s, FC_E_HUB);
         return;
     }
-    cs_log(FC_LOG, "fc_on", (pal << 24) | ((mode & 0xffu) << 16) | (n & 0xffffu));
+    if (sel) { fc_request(s, cs_now_ms()); fc_redraw(s); }
+    cs_log(FC_LOG, "fc_on", (sel << 24) | ((mode & 0xffu) << 16) | (n & 0xffffu));
 }
 
+/* MODS OFF: watcher out, Sony's originals back, the LCD checked (and asked) before the maps go. */
 static void fc_off(void)
 {
     volatile struct fc_state *s = S;
@@ -882,29 +1008,9 @@ static void fc_off(void)
     }
     fc_hub_out(s);
     if (!fc_map_all(s)) { cs_log(FC_LOG, "fc_off_map", 0u); return; }   /* stays armed: a later OFF/ON can retry */
-    uint32_t win = s->win;
-    uint32_t restored = 0u, foreign = 0u, bad = 0u;
-    /* Tables first, chroma second: a panel set-up landing in between shows grey with Sony's own curve. */
-    for (uint32_t m = 0u; m < FC_NMODE; m++)
-        for (uint32_t c = 0u; c < FC_NCH; c++)
-            for (uint32_t k = 0u; k < FC_NK; k++) {
-                volatile uint16_t *p = fc_rgb(win, m, c, k);
-                uint16_t cur = *p, o = s->orig_rgb[m][c][k];
-                if (cur == o) continue;
-                if (!fc_is_ours(s, m, c, k, cur)) { foreign++; continue; }
-                *p = o;
-                if (*p != o) bad++; else restored++;
-            }
-    for (uint32_t m = 0u; m < FC_NMODE; m++)
-        for (uint32_t j = 0u; j < FC_NYC; j++) {
-            volatile uint8_t *p = fc_yc(win, m, j);
-            uint8_t cur = *p, o = s->orig_yc[m][j];
-            if (cur == o) continue;
-            if (cur != 0u) { foreign++; continue; }
-            *p = o;
-            if (*p != o) bad++; else restored++;
-        }
-    __sync_synchronize();
+    uint32_t foreign = 0u, bad = 0u;
+    uint32_t restored = fc_unapply(s, &foreign, &bad);
+    s->show = 0u;
     cs_log(FC_LOG, "fc_off", (restored << 16) | (foreign & 0xffffu));
     cs_log(FC_LOG, "fc_stats", (s->kicks << 16) | (s->kick_ok & 0xffffu));
     cs_log(FC_LOG, "fc_stats2", (s->reapply << 16) | (s->ticks & 0xffffu));
@@ -926,56 +1032,44 @@ static void fc_off(void)
     }
     fc_unmap_all(s);
     s->armed = 0u;
+    s->sel = 0u;
 }
 
-/* Submenu value changed while the mod is enabled (loader reason 2). */
+/* Submenu value changed while the mod is enabled (loader reason 2). The loader rewrites every option byte from its
+ * own copy, so byte 0 counts as a palette change only when it differs from what the loader last wrote: a palette
+ * picked on the Fn tile survives a legend change in MODS. */
 __attribute__((used)) void fc_cfg(int reason)
 {
     volatile struct fc_state *s = S;
-    uint32_t np = fc_pal_now();
-    cs_log(FC_LOG, "fc_cfg", ((uint32_t)reason << 16) | ((s->pal & 0xffu) << 8) | np);
+    uint32_t c0 = fc_sel_cfg();
+    cs_log(FC_LOG, "fc_cfg", ((uint32_t)reason << 16) | ((s->sel & 0xffu) << 8) | c0);
     if (s->magic != FC_MAGIC || !s->armed || !s->win) return;
-    if (np == s->pal) return;   /* only the legend option changed: the watcher picks it up, nothing to re-apply */
-    fc_hub_out(s);
-    uint32_t foreign = 0u, bad = 0u;
-    uint32_t n = fc_apply(s, np, &foreign, &bad);
-    s->pal = np;
-    s->noeff = 0u;
-    s->post_ms = 0u;
-    cs_log(FC_LOG, "fc_cfg_done", (n << 16) | (foreign & 0xffffu));
-    if (bad) cs_log(FC_LOG, "fc_cfg_bad", bad);
-    uint32_t took = 0u;
-    (void)fc_sync(s, FC_HW_OURS, FC_ON_TRIES, "fc_cfg_kick", 1u, &took);
-    /* the LCD may still show the old palette: if Sony didn't take it, the watcher re-applies even over ours */
-    s->force = took ? 0u : 1u;
-    s->due_ms = cs_now_ms();
-    if (!fc_hub_in(s)) cs_log(FC_LOG, "fc_hub_err", s->gfxeng);
+    if (c0 == s->cfg0_seen) return;   /* only the legend option changed: the watcher picks it up */
+    s->cfg0_seen = c0;
+    if (c0 != s->sel || (c0 && !s->show)) fc_set(s, c0, "fc_cfg_set");
 }
 
-/* Fn tile (FnTiles: Drive Mode tile in movie mode). 0 = Off, 1.. = palette + 1. Called by Sony's Fn menu on its UI
- * thread, the same thread as MODS ON/OFF and the submenu, so it never overlaps fc_on / fc_off / fc_cfg. "Off" runs
- * the full OFF (Sony's tables back); a palette runs the full ON, or the submenu path when already on. */
+/* Fn tile (FnTiles: Drive Mode tile in movie mode), value 0 = Off, 1.. = palette + 1. Called by Sony's Fn menu on its
+ * UI thread, the same thread as MODS ON/OFF and the submenu, so it never overlaps fc_on / fc_off / fc_cfg. Never
+ * waits: Off puts Sony's tables back and keeps the mod ON, ready for the next pick. */
 __attribute__((used)) int fc_tile_get(void)
 {
     volatile struct fc_state *s = S;
-    return (s->magic == FC_MAGIC && s->armed) ? (int)fc_pal_now() + 1 : 0;
+    return (s->magic == FC_MAGIC && s->armed && s->sel <= FC_NPAL) ? (int)s->sel : 0;
 }
 
 __attribute__((used)) int fc_tile_set(int v)
 {
     volatile struct fc_state *s = S;
     if (v < 0 || v > (int)FC_NPAL) return 0;
-    uint32_t armed = s->magic == FC_MAGIC && s->armed;
+    uint32_t armed = s->magic == FC_MAGIC && s->armed && s->win;
     cs_log(FC_LOG, "fc_tile", ((uint32_t)v << 8) | armed);
-    if (v == 0) {
-        if (armed) fc_off();
+    if (!armed) return 0;
+    if ((uint32_t)v == s->sel && (v ? (s->show && s->pal == (uint32_t)v - 1u) : !s->show)) {
+        if (s->pend) fc_redraw(s);   /* same pick again while the LCD catches up: one more redraw, no request */
         return 1;
     }
-    uint32_t p = (uint32_t)v - 1u;
-    if (armed && p == s->pal && CFG(0) == p) return 1;
-    CFG(0) = (uint8_t)p;   /* the MODS submenu shows the same palette */
-    if (armed) fc_cfg(3);
-    else fc_on();
+    fc_set(s, (uint32_t)v, "fc_tile_set");
     return 1;
 }
 

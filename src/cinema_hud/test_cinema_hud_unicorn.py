@@ -45,6 +45,8 @@ OBJ_END_SC     = LIVE_OBJ + 0x61211e
 OBJ_FILL_RECT  = LIVE_OBJ + 0x812344
 
 POSTRENDER_FP = bytes.fromhex("90f83132b0b5054600af9bb1d0f82c32")
+OBJ_REDRAW = LIVE_OBJ + 0x5e1320   # GraphicsEngine full-redraw request (32-byte fingerprint)
+REDRAW_FP = bytes.fromhex("98b500af1ef72ce5044640b100f1740024f276fa48f209fc012384f8243298bd")
 
 LR_SENT = 0x500ff000
 PLANE_PA, PLANE2_PA = 0xfe33a000, 0xfe3d0000
@@ -66,7 +68,7 @@ def guide_rect(gid):
 
 
 class Cam:
-    def __init__(self, cfg=None, isrec_fp=True, postrender_fp=True, existing_cb=0, in_scene=0):
+    def __init__(self, cfg=None, isrec_fp=True, postrender_fp=True, existing_cb=0, in_scene=0, redraw_fp=True):
         raw = MOD.read_bytes()
         (self.magic, ver, self.flags, name, csz, fnv, self.bss_size, self.on_off, self.off_off,
          self.nh) = struct.unpack_from("<III32sIIIIII", raw, 0)
@@ -117,6 +119,8 @@ class Cam:
         uc.mem_write(MOD_BASE, bytes(code))
         uc.mem_write(ISREC, ISREC_FP if isrec_fp else b"\x70\x47" * 8)
         uc.mem_write(OBJ_POSTRENDER, POSTRENDER_FP if postrender_fp else b"\x70\x47" * 8)
+        uc.mem_write(OBJ_REDRAW, REDRAW_FP if redraw_fp else b"\x70\x47" * 16)
+        self.redraws = 0
         uc.mem_write(GFXENG_VA + 0x22c, struct.pack("<I", existing_cb))
         uc.mem_write(CANVAS_VA + 0x404, bytes([in_scene]))
         uc.mem_write(LR_SENT & ~0xfff, b"\0")
@@ -143,6 +147,11 @@ class Cam:
         for fn_addr in (OBJ_GET_INST, OBJ_GET_CANVAS, OBJ_SET_SCISS, OBJ_BEGIN_SC, OBJ_END_SC, OBJ_FILL_RECT):
             uc.hook_add(UC_HOOK_CODE, self._obj_api, begin=fn_addr, end=fn_addr + 1)
         uc.hook_add(UC_HOOK_MEM_WRITE_PROT, self._wr_prot)
+        uc.hook_add(UC_HOOK_CODE, self._redraw, begin=OBJ_REDRAW, end=OBJ_REDRAW + 1)
+
+    def _redraw(self, uc, addr, size, ud):
+        self.redraws += 1
+        uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
 
     def submenu(self):
         raw, p = self.raw, self.smnu_pos
@@ -298,10 +307,12 @@ class TestCinemaHudGpu(unittest.TestCase):
         c = Cam()
         self.assertEqual(c.name, "Cinema HUD")
         self.assertEqual(c.nh, 0)  # zero .text hooks!
-        self.assertEqual(len(c.relocs), 8)
+        self.assertTrue(c.flags & 8, "auto-on: the loader switches it ON when the pack loads")
+        self.assertEqual(len(c.relocs), 9)
         libs = [lib for _, lib, _ in c.relocs]
         self.assertEqual(libs.count("viewUnified2.so"), 1)
-        self.assertEqual(libs.count("libObj.so"), 7)
+        self.assertEqual(libs.count("libObj.so"), 8)
+        self.assertIn(0x068a1321, [old for _, _, old in c.relocs], "full-redraw request")
         m, cfg_off, cfg_call, items = c.submenu()
         self.assertEqual(m, 0x554e4d53)
         self.assertEqual(cfg_off, 0)
@@ -485,7 +496,7 @@ class TestCinemaHudGpu(unittest.TestCase):
         self.assertEqual(getattr(c, "clone_calls", 0), 0)
 
     def test_12_fn_tile_mailbox(self):
-        """FnTiles' Flash Mode tile (movie mode) = Social Guide option, through the PRH1 hub mailbox."""
+        """FnTiles' Flash Mode tile (movie mode) = Social Guide, through the PRH1 hub mailbox."""
         c = Cam(cfg=[0, 0, 0], in_scene=0)
         c.call("hud_life", 1)
         cb, _ = c.ge_slot()
@@ -496,29 +507,59 @@ class TestCinemaHudGpu(unittest.TestCase):
         self.assertEqual(rd(mb + 20), (MOD_BASE + SYMS["symbols"]["hud_tile_set"]) | 1)
         self.assertEqual((rd(mb + 8), rd(mb + 12)), (0, 0), "False Color's tile untouched")
         self.assertEqual(c.call("hud_tile_get"), 0)
-        for v, gid in ((3, 6), (1, 4), (2, 5)):
+        c.now_ms += 100
+        c.call("hud_step", c.now_ms)                  # plane shown, no menu
+        for n, (v, gid) in enumerate(((3, 6), (1, 4), (2, 5))):
             self.assertEqual(c.call("hud_tile_set", v), 1)
+            self.assertEqual(c.redraws, n + 1, "Sony asked to redraw the whole screen")
             self.assertEqual(c.call("hud_tile_get"), v)
-            self.assertEqual(c.uc.mem_read(c.bss + 2, 1)[0], v, "MODS submenu shows the same guide")
-            c.now_ms += 100
-            c.call("hud_step", c.now_ms)
+            self.assertEqual(c.uc.mem_read(c.bss + 2, 1)[0], 0, "the loader's submenu byte is left alone")
             c.gfx_events.clear()
-            c.post_render()
+            c.post_render()                           # the very next frame, no step in between
             rects = [e for e in c.gfx_events if e[0] == "rect"]
+            self.assertEqual(len(rects), 4, "only the new guide")
             gx, gy, gw, gh = guide_rect(gid)
             self.assertEqual(rects[0], ("rect", COL_YELLOW, (gx, gy, gw, 2)), v)
+        self.assertEqual(c.call("hud_tile_set", 2), 1)
+        self.assertEqual(c.redraws, 3, "same guide: no redraw")
         self.assertEqual(c.call("hud_tile_set", 4), 0)
         self.assertEqual(c.call("hud_tile_set", 0xffffffff), 0)
         self.assertEqual(c.call("hud_tile_get"), 2)
         self.assertEqual(c.call("hud_tile_set", 0), 1)
-        c.now_ms += 100
-        c.call("hud_step", c.now_ms)
         c.gfx_events.clear()
         c.post_render()
-        self.assertFalse([e for e in c.gfx_events if e[0] == "rect"], "Off: no guide")
+        self.assertFalse([e for e in c.gfx_events if e[0] == "rect"], "Off: no guide, at once")
         c.call("hud_life", 0)
         self.assertEqual((rd(mb + 16), rd(mb + 20)), (0, 0), "MODS OFF greys the tile")
         self.assertEqual(c.call("hud_tile_get"), 0)
+        self.assertEqual(c.call("hud_tile_set", 1), 0, "OFF: picks refused")
+
+    def test_13_mods_change_keeps_the_tile_guide(self):
+        c = Cam(cfg=[2, 0, 0], in_scene=0)
+        c.call("hud_life", 1)
+        c.call("hud_tile_set", 3)
+        c.set_cfg([1, 0, 0])                          # Red Frame changed in MODS: loader rewrites all bytes
+        c.call("hud_cfg", 2)
+        self.assertEqual(c.call("hud_tile_get"), 3, "the tile's guide survives")
+        c.set_cfg([1, 0, 2])                          # Social Guide changed in MODS: MODS wins
+        r = c.redraws
+        c.call("hud_cfg", 2)
+        self.assertEqual(c.call("hud_tile_get"), 2)
+        self.assertEqual(c.redraws, r + 1)
+
+    def test_14_redraw_fingerprint_mismatch_never_calls_it(self):
+        c = Cam(cfg=[0, 0, 0], in_scene=0, redraw_fp=False)
+        c.call("hud_life", 1)
+        self.assertIn("hud_redraw_fp", [l[0] for l in c.log] if c.log and isinstance(c.log[0], tuple) else
+                      " ".join(map(str, c.log)))
+        c.now_ms += 100
+        c.call("hud_step", c.now_ms)
+        self.assertEqual(c.call("hud_tile_set", 1), 1)
+        self.assertEqual(c.redraws, 0)
+        c.gfx_events.clear()
+        c.post_render()
+        gx, gy, gw, gh = guide_rect(4)
+        self.assertEqual([e for e in c.gfx_events if e[0] == "rect"][0], ("rect", COL_YELLOW, (gx, gy, gw, 2)))
 
 
 if __name__ == "__main__":

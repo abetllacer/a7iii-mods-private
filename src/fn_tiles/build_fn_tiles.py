@@ -134,7 +134,7 @@ def main():
     run([RE_PYTHON, "-m", "ziglang", "ld.lld", "--build-id=none", "-T", str(MOD_LD), str(obj_c), str(obj_s),
          str(obj_d), "-o", str(elf_out)])
     cmd = [RE_PYTHON, "-m", "tools.research.pack_mod_v2", "--elf", str(elf_out), "--name", "Fn Tiles",
-           "--on", "fnt_life", "--off", "fnt_life", "--bss", str(BSS), "--reloc-layout", str(REF_LAYOUT),
+           "--on", "fnt_life", "--off", "fnt_life", "--bss", str(BSS), "--auto-on", "--reloc-layout", str(REF_LAYOUT),
            "--out", str(mod_out)]
     for h in HOOKS:
         cmd += ["--hook", h]

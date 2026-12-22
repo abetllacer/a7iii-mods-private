@@ -10,6 +10,7 @@
  *   [4] +0x6120e9 Thumb  ux_begin_scene(const void *clear_or_null)         } red frame with (camera-verified
  *   [5] +0x61211f Thumb  ux_end_scene()                                    } 2026-12-17); each has a 16-byte
  *   [6] +0x812345 Thumb  GraphicsContext3DOGL::fillRect(canvas, const CColor *, const Rect16 *)  fingerprint
+ *   [7] +0x5e1321 Thumb  GraphicsEngine full-redraw request (no symbol; called by updateResource), 32-byte fingerprint
  * Same table as LV Probe / Cinema HUD: False Color's watcher runs in the shared PRH1 postRender hub (slot 5). */
 .balign 4
 .global fc_obj_api
@@ -22,5 +23,6 @@ fc_obj_api:
     .word 0x068d20e9
     .word 0x068d211f
     .word 0x06ad2345
+    .word 0x068a1321
 
 .section .note.GNU-stack,"",%progbits

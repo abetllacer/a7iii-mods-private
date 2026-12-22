@@ -89,14 +89,14 @@ def main():
     run([RE_PYTHON, "-m", "ziglang", "ld.lld", "--build-id=none", "-T", str(MOD_LD), str(obj_c), str(obj_s),
          str(obj_d), "-o", str(elf_out)])
     cmd = [RE_PYTHON, "-m", "tools.research.pack_mod_v2", "--elf", str(elf_out), "--name", "Cinema HUD",
-           "--on", "hud_life", "--off", "hud_life", "--bss", str(BSS),
+           "--on", "hud_life", "--off", "hud_life", "--bss", str(BSS), "--auto-on",
            "--submenu-bss-off", "0", "--submenu-cfg", "hud_cfg",
            "--reloc-layout", str(REF_LAYOUT), "--out", str(mod_out)]
     for item in SUBMENU:
         cmd += ["--submenu-item", item]
     meta = json.loads(run(cmd, cwd=BIONZ_ROOT))
     relocs = meta.get("reloc_words", [])
-    assert len(relocs) == 8, f"expected 8 relocated words (1 viewUnified2 + 7 libObj), got {relocs}"
+    assert len(relocs) == 9, f"expected 9 relocated words (1 viewUnified2 + 8 libObj), got {relocs}"
     syms = symbols(elf_out)
     missing = [e for e in EXPORTS if e not in syms]
     assert not missing, f"symbols missing: {missing}"

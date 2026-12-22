@@ -81,7 +81,7 @@ def load_mod():
         relocs.append((e & 0xFFFFFF, libs[e >> 24], struct.unpack_from("<I", code, e & 0xFFFFFF)[0]))
         pos += 4
     pos += 4
-    return dict(name=name.split(b"\0")[0].decode(), bss=bss, on=on_off, off=off_off, hooks=hooks, code=code,
+    return dict(name=name.split(b"\0")[0].decode(), flags=flags, bss=bss, on=on_off, off=off_off, hooks=hooks, code=code,
                 relocs=relocs, tail=raw[pos:])
 
 
@@ -398,6 +398,7 @@ class TestFnTiles(unittest.TestCase):
     def test_01_mod_file(self):
         m = load_mod()
         self.assertEqual(m["name"], "Fn Tiles")
+        self.assertTrue(m["flags"] & 8, "auto-on: the loader switches it ON when the pack loads")
         self.assertEqual(m["on"], SYMS["symbols"]["fnt_life"] | 1)
         self.assertEqual([h[0] for h in m["hooks"]], [SETTEXT, ICONFN])
         for t, orig, _, _ in m["hooks"]:   # original bytes in the mod = firmware bytes

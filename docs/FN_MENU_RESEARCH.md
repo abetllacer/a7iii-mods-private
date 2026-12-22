@@ -389,3 +389,25 @@ All `viewUnified4` offsets (FW 4.04).
   reads for the tile icons) goes through `view+0x13c`. a4 patches that instance as well.
 
 Source, tests and camera steps: `src/fn_tiles/README.md`.
+
+## 14. Speed and default ON (2026-12-22, after camera test 4: a4 works but slow; static + emulator)
+
+- **Loader auto-on** (`core.c`, `SMOD_V2_FLAG_AUTO_ON`): the first rescan that lists a mod file with flag 8 switches
+  it ON (`ml_log("auto_on", …)`). That rescan runs right after the pack loads and on each MENU open. A mod the owner
+  turns OFF stays "known" and is not switched ON again until the next pack load. a5 sets the flag on FnTiles,
+  FalseColor and CinemaHUD. It is pack-load time, not camera power-on: there is still no boot persistence.
+- **Why False Color was slow** (v2.10, log `fc_off_stuck`, `fc_app 00020002`, `fc_wake 01010100`): av-cam's VPH
+  commit (`0x63a53028`) queues the block and wakes the display task (`set_flg(10,1)`) only in some states; the task
+  (`0x63a8209c`) sits in its frame loop (`0x63a82164`) once both ready words are 1. v2.10 slept on Sony's UI thread up
+  to 3 × 700 ms per change waiting for the LCD; the apply did not land during the sleep. Working hypothesis: the VPH
+  frame loop advances with UI/OSD presents, so blocking the UI thread delays the very apply we wait for. v2.11 never
+  sleeps on a pick.
+- **Exact check of what the LCD shows**: the panel's table registers (`0xF3445400 + c*0x50`, 17 words, two 11-bit
+  entries per word) equal the active mode's RAM tables on the LCD (LV Probe run 2). v2.11 compares them read-only to
+  know the chosen palette (not just "some false colour") is on screen.
+- **Sony's full-redraw request**: libObj `+0x5e1320` (no symbol; called from `GraphicsEngine::updateResource`
+  `0x5e1b67` and two other places): `getInstance()`, `addFullScreen(gfxeng+0x74)`, then `gfxeng[0x224] = 1`.
+  32-byte fingerprint `98b500af…98bd`. Called only on the UI thread outside a render (tile / MODS callbacks).
+- **Render rate**: Cinema HUD's `hud_pr` counters show about 1.4–2 renders/s in idle movie standby, about 10/s while
+  the user moves through menus. So the HUD's postRender-driven state can lag a pick by a frame; v2.x HUD now reads
+  the guide at draw time.
