@@ -160,6 +160,23 @@ frame (`hud_pr 00f200f2` = 242 / 242 in 10 s). So the a17 restart did not come b
 tile presses; the only code change on that path was dropping the two /dev/mem reads from each tile press. Owner
 confirmed on the LCD: the grid fills the taller picture and no longer blinks.
 
+### Picture at the top, like photo mode (designed, not built)
+
+Sony's 3:2 bar function `0x63A6E918` (LCD, display type 0) reads the placement at info +8: 9 = top (photo mode:
+bottom = 2 × H/18 = 52 on 640 × 480, top 0), 1 = centred (top = bottom = H/18 = 26), 0xa = a special 800 × 600 case,
+anything else = no bars. Movie mode is placement 1, so with the a8 site it gets 26/26. A second 4-byte change makes
+placement 1 take the placement-9 path:
+
+    0x63A6E92A  3b d1  bne 0x63A6E9A4   ->  12 d0  beq 0x63A6E952   (centred -> the top code)
+    0x63A6E92C  40 8a  ldrh r0,[r0,#0x12] -> 3a e0  b   0x63A6E9A4   (other placements still leave with no bars)
+
+8-byte context `012b3bd1408a1221` from 0x63A6E928 is unique in av-cam. Either half written alone is valid code (only
+margins differ), so the write order cannot leave a broken instruction. Unicorn on the real 4.04 code, every display
+type 0–2 × aspect 0–3 × placement 0–11 × 4 rasters: the change touches **only display type 0, placement 1**:
+16:9 with a8 → 0/52, 428 rows (was 26/26); a 3:2 centred picture → 0/52 too (stock 26/26). Photo mode (placement 9),
+4:3, the other display types and placement 0xa are unchanged. Cinema HUD would need a top variant of the desqueezed
+geometry (picture rows 0..427).
+
 **Camera test a17** (test pack `experimental/fntiles_update`, LCD only):
 1. Battery out and in. Camera on, Record Setting XAVC S 4K 24p, dial on **Movie**.
 2. Load the pack, then press **MENU** once and close it.
