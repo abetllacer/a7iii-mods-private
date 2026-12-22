@@ -46,6 +46,32 @@ as LV Desqueeze. Not solved; nothing in pack a15 changes it.
   registers that av-cam's own driver reads and writes back (input pages and the LCD panel page; not the viewfinder
   page), logged whenever they settle on new values. Camera steps in `src/lcd_check/README.md`.
 
+### LCD Check result (camera, 2026-12-22 16:58, log `experimental/fntiles_update/camera_logs/20261222_165836`)
+
+Run: Open Gate ON in photo mode, then photo live view → movie live view (one clip) → menu. 5 snapshots, no errors.
+The LCD picture window is set by these registers (photo → movie):
+
+| Register | Photo | Movie | Meaning |
+|---|---|---|---|
+| `0xF3445008` | `00000034` | `003c003c` | margins, top << 16 \| bottom: photo 0 / 52, movie 60 / 60 |
+| `0xF3445014` | `00260026` | `00620062` | first picture row (38 + top margin) |
+| `0xF3445018` | `01d201d2` | `01ca01ca` | last row (518 − bottom margin): photo 428 rows, movie 360 rows |
+| `0xF3445040/44` | `01d20027` | `01ca0063` | the same window again (last, first + 1) |
+| `0xF3440430` | `01ac0280` | `01680140` | scaler output height: photo 428, movie 360 |
+| `0xF3440420`, AIF ch0 `+0x2c` | 570 lines | 540 lines | live picture coming in: photo 3:2, movie 16:9 |
+| `0xF3445168/70` | `000101ac` | `003d01a4` | an overlay area in panel rows: photo 1..428, movie 61..420 |
+
+- The photo picture sits at the **top** of the LCD (rows 0..427) with Sony's 52-row info strip below it, not at
+  row 26 as the HUD geometry assumed. Movie is centred: rows 60..419.
+- The movie live picture is 16:9 (540 lines) and is scaled into 360 rows. A desqueezed Open Gate view needs Sony
+  to program a 428-row window (margins 26 / 26) and scaler height 428 for movie. These are hardware registers:
+  they are not written directly (rule). The way in is the value Sony starts from.
+- Writers (offline): `0x63d7ebd6` writes `0x5008/0x5014/0x5018` from a struct (`+0xc/+0xe` margins,
+  `+0x10..+0x16` rows); it is filled by `0x63a741a0` (first row = margin + base, base table copied by
+  `0x63a7a8b0`), called from `0x63d7cb46` ← `0x63d7ce9c` (layout top level), whose margin struct (`sp+0x10c`)
+  is filled by the layout routine `0x635da380`. `0x63a4d258` writes `0xF3440430` (caller `0x63d7d9e8`). Where the
+  movie margin of 60 is chosen is **not found yet**.
+
 ## a7: power-on repair (2026-12-22, pack a14, camera-confirmed)
 
 **Camera run a14 (2026-12-22 16:11, log `camera_logs/20261222_161118`, clips C0028–C0031): works.** ON from

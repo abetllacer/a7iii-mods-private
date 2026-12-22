@@ -1,7 +1,8 @@
 # LCD Check (experimental, read-only)
 
-**Status:** built and emulator-tested (12/12) on 2026-12-22. Not camera-tested. Only in the Fn Tiles test pack a16
-(`experimental/fntiles_update`), never in a stable pack.
+**Status:** built and emulator-tested (12/12) on 2026-12-22. **Camera run OK** (2026-12-22 16:58, 5 snapshots,
+photo → movie with Open Gate on; results in `src/opengate_7m3/README.md`, "LCD Check result"). Only in the Fn Tiles
+test pack a16 (`experimental/fntiles_update`), never in a stable pack.
 
 ## Why
 
