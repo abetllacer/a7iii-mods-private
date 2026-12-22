@@ -28,7 +28,7 @@ sys.path.insert(0, str(ROOT))
 import build_custom_pack as bcp  # noqa: E402
 
 OUT = ROOT / "experimental" / "fntiles_update"
-VERSION = "fntiles-test-a6"
+VERSION = "fntiles-test-a7"
 BASE = ROOT / "experimental" / "final_update"
 BASE_TAR_SHA = "eab022e2c911c4cfce109585407108c1d3bc2b2e14a6b7c5fec1350bbc1f5cdc"
 CINEMA = ROOT / "experimental" / "cinema_update"
@@ -41,7 +41,7 @@ REPLACE = {   # name: (build output, pinned sha, sha of the final build's copy)
                       "31c671641382f3a27820bce6b88467cdf9a0801a09c01c5fbb6a1e0cbe2a642b"),
 }
 ADD = ("FnTiles.mod", ROOT / "src" / "fn_tiles" / "build" / "FnTiles.mod",
-       "d9255fc18a05a363ea19bc60e65bf466958e881e7219609e15fb897c6976c4f0")   # a5: a4 + switched ON at pack load
+       "676736b0ed5fe5bfd02bd8f7031228243e291690e8c9852af66d769632f8a4f9")   # a7: a5 + a6400-style colour icons
 DROP = "NoTvNag.mod"
 V2_MAX_MODS = 12                   # mlv2 core.c V2_MAX_MODS
 PROD = ["MLV2.TAR", "libJit.so", "manifest.json", "run_a7m3_ram_test.py"]
@@ -150,7 +150,7 @@ def main():
     (OUT / "run_a7m3_ram_test.py").write_text(runner)
     lines = ["EXPERIMENTAL Fn Tiles test pack (final build + Fn Tiles; False Color and Cinema HUD with the Fn tile"
              " mailbox). Not a release.",
-             "camera: Fn Tiles a5 works (ON at pack load; False Color sometimes lags); a6 (False Color v2.12) not camera-tested",
+             "camera: Fn Tiles a6 works (False Color picks 20-225 ms); a7 (colour icons) not camera-tested",
              f"left out for this test only: {DROP} (loader limit {V2_MAX_MODS} mods)",
              f"base: experimental/final_update/MLV2.TAR {BASE_TAR_SHA}",
              f"MLV2.TAR  {len(tar)} B  {tsha}", f"libJit.so {len(lj)} B  {sha(lj)}", f"mods: {n_mods}"]

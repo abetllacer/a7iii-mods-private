@@ -1,9 +1,9 @@
 EXPERIMENTAL Fn Tiles test pack (final build + Fn Tiles; False Color and Cinema HUD with the Fn tile mailbox). Not a release.
-camera: Fn Tiles a5 works (ON at pack load; False Color sometimes lags); a6 (False Color v2.12) not camera-tested
+camera: Fn Tiles a6 works (False Color picks 20-225 ms); a7 (colour icons) not camera-tested
 left out for this test only: NoTvNag.mod (loader limit 12 mods)
 base: experimental/final_update/MLV2.TAR eab022e2c911c4cfce109585407108c1d3bc2b2e14a6b7c5fec1350bbc1f5cdc
-MLV2.TAR  368640 B  becae5586ce530d48c575666f8e61b86e3f8920397f057df04a46b2aee1926b3
-libJit.so 17116 B  f30cf9e024d553331207d0a473d43bad14a7b4d43bdd469ccfafb25408483e21
+MLV2.TAR  378880 B  e8b30279bdeb6d3e648e5c4f987676ea64258d3dd21e60ea42b864f8920379a4
+libJit.so 17116 B  0cedd4b3460f26a213fdd5e9eb12b94e298f8291f54f33955434ba48b8f4c970
 mods: 12
   Pro422Advanced.mod     Pro 422 Advanced          6220 B  39aac775fcbbf110  hooks []
   CinemaHUD.mod          Cinema HUD                5976 B  17202c943d70515c  hooks []
@@ -16,4 +16,4 @@ mods: 12
   ModsTabLook.mod        Mods Tab Look             1996 B  d3c6cf786da79235  hooks ['0x06ad59fe']
   OpenGate7M3.mod        Open Gate 3:2            49244 B  7429210bf237daa7  hooks ['0x055cf464', '0x065140fa', '0x06562da4', '0x07e06914']
   FalseColor.mod         False Color              13452 B  00bf3ad32ca0aa9f  hooks []
-  FnTiles.mod            Fn Tiles                 13980 B  d9255fc18a05a363  hooks ['0x063cdcc4', '0x06ad5a7c']
+  FnTiles.mod            Fn Tiles                 15428 B  676736b0ed5fe5bf  hooks ['0x063cdcc4', '0x06ad5a7c']

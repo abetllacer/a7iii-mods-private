@@ -111,6 +111,7 @@ FONT = {
 }
 W, H, VIS = 80, 60, 70          # declared width 80 (rows padded to 16 px), visible 70x60 like Sony's Fn icons
 WHITE, GREY, DIM = (255, 255, 255), (150, 150, 150), (110, 110, 110)
+TEAL = (0, 215, 190)            # guide crop lines, as on the a6400 Fn tile
 PAL_STRIPS = {
     "off": [DIM],
     "rec709": [(128, 0, 160), (0, 96, 255), (128, 128, 128), (0, 200, 0), (255, 128, 192), (255, 230, 0), (230, 0, 0)],
@@ -156,24 +157,51 @@ def rect(px, x0, y0, w, h, col, t=2):
                 px[y * W + x] = col
 
 
+def fill(px, x0, y0, w, h, col):
+    for y in range(y0, y0 + h):
+        for x in range(x0, x0 + w):
+            px[y * W + x] = col
+
+
+def lift(c, k=0.18):
+    """Lighten a palette colour a little so dark bars stay readable on the dark and the orange tile."""
+    return tuple(min(255, round(v + (255 - v) * k)) for v in c)
+
+
+def dashed_vline(px, x, y0, h, col, t=2, on=4, off=2):
+    for y in range(y0, y0 + h):
+        if (y - y0) % (on + off) < on:
+            for dx in range(t):
+                px[y * W + x + dx] = col
+
+
 def icon_pixels(kind, label):
+    """a6400-style tiles: a white frame with the palette's colour bars (False Color), or a 16:9 frame with teal
+    dashed crop lines and a centre cross (Guides); the choice in white below, like Sony's own Fn icons."""
     px = [0] * (W * H)
     if kind[0] == "fc":
-        draw_text(px, "FC", (VIS - text_w("FC", 3)) // 2, 4, 3, rgba4444(WHITE))
-        strip = PAL_STRIPS[kind[1]]
-        x0, x1 = 8, 62
-        for x in range(x0, x1):
-            c = strip[(x - x0) * len(strip) // (x1 - x0)]
-            for y in range(29, 35):
-                px[y * W + x] = rgba4444(c)
-        draw_text(px, label, (VIS - text_w(label, 2)) // 2, 41, 2, rgba4444(WHITE))
+        fx, fy, fw, fh, t = 7, 2, 56, 36, 3
+        if kind[1] == "off":
+            bars = [(70, 70, 70), (100, 100, 100), (130, 130, 130), (160, 160, 160), (190, 190, 190)]
+        else:
+            bars = [lift(c) for c in PAL_STRIPS[kind[1]]]
+        ix, iw = fx + t, fw - 2 * t
+        for x in range(ix, ix + iw):
+            fill(px, x, fy + t, 1, fh - 2 * t, rgba4444(bars[(x - ix) * len(bars) // iw]))
+        rect(px, fx, fy, fw, fh, rgba4444(WHITE if kind[1] != "off" else GREY), t)
+        draw_text(px, label, (VIS - text_w(label, 2)) // 2, 44, 2, rgba4444(WHITE))
     else:
-        rect(px, 3, 3, 64, 36, rgba4444(GREY))
+        fx, fy, fw, fh = 3, 2, 64, 36
+        rect(px, fx, fy, fw, fh, rgba4444(WHITE if kind[1] else GREY), 2)
         if kind[1]:
             a, b = kind[1]
-            h = 36
-            w = max(6, round(h * a / b))
-            rect(px, 3 + (64 - w) // 2, 3, w, h, rgba4444(WHITE))
+            w = max(6, round(fh * a / b))
+            x0 = fx + (fw - w) // 2
+            dashed_vline(px, x0, fy + 2, fh - 4, rgba4444(TEAL))
+            dashed_vline(px, x0 + w - 2, fy + 2, fh - 4, rgba4444(TEAL))
+            cx, cy = fx + fw // 2, fy + fh // 2
+            fill(px, cx - 5, cy - 1, 10, 2, rgba4444(WHITE))
+            fill(px, cx - 1, cy - 5, 2, 10, rgba4444(WHITE))
         draw_text(px, label, (VIS - text_w(label, 2)) // 2, 44, 2, rgba4444(WHITE))
     return px
 
@@ -224,22 +252,24 @@ def gen_icons(preview=None):
 
 
 def write_preview(images, path):
-    """PPM contact sheet (2x scale) over a dark background, for review only."""
+    """PPM contact sheet (2x scale) over a dark and an orange (selected tile) background, for review only."""
     s, cols = 2, len(images)
-    pw, ph = W * s * cols + 8 * (cols + 1), H * s + 16
-    img = bytearray([30, 30, 30] * pw * ph)
-    for n, px in enumerate(images):
-        ox = 8 + n * (W * s + 8)
-        for y in range(H):
-            for x in range(W):
-                c = px[y * W + x]
-                if not (c & 0xF):
-                    continue
-                r, g, b = ((c >> 12) & 0xF) * 17, ((c >> 8) & 0xF) * 17, ((c >> 4) & 0xF) * 17
-                for dy in range(s):
-                    for dx in range(s):
-                        o = ((8 + y * s + dy) * pw + ox + x * s + dx) * 3
-                        img[o:o + 3] = bytes((r, g, b))
+    rowh = H * s + 16
+    pw, ph = W * s * cols + 8 * (cols + 1), 2 * rowh
+    img = bytearray([30, 30, 30] * pw * rowh + [235, 70, 0] * pw * rowh)   # dark, then Sony's orange highlight
+    for row in range(2):
+        for n, px in enumerate(images):
+            ox = 8 + n * (W * s + 8)
+            for y in range(H):
+                for x in range(W):
+                    c = px[y * W + x]
+                    if not (c & 0xF):
+                        continue
+                    r, g, b = ((c >> 12) & 0xF) * 17, ((c >> 8) & 0xF) * 17, ((c >> 4) & 0xF) * 17
+                    for dy in range(s):
+                        for dx in range(s):
+                            o = ((row * rowh + 8 + y * s + dy) * pw + ox + x * s + dx) * 3
+                            img[o:o + 3] = bytes((r, g, b))
     pathlib.Path(path).write_bytes(b"P6\n%d %d\n255\n" % (pw, ph) + bytes(img))
 
 

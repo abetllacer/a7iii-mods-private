@@ -28,8 +28,10 @@ How to choose (a3, camera-verified with a4):
   follow each press. Sony opens a setting's own screen on a press; our settings have none, so a press steps instead.
 - **Turn the front dial** on a tile: Sony's option strip should appear, as for Sony's own tiles (not camera-tested yet).
 
-Icons (80×60, drawn by `gen_fn_tiles_data.py`): `FC` + palette strip + OFF/709/SL3/ATM/SKN, and a 16:9 frame with the
-1:1 / 4:5 / 9:16 box.
+Icons (80×60 RGBA4444, drawn by `gen_fn_tiles_data.py`; since a7 in the a6400 style the owner asked for): a white
+frame filled with the palette's colour bars (grey bars for Off) over OFF/709/SL3/ATM/SKN, and a 16:9 frame with teal
+dashed 1:1 / 4:5 / 9:16 crop lines and a centre cross. Preview on the normal and the orange (selected) tile:
+[fnt_icons_preview.png](fnt_icons_preview.png) (`gen_fn_tiles_data.py --preview out.ppm`).
 
 ## How it works (short)
 
@@ -198,6 +200,13 @@ does the core list the mods and switch the auto-on ones ON (`mod_on`/`auto_on` i
 MENU, no mod runs at all. Starting the loader at the first Fn press would need a new shim hook in Sony's Fn menu code
 and a core that accepts it (`core.bin` cannot be rebuilt safely, HANDOFF.md), so for now: **after loading, press MENU
 once and close it**.
+
+## a7 change: colour icons (emulator-tested, not camera-tested)
+
+Owner: "we need to fix or improve the icons of False Color and Guides, it should be colorized just like the a6400
+photo". New icons only (same slots, same record format, same code): see the Icons line above. Icon data 6856 B
+(was 5408 B); FnTiles.mod 15428 B. Test 15 unpacks all 9 icons in the emulator and compares them pixel by pixel
+with the generator. Camera test 7 = camera test 5 with the a7 pack; after loading, press MENU once and close it.
 
 ## Camera test 5 (a5; the owner runs every step)
 
