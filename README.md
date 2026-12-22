@@ -2,6 +2,13 @@
 
 Experimental, RAM-only Mod Loader v2 (`MLV2`) pack for the **Sony A7 III (`ILCE-7M3`), Firmware 4.04 only**. Adds a **MODS** tab (`MENU → tab 7`) without flashing camera firmware.
 
+> [!NOTE]
+> **🎄 Holiday break — development resumes in 2027**
+>
+> I'll be taking a break and won't be making any new changes until next year. If you encounter any bugs or issues, please [submit an issue on GitHub](https://github.com/abetllacer/a7iii-mods-private/issues/new) with a description, your camera settings, and logs if available. I'll look into them when development resumes.
+>
+> Thank you for all the support and testing! Merry Christmas and happy holidays, everyone! 🎄
+
 > [!TIP]
 > **December 22, 2026 — Final Update v2 + Open Gate a10 hotfix**
 >
