@@ -251,6 +251,13 @@ lookup our log saw.
   `fnt_req BBBBIIII` (image block, index), at most 160 lines per ON. If the tiles still keep Sony's pictures, this
   shows what the Fn menu asked for.
 
+## Camera test 10 result (2026-12-22, a10, log 20261222_144137)
+
+Owner: "i think it worked". The log has `fnt_icon` lookups for 8 of the 9 icons (all but Guides 9:16), each at its
+pick; 7 False Color picks shown in 22-241 ms; 11 Guides picks. The `fnt_req` window (40 lookups) filled with Sony's
+other images (blocks 0x3c, 0x2e, 0x27) before our tiles' lookups; the log is no longer needed and should be removed
+before a final build.
+
 ## Camera test 5 (a5; the owner runs every step)
 
 1. Pull the battery for 10 s. Power on with the dial on **Movie**. NTSC, **Bluetooth Off**, **USB Mass Storage**.
