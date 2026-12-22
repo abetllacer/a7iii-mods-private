@@ -50,6 +50,10 @@ Built by `tools/cinema/build_final_pack.py` from the 2026-12-20 final build (`ex
   - **Top** (default): the picture sits at the top like in photo mode; shutter, aperture and ISO sit in the strip below.
   - **Centred**: thin black bars above and below.
   - **Off**: squeezed picture as before.
+
+  A pick takes effect without turning Open Gate OFF and ON (update 2026-12-22b): picked with MENU opened from
+  **Playback or a photo mode**, it shows as soon as you go back to movie; picked in **movie mode**, it is applied the
+  next time you press **Playback**.
 - **Open Gate power-cycle repair.** After a power switch OFF/ON, opening Playback once fixes the black bottom bar by
   itself (section 4).
 - **S-Cinetone curve rebuilt** from Sony's published S-Cinetone graphs (Arri Curves → Curve → S-Cinetone). Highlights
@@ -108,6 +112,8 @@ sudo ../../.venv/bin/python run_a7m3_ram_test.py --fetch-logs
 2. Make sure **6K 24p/30p is OFF**. Pro 422 Advanced 4K 24p 200M works together with Open Gate.
 3. Press **Playback** (or turn the dial to a photo mode).
 4. **MENU → MODS → Open Gate 3:2 → ON**. Options: LV Desqueeze (Top / Centred / Off), 3/2 File Tag (On / Off).
+   LV Desqueeze can be changed any time while Open Gate is ON: at once from Playback or a photo mode, otherwise at
+   the next Playback press.
 5. Half-press the shutter to leave Playback (or turn the dial back to Movie). Record.
 
 Open Gate turns ON or OFF **only from Playback or a photo mode**, never in movie mode or while recording.
@@ -169,6 +175,7 @@ Apps that read the tag show the right shape. Otherwise:
 | Open Gate R726, 3:2 file tag, Pro 422 200M together | camera-verified |
 | Open Gate power-cycle repair at Playback | camera-verified |
 | Open Gate LV Desqueeze Top | camera-verified |
-| Open Gate OFF with LV Desqueeze Top (both changes put back) | not yet seen on camera |
+| LV Desqueeze changed from the menu (Top / Centred / Off, at once or at the next Playback) | camera-verified (2026-12-22b) |
+| Open Gate OFF with LV Desqueeze Top (both changes put back) | the put-back is camera-verified (LV Desqueeze Off pick); the OFF switch itself with Top not yet seen |
 | S-Cinetone curve | camera-verified (black, grey and the 109 % top not measured) |
 | Other mods | unchanged bytes from the 2026-12-20 final build |

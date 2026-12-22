@@ -199,7 +199,11 @@ a9 a menu press only stored the choice until Open Gate OFF/ON. Now a pick of Top
 sites at once when MENU is open in a photo mode or in Playback (same gate as ON/OFF, repair lock, av-cam identity,
 context bytes, read-back; a mismatch puts the previous layout back). Picked in movie mode, it is kept and written at
 the next Playback entry (the power-on check). Log line `OG_DSQ change=top->centred ... dsq=written(centred)` or
-`dsq=deferred`. 70 Unicorn tests (8 new). Not yet on the camera.
+`dsq=deferred`. 70 Unicorn tests (8 new).
+**Camera a20 (2026-12-22 18:47, log `camera_logs/20261222_184735`): owner confirmed.** Picks in a photo mode /
+Playback written at once (`centred`, `stock`, `top`), a movie-mode pick `deferred` and written by the next Playback
+check (`OG_FIX … dsq=written(centred)`). Cosmetic: a full `hooks(cfg)` line (200-byte buffer) loses its newline, so
+`OG_DSQ change=…` is glued to it in the log.
 
 **Camera result a19 (2026-12-22, log `camera_logs/20261222_180608`):** owner: "looks good". `dsq=top:written(top)`,
 `final_rb=ok st=ok`, Cinema HUD `hud_area 00000003` (top geometry), no errors in any log, no restart. Clips C0038 /

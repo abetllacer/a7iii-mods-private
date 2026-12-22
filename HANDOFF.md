@@ -21,7 +21,7 @@ holds it (`Sony-A7III-10bit-Research`, not a git repository). `~` = the owner's 
 
 | What | Where | State |
 |---|---|---|
-| Working branch | `experimental/opengate-r726` in `<repo>` (worktree) | tip `3426be0` + this handoff commit; pushed to GitHub as a **backup branch** (2026-12-22) |
+| Working branch | `experimental/opengate-r726` in `<repo>` (worktree) | pushed to GitHub as a **backup branch** (2026-12-22); last pushed with the a10 fix |
 | GitHub | `abetllacer/a7iii-mods-private` (private), remote `origin` | `main` = `c904b73` (12-22 final pack, new files only). Branches: `main`, `experimental/opengate-r726`, `cinema-update`, `android-mod-installer`, `android-v0.4.0-hardware-validated`, two `arrivederci` branches |
 | Owner's main checkout | `<research>/mods_menu_custom` (branch `main`) | **Behind GitHub, holds the owner's uncommitted HANDOFF/README/FilmSims/android work. Never edit, commit or switch it.** Read it only (its `.venv` runs the camera launcher) |
 | Last merge into `main` | `1e27dbd` (2026-12-20 final build) | the branch was merged up to `02ee4e4`; everything after it reached `main` only as the 8 files of `c904b73` |
@@ -36,8 +36,8 @@ main `README.md` until the owner asks. Commit trailer: `Co-Authored-By: Claude O
 | `<repo>/MLV2.TAR` (root) | production, 8 mods | `128439d9…` | **protected, never rebuild** |
 | `experimental/cinema_update/` | Cinema Update | `c9dd80f0…` | **protected, never rebuild** |
 | `experimental/final_update/` | final 2026-12-20 (12 mods) | `eab022e2…` | **protected**; on GitHub `main`; base of every later pack |
-| **`experimental/final_update_v2/`** | **final 2026-12-22 (12 mods)** | **`fa46d3ed7a84cb7f041ccfc140dd9ab5bb869d3b10647cb443e94e88f9100171`** | **current final, on GitHub `main`**; libJit.so `c7d0685b…`; not yet loaded on the camera as one pack |
-| `experimental/fntiles_update/` | test pack `fntiles-test-a19` | `44cafd74…` | last pack on the camera (a19); has LCD Check, lacks 6K and NoTvNag |
+| **`experimental/final_update_v2/`** | **final 2026-12-22b (12 mods)** | **`86d2715f3efd6ccf465101c3d7dd47c860bbeb8d3ae8a3a7dc9e8297dec99e14`** | **current final, on GitHub `main`**; libJit.so `909dea6a…`; Open Gate a10. (12-22 first version: `fa46d3ed…`, Open Gate a9.) Not yet loaded on the camera as one pack |
+| `experimental/fntiles_update/` | test pack `fntiles-test-a20` | `53a0f19a…` | last pack on the camera (a20, Open Gate a10); has LCD Check, lacks 6K and NoTvNag; old S-Cinetone |
 | `experimental/opengate_update/` | test pack a12 (Open Gate + FC + S-Cinetone) | `a982f706…` | old test pack |
 | `experimental/false_color/`, `experimental/lv_probe/` | old test packs | `63a5fe91…`, `457d3a00…` | research only |
 
@@ -49,7 +49,7 @@ sha256 or fail.
 
 **final_update_v2 contents** (order = MODS menu order): Pro 422 Advanced, Cinema HUD (a19, auto-on), Face Track 120p,
 Film Sims 3D, Recipe Lab, Arri Curves (S-Cinetone measured), Full Touch Menu, 6K 24p/30p, Mods Tab Look, Open Gate 3:2
-(a7mods-a9), False Color (v2.12, auto-on), Fn Tiles (a15 build, auto-on). Removed: Remove NTSC/PAL Banner (owner: no
+(a7mods-a10), False Color (v2.12, auto-on), Fn Tiles (a15 build, auto-on). Removed: Remove NTSC/PAL Banner (owner: no
 banner after pack load even with it OFF; the cold-boot banner shows before mods load). Mods not listed as changed are
 the 12-20 build's bytes.
 
@@ -57,7 +57,7 @@ the 12-20 build's bytes.
 
 | Mod (menu name) | Source | Build → output | Tests | Pinned build |
 |---|---|---|---|---|
-| Open Gate 3:2 | `src/opengate_7m3/` | `build_opengate_7m3.py` → `build/OpenGate7M3.mod` (`--dev` → `build_dev/`, never packed) | `test_opengate_7m3_unicorn.py` **62 OK** + host sim `hosttest/` | `051d8935…` (a7mods-a9) |
+| Open Gate 3:2 | `src/opengate_7m3/` | `build_opengate_7m3.py` → `build/OpenGate7M3.mod` (`--dev` → `build_dev/`, never packed) | `test_opengate_7m3_unicorn.py` **70 OK** + host sim `hosttest/` | `3ad4f7f1…` (a7mods-a10) |
 | Cinema HUD | `src/cinema_hud/` (+ `src/cinema_common/`) | `build_cinema_hud.py` | `test_cinema_hud_unicorn.py` **24 OK** | `e21eaffe…` (a19) |
 | Fn Tiles | `src/fn_tiles/` (+ `docs/FN_MENU_RESEARCH.md`) | `build_fn_tiles.py` | `test_fn_tiles_unicorn.py` **18 OK** | `3b665e15…` (a15) |
 | False Color | `src/false_color/` | `build_false_color.py` | `test_false_color_unicorn.py` **64 OK** | `00bf3ad3…` (v2.12) |
@@ -65,7 +65,7 @@ the 12-20 build's bytes.
 | LCD Check (diagnostic) | `src/lcd_check/` | `build_lcd_check.py`; `decode_lcd_check.py <log dir>` | `test_lcd_check_unicorn.py` | `1a670fcb…`, test packs only |
 | others | `src/pro_422_advanced`, `face_120p`, `film_sims_3d`, `recipe_lab`, `menu_touch_full`, `sixk_2430`, `tv_nag`, `lv_probe`, … | unchanged since the 12-20 build | | |
 
-Test results above: all five run 2026-12-22 18:30, all OK (182 tests). Shared headers in `src/cinema_common/`:
+Test results above: all five run 2026-12-22 18:30, all OK (182 tests; Open Gate now 70, so 190). Shared headers in `src/cinema_common/`:
 `cinema_sys.h` (syscalls, logs, `/dev/mem` maps), `cinema_pr_hub.h` (PRH1 render hub), `cinema_geom.h` (guide
 geometry), `fnt_mbox.h` (Fn tile mailbox), `cinema_draw.h`.
 
@@ -124,7 +124,8 @@ The 2026-12-22 final pack is done and pushed. No task is in progress. Candidate 
 
 ## 2. Camera & Hardware State
 
-- Last camera run: **a19**, 2026-12-22 18:06, pack `fntiles-test-a19`, log `experimental/fntiles_update/camera_logs/20261222_180608`.
+- Last camera run: **a20**, 2026-12-22 18:47, pack `fntiles-test-a20`, log `experimental/fntiles_update/camera_logs/20261222_184735`
+  (LV Desqueeze picks from the menu: owner confirmed). Before it: a19, log `…/20261222_180608`.
   Open Gate was left **ON** (LV Desqueeze Top). The camera may still hold that pack in RAM (power switch OFF/ON keeps
   mods; only a battery pull / Full Cold Reset returns to stock).
 - `final_update_v2` has never been loaded on the camera as one pack (each mod version in it ran on the camera).
@@ -158,6 +159,12 @@ The 2026-12-22 final pack is done and pushed. No task is in progress. Candidate 
   - Unicorn `TestSonyBars` runs Sony's real chooser for every display type × aspect × placement × raster: only
     display 0 + placement 1 changes.
   - Not seen on camera: Open Gate **OFF** with Top (both sites put back).
+  - **a10 (camera a20, owner confirmed):** an LV Desqueeze pick no longer waits for Open Gate OFF/ON. `og_cfg_dsq`:
+    in a photo mode or Playback it calls `dsq_put` at once (repair lock, av-cam identity, contexts, read-back; a
+    mismatch puts the previous layout back, else pending); in movie mode it sets `dsq_want`/`dsq_held` and the
+    Playback-entry check writes it (`dsq=deferred`, then `OG_FIX … dsq=written(…)`). Up to a9 a pick only stored the
+    choice. Cosmetic: when the `hooks(cfg)` log line fills the 200-byte line buffer, its newline is lost and the
+    `OG_DSQ change=…` header is glued to it (shorten that text in the next build).
 - Clips: 3840×2160 squeezed; Premiere: 3840×2560 sequence, Scale Height 118.52; untick hardware decoding if
   "Error retrieving frame".
 
