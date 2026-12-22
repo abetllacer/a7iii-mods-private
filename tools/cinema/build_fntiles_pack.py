@@ -28,7 +28,7 @@ sys.path.insert(0, str(ROOT))
 import build_custom_pack as bcp  # noqa: E402
 
 OUT = ROOT / "experimental" / "fntiles_update"
-VERSION = "fntiles-test-a1"
+VERSION = "fntiles-test-a2"
 BASE = ROOT / "experimental" / "final_update"
 BASE_TAR_SHA = "eab022e2c911c4cfce109585407108c1d3bc2b2e14a6b7c5fec1350bbc1f5cdc"
 CINEMA = ROOT / "experimental" / "cinema_update"
@@ -41,7 +41,7 @@ REPLACE = {   # name: (build output, pinned sha, sha of the final build's copy)
                       "31c671641382f3a27820bce6b88467cdf9a0801a09c01c5fbb6a1e0cbe2a642b"),
 }
 ADD = ("FnTiles.mod", ROOT / "src" / "fn_tiles" / "build" / "FnTiles.mod",
-       "5db428c3022e557fd0d6d0afebda096bb3d99343b08e731268737688fb4c1b1e")
+       "36e4e0f8dd3ff3df94ae8eb77bd8f0af0dadd922a18e7cd4bdc71bc65cd7c661")   # a2: Drive/Flash Mode subclass check
 DROP = "NoTvNag.mod"
 V2_MAX_MODS = 12                   # mlv2 core.c V2_MAX_MODS
 PROD = ["MLV2.TAR", "libJit.so", "manifest.json", "run_a7m3_ram_test.py"]
@@ -150,7 +150,7 @@ def main():
     (OUT / "run_a7m3_ram_test.py").write_text(runner)
     lines = ["EXPERIMENTAL Fn Tiles test pack (final build + Fn Tiles; False Color and Cinema HUD with the Fn tile"
              " mailbox). Not a release.",
-             "not camera-tested: Fn Tiles a1, the Fn tile parts of False Color and Cinema HUD",
+             "not camera-tested: Fn Tiles a2 (a1 refused on camera: Drive Mode is a subclass), the Fn tile parts of False Color and Cinema HUD",
              f"left out for this test only: {DROP} (loader limit {V2_MAX_MODS} mods)",
              f"base: experimental/final_update/MLV2.TAR {BASE_TAR_SHA}",
              f"MLV2.TAR  {len(tar)} B  {tsha}", f"libJit.so {len(lj)} B  {sha(lj)}", f"mods: {n_mods}"]

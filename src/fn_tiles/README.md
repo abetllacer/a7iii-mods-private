@@ -43,8 +43,8 @@ Details and firmware evidence: `docs/FN_MENU_RESEARCH.md`.
 ## Safety
 
 - Before using anything, Fn Tiles compares Sony's code bytes (`fnt_fw.h`, generated from the firmware) and checks
-  Sony's data (Fn list size 82, the Drive Mode / Flash Mode entries, both vtable pointers). Anything unexpected:
-  nothing is written, and the reason goes to the log (`fnt_fail`).
+  Sony's data (Fn list size 82, the Drive Mode / Flash Mode entries and their classes, both vtable pointers).
+  Anything unexpected: nothing is written, and the reason and the values it saw go to the log (`fnt_fail`).
 - ON writes two words and reads both back (undoes both if either readback fails). The list entries only change inside
   Sony's own Fn-menu open, on Sony's UI thread.
 - OFF puts back every word that is still ours and leaves any word someone else changed. If something can't be put
@@ -57,11 +57,11 @@ Details and firmware evidence: `docs/FN_MENU_RESEARCH.md`.
 
 | Part | State |
 |---|---|
-| Build | `build_fn_tiles.py`: FnTiles.mod a1, 11828 B, sha256 `5db428c3…`, 2 hooks, 19 relocated words |
+| Build | `build_fn_tiles.py`: FnTiles.mod a2, 12644 B, sha256 `36e4e0f8…`, 2 hooks, 21 relocated words |
 | Emulator | `test_fn_tiles_unicorn.py`: 16/16 pass (real FW 4.04 libObj, viewUnified2, CautionConfig and viewUnified4 mapped) |
 | False Color tile | `test_false_color_unicorn.py` test 46 (56/56 pass); FalseColor.mod `61b604f1…` |
 | Guides tile | `test_cinema_hud_unicorn.py` test 12 (12/12 pass); CinemaHUD.mod `72c341be…` |
-| Camera | **not tested** |
+| Camera | a1 refused safely (camera test 1, below); a2 **not tested** |
 
 The emulator can't show whether Sony's Fn menu draws our tiles as expected. That needs the camera test.
 
@@ -87,6 +87,19 @@ updated mods. The loader holds at most 12 mods, so **Remove NTSC/PAL Banner is l
 
 Take a photo of the Fn menu at step 4 if anything looks wrong (blank tile, wrong text, missing icon).
 Stop and pull the battery if the camera freezes, restarts, shows an error, or gets hot.
+
+## Camera test 1 result (2026-12-22, a1, log 20261222_112202)
+
+- `fnt_fail 04000000`: Fn Tiles refused at the Drive Mode check and wrote nothing; the Fn menu stayed Sony's.
+  False Color and Cinema HUD ran normally (their logs are clean).
+- Cause (static, confirmed): Drive Mode and Flash Mode are subclasses, `CmnViewSettingNodeDriveMode`
+  (`CautionConfig +0x952538`) and `CmnViewSettingNodeFlashMode` (`+0x930d28`). They only replace the two
+  destructors and `clone()`; the layout is the base class's (the subclass constructor calls the base constructor
+  `+0x68338d`: children +4, count +8, properties +0xc). a1 expected the base class table.
+- a2: each tile slot checks its own subclass table (and that its `initSettingNode` slot is Sony's), and Sony's copies
+  of those items keep their subclass. The Fn list itself is the base class (`viewUnified4` calls the base
+  constructor). Refusals now also log the values seen (`fnt_item_vt`, `fnt_item_pr`, `fnt_root_vt`, ...).
+- Retest with the same steps (camera test 1) and the rebuilt pack.
 
 ## Files
 

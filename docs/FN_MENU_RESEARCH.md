@@ -347,4 +347,9 @@ Further static findings changed the design from 10.4:
   option code directly. `get == 0` = mod OFF in MODS = grey tile.
 - Loader limit: core.c `V2_MAX_MODS` = 12; the final build already has 12, so the test pack leaves one out.
 
+- **Correction after camera test 1 (a1):** the Drive Mode and Flash Mode items are not base-class nodes. Their classes
+  are `CmnViewSettingNodeDriveMode` (vtable `CautionConfig 0x952538`) and `CmnViewSettingNodeFlashMode`
+  (`0x930d28`), which override only `D1`, `D0` and `clone` (`+0xe4`); fields are the base class's. a1 refused
+  (`fnt_fail 04`), writing nothing. a2 checks each slot's own class.
+
 Source, tests and camera steps: `src/fn_tiles/README.md`.

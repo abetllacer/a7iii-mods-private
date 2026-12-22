@@ -19,12 +19,12 @@ int fnt_c_vgray(uint32_t mgr, uint32_t proc, uint32_t v, uint32_t page);
 int fnt_c_set(uint32_t mgr, uint32_t proc, uint32_t v, uint32_t page);
 
 /* Sony's node for this slot: its item, or the copy Sony's own init makes when the item already has another parent
- * (same vtable, same property object). Anything else in the list entry is foreign and never touched. */
-static int is_sony(volatile struct fnt_data *d, uint32_t n, uint32_t props)
+ * (same class vptr, same property object). Anything else in the list entry is foreign and never touched. */
+static int is_sony(volatile struct fnt_slot *s, uint32_t n)
 {
     if (!n || (n & 3u)) return 0;
     const volatile uint32_t *p = (const volatile uint32_t *)(uintptr_t)n;
-    return p[0] == d->base_vptr && p[3] == props;
+    return p[0] == s->vptr && p[3] == s->props;
 }
 
 /* Fn root vtable slot +0x08 (initSettingNode), called by ViewFnMenu each time the Fn menu opens. Puts our item into
@@ -44,7 +44,7 @@ int fnt_c_root_init(uint32_t root, uint32_t a1, uint32_t a2, uint32_t page)
         volatile uint32_t *w = (volatile uint32_t *)(uintptr_t)s->word;
         uint32_t cur = *w;
         if (cur != s->ours) {
-            if (!is_sony(d, cur, s->props)) { d->n_skip++; continue; }
+            if (!is_sony(s, cur)) { d->n_skip++; continue; }
             if (cur != s->sony) { s->sony = cur; d->n_track++; }
         }
         uint32_t want = movie ? s->ours : s->sony;
@@ -55,7 +55,7 @@ int fnt_c_root_init(uint32_t root, uint32_t a1, uint32_t a2, uint32_t page)
     for (uint32_t i = 0u; i < n; i++) {
         volatile struct fnt_slot *s = &d->slot[i];
         uint32_t cur = *(volatile uint32_t *)(uintptr_t)s->word;
-        if (cur != s->ours && cur != s->sony && is_sony(d, cur, s->props)) { s->sony = cur; d->n_track++; }
+        if (cur != s->ours && cur != s->sony && is_sony(s, cur)) { s->sony = cur; d->n_track++; }
     }
     return r;
 }

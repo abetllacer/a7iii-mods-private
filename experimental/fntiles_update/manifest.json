@@ -1,17 +1,17 @@
 {
   "target": "ILCE-7M3",
   "firmware": "4.04",
-  "version": "fntiles-test-a1",
+  "version": "fntiles-test-a2",
   "stable": false,
   "base": "final_update MLV2.TAR eab022e2c911c4cfce109585407108c1d3bc2b2e14a6b7c5fec1350bbc1f5cdc",
   "files": {
     "MLV2.TAR": {
       "bytes": 368640,
-      "sha256": "ee500f93990aa6db7268b5bd97179747adc1c240bb56f29b258277f46e9c2902"
+      "sha256": "7fab191f4f63857b8bf477bedcf56c8352c4f9a54d16110d5893019e48b7a50c"
     },
     "libJit.so": {
       "bytes": 17116,
-      "sha256": "de68e49ee4bf46192bbacc9e5969f7d896741441cfd418e2dde9d05fa5e42616"
+      "sha256": "7d73999f833592a625046b0fef04b05bb5a786159847cfac03ea38ad1742352b"
     },
     "Pro422Advanced.mod": {
       "display_name": "Pro 422 Advanced",
@@ -70,8 +70,8 @@
     },
     "FnTiles.mod": {
       "display_name": "Fn Tiles",
-      "bytes": 11828,
-      "sha256": "5db428c3022e557fd0d6d0afebda096bb3d99343b08e731268737688fb4c1b1e"
+      "bytes": 12644,
+      "sha256": "36e4e0f8dd3ff3df94ae8eb77bd8f0af0dadd922a18e7cd4bdc71bc65cd7c661"
     }
   }
 }

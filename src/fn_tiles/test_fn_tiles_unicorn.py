@@ -33,6 +33,7 @@ MOD_BASE, STACK_TOP, ANON = 0x50000000, 0x50400000, 0x52000000
 GE, FAKE, STOP = 0x54000000, 0x5C000000, 0x5F000000
 
 CC_VT, CC_INIT = 0x15712EC0, 0x1547C869
+VT_DRIVE, VT_FLASH = 0x1574C538, 0x1572AD28        # CmnViewSettingNodeDriveMode / ...FlashMode class tables
 PROPS_DRIVE, PROPS_FLASH = 0x157E6CA8, 0x15863D98
 ITEM_DRIVE, ITEM_FLASH = 0x1586C440, 0x1586DCF4
 MGR, MGR_VT = 0x14DCDC18, 0x14BEB718
@@ -41,6 +42,7 @@ TEXTDIRECT, IDX, TBASE, ICONFN = 0x063CD26A, 0x06AD59FE, 0x06AD59E8, 0x06AD5A7C
 GETINST, DLOPEN, DLSYM = 0x068A1078, 0x063C5A04, 0x063C4AE4
 ROOT, LIST = VU4 + 0x2A73C0, VU4 + 0x2A05EC
 BASE_VPTR = CC_VT + 8
+SLOT_SIZE = 20                                      # struct fnt_slot (fnt_page.h)
 
 # fake addresses (hooked)
 F_GET_FC, F_SET_FC, F_GET_G, F_SET_G = FAKE + 0x00, FAKE + 0x10, FAKE + 0x20, FAKE + 0x30
@@ -155,14 +157,20 @@ class Cam:
         for i in range(0x10C // 4):
             self.w32(CC_VT + 4 * i, 0x7E000001 + 4 * i)
         self.w32(CC_VT + 0x10, CC_INIT)                     # vptr + 8 = initSettingNode
+        # the two subclasses: own destructors (+0, +4 from vptr) and clone (+0xe4), everything else inherited
+        for vt, tag in ((VT_DRIVE, 0x7C000001), (VT_FLASH, 0x7B000001)):
+            for i in range(0x10C // 4):
+                self.w32(vt + 4 * i, self.r32(CC_VT + 4 * i))
+            for off in (8, 12, 8 + 0xE4):
+                self.w32(vt + off, tag + off)
         for i in range(0x70 // 4):
             self.w32(MGR_VT + 4 * i, 0x7D000001 + 4 * i)
         for slot, f in zip((0x0C, 0x24, 0x2C, 0x44), F_MGR):
             self.w32(MGR_VT + 8 + slot, f | 1)
         self.w32(MGR, MGR_VT + 8)
-        for item, props in ((ITEM_DRIVE, PROPS_DRIVE), (ITEM_FLASH, PROPS_FLASH)):
+        for item, props, vt in ((ITEM_DRIVE, PROPS_DRIVE, VT_DRIVE), (ITEM_FLASH, PROPS_FLASH, VT_FLASH)):
             self.uc.mem_write(item, bytes(40))
-            self.w32(item, BASE_VPTR)
+            self.w32(item, vt + 8)
             self.w32(item + 0x0C, props)
         self.w32(ROOT, BASE_VPTR)
         self.w32(ROOT + 4, LIST)
@@ -331,15 +339,15 @@ class Cam:
                  "nslot"]
         if field in names:
             return self.r32(page + 0x400 + 4 * names.index(field))
-        base = page + 0x400 + 4 * len(names) + 16 * 4
+        base = page + 0x400 + 4 * len(names) + SLOT_SIZE * 4
         cnt = ["n_init", "n_movie", "n_swap", "n_track", "n_skip", "n_get", "n_set", "n_pass", "last_movie", "icons",
                "icon_len"]
         return self.r32(base + 4 * cnt.index(field))
 
     def slot(self, i):
         page = self.page() or self.r32(self.hub() + 0x104)
-        a = page + 0x400 + 4 * 19 + 16 * i
-        return [self.r32(a + 4 * k) for k in range(4)]
+        a = page + 0x400 + 4 * 19 + SLOT_SIZE * i
+        return [self.r32(a + 4 * k) for k in range(SLOT_SIZE // 4)]   # word, ours, sony, props, vptr
 
     def props(self, node):
         obj = self.r32(node + 0x0C)
@@ -363,9 +371,9 @@ class TestFnTiles(unittest.TestCase):
                       if va <= lib_off < va + fsz)
             self.assertEqual(orig, fw, hex(t))
         libs = [lib for _, lib, _ in m["relocs"]]
-        self.assertEqual(len(libs), 19)
+        self.assertEqual(len(libs), 21)
         self.assertEqual((libs.count("libObj.so"), libs.count("viewUnified2.so"), libs.count("CautionConfig.so")),
-                         (9, 4, 6))
+                         (9, 4, 8))
         self.assertEqual(m["tail"][:4], b"", "no submenu")
 
     def test_02_firmware_header_matches(self):
@@ -429,6 +437,7 @@ class TestFnTiles(unittest.TestCase):
                 self.assertEqual(op[1] & 0xFFFFFF00, 0x020CC000)
         self.assertEqual(c.data("n_movie"), 1)
         self.assertEqual(c.data("n_swap"), 2)
+        self.assertEqual((c.slot(0)[4], c.slot(1)[4]), (VT_DRIVE + 8, VT_FLASH + 8))
 
     def test_05_photo_open_keeps_sony_tiles(self):
         c = Cam(movie=False)
@@ -450,6 +459,7 @@ class TestFnTiles(unittest.TestCase):
         c.open_fn()
         clone = c.r32(LIST)
         self.assertEqual(clone, CLONES)
+        self.assertEqual(c.r32(clone), VT_DRIVE + 8, "Sony's copy keeps the subclass")
         self.assertEqual(c.slot(0)[2], clone, "the copy Sony uses is remembered")
         c.movie = True
         c.open_fn()
@@ -519,7 +529,7 @@ class TestFnTiles(unittest.TestCase):
         self.assertEqual(c.off(), [], "second OFF does nothing")
         self.assertTrue(any(x.startswith("fnt_off_idle") for x in c.log))
         # ON again reuses the permanent page and the icon mapping
-        icons = c.r32(page + 0x400 + 4 * 19 + 64 + 4 * 9)
+        icons = c.r32(page + 0x400 + 4 * 19 + 4 * SLOT_SIZE + 4 * 9)
         anon = c.anon_next
         c.on()
         self.assertEqual(c.page(), page)
@@ -561,6 +571,10 @@ class TestFnTiles(unittest.TestCase):
             "cc_init_slot": lambda c: c.w32(CC_VT + 0x10, 0x1547C871),
             "mgr_vptr": lambda c: c.w32(MGR, MGR_VT + 12),
             "item_props": lambda c: c.w32(ITEM_FLASH + 0x0C, PROPS_DRIVE),
+            "item_base_class": lambda c: c.w32(ITEM_DRIVE, BASE_VPTR),
+            "item_other_subclass": lambda c: c.w32(ITEM_FLASH, VT_DRIVE + 8),
+            "subclass_init_slot": lambda c: c.w32(VT_FLASH + 0x10, 0x1547C871),
+            "subclass_slot_0c": lambda c: c.w32(VT_DRIVE + 0x14, 0x12345679),
             "dlopen_null": lambda c: setattr(c, "dlopen_ret", 0),
             "dlsym_unaligned": lambda c: setattr(c, "dlsym_off", 0x197AD5 + 0x10),
             "vu4_bytes": lambda c: c.uc.mem_write(VU4 + 0x19D96C, b"\x00\x00"),
@@ -576,6 +590,9 @@ class TestFnTiles(unittest.TestCase):
                 self.assertEqual(w, [], f"{name}: no write to Sony's memory")
                 self.assertEqual(c.page(), 0)
                 self.assertTrue(any(x.startswith("fnt_fail") for x in c.log), (name, c.log))
+                if name == "item_base_class":   # the camera a1 refusal, now with the value it saw
+                    self.assertIn("fnt_item_vt 00000008", c.log)
+                    self.assertIn("fnt_fail 04000000", c.log)
                 self.assertEqual(c.off(), [])
 
     def test_13_leftover_patched_page_refuses(self):

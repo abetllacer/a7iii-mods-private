@@ -40,7 +40,8 @@
 #define RTLD_LAZY_GLOBAL 0x101                 /* the flags Sony's view manager uses (libObj +0x867884) */
 
 enum { A_GE, A_ISMOVIE, A_DLOPEN, A_DLSYM, A_TEXTDIRECT, A_IDX, A_TBASE, A_CC_VT, A_CC_INIT, A_PROPS_DRIVE,
-       A_PROPS_FLASH, A_ITEM_DRIVE, A_ITEM_FLASH, A_MGR_OBJ, A_MGR_VT, A_MGR_GET, A_SETTEXT, A_ICONFN, A_N };
+       A_PROPS_FLASH, A_ITEM_DRIVE, A_ITEM_FLASH, A_MGR_OBJ, A_MGR_VT, A_MGR_GET, A_SETTEXT, A_ICONFN, A_VT_DRIVE,
+       A_VT_FLASH, A_N };
 extern const uint32_t fnt_api[A_N] __attribute__((visibility("hidden")));
 extern uint8_t __smod_bss[] __attribute__((visibility("hidden")));
 
@@ -55,13 +56,13 @@ enum { S_FC, S_GUIDES, S_FC_HELP, S_GUIDES_HELP, S_OFF, S_709, S_SL3, S_ATM, S_S
 _Static_assert(S_N <= FNT_NSTR, "strings");
 
 struct tile_def {
-    uint8_t mbox_tile, pos, api_props, api_item, str_title, str_help, nopt, pad;
+    uint8_t mbox_tile, pos, api_props, api_item, api_vt, str_title, str_help, nopt;
     uint8_t opt_str[5], opt_icon[5];
 };
 static const struct tile_def TILES[2] = {
-    { FNT_TILE_FC, FNT_POS_DRIVE, A_PROPS_DRIVE, A_ITEM_DRIVE, S_FC, S_FC_HELP, 5u, 0u,
+    { FNT_TILE_FC, FNT_POS_DRIVE, A_PROPS_DRIVE, A_ITEM_DRIVE, A_VT_DRIVE, S_FC, S_FC_HELP, 5u,
       { S_OFF, S_709, S_SL3, S_ATM, S_SKIN }, { 0u, 1u, 2u, 3u, 4u } },
-    { FNT_TILE_GUIDES, FNT_POS_FLASH, A_PROPS_FLASH, A_ITEM_FLASH, S_GUIDES, S_GUIDES_HELP, 4u, 0u,
+    { FNT_TILE_GUIDES, FNT_POS_FLASH, A_PROPS_FLASH, A_ITEM_FLASH, A_VT_FLASH, S_GUIDES, S_GUIDES_HELP, 4u,
       { S_OFF, S_11, S_45, S_916, 0u }, { 5u, 6u, 7u, 8u, 0u } },
 };
 
@@ -228,10 +229,10 @@ static uint32_t icons_build(void)
     return base;
 }
 
-/* Sony's node for a list entry: its item, or the copy its init makes (same vtable, same property object). */
-static int is_sony(uint32_t n, uint32_t base_vptr, uint32_t props)
+/* Sony's node for a list entry: its item, or the copy its init makes (same class vptr, same property object). */
+static int is_sony(uint32_t n, uint32_t vptr, uint32_t props)
 {
-    return n && !(n & 3u) && rd32(n) == base_vptr && rd32(n + 0x0cu) == props;
+    return n && !(n & 3u) && rd32(n) == vptr && rd32(n + 0x0cu) == props;
 }
 
 /* ---------------- ON / OFF ---------------- */
@@ -278,9 +279,23 @@ static void fnt_on(void)
     uint32_t mgr = fnt_api[A_MGR_OBJ], mgr_vt = fnt_api[A_MGR_VT];
     if (rd32(base_vptr + 8u) != fnt_api[A_CC_INIT]) { fnt_fail(0x02u, rd32(base_vptr + 8u)); return; }
     if (rd32(mgr) != mgr_vt + 8u) { fnt_fail(0x03u, rd32(mgr)); return; }
+    /* Drive Mode and Flash Mode are subclasses (CmnViewSettingNodeDriveMode / ...FlashMode) that only replace the
+     * destructors and clone(); every other slot is the base class's, so initSettingNode (+8) must be Sony's. */
+    uint32_t item_vptr[2];
     for (uint32_t t = 0u; t < 2u; t++) {
         uint32_t item = fnt_api[TILES[t].api_item], props = fnt_api[TILES[t].api_props];
-        if (!is_sony(item, base_vptr, props)) { fnt_fail(0x04u, t); return; }
+        item_vptr[t] = fnt_api[TILES[t].api_vt] + 8u;
+        if (rd32(item_vptr[t] + 8u) != fnt_api[A_CC_INIT] || rd32(item_vptr[t] + 0x0cu) != rd32(base_vptr + 0x0cu)) {
+            cs_log(FNT_LOG, "fnt_item_cls", rd32(item_vptr[t] + 8u));
+            fnt_fail(0x06u, t);
+            return;
+        }
+        if (!is_sony(item, item_vptr[t], props)) {
+            cs_log(FNT_LOG, "fnt_item_vt", rd32(item) - fnt_api[A_CC_VT]);
+            cs_log(FNT_LOG, "fnt_item_pr", rd32(item + 0x0cu) - props);
+            fnt_fail(0x04u, t);
+            return;
+        }
     }
     void *(*get_ge)(void) = (void *(*)(void))(uintptr_t)fnt_api[A_GE];
     uint8_t *ge = (uint8_t *)get_ge();
@@ -291,6 +306,8 @@ static void fnt_on(void)
     if (!vu4) return;
     uint32_t root = vu4 + FNT_VU4_ROOT_A, list = vu4 + FNT_VU4_LIST_A;
     if (rd32(root) != base_vptr || rd32(root + 4u) != list || rd32(root + 8u) != FNT_VU4_NCHILD_A) {
+        cs_log(FNT_LOG, "fnt_root_vt", rd32(root) - fnt_api[A_CC_VT]);
+        cs_log(FNT_LOG, "fnt_root_list", rd32(root + 4u) - vu4);
         fnt_fail(0x13u, rd32(root + 8u));
         return;
     }
@@ -298,7 +315,11 @@ static void fnt_on(void)
     for (uint32_t t = 0u; t < 2u; t++) {
         word[t] = list + 4u * TILES[t].pos;
         cur[t] = rd32(word[t]);
-        if (!is_sony(cur[t], base_vptr, fnt_api[TILES[t].api_props])) { fnt_fail(0x14u, t); return; }
+        if (!is_sony(cur[t], item_vptr[t], fnt_api[TILES[t].api_props])) {
+            cs_log(FNT_LOG, "fnt_slot_word", cur[t] - fnt_api[TILES[t].api_item]);
+            fnt_fail(0x14u, t);
+            return;
+        }
     }
 
     /* Permanent page: reuse ours (only when the last OFF finished), else map one. Never unmapped. */
@@ -357,6 +378,7 @@ static void fnt_on(void)
         d->slot[t].ours = item[t];
         d->slot[t].sony = cur[t];
         d->slot[t].props = fnt_api[TILES[t].api_props];
+        d->slot[t].vptr = item_vptr[t];
     }
     d->nslot = 2u;
     d->state = FNT_STATE_IDLE;

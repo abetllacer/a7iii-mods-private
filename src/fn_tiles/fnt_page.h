@@ -13,7 +13,7 @@
 
 #define FNT_PAGE_SIZE   0x2000u
 #define FNT_PAGE_MAGIC  0x50544e46u    /* "FNTP" */
-#define FNT_VERSION     1u
+#define FNT_VERSION     2u
 #define FNT_BLOB_OFF    0x040u         /* stub code */
 #define FNT_BLOB_MAX    0x3c0u         /* ... ends at 0x400, inside the first 4 KiB */
 #define FNT_DATA_OFF    0x400u         /* struct fnt_data */
@@ -30,6 +30,7 @@ struct fnt_slot {
     uint32_t ours;    /* our item node (this page) */
     uint32_t sony;    /* Sony's node last seen there (its item, or the copy Sony's init made of it) */
     uint32_t props;   /* Sony item's CmnViewSettingProperties object: identifies its node and copies */
+    uint32_t vptr;    /* Sony item's class vptr (CmnViewSettingNodeDriveMode / ...FlashMode); its copies keep it */
 };
 
 struct fnt_data {
