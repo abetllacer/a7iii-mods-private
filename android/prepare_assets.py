@@ -1,10 +1,10 @@
 """Verify and package an explicitly selected repository bundle for Android."""
 import argparse, ast, hashlib, io, json, pathlib, shutil, tarfile
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-CINEMA_SOURCE = "1e27dbdaf74d48f4e89d9b2c584e0a0be488a3c7"
+CINEMA_SOURCE = "c904b733edb3c25e8b47d1a6c1a1ee401b7ad389"
 CINEMA_PINS = {
-    "MLV2.TAR": (358400, "eab022e2c911c4cfce109585407108c1d3bc2b2e14a6b7c5fec1350bbc1f5cdc"),
-    "libJit.so": (17116, "8777d5d9c2042d8c603416584549e41301896a78aa786b15cce4c82ed95364d1"),
+    "MLV2.TAR": (389120, "fa46d3ed7a84cb7f041ccfc140dd9ab5bb869d3b10647cb443e94e88f9100171"),
+    "libJit.so": (17116, "c7d0685bc664b550fc4e7ff9e5192c49721885cfbd32822b74177a06ae65b042"),
 }
 STABLE_PINS = {
     "MLV2.TAR": (286720, "128439d9861bddefee652d9cb51b3ff8e1d1d81ac9c9a83c304845e88fb9f6d8"),
@@ -19,12 +19,12 @@ def literal_assignment(path, name):
 def fingerprint(data):
     return len(data), hashlib.sha256(data).hexdigest()
 def prepare(out, variant):
-    bundle = ROOT if variant == "stable" else ROOT/"experimental"/"final_update"
+    bundle = ROOT if variant == "stable" else ROOT/"experimental"/"final_update_v2"
     expected = STABLE_PINS if variant == "stable" else CINEMA_PINS
     manifest = json.loads((bundle/"manifest.json").read_text())
     if (manifest.get("target"), manifest.get("firmware")) != ("ILCE-7M3", "4.04"):
         raise ValueError("Wrong camera or firmware")
-    if variant == "cinema" and (manifest.get("stable") is not False or manifest.get("version") != "final-update-20261220"):
+    if variant == "cinema" and (manifest.get("stable") is not False or manifest.get("version") != "final-update-20261222"):
         raise ValueError("Missing experimental pack marker")
     if variant == "stable" and manifest.get("stable") is False:
         raise ValueError("Experimental pack cannot be packaged as stable")
@@ -41,8 +41,8 @@ def prepare(out, variant):
     if expected["MLV2.TAR"][1].encode("ascii") not in payload["libJit.so"]:
         raise ValueError("Bootstrap does not contain the TAR pin")
     mods = {name for name in manifest["files"] if name.endswith(".mod")}
-    required = {"CinemaHUD.mod", "Pro422Advanced.mod", "Face120p.mod", "FilmSims3D.mod", "RecipeLab.mod", "ArriCurves.mod", "MenuTouchFull.mod", "NoTvNag.mod", "Sixk2430.mod", "ModsTabLook.mod", "OpenGate7M3.mod", "FalseColor.mod"} if variant == "cinema" else {"Pro422Bitrate.mod"}
-    forbidden = {"Pro422Bitrate.mod"} if variant == "cinema" else {"CinemaHUD.mod", "Pro422Advanced.mod", "Face120p.mod"}
+    required = {"CinemaHUD.mod", "Pro422Advanced.mod", "Face120p.mod", "FilmSims3D.mod", "RecipeLab.mod", "ArriCurves.mod", "MenuTouchFull.mod", "FnTiles.mod", "Sixk2430.mod", "ModsTabLook.mod", "OpenGate7M3.mod", "FalseColor.mod"} if variant == "cinema" else {"Pro422Bitrate.mod"}
+    forbidden = {"Pro422Bitrate.mod", "NoTvNag.mod"} if variant == "cinema" else {"CinemaHUD.mod", "Pro422Advanced.mod", "Face120p.mod"}
     if not required <= mods or forbidden & mods or len(mods) > 16 or (variant == "cinema" and mods != required):
         raise ValueError("Unexpected mod inventory")
     with tarfile.open(fileobj=io.BytesIO(payload["MLV2.TAR"]), mode="r:") as tar:

@@ -25,6 +25,9 @@ public final class MainActivity extends Activity {
     UsbManager manager;
     TextView status, log, percent, cameraLine, resultSummary;
     Button install;
+    ScrollView mainScreen;
+    TextView safetyHelp;
+    boolean sessionAcknowledged=false, safetyPageVisible=false;
     boolean safetyConfirmed=false, resetConfirmed=false;
     boolean promptOpen=false;
     // One explicit Apply action authorizes one transfer and at most one receipt-only follow-up.
@@ -70,18 +73,13 @@ public final class MainActivity extends Activity {
         super.onCreate(b);
         manager=(UsbManager)getSystemService(USB_SERVICE);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        ScrollView viewport=new ScrollView(this);viewport.setFillViewport(true);viewport.setBackgroundColor(BG);
-        viewport.setClipToPadding(false);
-        if(Build.VERSION.SDK_INT>=30) viewport.setOnApplyWindowInsetsListener((v,insets)->{
-            android.graphics.Insets i=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
-            v.setPadding(i.left,i.top,i.right,i.bottom);return insets;
-        });
+        ScrollView viewport=viewport();
+        mainScreen=viewport;
         LinearLayout root=column();root.setGravity(Gravity.CENTER_VERTICAL|Gravity.CENTER_HORIZONTAL);root.setPadding(dp(24),dp(24),dp(24),dp(24));viewport.addView(root,new ScrollView.LayoutParams(-1,-2));
 
         TextView title=heading(BuildConfig.CINEMA_PACK?"A7 III FINAL MODS":"A7 III MODS",28);title.setGravity(Gravity.CENTER);add(root,title,4);
         TextView version=label("Firmware 4.04 · "+BuildConfig.VERSION_NAME,13,MUTED);version.setGravity(Gravity.CENTER);add(root,version,24);
         cameraLine=heading("Checking USB…",17);cameraLine.setGravity(Gravity.CENTER);add(root,cameraLine,16);
-        TextView prep=label("Use a charged, ILCE-7M3 FW 4.04 with a full cold reset (power OFF, remove battery, switch ON for 5s, switch OFF, wait 10s, reinsert battery and power ON), empty SD slots, Bluetooth off and Mass Storage USB. Storage must be unmounted. Tap Apply Mods only after confirming these requirements. Experimental RAM install."+(BuildConfig.CINEMA_PACK?" FINAL UPDATE — Open Gate 3:2, False Color and Arri Curves v2. RAM mods remain experimental; S-Cinetone is not camera-tested. Finish any previous receipt verification and cold-reset before switching packs. Open Gate: NTSC 4K24 only; toggle in stills mode. Never combine Open Gate or Pro 422 Advanced with 6K; never use 4K with 6K enabled. Test before important shoots.":"") ,12,MUTED);prep.setGravity(Gravity.CENTER);add(root,prep,16);
         install=button(BuildConfig.CINEMA_PACK?"Apply Final Mods":"Apply Mods",true);add(root,install,22);
         LinearLayout progressHeader=row();progressHeader.setGravity(Gravity.CENTER_VERTICAL);
         status=label("Ready",15,INK);progressHeader.addView(status,new LinearLayout.LayoutParams(0,-2,1));
@@ -90,12 +88,16 @@ public final class MainActivity extends Activity {
         progress.setProgressTintList(ColorStateList.valueOf(GOLD));progress.setProgressBackgroundTintList(ColorStateList.valueOf(BORDER));
         root.addView(progress,new LinearLayout.LayoutParams(-1,dp(8)));
         resultSummary=label("",13,MUTED);resultSummary.setLineSpacing(dp(3),1);resultSummary.setGravity(Gravity.CENTER);add(root,resultSummary,16);
-        TextView help=label("Technical log",12,MUTED);help.setGravity(Gravity.CENTER);help.setPaintFlags(help.getPaintFlags()|android.graphics.Paint.UNDERLINE_TEXT_FLAG);add(root,help,0);
+        LinearLayout links=row();links.setGravity(Gravity.CENTER);
+        TextView help=label("Technical log",12,MUTED);help.setGravity(Gravity.CENTER);help.setPaintFlags(help.getPaintFlags()|android.graphics.Paint.UNDERLINE_TEXT_FLAG);help.setPadding(dp(10),dp(12),dp(10),dp(12));links.addView(help);
+        safetyHelp=label("Safety requirements",12,MUTED);safetyHelp.setGravity(Gravity.CENTER);safetyHelp.setPaintFlags(safetyHelp.getPaintFlags()|android.graphics.Paint.UNDERLINE_TEXT_FLAG);safetyHelp.setPadding(dp(10),dp(12),dp(10),dp(12));links.addView(safetyHelp);
+        add(root,links,0);
+        safetyHelp.setOnClickListener(v->{if(!busy&&!autoVerify&&!promptOpen)showSafetyScreen(false);});
         // Keep the full log internally; display it only on demand.
         log=label("",12,MUTED);
         help.setOnClickListener(v->showLog());
         install.setOnClickListener(v->applyMods());
-        setContentView(viewport);
+        showSafetyScreen(true);
         IntentFilter filter=new IntentFilter(PERMISSION);filter.addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED);filter.addAction(UsbManager.ACTION_USB_DEVICE_DETACHED);
         if(Build.VERSION.SDK_INT>=33) registerReceiver(receiver,filter,Context.RECEIVER_NOT_EXPORTED);else registerReceiver(receiver,filter);
         receiverRegistered=true;
@@ -106,6 +108,67 @@ public final class MainActivity extends Activity {
         status.setText(shortStatus(last));renderSummary(last);
         if(getPreferences(MODE_PRIVATE).getBoolean(PENDING,false)){status.setText("Verification pending");resultSummary.setText("Tap Apply Mods to finish verification without reinstalling.");resultSummary.setVisibility(View.VISIBLE);append("Previous activation may have been sent. Apply Mods resumes receipt-only verification unless you explicitly confirm a fresh cold reset.");}
         else if(getPreferences(MODE_PRIVATE).getBoolean(RECOVERY,false)){append("Recovery lock active. Cold reset required before another installation.");}
+        refresh();
+    }
+    // Consent is a session-only gate, never a persisted authorization to install.
+    ScrollView viewport(){
+        ScrollView view=new ScrollView(this);
+        view.setFillViewport(true);view.setBackgroundColor(BG);view.setClipToPadding(false);
+        if(Build.VERSION.SDK_INT>=30)view.setOnApplyWindowInsetsListener((v,insets)->{
+            android.graphics.Insets i=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
+            v.setPadding(i.left,i.top,i.right,i.bottom);return insets;
+        });
+        return view;
+    }
+    void showSafetyScreen(boolean required){
+        if(!required&&(busy||autoVerify||promptOpen||!sessionAcknowledged))return;
+        safetyPageVisible=true;
+        ScrollView screen=viewport();
+        LinearLayout root=column();root.setGravity(Gravity.CENTER_HORIZONTAL);root.setPadding(dp(24),dp(22),dp(24),dp(24));
+        screen.addView(root,new ScrollView.LayoutParams(-1,-2));
+        TextView title=heading("A7 III MODS",26);title.setGravity(Gravity.CENTER);add(root,title,14);
+        add(root,kicker("BEFORE YOU CONTINUE"),6);
+        TextView intro=heading("Safety and disclaimer",22);add(root,intro,8);
+        TextView disclaimer=label("This is unofficial, experimental software, not affiliated with or endorsed by Sony. It is provided AS IS, without warranty. Use it at your own risk. To the extent permitted by applicable law, the creator and contributors disclaim liability for camera damage, lost or corrupted footage, recording failures, and other losses. RAM-only installation is designed to be reversible but is not a guarantee of safety.",14,INK);
+        disclaimer.setLineSpacing(dp(3),1);add(root,disclaimer,14);
+        LinearLayout requirements=panel();
+        add(requirements,heading("Camera requirements",17),6);
+        for(String item:new String[]{"Sony ILCE-7M3 (A7 III), firmware 4.04 ONLY","Bluetooth OFF (power-cycle if it was on)","USB Connection: Mass Storage","Sufficient battery charge","Both SD cards removed; camera storage unmounted on phone","Reliable USB OTG data cable","Full cold reset before every new installation"}){
+            LinearLayout line=row();line.setGravity(Gravity.TOP);
+            TextView dot=label("•",15,GOLD);line.addView(dot,new LinearLayout.LayoutParams(dp(20),-2));
+            TextView itemView=label(item,14,INK);line.addView(itemView,new LinearLayout.LayoutParams(0,-2,1));add(requirements,line,2);
+        }
+        add(requirements,label("Check the model, firmware and settings yourself; USB detection does not confirm them.",12,MUTED),6);
+        add(requirements,heading("Full cold reset",15),4);
+        add(requirements,label("Stop recording and disconnect USB only after transfer ends. Power OFF, remove the battery, switch ON for 5 seconds, switch OFF, wait 10 seconds, reinsert the battery, then power ON. Confirm stock operation before applying a new pack. If verification alone is pending, finish receipt verification first without cold-resetting or reinstalling.",13,MUTED),0);
+        add(root,requirements,12);
+        LinearLayout caution=panel();
+        TextView warning=label("Never disconnect USB, remove the battery, or close the app during a transfer. Back up your footage and test before important shoots. Restarts and other failures may still occur.",13,AMBER);add(caution,warning,BuildConfig.CINEMA_PACK?8:0);
+        if(BuildConfig.CINEMA_PACK){
+            add(caution,heading("Mod compatibility",15),4);
+            add(caution,label("Open Gate: NTSC XAVC S 4K 24p only; toggle from Playback or a photo mode. After power OFF/ON with Open Gate enabled, open Playback once and half-press the shutter before recording; check for black bars. Desqueeze and false color are LCD-only. Never combine 6K with Open Gate, Pro 422 Advanced or 4K. Film Sims 3D, Recipe Lab and other experimental mods may restart the camera. After loading, disconnect when instructed and open MENU once to start the mods.",13,MUTED),0);
+        }
+        add(root,caution,16);
+        Button next=button(required?"Continue":"Back to installer",true);
+        if(required){
+            CheckBox confirm=new CheckBox(this);
+            confirm.setText("I understand the risks and confirm that I will meet all camera requirements before applying mods.");
+            confirm.setTextSize(14);confirm.setTextColor(INK);confirm.setButtonTintList(ColorStateList.valueOf(GOLD));confirm.setGravity(Gravity.TOP);
+            confirm.setChecked(false);add(root,confirm,12);
+            next.setEnabled(false);
+            confirm.setOnCheckedChangeListener((v,checked)->next.setEnabled(checked));
+            next.setOnClickListener(v->{if(!confirm.isChecked())return;sessionAcknowledged=true;returnToInstaller();});
+        }else next.setOnClickListener(v->returnToInstaller());
+        add(root,next,8);
+        setContentView(screen);
+        if(Build.VERSION.SDK_INT>=20)screen.requestApplyInsets();
+        refreshButtons();
+    }
+    void returnToInstaller(){
+        if(!sessionAcknowledged)return;
+        safetyPageVisible=false;
+        setContentView(mainScreen);
+        mainScreen.requestApplyInsets();
         refresh();
     }
     int dp(int n){return (int)(n*getResources().getDisplayMetrics().density+0.5f);}
@@ -178,8 +241,9 @@ public final class MainActivity extends Activity {
     void refreshButtons(){
         boolean connected=false;
         try{connected=find(MASS)!=null;}catch(Exception ignored){}
-        install.setEnabled(!busy&&!promptOpen&&!autoVerify&&packOk&&connected);
-        install.setText(busy?"Applying…":autoVerify?"Awaiting reconnect…":"Apply Mods");
+        install.setEnabled(sessionAcknowledged&&!safetyPageVisible&&!busy&&!promptOpen&&!autoVerify&&packOk&&connected);
+        install.setText(busy?"Applying…":autoVerify?"Awaiting reconnect…":BuildConfig.CINEMA_PACK?"Apply Final Mods":"Apply Mods");
+        if(safetyHelp!=null)safetyHelp.setEnabled(!busy&&!autoVerify&&!promptOpen);
     }
     void showLog(){
         TextView view=label(getPreferences(MODE_PRIVATE).getString(LOG_ARCHIVE,"No activity yet."),12,INK);
@@ -200,7 +264,7 @@ public final class MainActivity extends Activity {
         dialog.show();
     }
     void applyMods(){
-        if(busy||promptOpen||autoVerify||!packOk||!connectedNow())return;
+        if(!sessionAcknowledged||safetyPageVisible||busy||promptOpen||autoVerify||!packOk||!connectedNow())return;
         if(getPreferences(MODE_PRIVATE).getBoolean(PENDING,false)){
             // Exceptional recovery path: never send another executable if activation may have happened.
             showStep(new AlertDialog.Builder(this).setTitle("Previous installation pending")
@@ -222,11 +286,11 @@ public final class MainActivity extends Activity {
                 .setNegativeButton("Cancel",null).setPositiveButton("Cold-reset done",(d,w)->{if(connectedNow())startDirect();}));
             return;
         }
-        // Apply itself confirms the visible prerequisites. No routine extra dialog.
+        // Session acknowledgment plus explicit Apply authorizes a new transfer; recovery interlocks remain.
         startDirect();
     }
     void startDirect(){
-        if(busy||!packOk||!connectedNow())return;
+        if(!sessionAcknowledged||safetyPageVisible||busy||!packOk||!connectedNow())return;
         safetyConfirmed=true;resetConfirmed=true;
         begin(false,true,false);
     }
@@ -275,7 +339,7 @@ public final class MainActivity extends Activity {
     void begin(boolean diagnosticOnly,boolean allowDetach,boolean probe){
         if(probe&&!diagnosticOnly)return;
         if(!diagnosticOnly&&!allowDetach)return;
-        if(busy||!safetyConfirmed||!resetConfirmed||!packOk||(!diagnosticOnly&&getPreferences(MODE_PRIVATE).getBoolean(PENDING,false)))return;
+        if(!sessionAcknowledged||safetyPageVisible||busy||!safetyConfirmed||!resetConfirmed||!packOk||(!diagnosticOnly&&getPreferences(MODE_PRIVATE).getBoolean(PENDING,false)))return;
         // Persistent interlock survives process death; never auto-retry a transfer.
         if(!getPreferences(MODE_PRIVATE).edit().putBoolean(RECOVERY,true).putBoolean(PENDING,false).putBoolean("diag_passed",false).commit()){status.setText("Cannot save recovery interlock; operation refused");return;}
         diagnosticPassed=false;
@@ -382,7 +446,7 @@ public final class MainActivity extends Activity {
     }
     // Explicit receipt-only session. Never sends SET_FILE2, DELETE, or activation.
     void readReceiptOnly(){
-        if(busy||!safetyConfirmed||!packOk)return;
+        if(!sessionAcknowledged||safetyPageVisible||busy||!safetyConfirmed||!packOk)return;
         safetyConfirmed=false;resetConfirmed=false;
         if(!getPreferences(MODE_PRIVATE).edit().putBoolean(RECOVERY,true).commit()){status.setText("Cannot save recovery lock");return;}
         diagnosticPassed=false;busy=true;history.setLength(0);append("\n=== "+new java.util.Date()+" • RECEIPT ONLY ===");refreshButtons();
@@ -422,7 +486,11 @@ public final class MainActivity extends Activity {
             finally{if(wake!=null&&wake.isHeld())wake.release();runOnUiThread(()->{busy=false;safetyConfirmed=false;resetConfirmed=false;if(live())refresh();});}
         },"camera-receipt").start();
     }
-    @Override public void onBackPressed(){if(!busy)super.onBackPressed();else Toast.makeText(this,"Transfer in progress",Toast.LENGTH_SHORT).show();}
+    @Override public void onBackPressed(){
+        if(busy){Toast.makeText(this,"Transfer in progress",Toast.LENGTH_SHORT).show();return;}
+        if(safetyPageVisible&&sessionAcknowledged){returnToInstaller();return;}
+        super.onBackPressed();
+    }
     @Override protected void onDestroy(){ui.removeCallbacks(reconnectCheck);ui.removeCallbacks(reconnectTimeout);if(receiverRegistered)unregisterReceiver(receiver);super.onDestroy();}
 
     static byte[] bytes(AssetManager a,String name)throws IOException{
