@@ -11,6 +11,7 @@ production root pack and the experimental cinema_update, final_update, final_upd
 opengate_rowtest, opengate_hdbisect and opengate_hdmargin folders are checked unchanged.
 Outputs: MLV2.TAR, libJit.so, manifest.json, run_a7m3_ram_test.py, BUILD_INFO.txt, SHA256SUMS.
 With --hd60: the HD 60p test pack (a13t) into experimental/opengate_hd60/ (a12u's folder then protected too).
+With --hd: the HD Open Gate test pack (a13u, the public build) into experimental/opengate_hd/ (a12u, a13t protected).
 (Earlier packs built by this script: a12r row test at commit d1a435f, a12s bisect at commit 6ff87c6, a12t margin
 test at commit 991028d.)
 """
@@ -55,6 +56,19 @@ if "--hd60" in sys.argv[1:]:
             " front-end recipe (camera-tested at HD 24p) on timing rows 18 + 19; +128 rows at the stock transfer pace"
             " (97.1 % of the 60p frame); +208 rows (3:2) at pace 860 (97.5 %) and 800 (90.7 %). 4K 24p = R726.",
             "a12u on the camera (HD 24p, tripod): Full fixed squeeze 1.184, 0 repeated frames, clean bottom rows."]
+if "--hd" in sys.argv[1:]:
+    # a13u HD Open Gate test pack (public build_opengate_7m3.py): same base, OpenGate7M3.mod a10 -> a13u
+    OUT = ROOT / "experimental" / "opengate_hd"
+    VERSION = "opengate-hd-a13u"
+    NEW = ROOT / "src" / "opengate_7m3" / "build" / NAME
+    NEW_SHA = "d99df769dec4f3323fb0a3d1880273dfe4d8a08d1e6580cf381060d947893394"  # a7mods-a13u public HD mode
+    KEEP = KEEP + ["opengate_hdfront", "opengate_hd60"]
+    INFO = ["Open Gate HD test pack (a13u) = final pack 2026-12-22b with OpenGate7M3.mod a10 -> a13u (public build).",
+            "Menu unchanged from a10 (Open Gate, LV Desqueeze, 3/2 File Tag). At ON from Playback: XAVC S 4K 24p ="
+            " R726; XAVC S HD 24p / 30p / 60p with 6K OFF = FHD (the a13t Full P800 table: front-end fix, +208 rows,"
+            " transfer pace 800 on timing rows 18 + 19); XAVC S HD 24p with 6K ON = R726 through the 6K path (a12).",
+            "a13t on the camera (HD 60p, tripod): Full P800 squeeze 1.182, 0 repeated frames, clean bottom rows. HD 24p"
+            " and 30p at pace 800: not yet camera-tested (this pack's test)."]
 
 
 def sha(b):

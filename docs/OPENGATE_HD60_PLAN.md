@@ -76,3 +76,10 @@ against the stock clip (A should be 1.113, B and C 1.184).
 
 Expected failure signatures: repeated frames or Lost CAMOUT_V (too busy, likely B), the upstream "2/3 picture /
 wrap" (pace too fast for the read side, C). Every variant restores err=0; a battery pull returns to stock.
+
+## a13u (2026-12-23): one HD mode in the public build
+
+- The public `og_avcam_sites.h` now holds the a13t "Full P800" table (generator `--spec fp800`, default): 92 units.
+- At ON: XAVC S HD 24p / 30p / 60p with 6K OFF = FHD; HD 24p with 6K ON = R726 via 6K (a12); 4K 24p = R726.
+- 6K turned ON while FHD is held: tag stops at the next Playback entry, nothing written (`6k=on_while_held`).
+- Test pack `experimental/opengate_hd/` (a13u, `d99df769…`). HD 24p and 30p at pace 800 still need the camera test.
