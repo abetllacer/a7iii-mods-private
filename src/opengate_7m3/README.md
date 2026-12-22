@@ -157,8 +157,8 @@ does not blink; no restart. Fetch the logs.
 Open Gate ON the HUD switched to the desqueezed geometry (`hud_og 02d20c60`, `hud_area 00000002`). Grid on, all 14
 Guides choices back and forth, Grid on/off, two recordings (3 files tagged 3:2 by tkhd). The HUD drew on every Sony
 frame (`hud_pr 00f200f2` = 242 / 242 in 10 s). So the a17 restart did not come back with the same Auto + desqueeze +
-tile presses; the only code change on that path was dropping the two /dev/mem reads from each tile press. Owner's
-look (grid height, blinking) still to confirm.
+tile presses; the only code change on that path was dropping the two /dev/mem reads from each tile press. Owner
+confirmed on the LCD: the grid fills the taller picture and no longer blinks.
 
 **Camera test a17** (test pack `experimental/fntiles_update`, LCD only):
 1. Battery out and in. Camera on, Record Setting XAVC S 4K 24p, dial on **Movie**.
