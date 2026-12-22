@@ -173,20 +173,32 @@
  */
 #include <stdint.h>
 #include "og_libmpr_sites.h"
+#ifndef OG_ROWTEST
+#define OG_ROWTEST 0
+#endif
+#if OG_ROWTEST
+#include "og_avcam_sites_rowtest.h"   /* HD 24p row-size test: FHD +16 / +64 / +128 (generator --variants) */
+#else
 #include "og_avcam_sites.h"
+#endif
 #include "og_coord.h"
 
 #ifndef OG_DEV_MENU
 #define OG_DEV_MENU 0
 #endif
+#if OG_ROWTEST
+#define OG_A7MODS_BUILD "a7mods-a12r"
+#else
 #define OG_A7MODS_BUILD "a7mods-a12"
+#endif
 
 #define OG_MAGIC 0x4f473733u /* "OG73" */
 
 /* v27: T2, R750 and R739m are gone; the internal numbers after D1 moved down (internal only: log names are text). */
 enum { OG_MODE_OFF = 0, OG_MODE_A2 = 1, OG_MODE_A3 = 2, OG_MODE_B = 3, OG_MODE_A3P = 4, OG_MODE_PROBE = 5,
        OG_MODE_A3R = 6, OG_MODE_A3S = 7, OG_MODE_A3RL = 8, OG_MODE_D1 = 9, OG_MODE_A3RL17 = 10,
-       OG_MODE_R739 = 11, OG_MODE_R731 = 12, OG_MODE_R726 = 13, OG_MODE_FHD = 14, OG_N_MODES = 15 };
+       OG_MODE_R739 = 11, OG_MODE_R731 = 12, OG_MODE_R726 = 13, OG_MODE_FHD = 14,
+       OG_MODE_FHD2 = 15, OG_MODE_FHD3 = 16, OG_N_MODES = 17 };   /* a12r: row-test variants (bits 10 / 12) */
 /* cfg[] byte per SMNU item, in menu order. v27 removes the v25/v26 fourth item (Pace test / Full height): the layout
  * is the v24 one again, PAL B cfg[3] (page 1, sixth row) and RC fit cfg[4] (page 2). */
 #define CFG_MODE  0
@@ -201,6 +213,7 @@ enum { OG_MODE_OFF = 0, OG_MODE_A2 = 1, OG_MODE_A3 = 2, OG_MODE_B = 3, OG_MODE_A
 #else
 #define CFG_DSQ   0
 #define CFG_TAG   1
+#define CFG_ROWS  2   /* a12r row-test build only: HD Rows +16 | +64 | +128 */
 #endif
 enum { DFE_OFF = 0, DFE_EVERY = 1, DFE_MODECHG = 2 };    /* cfg[CFG_DFE]; 0 (default) = Off, passive */
 enum { SITE_STOCK = 0, SITE_WANT = 1, SITE_OTHER = 2 };
@@ -368,7 +381,13 @@ static void log1(const char *a, const char *b) {
 static void lb_mode(lbuf_t *l, int m) {
     static const char names[] = "0\0\0\0\0\0\0A2\0\0\0\0\0A3\0\0\0\0\0B\0\0\0\0\0\0A3p\0\0\0\0P\0\0\0\0\0\0"
                                 "A3r\0\0\0\0A3s\0\0\0\0A3rL\0\0\0D1\0\0\0\0\0A3rL17\0"
-                                "R739\0\0\0R731\0\0\0R726\0\0\0FHD24\0";
+                                "R739\0\0\0R731\0\0\0R726\0\0\0"
+#if OG_ROWTEST
+                                "FHD128\0"
+#else
+                                "FHD24\0\0"
+#endif
+                                "FHD16\0\0FHD64\0";
     _Static_assert(sizeof names == 7 * OG_N_MODES, "lb_mode row stride");
     lb_str(l, names + 7 * (m >= OG_MODE_A2 && m < OG_N_MODES ? m : 0));
 }
@@ -392,8 +411,14 @@ static uint16_t mode_bit(int m) {
            m == OG_MODE_A3RL ? 0x100u : m == OG_MODE_D1 ? 0x200u :         /* v23: bits 8 / 9 */
            m == OG_MODE_A3RL17 ? 0x800u :                                  /* v24: bit 11 */
            m == OG_MODE_R739 ? 0x2000u : m == OG_MODE_R731 ? 0x4000u :     /* v26 bits 13-15 (v27: 6, 10, 12 free) */
-           m == OG_MODE_R726 ? 0x8000u : m == OG_MODE_FHD ? 0x40u : 0;   /* a11: FHD24 bit 6 (OG_FHD_BIT) */
+           m == OG_MODE_R726 ? 0x8000u : m == OG_MODE_FHD ? 0x40u :      /* a11: FHD24 bit 6 (OG_FHD_BIT) */
+#ifdef OG_FHD2_BIT
+           m == OG_MODE_FHD2 ? (uint16_t)OG_FHD2_BIT : m == OG_MODE_FHD3 ? (uint16_t)OG_FHD3_BIT :   /* a12r */
+#endif
+           0;
 }
+/* a11/a12r: the HD 24p modes (FHD24; row test: FHD +128, +16, +64). */
+static int og_is_fhd(int m) { return m == OG_MODE_FHD || m == OG_MODE_FHD2 || m == OG_MODE_FHD3; }
 /* v27 SMNU Mode item: R726 (index 0, the default) | R731 | R739 | A3rL17 | Probe. Out of range = Off (nothing
  * applied; Mod Status ON then only restores a held mode). The only selector: no conflict path. */
 static int menu_mode(uint8_t sel) {
@@ -406,11 +431,11 @@ static int sel_mode(void) { return menu_mode(og_cfgv(CFG_MODE)); }
 /* Modes built by the A3 rule (refused when the generator disabled it). */
 static int a3_rule(int m) {
     return m == OG_MODE_A3 || m == OG_MODE_A3R || m == OG_MODE_A3S || m == OG_MODE_A3RL || m == OG_MODE_D1 ||
-           m == OG_MODE_A3RL17 || m == OG_MODE_R739 || m == OG_MODE_R731 || m == OG_MODE_R726 || m == OG_MODE_FHD;
+           m == OG_MODE_A3RL17 || m == OG_MODE_R739 || m == OG_MODE_R731 || m == OG_MODE_R726 || og_is_fhd(m);
 }
 #endif
 /* a11: the two 3:2 modes of this build (R726 4K 24p, FHD24 HD 24p): LV desqueeze, 3:2 file tag, power-on repair. */
-static int og_is32(int m) { return m == OG_MODE_R726 || m == OG_MODE_FHD; }
+static int og_is32(int m) { return m == OG_MODE_R726 || og_is_fhd(m); }
 /* Mode bit plus OG_BIT_RCFIT when the RC fit selection is Auto (rc_sel 0). */
 static uint16_t run_bit(int m, int rc_sel) {
     uint16_t b = mode_bit(m);
@@ -421,7 +446,7 @@ static void lb_rcfit(lbuf_t *l, int v) { lb_str(l, v == 0 ? "auto" : v == 1 ? "s
 static int ntsc_only(int m) {
     return m == OG_MODE_A2 || m == OG_MODE_A3 || m == OG_MODE_A3P || m == OG_MODE_A3R || m == OG_MODE_A3S ||
            m == OG_MODE_A3RL || m == OG_MODE_D1 || m == OG_MODE_A3RL17 || m == OG_MODE_R739 ||
-           m == OG_MODE_R731 || m == OG_MODE_R726 || m == OG_MODE_FHD;
+           m == OG_MODE_R731 || m == OG_MODE_R726 || og_is_fhd(m);
 }
 
 /* ---------------------------------------------------------------- libmpr.so in im.elf's own maps */
@@ -1285,7 +1310,7 @@ static int og_apply(int m, uintptr_t mpr_base, int mpr_ident) {
         lb_str(&l, " pal=experimental");
     }
     lb_flush(&l);
-    if (m == OG_MODE_FHD) {
+    if (og_is_fhd(m)) {
         /* a11: the boot-built T14 slot 19 (H2, V2) that FHD24 changes; stock is a copy of ROM row 19 (910, 1154) and is
          * checked with its segment below, like every other unit. Logged for the camera test. */
         const volatile uint8_t *r19 = pg_at(&g, OG_T14_ROW19_PA);
@@ -1901,7 +1926,18 @@ static int og_rec_setting(uint32_t *fmt, uint32_t *fps) {
 /* a12: the public "Open Gate" entry always applies R726. XAVC S HD 24p at ON = the 6K path (6K 24p/30p ON: HD 24p
  * reads through the 4K 24p drive 0x1f that R726 changes); the lockout then requires 6K ON. FHD24 (a11, own HD
  * tables, every second frame repeated on the camera) is left to the developer menu. */
+#if OG_ROWTEST
+/* a12r row-test build: XAVC S HD 24p at ON = one FHD row variant (6K must be OFF), picked by the HD Rows item:
+ * 0 = +16 (FHD2), 1 = +64 (FHD3), 2 = +128 (FHD). XAVC S 4K 24p = R726 as in the public build. */
+static int og_pick_format(void) {
+    uint32_t fmt, fps;
+    if (og_rec_setting(&fmt, &fps) != 2) return OG_MODE_R726;
+    uint8_t r = ST->cfg[CFG_ROWS];
+    return r == 0u ? OG_MODE_FHD2 : r == 1u ? OG_MODE_FHD3 : OG_MODE_FHD;
+}
+#else
 static int og_pick_format(void) { return OG_MODE_R726; }
+#endif
 static int og_want6k(void) {
     uint32_t fmt, fps;
     return og_rec_setting(&fmt, &fps) == 2;
@@ -1912,16 +1948,16 @@ static int og_gate_setting(int m) {
     l.n = 0;
     uint32_t fmt, fps;
     int s = og_rec_setting(&fmt, &fps);
-    int ok = m == OG_MODE_FHD ? s == 2 : s == 1 || (s == 2 && ST->want6k);
+    int ok = og_is_fhd(m) ? s == 2 : s == 1 || (s == 2 && ST->want6k);
     lb_str(&l, " gate setting fmt="); lb_hex2(&l, fmt); lb_str(&l, " fps="); lb_hex2(&l, fps);
     int rc = -1;
     if (s < 0) lb_str(&l, " st=refused_setting_unreadable nothing_written");
     else if (!ok)
-        lb_str(&l, m == OG_MODE_FHD ? " st=refused_record_setting (FHD24: set File Format XAVC S HD, Record Setting 24p)"
+        lb_str(&l, og_is_fhd(m) ? " st=refused_record_setting (FHD: set File Format XAVC S HD, Record Setting 24p)"
                                       " nothing_written"
                                     : " st=refused_record_setting (set XAVC S 4K 24p, or XAVC S HD 24p with 6K 24p/30p"
                                       " ON) nothing_written");
-    else { lb_str(&l, s == 2 ? (m == OG_MODE_FHD ? " setting=hd24" : " setting=hd24 via=6k") : " setting=4k24"); rc = 0; }
+    else { lb_str(&l, s == 2 ? (og_is_fhd(m) ? " setting=hd24" : " setting=hd24 via=6k") : " setting=4k24"); rc = 0; }
     lb_flush(&l);
     return rc;
 }
@@ -1957,7 +1993,7 @@ static uint8_t og_read_s4k24(void) {
     uint32_t b = ST->lb_base;
     if (!b) return 0u;
     if (ST->via6k && ST->six_lost) return 0u;      /* a12: 6K seen OFF: HD no longer goes through R726 */
-    uint32_t want = ST->applied == OG_MODE_FHD || ST->via6k ? 1u : 6u;
+    uint32_t want = og_is_fhd(ST->applied) || ST->via6k ? 1u : 6u;
     return cset_read_u8(b, CSET_ID_FORMAT) == want && cset_read_u8(b, CSET_ID_FPS) == 3u ? 1u : 0u;
 }
 
@@ -2010,7 +2046,7 @@ __attribute__((visibility("default"))) uint32_t og_tkhd_c(uint32_t a0, uint32_t 
         h_in = tg_rd32(a4 + 0x60u);
         if (ver <= 1u && w == FP16(3840) && h_in == FP16(2160) && ST->applied == OG_MODE_R726 && !ST->via6k)
             h_out = FP16(2560);
-        else if (ver <= 1u && w == FP16(1920) && h_in == FP16(1080) && (ST->applied == OG_MODE_FHD || ST->via6k))
+        else if (ver <= 1u && w == FP16(1920) && h_in == FP16(1080) && (og_is_fhd(ST->applied) || ST->via6k))
             h_out = FP16(1280);                                        /* a11 FHD24, a12 R726 via 6K: 1920 x 1280 */
         else if (ver <= 1u && w == FP16(1280) && h_in == FP16(720)) h_out = 0x03555555u;   /* 853.33 = 1280 x 2/3 */
         if (h_out) tg_wr32(a4 + 0x60u, h_out);
@@ -2500,7 +2536,7 @@ static void og_run_body(int on, int reason) {
         if (ST->via6k)
             log1(" NEXT: movie mode in XAVC S HD 24p only (6K path). Keep 6K 24p/30p ON while Open Gate is ON: Playback, "
                  "then Open Gate OFF before 6K OFF or any Record Setting change", "");
-        else if (mode == OG_MODE_FHD)
+        else if (og_is_fhd(mode))
             log1(" NEXT: movie mode in XAVC S HD 24p only. HD 30p / 60p / 120p share these tables: before changing "
                  "the Record Setting, Playback, then Open Gate OFF", "");
         else

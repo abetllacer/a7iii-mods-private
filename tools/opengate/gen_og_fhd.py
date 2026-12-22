@@ -265,32 +265,50 @@ def plan_fhd(fw, units, x):
     return p
 
 
-def build(fw, units, segs, x):
-    p = plan_fhd(fw, units, x)
-    new_units = []
-    for va, (st, tg, wd, cls, sys_, name) in sorted(p.words.items()):
-        if st == tg:
-            continue
-        if cls != 2:
-            assert fw.u32(va) == st, hex(va)
-        new_units.append(dict(pa=va - PA_DELTA, stock=st, target=tg, width=wd, sys=sys_, modes=BIT, cls=cls,
-                              name=name))
-    # no FHD byte under another mode's unit (the CalcRC byte is handled below by sharing its unit)
-    for nu in new_units:
-        for u in units:
-            if u["pa"] < nu["pa"] + nu["width"] and nu["pa"] < u["pa"] + u["width"]:
-                raise SystemExit(f"FAIL: FHD unit {nu['pa']:#x} overlaps {u['name']} {u['pa']:#x}")
+variants_plans = []
+
+
+def build(fw, units, segs, variants):
+    """variants: [(mode bit, extra rows)]. Default [(0x40, 208)] = FHD24. Row test: several bits, one row count each;
+    the variants write the same HD sites (only one is ever applied), so they share the new segments."""
+    base_units = units
     units = [dict(u) for u in units]
     tbb = [u for u in units if u["cls"] == 5 and u["target"] == 0x0E]
     assert len(tbb) == 1 and tbb[0]["modes"] & R726
-    tbb[0]["modes"] |= BIT
+    all_bits = 0
+    new_units, p = [], None
+    for bit, x in variants:
+        assert bit in (0x40, 0x400, 0x1000) and not bit & all_bits, hex(bit)   # v27 frees bits 6, 10, 12 only
+        all_bits |= bit
+        pv = plan_fhd(fw, base_units, x)
+        p = p or pv
+        tag = "fhd_" if len(variants) == 1 else f"fhd{x}_"
+        mine = []
+        for va, (st, tg, wd, cls, sys_, name) in sorted(pv.words.items()):
+            if st == tg:
+                continue
+            if cls != 2:
+                assert fw.u32(va) == st, hex(va)
+            mine.append(dict(pa=va - PA_DELTA, stock=st, target=tg, width=wd, sys=sys_, modes=bit, cls=cls,
+                             name=name.replace("fhd_", tag, 1) if name.startswith("fhd_") else tag + name))
+        # no FHD byte under another mode's unit (the CalcRC byte is handled below by sharing its unit)
+        for nu in mine:
+            for u in base_units:
+                if u["pa"] < nu["pa"] + nu["width"] and nu["pa"] < u["pa"] + u["width"]:
+                    raise SystemExit(f"FAIL: FHD unit {nu['pa']:#x} overlaps {u['name']} {u['pa']:#x}")
+        tbb[0]["modes"] |= bit
+        new_units += mine
+        pv.bit, pv.x, pv.n = bit, x, len(mine)
+        variants_plans.append(pv)
+    BIT_ALL = all_bits
     units += new_units
 
-    # segments: existing ones (+BIT where FHD units now lie), new blocks for the HD tables
+    # segments: existing ones (+bits where FHD units now lie), new blocks for the HD tables (shared by the variants)
     segs = [dict(s) for s in segs]
     for s in segs:
-        if any(s["pa"] <= u["pa"] < s["pa"] + s["len"] for u in units if u["modes"] & BIT):
-            s["modes"] |= BIT
+        for u in units:                                  # new units and the shared CalcRC unit
+            if u["modes"] & all_bits and s["pa"] <= u["pa"] < s["pa"] + s["len"]:
+                s["modes"] |= u["modes"] & all_bits
     blocks = [(FE_HD, 0x540, "fhd_fe_rec12", 0), (DRV_HD, DRV_LEN, "fhd_dfe_drv", 0)]
     for k4, (khd, name) in LISTS.items():
         if khd is not None:
@@ -309,7 +327,7 @@ def build(fw, units, segs, x):
                 assert part == 8
             else:
                 data = fw.raw(pa + PA_DELTA, part)
-            segs.append(dict(pa=pa, fnv=fnv(data), len=part, sys=sys_, modes=BIT, name=name))
+            segs.append(dict(pa=pa, fnv=fnv(data), len=part, sys=sys_, modes=BIT_ALL, name=name))
             pa += part
             ln -= part
     # order: units by (class, PA), stable; segments by PA; unit ranges contiguous per segment
@@ -318,6 +336,7 @@ def build(fw, units, segs, x):
     for s in segs:
         idx = [i for i, u in enumerate(units) if s["pa"] <= u["pa"] < s["pa"] + s["len"]]
         assert idx == list(range(idx[0], idx[-1] + 1)) if idx else True, s["name"]
+        assert all(units[i]["modes"] & s["modes"] for i in idx), s["name"]
         s["u_first"], s["u_count"] = (idx[0], len(idx)) if idx else (0, 0)
         for i in idx:
             u = units[i]
@@ -327,7 +346,7 @@ def build(fw, units, segs, x):
     return units, segs, new_units, p
 
 
-def render(base_text, units, segs, new_units, p, x):
+def render(base_text, units, segs, new_units, p, x, out_name="og_avcam_sites.h"):
     head, rest = base_text.split("static const og_unit_t OG_AV_UNITS", 1)
     code = rest[rest.index("/* av-cam Thumb code blocks"):]
     body = "".join(f"{u['pa']:#x}{u['stock']:#x}{u['target']:#x}{u['width']}{u['sys']}{u['modes']:#x}{u['cls']}"
@@ -337,13 +356,23 @@ def render(base_text, units, segs, new_units, p, x):
     head = re.sub(r'#define OG_AV_TABLE_SHA "[0-9a-f]+"', f'#define OG_AV_TABLE_SHA "{sha}"', head)
     head = re.sub(r"#define OG_AV_N_UNITS \d+u", f"#define OG_AV_N_UNITS {len(units)}u", head)
     head = re.sub(r"#define OG_AV_N_SEGS \d+u", f"#define OG_AV_N_SEGS {len(segs)}u", head)
-    banner = ("/* og_avcam_sites.h: generated by tools/opengate/gen_og_fhd.py from og_avcam_sites_up.h (upstream\n"
-              " * planner output, unchanged) + mode FHD24 (bit 6 = 0x40, XAVC S HD 24p 3:2, 59.94 Hz only,\n"
-              f" * EXPERIMENTAL, not camera-tested): {len(new_units)} units. {p.notes[0]}.\n"
-              " * Do not edit by hand: change the generator and run it. */\n")
+    if len(variants_plans) == 1:
+        banner = ("/* og_avcam_sites.h: generated by tools/opengate/gen_og_fhd.py from og_avcam_sites_up.h (upstream\n"
+                  " * planner output, unchanged) + mode FHD24 (bit 6 = 0x40, XAVC S HD 24p 3:2, 59.94 Hz only,\n"
+                  f" * EXPERIMENTAL, not camera-tested): {len(new_units)} units. {p.notes[0]}.\n"
+                  " * Do not edit by hand: change the generator and run it. */\n")
+    else:
+        banner = (f"/* {out_name}: generated by tools/opengate/gen_og_fhd.py --variants from og_avcam_sites_up.h\n"
+                  " * (upstream planner output, unchanged) + HD 24p row-size TEST variants (XAVC S HD 24p, 59.94 Hz only,\n"
+                  " * EXPERIMENTAL, row-test build only): "
+                  + "; ".join(f"bit {v.bit:#x} +{v.x} rows {v.n} units ({v.notes[0]})" for v in variants_plans)
+                  + ".\n * Do not edit by hand: change the generator and run it. */\n")
     head = head.replace("#ifndef OG_AVCAM_SITES_H", banner + "#ifndef OG_AVCAM_SITES_H", 1)
-    extra = (f"#define OG_FHD_BIT 0x40u\n#define OG_FHD_ROWS {x}u\n#define OG_FHD_D14_ORIGIN {D14_ORIGIN}u\n"
-             f"#define OG_T14_ROW19_PA {T14_19 - PA_DELTA:#010x}u\n#define OG_FHD_N_UNITS {len(new_units)}u\n")
+    v40 = [v for v in variants_plans if v.bit == 0x40][0]
+    extra = (f"#define OG_FHD_BIT 0x40u\n#define OG_FHD_ROWS {v40.x}u\n#define OG_FHD_D14_ORIGIN {D14_ORIGIN}u\n"
+             f"#define OG_T14_ROW19_PA {T14_19 - PA_DELTA:#010x}u\n#define OG_FHD_N_UNITS {v40.n}u\n")
+    for v, k in ((v, k) for k, b in (("2", 0x400), ("3", 0x1000)) for v in variants_plans if v.bit == b):
+        extra += f"#define OG_FHD{k}_BIT {v.bit:#x}u\n#define OG_FHD{k}_ROWS {v.x}u\n#define OG_FHD{k}_N_UNITS {v.n}u\n"
     head = head.replace("#define OG_AV_N_UNITS", extra + "#define OG_AV_N_UNITS", 1)
     out = [head, "static const og_unit_t OG_AV_UNITS[OG_AV_N_UNITS] = {\n"]
     for u in units:
@@ -364,24 +393,33 @@ def main():
     ap.add_argument("--rows", type=int, default=208)
     ap.add_argument("--check", action="store_true")
     ap.add_argument("--list", action="store_true", help="print every FHD24 unit")
+    ap.add_argument("--variants", help="row test: BIT:ROWS,... (bits 0x40, 0x400, 0x1000; 0x40 required)")
+    ap.add_argument("--out", help="output header (default og_avcam_sites.h)")
     a = ap.parse_args()
+    variants = [(BIT, a.rows)]
+    if a.variants:
+        variants = [(int(b, 0), int(r)) for b, r in (v.split(":") for v in a.variants.split(","))]
+        assert any(b == BIT for b, _ in variants), "the 0x40 variant is required (OG_FHD_BIT)"
+    out = SRC / a.out if a.out else OUT
     fw = Fw(a.avcam)
     base_text = BASE.read_text()
     units, segs = parse_base(base_text)
-    units2, segs2, new_units, p = build(fw, units, segs, a.rows)
-    text = render(base_text, units2, segs2, new_units, p, a.rows)
+    units2, segs2, new_units, p = build(fw, units, segs, variants)
+    text = render(base_text, units2, segs2, new_units, p, a.rows, out.name)
     if a.list:
         for u in new_units:
             print(f"{u['pa'] + PA_DELTA:#x} {u['stock']:#010x} -> {u['target']:#010x} cls {u['cls']} sys {u['sys']} "
                   f"{u['name']}")
-    print(f"FHD24: {len(new_units)} units, {len(units2)} units / {len(segs2)} segments in all; {p.notes[0]}")
+    for v in variants_plans:
+        print(f"FHD bit {v.bit:#x} +{v.x} rows: {v.n} units; {v.notes[0]}")
+    print(f"{len(new_units)} new units, {len(units2)} units / {len(segs2)} segments in all")
     if a.check:
-        if OUT.read_text() != text:
-            raise SystemExit(f"FAIL: {OUT.name} differs from the generator output (run gen_og_fhd.py)")
-        print(f"{OUT.name}: up to date")
+        if not out.exists() or out.read_text() != text:
+            raise SystemExit(f"FAIL: {out.name} differs from the generator output (run gen_og_fhd.py)")
+        print(f"{out.name}: up to date")
         return
-    OUT.write_text(text)
-    print(f"wrote {OUT}")
+    out.write_text(text)
+    print(f"wrote {out}")
 
 
 if __name__ == "__main__":

@@ -31,6 +31,8 @@ BAD_RELOCS = {2, 24, 25, 26, 27, 21, 22, 38, 96}   # a7: + R_ARM_GOT_PREL (GOT w
 BSS = 256                      # struct og_state (upstream size); cfg[] at +4
 NAME = "Open Gate 3:2"
 OG_ITEMS = ["LV Desqueeze:0:Top|Centred|Off", "3/2 File Tag:0:On|Off"]   # a9: cfg[CFG_DSQ] 0 top 1 centred 2 off; cfg[CFG_TAG]
+ROWTEST_MENU = OG_ITEMS + ["HD Rows:0:+16|+64|+128"]          # a12r: cfg[CFG_ROWS] = 2
+ROWTEST_VARIANTS = "0x400:16,0x1000:64,0x40:128"               # FHD2 +16, FHD3 +64, FHD +128
 PUBLIC_MENU = OG_ITEMS         # R726 only (the user asked to drop the other modes); the two a4 options
 DEV_MENU = ["Mode:0:OpenGate R726 3:2|R731 3:2|R739 3:2|A3rL17 17:10|Probe read-only|FHD24 3:2",
             "Guard 0x40:0:On|Off", "DFE log:0:Off|Every start|Mode change", "PAL B:0:Refuse|Allow exp.",
@@ -117,14 +119,20 @@ def check_hook_sites():
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dev", action="store_true", help="developer build: the five upstream menu items")
+    ap.add_argument("--rowtest", action="store_true",
+                    help="a12r HD 24p row-size test build (FHD +16/+64/+128, HD Rows item); never the final pack")
     a = ap.parse_args()
+    assert not (a.dev and a.rowtest)
     subprocess.run([sys.executable, str(CUSTOM_ROOT / "tools" / "opengate" / "gen_og_fhd.py"), "--check"],
                    check=True)   # a11: og_avcam_sites.h = upstream tables + FHD24
+    if a.rowtest:
+        subprocess.run([sys.executable, str(CUSTOM_ROOT / "tools" / "opengate" / "gen_og_fhd.py"), "--check",
+                        "--variants", ROWTEST_VARIANTS, "--out", "og_avcam_sites_rowtest.h"], check=True)
     subprocess.run([sys.executable, str(CUSTOM_ROOT / "tools" / "opengate" / "gen_og_coord.py"), "--check"],
                    check=True)
     sys.path.insert(0, str(BIONZ_ROOT))
     check_hook_sites()
-    out_dir = HERE / ("build_dev" if a.dev else "build")
+    out_dir = HERE / ("build_dev" if a.dev else "build_rowtest" if a.rowtest else "build")
     if out_dir.exists():
         shutil.rmtree(out_dir)
     out_dir.mkdir(parents=True)
@@ -132,7 +140,8 @@ def main():
           "-mfloat-abi=softfp", "-mfpu=vfpv4-d16", "-mno-unaligned-access", "-Os", "-ffreestanding", "-fno-builtin",
           "-nostdlib", "-fno-stack-protector", "-fomit-frame-pointer", "-fno-unwind-tables",
           "-fno-asynchronous-unwind-tables", "-Wall", "-Wextra", "-Werror", "-fpie", "-fvisibility=hidden",
-          "-DTARGET_ILCE7M3=1", f"-DOG_DEV_MENU={1 if a.dev else 0}", f"-I{HERE}"]
+          "-DTARGET_ILCE7M3=1", f"-DOG_DEV_MENU={1 if a.dev else 0}", f"-DOG_ROWTEST={1 if a.rowtest else 0}",
+          f"-I{HERE}"]
     obj_c, obj_s = out_dir / "opengate_7m3.o", out_dir / "og_tramp.o"
     elf_out, mod_out = out_dir / "opengate_7m3.elf", out_dir / "OpenGate7M3.mod"
     run(cc + ["-c", str(HERE / "opengate_7m3.c"), "-o", str(obj_c)])
@@ -146,7 +155,7 @@ def main():
            "--reloc-layout", str(REF_LAYOUT), "--out", str(mod_out)]
     for _lib, target, orig_hex, sym in HOOKS:
         cmd += ["--hook", f"{target:#010x}:{orig_hex}:{sym}"]
-    items = DEV_MENU if a.dev else PUBLIC_MENU
+    items = DEV_MENU if a.dev else ROWTEST_MENU if a.rowtest else PUBLIC_MENU
     if items:
         cmd += ["--submenu-bss-off", "4", "--submenu-cfg", "og_cfg"]
     for item in items:
@@ -162,7 +171,7 @@ def main():
     (out_dir / "symbols.json").write_text(json.dumps({"symbols": syms, "bss": BSS, "dev": a.dev, "meta": meta},
                                                      indent=2))
     print(json.dumps({"name": meta.get("name"), "size": len(blob), "sha256": hashlib.sha256(blob).hexdigest(),
-                      "submenu_items": meta.get("submenu_items"), "dev": a.dev}, indent=2))
+                      "submenu_items": meta.get("submenu_items"), "dev": a.dev, "rowtest": a.rowtest}, indent=2))
 
 
 if __name__ == "__main__":

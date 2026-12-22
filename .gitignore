@@ -21,3 +21,4 @@ share/*.zip
 *.MP4
 *.mp4
 *.XML
+src/*/build_rowtest/
