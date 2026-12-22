@@ -1,9 +1,41 @@
-# Open Gate HD 24p row-size test — TEST pack (Open Gate a12r, NOT camera-tested)
+# Open Gate HD 24p row-size test — TEST pack (Open Gate a12r, camera-tested: all heights fail)
 
 Test pack only. It is never the final pack. It is the final pack 2026-12-22b with one change: `OpenGate7M3.mod`
 is a10 → **a7mods-a12r**, the row-test build.
 
-## Why this test
+## Camera result (2026-12-22 22:29, logs `camera_logs/20261222_222955`, clips C0051–C0053)
+
+**Every height fails the same way.**
+- Applied and restored cleanly each time: units 107 / 110 / 111, `st=ok`, OFF `err=0`.
+- All three clips (XAVC S HD 24p 50M, 4:2:0 8-bit) repeat every second frame from the first frame. Owner:
+  the live view glitches, mixing the current picture with an older one. Same as a11 at +208.
+
+  | Clip | HD Rows | Repeated frames (YDIF < 1) |
+  |---|---|---|
+  | C0051 | +16 | 99 of 156 (63%) |
+  | C0052 | +64 | 74 of 144 (51%) |
+  | C0053 | +128 | 82 of 156 (53%) |
+
+- Sony's log copy (taken after the +128 clip) shows `Lost CAMOUT_V` + `S-Ele Refresh` every 4–8 frames,
+  `sgc2 vq:0x004b`. That is the same value as a11b. The working 6K-path run (a12) has none.
+
+What it means:
+- It is **not a size limit**. Any change to the HD drive's height breaks it.
+- It is **not frame timing**. The camera timing table holds sensor (h1, v1) and core (h2, v2), with frame clocks
+  = h1 × v1 × 2 at 72 MHz. HD 24p (row 19: 455 × 3300 sensor, 910 × 1154 core) uses 70% of the frame for the
+  core. +16 makes that 71%. For comparison, 4K 24p uses 96%, and R726 shortens its line period to stay at 98%.
+- The recipe has only one row-independent change: DFE register `0xFC0A1D14`, the "defect-mask origin", set
+  106 → 0. That value is a guess. The other non-height change is the CalcRC 3:2 byte shared with R726. Either
+  those are the cause, or a height-chain unit was missed. A missed unit would break any non-zero height in the
+  same way.
+- Proposed next test, on 24p: three options.
+  - +0: the D14 guess and the CalcRC byte only.
+  - +16 with D14 left at stock.
+  - CalcRC byte only.
+
+  These separate the possible causes.
+
+
 
 Every attempt to make the **1080p** picture taller has failed the same way. Sony's camera log says
 `Lost CAMOUT_V`: the camera core misses its frame deadline.
