@@ -1,4 +1,29 @@
-# Open Gate HD 24p margin test — TEST pack (Open Gate a12t, NOT camera-tested)
+# Open Gate HD 24p margin test — TEST pack (Open Gate a12t, camera-tested 2026-12-22)
+
+## Camera result (2026-12-22, logs `camera_logs/20261222_230916`)
+
+All three applied (106 units, 108 bytes) and restored cleanly (err=0). All three fail the same way:
+
+| HD Test | Clip | Frames | Repeated frames |
+|---|---|---|---|
+| +4 | C0058 | 180 | **50 %** |
+| +12 | C0059 | 396 | **48 %** |
+| +16 spare | C0060 | 108 | **50 %** |
+
+Sony's log: `Lost CAMOUT_V` + `S-Ele Refresh` every 4 frames, as before. So the limit is not the height
+(even 4 rows fail) and spare core lines don't help.
+
+**New clue:** every taller HD clip (C0045 +208, C0056 +16, C0058-C0060) has the **same 5 damaged rows at the
+bottom** (chroma ringing, then 2 dark green-tinted rows blended with zeros), whatever the height. The smooth
+clips (+0, 3:2 only, stock) and the working 4K / 6K-path Open Gate clips (C0014-C0020, C0047, C0048) are clean.
+The frame is always a couple of rows short at the bottom.
+
+**Likely cause:** on 4K, Sony's front end already scales vertically (6K → 4K, step 5818) and R726 only changes
+the ratio (6888). On HD the front end copies rows 1:1 (step 4096, scaling off) and the recipe switches scaling
+on. The HD front-end record lacks the 4K record's scaler set-up: e.g. `+0x1F0` is 1 on 4K and 0 on HD, and
+about 25 other fields are set on one record and zero on the other. Upstream needed many camera rounds to get the
+4K scaler right; on HD it was never used.
+
 
 Test pack only, never the final pack. It is the final pack 2026-12-22b with one change: `OpenGate7M3.mod`
 a10 → **a7mods-a12t**, the HD test build.
