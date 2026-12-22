@@ -14,6 +14,18 @@ bionz-x-research `d4d4581`, MIT). R726 reads the full 3:2 sensor area at 4K 23.9
 3840×2160 file. It is **not** native 3840×2560 and not 6K. To restore the shape in your editor, scale Y to 118.5185 %
 (3840×2560) or scale X to 84.375 % (3240×2160). The sensor/ISP path stays 8-bit.
 
+## a12: 1080p 24p through the 6K path (2026-12-22, test pack `experimental/opengate_fhd`, NOT camera-tested)
+
+6K 24p/30p (camera-verified kit hd_6k_native_v3) changes the XAVC S HD 24p mode id 0x63937d84 from 0x07 to 0x1f,
+so HD 24p reads the sensor through the 4K 24p drive and VFX scales it to 1080p. R726 changes that drive (reglist
+column 14, FE records 10 and 25, DFE descriptor, timing row 28 and its T14 copy). a12: Open Gate ON with XAVC S HD 24p
+requires 6K ON (signature 0x63957624 = 01 20 70 47 **and** mode id = 1f 20, both read only) and applies R726
+unchanged; the tag hook tags 1920 × 1080 → 1920 × 1280 (proxy 1280 × 853.33); 4K 24p still requires 6K OFF. The
+Playback-entry check reads both 6K blocks while this path is held: 6K seen OFF stops the HD tag and refuses repairs.
+No R726 unit, segment or code range overlaps a 6K block (test). FHD24 (a11) stays in the table, developer menu
+only. The camera-log copy now runs while any 3:2 mode is held; its status line is the first line of
+`og_camlog.txt` (the main log stays quiet at a clean Playback entry).
+
 ## a11: FHD24, 1080p 24p 3:2 (2026-12-22, test pack `experimental/opengate_fhd`)
 
 **Camera a11 (clip C0043):** applies cleanly and records 1920 × 1080 tagged 1920 × 1280, but every second frame is

@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Build the Open Gate FHD24 TEST pack (a11b) into experimental/opengate_fhd/.
+"""Build the Open Gate 1080p TEST pack (a12) into experimental/opengate_fhd/.
 
 Base: the final pack 2026-12-22b (experimental/final_update_v2/MLV2.TAR, sha-pinned: loader core + 12 mods).
-One change: OpenGate7M3.mod a10 -> a7mods-a11b (public menu; a11 + a read-only camera-log copy). a11 adds FHD24: with the Record Setting at
-XAVC S HD 24p, Open Gate ON applies the R726 recipe to the HD 24p path (sensor 208 rows taller, FE squeezes them
-into the stock 1080 output, 3:2 file tag 1920 x 1280); with XAVC S 4K 24p it applies R726 exactly as a10.
-NOT camera-tested. Every other entry is the final pack's own bytes. The production root pack and the
+One change: OpenGate7M3.mod a10 -> a7mods-a12 (public menu). a12: with XAVC S HD 24p and 6K 24p/30p ON, Open Gate
+ON applies R726 (camera-tested 4K 3:2) to the 4K 24p drive 0x1f that 6K uses for HD 24p (oversampled 1080p from
+the full 3:2 sensor, 3:2 file tag 1920 x 1280); HD 24p with 6K OFF refuses; 4K 24p (6K OFF) is R726 as a10.
+a11's own HD tables (FHD24: every second frame repeated on the camera) are only in the developer menu. a12 keeps
+a11b's read-only camera-log copy (/tmp_bt/mods/og_camlog.txt) at each Playback entry while a mode is held.
+The combination 6K + R726 is NOT camera-tested. Every other entry is the final pack's own bytes. The production root pack and the
 experimental cinema_update, final_update, final_update_v2 and fntiles_update folders are checked unchanged.
 Outputs: MLV2.TAR, libJit.so, manifest.json, run_a7m3_ram_test.py, BUILD_INFO.txt, SHA256SUMS.
 """
@@ -23,12 +25,12 @@ sys.path.insert(0, str(ROOT))
 import build_custom_pack as bcp  # noqa: E402
 
 OUT = ROOT / "experimental" / "opengate_fhd"
-VERSION = "opengate-fhd24-a11b-test"
+VERSION = "opengate-1080p-6k-a12-test"
 BASE = ROOT / "experimental" / "final_update_v2"
 BASE_TAR_SHA = "86d2715f3efd6ccf465101c3d7dd47c860bbeb8d3ae8a3a7dc9e8297dec99e14"
 NAME = "OpenGate7M3.mod"
 NEW = ROOT / "src" / "opengate_7m3" / "build" / NAME
-NEW_SHA = "daeb83798e8ed618506335fe8f3b3d06613bf8c205117da58933bfc5bf5bb5db"     # a7mods-a11b public (FHD24 + camera-log copy)
+NEW_SHA = "43d8063bccf2d04efc30e4f727cdbe3515ed707b528585f34ffe0dc499a5840b"     # a7mods-a12 public (HD 24p via 6K + camera-log copy)
 SHIPPED_SHA = "3ad4f7f128dc65e651a19aa40f9cd800d4b272d31df607016d7de36a330a0ddb"  # a10 in the final pack
 PROD = ["MLV2.TAR", "libJit.so", "manifest.json", "run_a7m3_ram_test.py"]
 KEEP = ["cinema_update", "final_update", "final_update_v2", "fntiles_update"]
@@ -116,15 +118,15 @@ def main():
     assert n == 1
     anchor = '    "/tmp_bt/mods/opengate_7m3.log",\n'
     assert runner.count(anchor) == 1
-    if '"/tmp_bt/mods/og_camlog.txt"' not in runner:          # a11b: the camera-log copy (FHD24 diagnostic)
+    if '"/tmp_bt/mods/og_camlog.txt"' not in runner:          # a11b/a12: the camera-log copy (diagnostic)
         runner = runner.replace(anchor, anchor + '    "/tmp_bt/mods/og_camlog.txt",\n')
     (OUT / "run_a7m3_ram_test.py").write_text(runner)
-    lines = ["Open Gate FHD24 TEST pack (a11b) = final pack 2026-12-22b with OpenGate7M3.mod a10 -> a11b.",
-             "a11 camera run 2026-12-22: FHD24 records 1920x1080 tagged 1920x1280, but every second frame repeats and the"
-             " last 2 rows are green. a11b adds a read-only copy of the camera's own log at each Playback entry while"
-             " FHD24 is held (/tmp_bt/mods/og_camlog.txt, fetched with the logs).",
-             "a11: Open Gate ON with XAVC S HD 24p applies FHD24 (1080p 3:2, 208 extra sensor rows, tag 1920x1280);"
-             " with XAVC S 4K 24p it applies R726 as a10. Any other Record Setting refuses.",
+    lines = ["Open Gate 1080p TEST pack (a12) = final pack 2026-12-22b with OpenGate7M3.mod a10 -> a12.",
+             "a11/a11b camera runs 2026-12-22: FHD24 (own HD tables) repeats every second frame; Sony's log shows Lost"
+             " CAMOUT_V + S-Ele Refresh every 8 frames. a12 drops FHD24 from the public menu.",
+             "a12: XAVC S HD 24p + 6K 24p/30p ON -> Open Gate ON applies R726 to the 4K 24p drive 0x1f that 6K uses for"
+             " HD 24p (oversampled 1080p 3:2, tag 1920x1280). HD 24p with 6K OFF refuses. 4K 24p (6K OFF) = R726 as"
+             " a10. Camera-log copy at each Playback entry while held (/tmp_bt/mods/og_camlog.txt).",
              f"base: experimental/final_update_v2/MLV2.TAR {BASE_TAR_SHA}",
              f"MLV2.TAR  {len(tar)} B  {tsha}", f"libJit.so {len(lj)} B  {sha(lj)}", f"mods: {len(infos)}"]
     lines += [f"  {i['file']:22s} {i['display_name']:22s} {i['bytes']:7d} B  {i['sha256'][:16]}  hooks "

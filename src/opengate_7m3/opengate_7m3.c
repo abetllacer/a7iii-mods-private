@@ -179,7 +179,7 @@
 #ifndef OG_DEV_MENU
 #define OG_DEV_MENU 0
 #endif
-#define OG_A7MODS_BUILD "a7mods-a11b"
+#define OG_A7MODS_BUILD "a7mods-a12"
 
 #define OG_MAGIC 0x4f473733u /* "OG73" */
 
@@ -253,8 +253,11 @@ struct og_state {
     uint8_t  rp_state;           /* RP_*: last repair result; RP_STOPPED ends repairs until the next ON */
     uint8_t  rp_nlog;            /* repair log lines written since ON (bounded) */
     uint8_t  dsq_want;           /* a9: LCD layout the apply asked for: 0 off, 1 centred (26/26), 2 top (0/52) */
-    uint8_t  cl_n;               /* a11b: camera-log copies made since ON (FHD24 only, bounded by OG_CAMLOG_MAX) */
-    uint8_t  spare_a11;
+    uint8_t  cl_n;               /* a11b: camera-log copies made since ON (bounded by OG_CAMLOG_MAX) */
+    uint8_t  via6k;              /* a12: 1 = R726 held for XAVC S HD 24p through the 6K mod's mode 0x1f path */
+    uint8_t  want6k;             /* a12: this ON asked for the 6K path (Record Setting XAVC S HD 24p at ON) */
+    uint8_t  six_lost;           /* a12: 6K seen OFF at a Playback entry while via6k: the HD tag stops */
+    uint8_t  spare_a12[2];
 };
 
 /* ---------------------------------------------------------------- platform layer */
@@ -752,6 +755,25 @@ static int xseg_state(pg_t *g, const og_seg_t *s, uint32_t *p4a) {
 #define OG_SIXK_SIG_PA 0x03957624u
 #define OG_G3C_PA      0x0433ccacu
 static const uint8_t OG_SIXK_SIG_STOCK[4] = {0x01, 0x4b, 0x7b, 0x44};
+/* a12: 6K 24p/30p ON = its signature block at its target (movs r0,#1; bx lr) and its XAVC S HD 24p mode id
+ * 0x63937d84 at 0x1f (movs r0,#0x1f; stock 0x07): HD 24p then reads the sensor through the 4K 24p drive 0x1f,
+ * the path R726 changes (sixk_blocks.h, camera-verified kit hd_6k_native_v3). Both read only, never written here. */
+static const uint8_t OG_SIXK_SIG_ON[4] = {0x01, 0x20, 0x70, 0x47};
+#define OG_SIXK_HD24_PA 0x03937d84u
+static const uint8_t OG_SIXK_HD24_ON[2] = {0x1f, 0x20};
+static const uint8_t OG_SIXK_HD24_STOCK[2] = {0x07, 0x20};
+/* 0 = 6K stock, 1 = 6K ON (signature and HD 24p mode id at target), 3 = anything else, 2 = map error. */
+static int sixk_state(pg_t *r) {
+    const volatile uint8_t *p = pg_at(r, OG_SIXK_SIG_PA);
+    if (!p) return 2;
+    int st = 1, on = 1;
+    for (int i = 0; i < 4; i++) { if (p[i] != OG_SIXK_SIG_STOCK[i]) st = 0; if (p[i] != OG_SIXK_SIG_ON[i]) on = 0; }
+    const volatile uint8_t *q = pg_at(r, OG_SIXK_HD24_PA);
+    if (!q) return 2;
+    int qst = q[0] == OG_SIXK_HD24_STOCK[0] && q[1] == OG_SIXK_HD24_STOCK[1];
+    int qon = q[0] == OG_SIXK_HD24_ON[0] && q[1] == OG_SIXK_HD24_ON[1];
+    return st && qst ? 0 : on && qon ? 1 : 3;
+}
 static const struct { uint32_t pa; uint8_t len; uint8_t stock[4]; } OG_F120[5] = {
     {0x03b2f67eu, 4, {0x40, 0xeb, 0x03, 0x00}},
     {0x03b2f690u, 2, {0x00, 0x20, 0x00, 0x00}},
@@ -759,7 +781,7 @@ static const struct { uint32_t pa; uint8_t len; uint8_t stock[4]; } OG_F120[5] =
     {0x03934f0au, 4, {0x42, 0xeb, 0x0c, 0x02}},
     {0x03934f38u, 2, {0x00, 0x23, 0x00, 0x00}},
 };
-static int og_lockouts(long fd, int probe, uint32_t *maps) {
+static int og_lockouts(long fd, int probe, uint32_t *maps, int want6k) {
     lbuf_t l;
     l.n = 0;
     pg_t r;
@@ -768,10 +790,9 @@ static int og_lockouts(long fd, int probe, uint32_t *maps) {
     r.va = (volatile uint8_t *)0;
     r.maps = 0;
     r.prot = 1;                                   /* PROT_READ: nothing in here can store */
-    int six = 0, f120 = 0, g3c = 0x100, guard = 0x100;
-    const volatile uint8_t *p = pg_at(&r, OG_SIXK_SIG_PA);
-    if (!p) six = 2;
-    else for (int i = 0; i < 4; i++) if (p[i] != OG_SIXK_SIG_STOCK[i]) six = 1;
+    int six, f120 = 0, g3c = 0x100, guard = 0x100;
+    const volatile uint8_t *p;
+    six = sixk_state(&r);
     for (int i = 0; i < 5 && f120 != 2; i++) {
         p = pg_at(&r, OG_F120[i].pa);
         if (!p) { f120 = 2; break; }
@@ -783,13 +804,22 @@ static int og_lockouts(long fd, int probe, uint32_t *maps) {
     if (p) guard = *p;
     pg_drop(&r);
     if (maps) *maps += r.maps;
-    lb_str(&l, " lockout sixk="); lb_str(&l, six == 0 ? "stock" : six == 1 ? "on" : "map_err");
+    lb_str(&l, " lockout sixk="); lb_str(&l, six == 0 ? "stock" : six == 1 ? "on" : six == 2 ? "map_err" : "mixed");
+    if (want6k) lb_str(&l, " path=hd24_via_6k");
     lb_str(&l, " f120="); lb_str(&l, f120 == 0 ? "stock" : f120 == 1 ? "on" : "map_err");
     lb_str(&l, " g3c="); if (g3c < 0x100) lb_hex2(&l, (uint32_t)g3c); else lb_str(&l, "??");
     lb_str(&l, " guard_ro="); if (guard < 0x100) lb_hex2(&l, (uint32_t)guard); else lb_str(&l, "??");
     int rc = 0;
     const char *pre = probe ? " would=" : " st=";
-    if (six) { lb_str(&l, pre); lb_str(&l, "refused_6k_on (6K 24p/30p and Open Gate are mutually exclusive)"); rc = -1; }
+    if (want6k && six != 1) {
+        lb_str(&l, pre);
+        lb_str(&l, six == 0 ? "refused_hd24_needs_6k (6K 24p/30p ON first)" : "refused_6k_not_on");
+        rc = -1;
+    }
+    else if (!want6k && six) {
+        lb_str(&l, pre); lb_str(&l, "refused_6k_on (4K needs 6K OFF; with 6K ON use HD 24p)");
+        rc = -1;
+    }
     else if (f120) { lb_str(&l, pre); lb_str(&l, "refused_face120p_on (turn Face Track 120p OFF first)"); rc = -1; }
     else if (g3c != 0) { lb_str(&l, pre); lb_str(&l, "refused_g3c"); rc = -1; }
     if (rc && !probe) lb_str(&l, " nothing_written");
@@ -1264,7 +1294,7 @@ static int og_apply(int m, uintptr_t mpr_base, int mpr_ident) {
         pg_drop(&g);
         lb_flush(&l);
     }
-    if (og_lockouts(g.fd, 0, (uint32_t *)0) < 0) goto out;   /* a7mods change 3 */
+    if (og_lockouts(g.fd, 0, (uint32_t *)0, m == OG_MODE_R726 && ST->want6k) < 0) goto out;   /* a7mods change 3 */
 
     /* full-block stock check of every segment of the mode, before any store; every segment of the other modes
      * (same TV system) must be fully stock too, so leftovers of another mode refuse a fresh apply and an adopt */
@@ -1651,7 +1681,7 @@ static void og_probe(uintptr_t mpr_base, int mpr_ident) {
             lb_dec(&l, p4a);
             lb_flush(&l);
         }
-        if (og_lockouts(g.fd, 1, &g.maps) < 0) lb_str(&l, " probe lockout=would_refuse (see the lockout line)");
+        if (og_lockouts(g.fd, 1, &g.maps, 0) < 0) lb_str(&l, " probe lockout=would_refuse (see the lockout line)");
         else lb_str(&l, " probe lockout=ok");
         lb_flush(&l);
     }
@@ -1733,6 +1763,7 @@ static int og_gate_state(void) { return 0; }
 static int og_gate_setting(int m) { (void)m; return 0; }
 static void og_gate_probe(void) {}
 static int og_pick_format(void) { return og_sim_fhd ? OG_MODE_FHD : OG_MODE_R726; }
+static int og_want6k(void) { return 0; }
 #else
 #include "../cinema_common/cinema_settings.h"
 /* viewUnified2.so 4.04 WrapperSettingUtil::isMovieRecording, relocated by RLC1 (og_trampoline.S); the 16 bytes
@@ -1867,11 +1898,13 @@ static int og_rec_setting(uint32_t *fmt, uint32_t *fps) {
     return *fps != 3u ? 0 : *fmt == 6u ? 1 : *fmt == 1u ? 2 : 0;
 }
 
-/* a11: the public "Open Gate" entry picks its table from the Record Setting at ON: XAVC S HD 24p -> FHD24, anything
- * else -> R726 (og_gate_setting then refuses everything but XAVC S 4K 24p). */
-static int og_pick_format(void) {
+/* a12: the public "Open Gate" entry always applies R726. XAVC S HD 24p at ON = the 6K path (6K 24p/30p ON: HD 24p
+ * reads through the 4K 24p drive 0x1f that R726 changes); the lockout then requires 6K ON. FHD24 (a11, own HD
+ * tables, every second frame repeated on the camera) is left to the developer menu. */
+static int og_pick_format(void) { return OG_MODE_R726; }
+static int og_want6k(void) {
     uint32_t fmt, fps;
-    return og_rec_setting(&fmt, &fps) == 2 ? OG_MODE_FHD : OG_MODE_R726;
+    return og_rec_setting(&fmt, &fps) == 2;
 }
 
 static int og_gate_setting(int m) {
@@ -1879,16 +1912,16 @@ static int og_gate_setting(int m) {
     l.n = 0;
     uint32_t fmt, fps;
     int s = og_rec_setting(&fmt, &fps);
-    int want = m == OG_MODE_FHD ? 2 : 1;
+    int ok = m == OG_MODE_FHD ? s == 2 : s == 1 || (s == 2 && ST->want6k);
     lb_str(&l, " gate setting fmt="); lb_hex2(&l, fmt); lb_str(&l, " fps="); lb_hex2(&l, fps);
     int rc = -1;
     if (s < 0) lb_str(&l, " st=refused_setting_unreadable nothing_written");
-    else if (s != want)
+    else if (!ok)
         lb_str(&l, m == OG_MODE_FHD ? " st=refused_record_setting (FHD24: set File Format XAVC S HD, Record Setting 24p)"
                                       " nothing_written"
-                                    : " st=refused_record_setting (set File Format XAVC S 4K or XAVC S HD, Record"
-                                      " Setting 24p) nothing_written");
-    else { lb_str(&l, want == 2 ? " setting=hd24" : " setting=4k24"); rc = 0; }
+                                    : " st=refused_record_setting (set XAVC S 4K 24p, or XAVC S HD 24p with 6K 24p/30p"
+                                      " ON) nothing_written");
+    else { lb_str(&l, s == 2 ? (m == OG_MODE_FHD ? " setting=hd24" : " setting=hd24 via=6k") : " setting=4k24"); rc = 0; }
     lb_flush(&l);
     return rc;
 }
@@ -1923,7 +1956,8 @@ extern uint32_t og_tkhd_orig(uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3,
 static uint8_t og_read_s4k24(void) {
     uint32_t b = ST->lb_base;
     if (!b) return 0u;
-    uint32_t want = ST->applied == OG_MODE_FHD ? 1u : 6u;
+    if (ST->via6k && ST->six_lost) return 0u;      /* a12: 6K seen OFF: HD no longer goes through R726 */
+    uint32_t want = ST->applied == OG_MODE_FHD || ST->via6k ? 1u : 6u;
     return cset_read_u8(b, CSET_ID_FORMAT) == want && cset_read_u8(b, CSET_ID_FPS) == 3u ? 1u : 0u;
 }
 
@@ -1947,6 +1981,7 @@ static void og_hooks_log(lbuf_t *l) {
     lb_str(l, " tag="); lb_str(l, ST->cfg[CFG_TAG] ? "off" : "3:2");
     lb_str(l, " live="); lb_ch(l, (char)('0' + og_hooks_live()));
     lb_str(l, " s4k24="); lb_ch(l, (char)('0' + (ST->s4k24 & 1u)));
+    lb_str(l, " via6k="); lb_ch(l, (char)('0' + (ST->via6k & 1u)));
     lb_str(l, " layouts="); lb_dec(l, ST->lv_seen);
     lb_str(l, " tkhd seen/rw="); lb_dec(l, ST->tg_seen); lb_ch(l, '/'); lb_dec(l, ST->tg_rw);
     lb_str(l, " ticks="); lb_dec(l, ST->ticks);
@@ -1973,9 +2008,10 @@ __attribute__((visibility("default"))) uint32_t og_tkhd_c(uint32_t a0, uint32_t 
         ver = *(const volatile uint8_t *)(uintptr_t)a4;
         w = tg_rd32(a4 + 0x5Cu);
         h_in = tg_rd32(a4 + 0x60u);
-        if (ver <= 1u && w == FP16(3840) && h_in == FP16(2160) && ST->applied == OG_MODE_R726) h_out = FP16(2560);
-        else if (ver <= 1u && w == FP16(1920) && h_in == FP16(1080) && ST->applied == OG_MODE_FHD)
-            h_out = FP16(1280);                                        /* a11: FHD24 1920 x 1280 = 3:2 */
+        if (ver <= 1u && w == FP16(3840) && h_in == FP16(2160) && ST->applied == OG_MODE_R726 && !ST->via6k)
+            h_out = FP16(2560);
+        else if (ver <= 1u && w == FP16(1920) && h_in == FP16(1080) && (ST->applied == OG_MODE_FHD || ST->via6k))
+            h_out = FP16(1280);                                        /* a11 FHD24, a12 R726 via 6K: 1920 x 1280 */
         else if (ver <= 1u && w == FP16(1280) && h_in == FP16(720)) h_out = 0x03555555u;   /* 853.33 = 1280 x 2/3 */
         if (h_out) tg_wr32(a4 + 0x60u, h_out);
     }
@@ -2083,6 +2119,12 @@ static void og_repair(void) {
         else n_fo++;
     }
     int ds = ST->dsq_held ? dsq_state(&g) : DSQ_UNSEEN;
+    if (ST->via6k && !ST->six_lost && sixk_state(&g) != 1) {   /* a12: 6K turned OFF while HD 24p Open Gate is held */
+        ST->six_lost = 1u;
+        ST->s4k24 = 0;
+        log1("OG_FIX" OG_BUILD_TAG " 6k=off_while_held: HD 3:2 tag stopped (Open Gate OFF in Playback, then ON again)",
+             "");
+    }
     pg_drop(&g);
     int ds_bad = ds == DSQ_FOREIGN || ds == DSQ_MAPERR;
     int ds_need = ST->dsq_held && !ds_bad && ds != dsq_target(ST->dsq_want);   /* a9: either site back at stock */
@@ -2144,7 +2186,7 @@ static void og_repair(void) {
         sc3(6, g.fd, 0, 0);
         return;
     }
-    if (og_lockouts(g.fd, 0, &g.maps) < 0) {        /* logs its own line */
+    if (og_lockouts(g.fd, 0, &g.maps, ST->via6k) < 0) {   /* logs its own line */
         ST->rp_state = RP_STOPPED;
         sc3(6, g.fd, 0, 0);
         return;
@@ -2215,7 +2257,7 @@ static void og_repair(void) {
 /* Shared PRH1 postRender hub, slot 6 (render thread, every frame; throttled to OG_TICK_MS). Hidden like
  * fc_tick_cb: its address is taken PC-relative. A default-visibility symbol goes through a GOT word that nothing
  * relocates (the emulator caught the slot holding the function's first instruction word). */
-/* a11b (diagnostic, FHD24 only): read-only copy of the camera core's own log, the "latest lines" area of the kernel log
+/* a11b (diagnostic, while a 3:2 mode is held): read-only copy of the camera core's own log, the "latest lines" area of the kernel log
  * module (subsystem 3 area 1; layout from ArcaneLantern K2 dump v10/v11, read on this camera model 2026-12-08..11),
  * to /tmp_bt/mods/og_camlog.txt at a Playback entry. It holds Sony's own lines such as Lost CAMOUT_V / S-Ele Refresh
  * and the generator states, which say why FHD24 drops every second frame. The area header must read "RBUF", its own
@@ -2231,11 +2273,14 @@ _Static_assert((OG_CAMLOG_DATA & (OG_CAMLOG_DATA - 1u)) == 0, "ring size is a po
 
 static void og_camlog(void) {
     if (ST->cl_n >= OG_CAMLOG_MAX || og_recording() != 0) return;
+    long fd = sc3(5, (long)"/tmp_bt/mods/og_camlog.txt", 0x241 /* O_WRONLY|O_CREAT|O_TRUNC */, 0644);
+    if (fd < 0) return;
     ST->cl_n++;
-    lbuf_t l;
+    lbuf_t l;                                       /* status line: the file's first line (the main log stays quiet) */
     l.n = 0;
     lb_str(&l, "OG_CAMLOG" OG_BUILD_TAG " n="); lb_dec(&l, ST->cl_n);
     lb_str(&l, " mode="); lb_mode(&l, ST->applied);
+    if (ST->via6k) lb_str(&l, " via6k");
     lbuf_t m;
     m.n = 0;
     pg_t g;
@@ -2244,50 +2289,44 @@ static void og_camlog(void) {
     g.maps = 0;
     g.prot = 1;                                     /* read only */
     g.fd = open_devmem(&m);
-    if (g.fd < 0) {
-        lb_str(&l, " st=open_err");
-        lb_flush(&l);
-        return;
-    }
-    uint32_t h[6];
-    int ok = 1;
+    uint32_t h[6], wp = 0;
+    int ok = g.fd >= 0;
     for (int i = 0; i < 6 && ok; i++) {
         const volatile uint8_t *p = pg_at(&g, OG_CAMLOG_PA + 4u * (uint32_t)i);
         if (!p) ok = 0;
         else h[i] = ld_w(p, 4);
     }
-    if (!ok) {
-        lb_str(&l, " st=map_err");
-    } else if (h[0] != OG_CAMLOG_MAGIC || h[1] != OG_CAMLOG_PA + 0x24u + 0x60000000u || h[2] != OG_CAMLOG_DATA) {
+    if (g.fd < 0) lb_str(&l, " st=open_err");
+    else if (!ok) lb_str(&l, " st=map_err");
+    else if (h[0] != OG_CAMLOG_MAGIC || h[1] != OG_CAMLOG_PA + 0x24u + 0x60000000u || h[2] != OG_CAMLOG_DATA) {
         lb_str(&l, " st=header_not_as_expected h=");
         lb_hex(&l, h[0]); lb_ch(&l, ' '); lb_hex(&l, h[1]); lb_ch(&l, ' '); lb_hex(&l, h[2]);
+        ok = 0;
     } else {
-        uint32_t wp = h[5] - h[1];                  /* written up to (offset in the ring) */
+        wp = h[5] - h[1];                           /* written up to (offset in the ring) */
         if (wp >= OG_CAMLOG_DATA) wp = 0;
-        long fd = sc3(5, (long)"/tmp_bt/mods/og_camlog.txt", 0x241 /* O_WRONLY|O_CREAT|O_TRUNC */, 0644);
-        if (fd < 0) {
-            lb_str(&l, " st=file_err");
-        } else {
-            char buf[128];
-            int bn = 0;
-            uint32_t total = 0;
-            for (uint32_t k = 0; k < OG_CAMLOG_DATA; k++) {            /* oldest first: from wp round to wp */
-                const volatile uint8_t *p = pg_at(&g, OG_CAMLOG_PA + 0x24u + ((wp + k) & (OG_CAMLOG_DATA - 1u)));
-                if (!p) { ok = 0; break; }
-                uint8_t c = *p;
-                if (!c) continue;
-                buf[bn++] = (char)c;
-                if (bn == (int)sizeof buf) { sc3(4, fd, (long)buf, bn); total += (uint32_t)bn; bn = 0; }
-            }
-            if (bn) { sc3(4, fd, (long)buf, bn); total += (uint32_t)bn; }
-            sc3(6, fd, 0, 0);
-            lb_str(&l, ok ? " st=ok wp=" : " st=map_err_mid wp="); lb_hex(&l, wp);
-            lb_str(&l, " bytes="); lb_dec(&l, total);
-        }
+        lb_str(&l, " st=ok wp="); lb_hex(&l, wp);
     }
-    pg_drop(&g);
-    sc3(6, g.fd, 0, 0);
-    lb_flush(&l);
+    lb_ch(&l, '\n');
+    sc3(4, fd, (long)l.b, l.n);
+    if (ok) {
+        char buf[128];
+        int bn = 0;
+        for (uint32_t k = 0; k < OG_CAMLOG_DATA; k++) {                /* oldest first: from wp round to wp */
+            const volatile uint8_t *p = pg_at(&g, OG_CAMLOG_PA + 0x24u + ((wp + k) & (OG_CAMLOG_DATA - 1u)));
+            if (!p) break;
+            uint8_t c = *p;
+            if (!c) continue;
+            buf[bn++] = (char)c;
+            if (bn == (int)sizeof buf) { sc3(4, fd, (long)buf, bn); bn = 0; }
+        }
+        if (bn) sc3(4, fd, (long)buf, bn);
+    }
+    sc3(6, fd, 0, 0);
+    if (g.fd >= 0) {
+        pg_drop(&g);
+        sc3(6, g.fd, 0, 0);
+    }
 }
 
 __attribute__((used)) void og_tick_cb(void) {
@@ -2304,7 +2343,7 @@ __attribute__((used)) void og_tick_cb(void) {
     if (!og_lock_try()) return;                     /* og_run is busy: the entry is seen again next tick */
     ST->pb_prev = 1u;
     if (ST->tick_live) og_repair();
-    if (ST->tick_live && ST->applied == OG_MODE_FHD) og_camlog();   /* a11b: diagnostic, FHD24 only */
+    if (ST->tick_live && og_is32(ST->applied)) og_camlog();   /* a11b/a12: diagnostic while a 3:2 mode is held */
     og_lock_give();
 }
 
@@ -2360,11 +2399,13 @@ static void og_run_body(int on, int reason) {
         ST->applied = 0;
         ST->flags_set = 0;
         ST->pending = 0;
+        ST->via6k = 0;
     }
     ST->run_count++;
     int mode = sel_mode();
-    if (on && mode == OG_MODE_R726) mode = og_pick_format();   /* a11: XAVC S HD 24p at ON -> FHD24, else R726 */
+    if (on && mode == OG_MODE_R726) mode = og_pick_format();   /* a12: R726 (FHD24 only from the developer menu) */
     if (!on) mode = OG_MODE_OFF;
+    ST->want6k = (uint8_t)(on && mode == OG_MODE_R726 && og_want6k());   /* a12: HD 24p at ON = the 6K path */
 
     lb_str(&l, on ? "OG_ON" : "OG_OFF");
     lb_str(&l, OG_BUILD_TAG);
@@ -2417,7 +2458,8 @@ static void og_run_body(int on, int reason) {
     /* Mode B counts as applied only while this mod also holds the libmpr gates (an adopt can fail there). */
     int same = ST->applied && !ST->pending && ST->applied == mode && ST->applied_cfg[0] == og_cfgv(CFG_GUARD) &&
                ST->applied_cfg[1] == og_cfgv(CFG_DFE) && ST->applied_cfg[2] == og_cfgv(CFG_PAL) &&
-               ST->applied_cfg[3] == og_cfgv(CFG_RCFIT) && (mode != OG_MODE_B || ST->mpr_patched);
+               ST->applied_cfg[3] == og_cfgv(CFG_RCFIT) && (mode != OG_MODE_B || ST->mpr_patched) &&
+               ST->via6k == ST->want6k;
     if (same) {
         log1(" st=ok_unchanged (already applied)", "");
         return;
@@ -2432,7 +2474,9 @@ static void og_run_body(int on, int reason) {
     if (ST->applied || ST->mpr_patched || ST->flags_set || ST->pending) {
         log1(" note: restore only in stills, never in movie mode (A1 OFF in movie mode was followed by a camera "
              "restart)", "");
-        if (og_restore(base, ident) < 0) {
+        int rr = og_restore(base, ident);
+        if (!ST->applied) ST->via6k = 0;
+        if (rr < 0) {
             /* Something of the held mode is still in place: never apply another mode on top of it. */
             log1(" restore=incomplete st=held_off nothing_applied (OFF/ON retries the restore; a battery pull "
                  "reloads av-cam)", "");
@@ -2449,8 +2493,14 @@ static void og_run_body(int on, int reason) {
     ST->applied_cfg[1] = og_cfgv(CFG_DFE);
     ST->applied_cfg[2] = og_cfgv(CFG_PAL);
     ST->applied_cfg[3] = og_cfgv(CFG_RCFIT);
-    if (og_apply(mode, base, ident) == 0) {
-        if (mode == OG_MODE_FHD)
+    int ar = og_apply(mode, base, ident);
+    ST->via6k = (uint8_t)(ST->applied == OG_MODE_R726 && ST->want6k);
+    ST->six_lost = 0;
+    if (ar == 0) {
+        if (ST->via6k)
+            log1(" NEXT: movie mode in XAVC S HD 24p only (6K path). Keep 6K 24p/30p ON while Open Gate is ON: Playback, "
+                 "then Open Gate OFF before 6K OFF or any Record Setting change", "");
+        else if (mode == OG_MODE_FHD)
             log1(" NEXT: movie mode in XAVC S HD 24p only. HD 30p / 60p / 120p share these tables: before changing "
                  "the Record Setting, Playback, then Open Gate OFF", "");
         else
