@@ -1,4 +1,4 @@
-# Fn Tiles (EXPERIMENTAL, not camera-tested)
+# Fn Tiles (EXPERIMENTAL, partly camera-tested)
 
 Sony A7 III (ILCE-7M3) firmware 4.04 only. RAM only: nothing is written to the camera's storage, and pulling the
 battery always returns the camera to stock.
@@ -20,6 +20,11 @@ with a title, an icon of the current choice and Sony's option list:
 - The tiles appear wherever Drive Mode and Flash Mode sit in your Fn menu (Function Menu Set). Wireless Flash is kept
   for a future tile.
 
+How to choose (a3):
+- **Press the centre button** on a tile: it steps to the next option (Off → … → Off). The screen and the tile icon
+  follow each press. Sony opens a setting's own screen on a press; our settings have none, so a press steps instead.
+- **Turn the front dial** on a tile: Sony's option strip should appear, as for Sony's own tiles (not camera-tested yet).
+
 Icons (80×60, drawn by `gen_fn_tiles_data.py`): `FC` + palette strip + OFF/709/SL3/ATM/SKN, and a 16:9 frame with the
 1:1 / 4:5 / 9:16 box.
 
@@ -31,8 +36,13 @@ Details and firmware evidence: `docs/FN_MENU_RESEARCH.md`.
   the list's `initSettingNode`. Fn Tiles changes two pointers in Sony's memory:
   1. the Fn list's vtable pointer, to a copy whose `initSettingNode` puts our tile (movie mode) or Sony's tile (other
      modes) into list positions 0 and 18, then runs Sony's own code;
-  2. the settings manager's vtable pointer, to a copy that answers get / grey / set for our two setting IDs
+  2. the settings manager's vtable pointer, to a copy that answers get / grey / set / press for our two setting IDs
      (0x7f0, 0x7f1; Sony's own lookup stops at 0x269) and passes every other ID to Sony unchanged.
+- Press (a3): the Fn menu's grid press (action 0x11, after a 50 ms timer) asks the manager's `+0x58` whether the
+  setting handles the press, then `+0x54` opens its screen. For our IDs, `+0x58` steps the tile through the owning mod
+  and calls Sony's own tile redraw (`viewUnified4 +0x199e34`). The redraw runs only when the call returns to that exact
+  call site (`+0x19afcf`) and the caller's r4 holds the Fn view (class table `+0x292188`); the call site, the redraw
+  code and the class-table GOT word are all checked at ON.
 - Our tiles, options, texts, vtable copies and stubs live in one permanent 8 KiB page; icons in one permanent mapping
   (about 88 KB). Neither is ever unmapped, so Sony never holds a pointer into freed memory.
 - Two hooks in libObj.so: `GEN_Label::setText` (only for our text IDs, block 0x2fe) and the image record lookup (only
@@ -57,13 +67,13 @@ Details and firmware evidence: `docs/FN_MENU_RESEARCH.md`.
 
 | Part | State |
 |---|---|
-| Build | `build_fn_tiles.py`: FnTiles.mod a2, 12644 B, sha256 `36e4e0f8…`, 2 hooks, 21 relocated words |
-| Emulator | `test_fn_tiles_unicorn.py`: 16/16 pass (real FW 4.04 libObj, viewUnified2, CautionConfig and viewUnified4 mapped) |
+| Build | `build_fn_tiles.py`: FnTiles.mod a3, 13388 B, sha256 `1a55c611…`, 2 hooks, 21 relocated words, stubs 1158 B |
+| Emulator | `test_fn_tiles_unicorn.py`: 17/17 pass (real FW 4.04 libObj, viewUnified2, CautionConfig and viewUnified4 mapped) |
 | False Color tile | `test_false_color_unicorn.py` test 46 (56/56 pass); FalseColor.mod `61b604f1…` |
 | Guides tile | `test_cinema_hud_unicorn.py` test 12 (12/12 pass); CinemaHUD.mod `72c341be…` |
-| Camera | a1 refused safely (camera test 1, below); a2 **not tested** |
+| Camera | a1 refused safely; a2 shows both tiles with title and icon, but a press did nothing (results below); a3 **not tested** |
 
-The emulator can't show whether Sony's Fn menu draws our tiles as expected. That needs the camera test.
+The emulator can't run Sony's Fn menu screens. Whether the press redraw and the dial strip look right needs the camera.
 
 ## Test pack
 
@@ -100,6 +110,38 @@ Stop and pull the battery if the camera freezes, restarts, shows an error, or ge
   of those items keep their subclass. The Fn list itself is the base class (`viewUnified4` calls the base
   constructor). Refusals now also log the values seen (`fnt_item_vt`, `fnt_item_pr`, `fnt_root_vt`, ...).
 - Retest with the same steps (camera test 1) and the rebuilt pack.
+
+## Camera test 2 result (2026-12-22, a2, log 20261222_112934)
+
+- Fn Tiles turned on (`fnt_vu4 28500000`, `fnt_on 04000000`). Owner's report: both tiles show their title and icon,
+  but selecting does nothing.
+- No `fc_tile` / `hud_tile` line in the logs: no choice ever reached False Color or Cinema HUD. Fn Tiles was not turned
+  OFF before the logs were fetched, so its counters (`fnt_stats…`) are missing.
+- Cause (static): a centre press on the Fn grid runs action 4 → 50 ms timer 0x13 → action 0x11 (`viewUnified4
+  +0x19af8c`), which calls the settings manager's `+0x58(id, 3)`, then `+0x54(id)` to open the setting's own screen.
+  Both look the setting up in Sony's table (`viewUnified2 +0x2f2764`); our IDs aren't there, so both return 0 and the
+  press is dropped. Key → action map: `viewUnified4 +0x19bd84` (front dial → actions 7/8, rear dial → 9/10).
+- a3: the press steps the tile (see "How to choose"). The front-dial path ends in our `setValue` and needs no change if
+  Sony's strip builds from our options; the camera test checks it.
+
+## Camera test 3 (a3; the owner runs every step)
+
+1. Pull the battery for 10 s. Power on with the dial on **Movie**. NTSC, **Bluetooth Off**, **USB Mass Storage**.
+2. Plug in USB, unmount only Sony DSC Media, then run the `--run` command from camera test 1 (same folder).
+3. Unplug USB. MENU → MODS: turn **False Color** ON, **Cinema HUD** ON, then **Fn Tiles** ON.
+4. Press **Fn**, move to the **False Color** tile and **press the centre button** five times: Off → 709 → SL3 → ATM →
+   SKN → Off. The screen colour and the tile icon should follow each press.
+5. Move to the **Guides** tile and press four times: 1:1 → 4:5 → 9:16 → Off. The yellow guide should follow.
+6. On the False Color tile, **turn the front dial** one click. Note whether Sony's option strip appears and whether
+   the colour changes when you stop or press the centre button.
+7. MENU → MODS → False Color **OFF**. Press Fn: the tile is grey and a press does nothing. Turn False Color ON again.
+8. Dial to **P**, press Fn: Sony's Drive Mode and Flash Mode work as normal. Back to **Movie**.
+9. MENU → MODS → **Fn Tiles OFF** (this writes the press counters to the log).
+10. Plug in USB, unmount, run the same command with `--fetch-logs`.
+11. Pull the battery for 10 s.
+
+Log line `fnt_press PPRRSSGG`: PP presses that stepped a tile, RR tile redraws, SS press calls refused (not from the
+Fn grid press), GG value reads (capped at 0xff).
 
 ## Files
 

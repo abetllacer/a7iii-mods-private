@@ -352,4 +352,30 @@ Further static findings changed the design from 10.4:
   (`0x930d28`), which override only `D1`, `D0` and `clone` (`+0xe4`); fields are the base class's. a1 refused
   (`fnt_fail 04`), writing nothing. a2 checks each slot's own class.
 
+## 12. Press and dial paths (2026-12-22, static, after camera test 2: tiles show, press does nothing)
+
+All `viewUnified4` offsets (FW 4.04).
+
+- Key → action map: ViewFnMenu UserMain `0x19bd84` turns event IDs into UserAction numbers (jump table `0x1a06b8`):
+  events 1-4 → actions 0-3 (cursor), 5 → 4 (centre; 0xb = caution if `0x19bcdc(0)` objects), 8 / 0xa → 7 / 8
+  (front dial), 0xb / 0xc → 9 / 0xa (rear dial), 0x13 → 0x11. The key-check helper `0x19bcdc(view, n)` picks one of
+  several caution checks per key class.
+- Grid state is `view+0x360 == 1`; the option strip is 2 (one level) or 3 (two levels).
+- Centre press on the grid: action 4 (`0x19feb4`) with state 1 schedules timer 0x13 (50 ms) → event 0x13 → action
+  0x11 (`0x19af8c`): `r4 = view`; procId = `view[0x158 + 4*slot]` (prop 14 of the tile, filled by `0x19f6b4`); if
+  procId 0x26 → opens `@V0D3`; else `mgr->+0x58(procId, 3)` and, if 0, `mgr->+0x54(procId)`. In `viewUnified2`
+  (`CmnViewProcessDataMgr`, class table `0x87f718`): `+0x58` = `0x2f27b4`, `+0x54` = `0x2f27cc`; both look the setting
+  up with `0x2f2764(mgr, procId)` and call its object's `+0x6c(arg)` / `+0x68()`; an unknown ID returns 0. So the press
+  on our tile was dropped. Fix (a3): our `+0x58` steps the tile and calls the tile redraw `0x199e34(view)` (Sony's own,
+  also reached from action 0x13 and `0x199ebe`), guarded by the return address `0x19afcf` and the view's class table
+  (`0x292188`, GOT word `0x29e370`, R_ARM_RELATIVE).
+- Front dial on the grid: actions 7 / 8 (`0x19e14c`): state → 2, strip ID 0, `setDispState(strip, 1)`,
+  `reqScroll(dir, 0, 1)`; special cases only for tile positions 9, 0xb, 0x4f, 0x18, 0x27. Apply after the dial stops:
+  timers → action 0x0f (`0x19afe4`): `opt = item->getSubItemBySRNum(strip->getCurrentItemMenuID1(0))`, skips a greyed
+  option, then `mgr->setValue(prop14(item), prop16(opt))` at `0x19b2d0` → our `+0x44`. Nothing in this path is keyed
+  to Sony's own IDs; whether Sony's strip (`PAS_MenuSelectBeltFn`, a `GEN_GridList` filled on request) shows our
+  options is for the camera.
+- `PAS_MenuSelectBeltFn::hasOptions` (`viewUnified2 0x568fe6`) = the node given to `updateWidget` has a selected child
+  that itself has children: it only gates the rear dial (two-level settings such as Drive Mode's Hi/Mid/Lo).
+
 Source, tests and camera steps: `src/fn_tiles/README.md`.

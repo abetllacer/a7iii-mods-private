@@ -26,6 +26,8 @@ FINGERPRINTS = [
     ("FNT_FP_CCINIT", "CautionConfig.so", 0x682868, 16),     # CmnViewSettingNode::initSettingNode
     ("FNT_FP_VU4_GETTER", "viewUnified4.so", 0x19D4BC, 0x3C),  # Fn root getter incl. its literal pool
     ("FNT_FP_VU4_OPEN", "viewUnified4.so", 0x19D96C, 20),    # ViewFnMenu: root = getter(); root->initSettingNode(0, 0)
+    ("FNT_FP_VU4_PRESS", "viewUnified4.so", 0x19AF8C, 0x54),  # Fn action 0x11: r4 = view, mgr +0x58(procId, 3) at 0x19afcc
+    ("FNT_FP_VU4_REDRAW", "viewUnified4.so", 0x199E34, 16),  # ViewFnMenu: redraw all tile slots
 ]
 VU4_SYMBOL = "ViewFnMenuToInstance"
 
@@ -60,6 +62,11 @@ def gen_fw():
     rd4, syms4 = readers["viewUnified4.so"]
     toinst = syms4[VU4_SYMBOL]
     assert toinst == 0x197AD5, hex(toinst)
+    # press stub assumptions (fnt_page.h): blx r3 after ldr r3,[r3,#0x58] at 0x19afca; r4 = r0 from the entry
+    assert rd4(0x19AFCA, 4) == bytes.fromhex("9b6d9847"), rd4(0x19AFCA, 4).hex()
+    assert rd4(0x19AF8E, 2) == bytes.fromhex("0446"), "mov r4, r0"
+    assert struct.unpack("<I", rd4(0x29E370, 4))[0] == 0x292188, "GOT entry of the ViewFnMenu class table"
+    assert struct.unpack("<I", rd4(0x292188 + 8 + 0xF8, 4))[0] == 0x1A06AF, "class table: UserAction at +0xf8"
     out += ["",
             f"#define FNT_VU4_TOINST    0x{toinst:x}u   /* {VU4_SYMBOL} (Thumb), gives the library base */",
             "#define FNT_VU4_GETTER    0x19d4bcu",
@@ -67,6 +74,9 @@ def gen_fw():
             "#define FNT_VU4_ROOT_A    0x2a73c0u   /* static Fn root A (.bss), built by .init_array 0x1a0815 */",
             "#define FNT_VU4_LIST_A    0x2a05ecu   /* its child list (.data, R_ARM_ABS32 to CautionConfig items) */",
             "#define FNT_VU4_NCHILD_A  82u",
+            "#define FNT_VU4_PRESS     0x19af8cu   /* Fn action 0x11 (press): the +0x58 call returns to 0x19afcf */",
+            "#define FNT_VU4_REDRAW_FN 0x199e34u   /* redraw all tile slots */",
+            "#define FNT_VU4_GOT_VIEW  0x29e370u   /* GOT word = base + 0x292188 (ViewFnMenu class table) */",
             "#define FNT_POS_DRIVE     0u          /* cmnViewSettingNodeRootDriveMode */",
             "#define FNT_POS_FLASH     18u         /* cmnViewSettingNodeRootFlashMode */",
             "", "#endif", ""]

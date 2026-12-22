@@ -17,6 +17,7 @@ int fnt_c_get(uint32_t mgr, uint32_t proc, uint32_t out, uint32_t page);
 int fnt_c_gray(uint32_t mgr, uint32_t proc, uint32_t unused, uint32_t page);
 int fnt_c_vgray(uint32_t mgr, uint32_t proc, uint32_t v, uint32_t page);
 int fnt_c_set(uint32_t mgr, uint32_t proc, uint32_t v, uint32_t page);
+int fnt_c_press(uint32_t mgr, uint32_t proc, uint32_t arg, uint32_t page, uint32_t view, uint32_t ret);
 
 /* Sony's node for this slot: its item, or the copy Sony's own init makes when the item already has another parent
  * (same class vptr, same property object). Anything else in the list entry is foreign and never touched. */
@@ -118,5 +119,31 @@ int fnt_c_set(uint32_t mgr, uint32_t proc, uint32_t v, uint32_t page)
     if (!f || !f->get || !f->set) return 0;
     d->n_set++;
     ((int (*)(int))(uintptr_t)f->set)((int)v);
+    return 1;
+}
+
+/* +0x58 (procId, 3): ViewFnMenu action 0x11 (grid press, after its 50 ms timer) asks first whether the setting
+ * handles the press itself; if not, +0x54 opens the setting's own screen. Sony has neither for our setting IDs, so the
+ * press was dropped (a2 camera test). For our tile: step to the next option (Off included, wrapping) through the owning
+ * mod, then redraw the Fn tiles with Sony's own routine so the icon follows. The redraw runs only when the call comes
+ * from that exact call site (return address) and r4 there holds the ViewFnMenu object (its class table): both are
+ * fixed by the firmware bytes fn_tiles.c compares at ON. fnt_blob.S passes the caller's r4 and lr. */
+int fnt_c_press(uint32_t mgr, uint32_t proc, uint32_t arg, uint32_t page, uint32_t view, uint32_t ret)
+{
+    volatile struct fnt_data *d = DATA(page);
+    int k = tile_of(d, proc);
+    if (k < 0) { d->n_pass++; return ((fn3_t)(uintptr_t)d->mgr_orig[4])(mgr, proc, arg); }
+    if (ret != d->vu4 + FNT_VU4_PRESS_RET) { d->n_press_skip++; return 0; }   /* as Sony for an unknown setting */
+    volatile struct fnt_tile_fns *f = fns_of(d, k);
+    uint32_t n = d->nopt[k];
+    if (!f || !f->get || !f->set || n < 2u) return 0;
+    int v = ((int (*)(void))(uintptr_t)f->get)();
+    uint32_t next = (v < 0 || (uint32_t)v + 1u >= n) ? 0u : (uint32_t)v + 1u;
+    d->n_press++;
+    ((int (*)(int))(uintptr_t)f->set)((int)next);
+    if (view && !(view & 3u) && *(volatile uint32_t *)(uintptr_t)view == d->vu4 + FNT_VU4_VIEW_VPTR) {
+        d->n_redraw++;
+        ((void (*)(uint32_t))(uintptr_t)(d->vu4 + FNT_VU4_REDRAW))(view);
+    }
     return 1;
 }

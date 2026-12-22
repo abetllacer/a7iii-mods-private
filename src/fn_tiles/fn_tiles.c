@@ -237,6 +237,9 @@ static int is_sony(uint32_t n, uint32_t vptr, uint32_t props)
 
 /* ---------------- ON / OFF ---------------- */
 
+_Static_assert(FNT_VU4_PRESS_RET == FNT_VU4_PRESS + 0x43u, "press stub return address inside the checked bytes");
+_Static_assert(FNT_VU4_REDRAW == (FNT_VU4_REDRAW_FN | 1u), "redraw entry = checked bytes");
+
 static uint32_t vu4_base(void)
 {
     void *(*dl_open)(const char *, int) = (void *(*)(const char *, int))(uintptr_t)fnt_api[A_DLOPEN];
@@ -250,6 +253,10 @@ static uint32_t vu4_base(void)
     if (!sym || (base & 0xfffu)) { fnt_fail(0x11u, sym); return 0u; }
     if (!fp_eq(base + FNT_VU4_GETTER, FNT_FP_VU4_GETTER, sizeof(FNT_FP_VU4_GETTER)) ||
         !fp_eq(base + FNT_VU4_OPEN, FNT_FP_VU4_OPEN, sizeof(FNT_FP_VU4_OPEN))) { fnt_fail(0x12u, base); return 0u; }
+    /* press stub (a3): the call site it trusts, Sony's tile redraw it calls, and the view class table it compares */
+    if (!fp_eq(base + FNT_VU4_PRESS, FNT_FP_VU4_PRESS, sizeof(FNT_FP_VU4_PRESS)) ||
+        !fp_eq(base + FNT_VU4_REDRAW_FN, FNT_FP_VU4_REDRAW, sizeof(FNT_FP_VU4_REDRAW)) ||
+        rd32(base + FNT_VU4_GOT_VIEW) != base + FNT_VU4_VIEW_VPTR - 8u) { fnt_fail(0x15u, base); return 0u; }
     return base;
 }
 
@@ -356,6 +363,7 @@ static void fnt_on(void)
     wr32(mgr_vtc + 8u + 0x24u, (page + FNT_E_GRAY) | 1u);
     wr32(mgr_vtc + 8u + 0x2cu, (page + FNT_E_VGRAY) | 1u);
     wr32(mgr_vtc + 8u + 0x44u, (page + FNT_E_SET) | 1u);
+    wr32(mgr_vtc + 8u + 0x58u, (page + FNT_E_PRESS) | 1u);
 
     d->version = FNT_VERSION;
     d->mbox = (uint32_t)(uintptr_t)mb;
@@ -368,6 +376,8 @@ static void fnt_on(void)
     d->mgr_orig[1] = rd32(mgr_vt + 8u + 0x24u);
     d->mgr_orig[2] = rd32(mgr_vt + 8u + 0x2cu);
     d->mgr_orig[3] = rd32(mgr_vt + 8u + 0x44u);
+    d->mgr_orig[4] = rd32(mgr_vt + 8u + 0x58u);
+    d->vu4 = vu4;
     d->root = root;
     d->root_vptr_ours = root_vt + 8u;
     d->mgr = mgr;
@@ -379,6 +389,7 @@ static void fnt_on(void)
         d->slot[t].sony = cur[t];
         d->slot[t].props = fnt_api[TILES[t].api_props];
         d->slot[t].vptr = item_vptr[t];
+        d->nopt[t] = TILES[t].nopt;
     }
     d->nslot = 2u;
     d->state = FNT_STATE_IDLE;
@@ -439,6 +450,8 @@ static void fnt_off(void)
     cs_log(FNT_LOG, "fnt_stats", (d->n_movie << 16) | (d->n_swap & 0xffffu));
     cs_log(FNT_LOG, "fnt_stats2", (d->n_track << 24) | ((d->n_skip & 0xffu) << 16) | (d->n_set & 0xffffu));
     cs_log(FNT_LOG, "fnt_hooks", (BS->texts << 16) | (BS->icons & 0xffffu));
+    cs_log(FNT_LOG, "fnt_press", ((d->n_press & 0xffu) << 24) | ((d->n_redraw & 0xffu) << 16) |
+                                 ((d->n_press_skip & 0xffu) << 8) | (d->n_get > 0xffu ? 0xffu : d->n_get));
     if (left) return;   /* stays PATCHED: the next OFF retries, ON refuses */
     d->state = FNT_STATE_IDLE;
     BS->page = 0u;
