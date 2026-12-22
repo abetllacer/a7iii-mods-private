@@ -187,7 +187,7 @@
 #define OG_DEV_MENU 0
 #endif
 #if OG_ROWTEST
-#define OG_A7MODS_BUILD "a7mods-a12t"
+#define OG_A7MODS_BUILD "a7mods-a12u"
 #else
 #define OG_A7MODS_BUILD "a7mods-a12"
 #endif
@@ -213,7 +213,7 @@ enum { OG_MODE_OFF = 0, OG_MODE_A2 = 1, OG_MODE_A3 = 2, OG_MODE_B = 3, OG_MODE_A
 #else
 #define CFG_DSQ   0
 #define CFG_TAG   1
-#define CFG_ROWS  2   /* HD test build only: HD Test (a12t: +4 | +12 | +16 spare) */
+#define CFG_ROWS  2   /* HD test build only: HD Test (a12u: +16 fixed | Full fixed | FE stock) */
 #endif
 enum { DFE_OFF = 0, DFE_EVERY = 1, DFE_MODECHG = 2 };    /* cfg[CFG_DFE]; 0 (default) = Off, passive */
 enum { SITE_STOCK = 0, SITE_WANT = 1, SITE_OTHER = 2 };
@@ -1927,9 +1927,10 @@ static int og_rec_setting(uint32_t *fmt, uint32_t *fps) {
  * reads through the 4K 24p drive 0x1f that R726 changes); the lockout then requires 6K ON. FHD24 (a11, own HD
  * tables, every second frame repeated on the camera) is left to the developer menu. */
 #if OG_ROWTEST
-/* HD 24p test build (a12t margin test): XAVC S HD 24p at ON = one test variant (6K must be OFF), picked by the HD
- * Test item: 0 = FHD2, 1 = FHD, 2 = FHD3 (a12t: +4 rows, +12 rows, +16 rows with 48 spare core lines; the defect-mask
- * origin stays stock). XAVC S 4K 24p = R726 as in the public build. (a12s: +0 / +16 D14 / CalcRC 3:2 only.) */
+/* HD 24p test build (a12u front-end test): XAVC S HD 24p at ON = one test variant (6K must be OFF), picked by the
+ * HD Test item: 0 = FHD2, 1 = FHD, 2 = FHD3 (a12u: +16 rows with only the FE fields before the vertical scaler raised;
+ * full 3:2 height +208 the same way; +16 rows with FE record 12 stock). XAVC S 4K 24p = R726 as in the public build.
+ * (a12s: +0 / +16 D14 / CalcRC 3:2 only. a12t: +4 / +12 / +16 with 48 spare core lines.) */
 static int og_pick_format(void) {
     uint32_t fmt, fps;
     if (og_rec_setting(&fmt, &fps) != 2) return OG_MODE_R726;

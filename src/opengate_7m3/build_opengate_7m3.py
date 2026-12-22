@@ -31,8 +31,9 @@ BAD_RELOCS = {2, 24, 25, 26, 27, 21, 22, 38, 96}   # a7: + R_ARM_GOT_PREL (GOT w
 BSS = 256                      # struct og_state (upstream size); cfg[] at +4
 NAME = "Open Gate 3:2"
 OG_ITEMS = ["LV Desqueeze:0:Top|Centred|Off", "3/2 File Tag:0:On|Off"]   # a9: cfg[CFG_DSQ] 0 top 1 centred 2 off; cfg[CFG_TAG]
-ROWTEST_MENU = OG_ITEMS + ["HD Test:0:+4|+12|+16 spare"]     # a12t margin test: cfg[CFG_ROWS] = 2
-ROWTEST_VARIANTS = "0x400:4d:HD4,0x40:12d:HD12,0x1000:16dv48:HD16v"  # FHD2 +4, FHD +12, FHD3 +16 & 48 spare lines
+ROWTEST_MENU = OG_ITEMS + ["HD Test:0:+16 fixed|Full fixed|FE stock"]  # a12u front-end test: cfg[CFG_ROWS] = 2
+ROWTEST_VARIANTS = "0x400:16df:HD16f,0x40:208f:HD208f,0x1000:16ds:FEstk"  # FE before-scaler fields only; FE stock
+# a12t (pack opengate_hdmargin, commit 991028d): "HD Test:0:+4|+12|+16 spare", "0x400:4d:HD4,0x40:12d:HD12,0x1000:16dv48:HD16v".
 # a12s (pack opengate_hdbisect, commit 6ff87c6): "HD Test:0:+0|+16 D14|3:2 only", "0x400:0:HD0,0x40:16d:HD16s,0x1000:tbb:RC32".
 # a12r (pack opengate_rowtest, commit d1a435f) used "HD Rows:0:+16|+64|+128" and "0x400:16,0x1000:64,0x40:128".
 PUBLIC_MENU = OG_ITEMS         # R726 only (the user asked to drop the other modes); the two a4 options
@@ -122,7 +123,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dev", action="store_true", help="developer build: the five upstream menu items")
     ap.add_argument("--rowtest", action="store_true",
-                    help="HD 24p test build (a12t margin test: +4 / +12 / +16 with 48 spare core lines); never the final pack")
+                    help="HD 24p test build (a12u front-end test: +16 fixed / full fixed / FE stock); never the final pack")
     a = ap.parse_args()
     assert not (a.dev and a.rowtest)
     subprocess.run([sys.executable, str(CUSTOM_ROOT / "tools" / "opengate" / "gen_og_fhd.py"), "--check"],

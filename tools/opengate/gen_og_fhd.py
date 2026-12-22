@@ -61,6 +61,7 @@ LISTS = {
 }
 PORTS = {0x63E1ADF4: (0x63E1D188, "port5"), 0x63E1BD0C: (None, "port6"), 0x63E17974: (0x63E1E7FC, "port9")}
 FE_4K, FE_HD = 0x63E0D798, 0x63E0E218          # FE record 10 (drive 0x1f sub 0x0a) / record 12 (drives 5, 7)
+FE_R28 = 0x63E13618                             # FE record 28: record 12's class with vertical scaling (fe_class)
 DRV_4K, DRV_HD, DRV_LEN = 0x63E15610, 0x63E1579C, 0xC0
 ROM19 = 0x63E20F58 + 0x18 * 19                  # {455, 3300, 0, 910, 1154, 0}
 T14_19 = 0x64200008 + 0x78 * 19 + 0x60          # boot-built copy: H2 at +0x60, V2 at +0x64 (slot 28: 0x64200D88)
@@ -149,10 +150,29 @@ class Plan:
         return v + self.x
 
 
-def plan_fhd(fw, units, x, keep_d14=False, test=False, vpad=0):
+def fe_class(fw, o, quarter):
+    """Before or after the vertical scaler, for HD FE record 12 field o (u16 offset).
+
+    Record 28 (0x63E13618) is the same record class as record 12 (HD) with vertical scaling on: input 2016 x 1340,
+    output 1016 x 1196, V step 4589. A field before the scaler sits 204 rows (51 for quarter fields) above record
+    12's value there, a field after it 60 (15). The 4K record 10 used by R726 places its scaler elsewhere, so R726's
+    positions alone are not enough on HD: a12r-a12t raised 31 after-scaler fields and every frame came up short."""
+    d = fw.u16(FE_R28 + o) - fw.u16(FE_HD + o)
+    full, part = (51, 15) if quarter else (204, 60)
+    if abs(d - full) <= 4:
+        return "in"
+    if abs(d - part) <= 4:
+        return "out"
+    raise SystemExit(f"FAIL: fe+{o:#x}: record 28 differs by {d}, neither before nor after the scaler")
+
+
+def plan_fhd(fw, units, x, keep_d14=False, test=False, vpad=0, fe_mode="r726"):
     """keep_d14: leave the defect-mask origin at stock (HD bisect test). test: allow x = 0 (HD bisect test only).
-    vpad: extra core lines beyond the picture (timing row 19 V2 and the DFE transfer lines), HD margin test only."""
+    vpad: extra core lines beyond the picture (timing row 19 V2 and the DFE transfer lines), HD margin test only.
+    fe: "r726" = every FE field R726 changes (a11-a12t), "fix" = only the fields before the vertical scaler (a12u),
+    "stock" = FE record 12 untouched (a12u control)."""
     assert vpad == 0 or test
+    assert fe_mode in ("r726", "fix", "stock") and (fe_mode == "r726" or test)
     p = Plan(fw, x)
     if x % 4 or not (0 <= x if test else 0 < x) <= 208:
         raise SystemExit("FAIL: --rows must be a multiple of 4 in 4..208 (quarter fields, sensor start >= 59)")
@@ -162,6 +182,8 @@ def plan_fhd(fw, units, x, keep_d14=False, test=False, vpad=0):
     step_new = round(4096 * (1136 + x) / 1136)
     for va, (st, tg, wd) in sorted(fe.items()):
         assert wd == 4
+        if fe_mode == "stock":
+            break
         off = va - FE_4K
         for sh, s, t in halves(st, tg):
             if s == t:
@@ -182,6 +204,8 @@ def plan_fhd(fw, units, x, keep_d14=False, test=False, vpad=0):
                 new = v + x // 4
             else:
                 raise SystemExit(f"FAIL: fe+{o:#x}: unknown R726 delta {d}")
+            if fe_mode == "fix" and o != 0x20E and fe_class(fw, o, d == 156) == "out":
+                continue                           # after the scaler: the output keeps 1136 rows
             p.set_half(FE_HD + (o & ~3), 8 * (o & 3), new, "fhd_fe_rec12")
     assert fw.u16(FE_HD + 0x20A) == 1136 and fw.u16(FE_HD + 0x20C) == 4096   # output height / H step: kept
 
@@ -268,8 +292,10 @@ def plan_fhd(fw, units, x, keep_d14=False, test=False, vpad=0):
     for r, v in want.items():
         if v != stock[r]:
             p.set_byte(col(r), v, "fhd_reglist", 1)
-    p.notes.append(f"sensor window A {a0}->{a1} B {b0}->{b1} c 4->{c}; FE step 4096->{step_new}; rows +{x}"
-                   + ("; D14 kept" if keep_d14 else "") + (f"; core V +{vpad} spare" if vpad else ""))
+    p.notes.append(f"sensor window A {a0}->{a1} B {b0}->{b1} c 4->{c}; "
+                   + (f"FE step 4096->{step_new}" if fe_mode != "stock" else "FE step kept") + f"; rows +{x}"
+                   + ("; D14 kept" if keep_d14 else "") + (f"; core V +{vpad} spare" if vpad else "")
+                   + {"r726": "", "fix": "; FE before-scaler fields only", "stock": "; FE record stock"}[fe_mode])
     return p
 
 
@@ -300,10 +326,11 @@ def build(fw, units, segs, variants):
             assert test
             pv = TbbOnly()
         else:
-            m = re.fullmatch(r"(\d+)(d?)(?:v(\d+))?", spec)
+            m = re.fullmatch(r"(\d+)(d?)([fs]?)(?:v(\d+))?", spec)
             assert m, spec
             x = int(m.group(1))
-            pv = plan_fhd(fw, base_units, x, keep_d14=bool(m.group(2)), test=test, vpad=int(m.group(3) or 0))
+            pv = plan_fhd(fw, base_units, x, keep_d14=bool(m.group(2)), test=test, vpad=int(m.group(4) or 0),
+                          fe_mode={"": "r726", "f": "fix", "s": "stock"}[m.group(3)])
         p = p if p and p.x >= pv.x else pv
         tag = "fhd_" if not test else f"fhd{bit:x}_"
         mine = []
@@ -421,7 +448,8 @@ def main():
     ap.add_argument("--check", action="store_true")
     ap.add_argument("--list", action="store_true", help="print every FHD24 unit")
     ap.add_argument("--variants", help="test builds: BIT:SPEC:LABEL,... (bits 0x40, 0x400, 0x1000; 0x40 required;"
-                    " SPEC N rows, Nd rows with D14 kept, NdvM also M spare core lines, tbb = CalcRC byte only)")
+                    " SPEC N rows, Nd rows with D14 kept, NdvM also M spare core lines, Nf / Ns FE before-scaler fields only /"
+                    " FE stock, tbb = CalcRC byte only)")
     ap.add_argument("--out", help="output header (default og_avcam_sites.h)")
     a = ap.parse_args()
     variants = [(BIT, str(a.rows), None)]
