@@ -1,4 +1,4 @@
-# Open Gate 1080p 24p — TEST pack (Open Gate a12, 6K path)
+# Open Gate 1080p 24p — TEST pack (Open Gate a12, 6K path, camera-tested)
 
 Test pack, not the final pack. It is the final pack 2026-12-22b with one change: Open Gate a10 → a12. All other
 11 mods are byte-for-byte the final pack's (6K 24p/30p included).
@@ -16,7 +16,7 @@ the camera-tested 4K Open Gate (R726) instead:
 
 | Record Setting at ON | 6K 24p/30p | Open Gate does |
 |---|---|---|
-| XAVC S HD 24p | ON | **R726 on the 6K path (new, not camera-tested)** |
+| XAVC S HD 24p | ON | **R726 on the 6K path (camera-tested 2026-12-22)** |
 | XAVC S HD 24p | OFF | refuses ("6K 24p/30p ON first") |
 | XAVC S 4K 24p | OFF | R726, exactly as a10 (camera-tested) |
 | XAVC S 4K 24p | ON | refuses (never 4K with 6K) |
@@ -24,6 +24,17 @@ the camera-tested 4K Open Gate (R726) instead:
 
 While Open Gate is ON on the 6K path: stay in XAVC S HD 24p, and keep 6K ON. Before turning 6K OFF or changing the
 Record Setting: Playback → Open Gate **OFF**. Cinema HUD guides: set **Guide Area: Open Gate 3:2**.
+
+## Camera result of a12 (2026-12-22, clips C0047–C0049, logs 20261222_215946) — WORKS
+
+- Open Gate ON on the 6K path: all 209 R726 units written and read back (`lockout sixk=on path=hd24_via_6k`,
+  `st=ok`). OFF restored all 209. LV Desqueeze top / centred / off all wrote OK.
+- **Smooth:** every frame is new in C0047 and C0048 (no repeated frames), unlike a11.
+- **No green line:** the last rows are normal picture.
+- **Sony's log is clean:** no "Lost CAMOUT_V", only the start-up lines of the power switch OFF/ON.
+- **Squeeze:** the fan's rim (handheld, oscillating fan) measures width/height **1.18** in C0048 where it faces
+  the camera vs **1.00** in stock C0049 → vertical 0.845, the same as 4K Open Gate. Files are 1920 × 1080
+  23.976p, High 4:2:2 10-bit (same bitrate as the stock 6K clip), tagged **1920 × 1280**; stock C0049 stays 1080.
 
 ## Camera result of a11b (2026-12-22, clips C0044–C0046, logs 20261222_213433 / 213614)
 

@@ -14,7 +14,12 @@ bionz-x-research `d4d4581`, MIT). R726 reads the full 3:2 sensor area at 4K 23.9
 3840×2160 file. It is **not** native 3840×2560 and not 6K. To restore the shape in your editor, scale Y to 118.5185 %
 (3840×2560) or scale X to 84.375 % (3240×2160). The sensor/ISP path stays 8-bit.
 
-## a12: 1080p 24p through the 6K path (2026-12-22, test pack `experimental/opengate_fhd`, NOT camera-tested)
+## a12: 1080p 24p through the 6K path (2026-12-22, test pack `experimental/opengate_fhd`, camera-tested)
+
+Camera 2026-12-22 (clips C0047–C0049, logs 20261222_215946): applied 209/209, smooth (no repeated frames), no
+green rows, no "Lost CAMOUT_V" in Sony's log, vertical squeeze 0.845 (fan rim 1.18 vs stock 1.00), clips tagged
+1920 × 1280. OFF restored 209/209.
+
 
 6K 24p/30p (camera-verified kit hd_6k_native_v3) changes the XAVC S HD 24p mode id 0x63937d84 from 0x07 to 0x1f,
 so HD 24p reads the sensor through the 4K 24p drive and VFX scales it to 1080p. R726 changes that drive (reglist
