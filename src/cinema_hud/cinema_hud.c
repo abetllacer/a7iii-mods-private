@@ -95,7 +95,7 @@ struct hud_state {
     uint32_t guide;         /* active Social Guide 0..CG_SOCIAL_N-1 (Fn tile; MODS sets 0..3) */
     uint32_t social_seen;   /* Social Guide byte as the loader last wrote it (a tile pick does not touch it) */
     uint32_t redraw_ok;     /* 1 = hud_obj_api[7] holds the 4.04 bytes */
-    uint32_t og;            /* guide geometry in use: 0 = 16:9 video, 1 = Open Gate 3:2 (read at draw time) */
+    uint32_t og;            /* guide geometry: 0 = 16:9 video, 1 = Open Gate 3:2, 2 = Open Gate desqueezed (read at draw time) */
     uint32_t og_cls;        /* last av-cam check: 0 not read, 1 stock, 2 Open Gate R726, 3 other, 4 map error */
     uint32_t last_og_ms;
 };
@@ -151,7 +151,30 @@ static uint32_t og_read_cls(uint32_t *w0, uint32_t *w1)
     return 3u;
 }
 
-/* Update s->og from the Guide Area option (Auto reads av-cam). Returns 1 when the geometry changed. */
+/* a13: Open Gate's LV Desqueeze branch in av-cam (0x63D7B33C: 03d0 stock, 07d0 = the 16:9 picture is shown in
+ * Sony's 3:2 window). Same read-only route as og_read_cls; the 12 context bytes must be stock. 1 = desqueezed. */
+#define DSQ_PAGE 0x03d7b000u
+#define DSQ_OFF  0x338u
+_Static_assert(DSQ_PAGE >= 0x02e68000u && DSQ_PAGE + 0x1000u <= 0x048c6000u, "inside the av-cam memrsv");
+static const uint8_t DSQ_CTX[12] = { 0x43, 0x68, 0x01, 0x2b, 0x07, 0xd0, 0x04, 0xd3, 0x02, 0x2b, 0x06, 0xd1 };
+
+static uint32_t dsq_read(void)
+{
+    long fd = cs_sc3(CS_NR_OPEN, (long)"/dev/mem", CS_O_RDONLY_CLOEXEC, 0);
+    if (fd < 0) return 0u;
+    long m = cs_sc6(CS_NR_MMAP2, 0, 4096, 1 /* PROT_READ */, 1 /* MAP_SHARED */, fd, (long)(DSQ_PAGE >> 12));
+    cs_sc3(CS_NR_CLOSE, fd, 0, 0);
+    if (cs_is_err(m) || !m) return 0u;
+    uint32_t ok = 1u;
+    const volatile uint8_t *p = (const volatile uint8_t *)(uintptr_t)((uint32_t)m + DSQ_OFF);
+    for (int i = 0; i < 12; i++)
+        if (p[i] != DSQ_CTX[i]) ok = 0u;
+    cs_sc3(CS_NR_MUNMAP, m, 4096, 0);
+    return ok;
+}
+
+/* Update s->og from the Guide Area option (Auto reads av-cam): 0 16:9 video, 1 Open Gate (squeezed in 16:9),
+ * 2 Open Gate with LV Desqueeze (3:2 window). Returns 1 when the geometry changed. */
 static int og_update(volatile struct hud_state *s, uint32_t now)
 {
     uint32_t area = CFG(CFG_AREA), og = 0u;
@@ -166,6 +189,7 @@ static int og_update(volatile struct hud_state *s, uint32_t now)
         }
         og = cls == 2u ? 1u : 0u;
     }
+    if (og) og += dsq_read();
     s->last_og_ms = now ? now : 1u;
     if (og == s->og) return 0;
     s->og = og;
@@ -244,7 +268,7 @@ void hud_post_render_cb(void)
     if (!in_scene) begin_scene((const void *)0);
 
     cg_rect_t fr, cr;
-    int m = soc ? cg_social_rects(soc, s->og ? 1 : 0, &fr, &cr) : 0;
+    int m = soc ? cg_social_rects(soc, (int)s->og, &fr, &cr) : 0;
     if (m & 1) {
         const hud_gpu_color_t cyan = { 0x00u, 0xe8u, 0xffu, 0xffu };
         gpu_outline(canvas, fr.x, fr.y, fr.w, fr.h, 2, &cyan);

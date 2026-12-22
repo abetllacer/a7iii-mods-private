@@ -3,8 +3,9 @@
 Status (2026-12-20): **R726 camera-confirmed** (Camera results below: P → Movie route, Playback route, with Pro 422
 Advanced 4K24 200M). **a4 added LV Desqueeze and the 3/2 File Tag**: on the camera the tag fired, the desqueeze did
 not (wrong layout column). **a5 (pack a9) on the camera: the desqueeze now rewrites the movie live view, the tag
-is confirmed in the clips, OFF restores cleanly** (section "a4 / a5" below; how the screen looked is still to be
-reported). Branch `experimental/opengate-r726`.
+is confirmed in the clips, OFF restores cleanly**, but the screen stayed squashed. **a6 (2026-12-22, pack a13,
+not camera-tested): LV Desqueeze rebuilt as one av-cam display branch** (section "a6" below). Branch
+`experimental/opengate-r726`.
 
 What it does: RAM-only port of upstream **OpenGate7M3 v27** (AlexAzarcoya97, prism-mods `baf5237`, research
 bionz-x-research `d4d4581`, MIT). R726 reads the full 3:2 sensor area at 4K 23.976p and squeezes it into the stock
@@ -22,7 +23,39 @@ bionz-x-research `d4d4581`, MIT). R726 reads the full 3:2 sensor area at 4K 23.9
   a 2026-12-09 clip recorded before this Open Gate mod existed, so Open Gate is not the trigger. The exact
   bitstream feature it refuses is not identified.
 
-## a4 / a5: LV Desqueeze and 3/2 File Tag (2026-12-20)
+## a6: LV Desqueeze as one av-cam branch (2026-12-22, pack a13, not camera-tested)
+
+**Why a4/a5 did nothing on screen:** they rewrote im.elf's live-view layout message to av-cam as a manual box
+(upstream's method). av-cam queues that message and applies a manual box only past several state gates; the screen
+never changed. Upstream never ran that method on a camera either.
+
+**a6:** the LCD/EVF black bars come from av-cam's aspect-bar calculator (VA `0x63D7B338`, used for the panel and
+EVF; HDMI has its own path). It picks the bars from the picture aspect (4:3 / 16:9 / 3:2) and the panel type. a6
+changes one Thumb branch there, `0x63D7B33C`: `03 d0` → `07 d0`, so a 16:9 picture gets the bars Sony uses for a
+3:2 still. In Unicorn (stock av-cam code): 16:9 on the 4:3 LCD is 640 × 360 (60-row bars) stock, 640 × 428
+(26-row bars) patched; EVF 1024 × 576 → 1024 × 684. 4:3 and 3:2 pictures and HDMI are unchanged. This is the same
+idea as upstream's a6400 desqueeze spec (also not camera-tested there).
+
+- Written only with R726 and LV Desqueeze = 1.185x, from a photo mode or Playback, through the same `/dev/mem`
+  route and checks as the R726 bytes: the 12 bytes around it must be Sony's, read back after the write. Anything
+  else (another value, an unmappable page) is never written and is logged `dsq=…refused(foreign)`.
+- Put back at every Open Gate OFF (photo mode or Playback). Decided from the bytes in memory, so a branch left
+  from an earlier ON is found and put back too. A failed apply puts it back as well.
+- Takes effect at the next live-view layout: leave Playback to movie, or switch photo ↔ movie.
+- **While Open Gate is ON, every 16:9 picture on the LCD/EVF uses the 3:2 window**, not only R726: a 30p or HD
+  Record Setting, a 16:9 photo aspect, and maybe 16:9 playback would look stretched. Turn Open Gate OFF before
+  using those. Sony's focus frames and icons are placed for the 16:9 picture and may sit slightly off.
+- The 3:2 File Tag is unchanged. Its "4K 24p" check is still refreshed at every live-view layout by the libObj
+  layout dispatcher hook, kept as a pass-through (it reads the setting, rewrites nothing); the two layout-message
+  hooks are gone (2 hooks now, was 4).
+- Cinema HUD (pack a13) reads the branch read-only and draws the guides in the 3:2 window when it is on. It also
+  uses the measured 4:3 screen now (16:9 picture 640 × 360 from row 60; before: 640 × 405 from row 37).
+- Log: the apply line ends `dsq=on:written(patched)`; OFF shows `dsq=written(stock)`; `hooks(...) layouts=N`.
+- Offline: build checks the 12 context bytes are unique in av-cam; Unicorn 36 tests (apply / OFF / adopt / option
+  Off / foreign value / movie and REC refusals / OFF in movie keeps it / layout hook replay and flag refresh / tag);
+  upstream writer tests 68 run, 14 skipped, all OK.
+
+## a4 / a5: LV Desqueeze and 3/2 File Tag (2026-12-20, replaced by a6)
 
 **Camera run a4 (2026-12-20 19:52, pack a8, log `camera_logs/20261220_195213`):** applied from Playback (R726,
 `final_rb=ok`), `hooks(on) dsq=1.185x tag=3:2 s4k24=1`.

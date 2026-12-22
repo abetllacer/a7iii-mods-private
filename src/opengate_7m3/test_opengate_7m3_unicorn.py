@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Unicorn tests of the ARM build/OpenGate7M3.mod (public menu) -- the a7mods changes on top of upstream v27.
+a6: LV desqueeze is one av-cam branch (0x63D7B33C 03d0 -> 07d0, written with R726, put back first at restore).
 
 Reuses the upstream test helpers (stock 4.04 image with the boot-built rows, unit tables, ArmMachine syscall
 emulation) from bionz-x-research d4d4581 tests/test_opengate_7m3_mod.py. Set:
@@ -147,18 +148,27 @@ def writes_outside(img_before, img_after, allowed):
     return [PA0 + i for i in range(len(img_before)) if img_before[i] != img_after[i] and PA0 + i not in allowed]
 
 
-def unit_bytes(mode):
+DSQ_PA = 0x03D7B33C                     # a6: av-cam 0x63D7B33C beq (03d0 stock, 07d0 desqueeze)
+DSQ_STOCK, DSQ_PATCH = b"\x03\xd0", b"\x07\xd0"
+
+
+def unit_bytes(mode, dsq=False):
     s = set()
     for u in up.units_of(mode, NTSC):
         s.update(range(u["pa"], u["pa"] + u["width"]))
+    if dsq:
+        s.update((DSQ_PA, DSQ_PA + 1))
     return s
 
 
-def expected(mode):
+def expected(mode, dsq=None):
+    """Image after apply. dsq None = the public default (menu byte 0 = LV Desqueeze 1.185x) for R726."""
     img = up.stock_image()
     for u in up.units_of(mode, NTSC):
         o = u["pa"] - PA0
         img[o:o + u["width"]] = u["target"].to_bytes(u["width"], "little")
+    if dsq if dsq is not None else mode == "R726":
+        img[DSQ_PA - PA0:DSQ_PA - PA0 + 2] = DSQ_PATCH
     return img
 
 
@@ -196,11 +206,14 @@ class TestOpenGateA7Mods(unittest.TestCase):
                 self.assertIn(f"final_rb=ok units={len(up.units_of(mode, NTSC))} bytes={nbytes}", log)
                 self.assertIn(" st=ok", log)
                 self.assertNotIn(" guard=", log.split("final_rb")[0].split("apply mode")[1])
-                self.assertTrue(img == expected(mode), up.first_diff(bytes(img), bytes(expected(mode))))
+                want = expected(mode, dsq=sel == 0)          # public build: cfg[0] is LV Desqueeze (0 = 1.185x)
+                self.assertIn(" dsq=on:written(patched)" if sel == 0 else " dsq=off:already(stock)", log)
+                self.assertTrue(img == want, up.first_diff(bytes(img), bytes(want)))
                 self.assertEqual(img[GUARD_PA - PA0], up.stock_image()[GUARD_PA - PA0])
                 self.assertEqual(vm.max_live, 1)
                 log = vm.run(vm.m["off"], cfg(mode), reason=0)
                 self.assertIn(f"units restored={len(up.units_of(mode, NTSC))} stock=0 skipped=0 err=0", log)
+                self.assertIn(" dsq=written(stock)" if sel == 0 else " dsq=already(stock)", log)
                 self.assertIn(" st=off", log)
                 self.assertTrue(img == up.stock_image())
 
@@ -256,7 +269,7 @@ class TestOpenGateA7Mods(unittest.TestCase):
         self.assertNotIn("nonstock=0", log)
         self.assertIn("xdirty=0", log)
         self.assertIn(" st=ok", log)
-        self.assertEqual(writes_outside(before, img, unit_bytes("R726")), [])
+        self.assertEqual(writes_outside(before, img, unit_bytes("R726", dsq=True)), [])
         self.assertEqual(bytes(img[pa - PA0:pa - PA0 + len(b)]), b)
         log = vm.run(vm.m["off"], cfg("R726"), reason=0)
         self.assertIn(" st=off", log)
@@ -332,71 +345,34 @@ class TestOpenGateA7Mods(unittest.TestCase):
 
 
 
-# ---------------------------------------------------------------- a4: LV desqueeze + 3:2 file tag hooks
+# ---------------------------------------------------------------- a6: LV desqueeze branch + 3:2 file tag hook
 FW_LIB = Path("/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/emulator/a7m3_extracted_404/usr/lib")
-REF = {"libBizFw.so": 0x05596000, "libObj.so": 0x062C0000, "libmpr.so": 0x075EF000}
-HOOK_LIBS = ["libBizFw.so", "libObj.so", "libObj.so", "libmpr.so"]
-OSAL, GETPRINT = 0x063C1F3C, 0x055C2A50
-OBJ_RESUME, COL_RESUME, BIZ_RESUME, TKHD_RESUME = 0x06514108, 0x06562DB2, 0x055CF472, 0x07E06920
-FRAME, PRM, OBJ_THIS, BIZ_THIS, DESC = 0x21000000, 0x21100000, 0x21200000, 0x21300000, 0x21500000
+REF = {"libObj.so": 0x062C0000, "libmpr.so": 0x075EF000}
+HOOK_LIBS = ["libObj.so", "libmpr.so"]
+COL_RESUME, TKHD_RESUME = 0x06562DB2, 0x07E06920
+DESC = 0x21500000
 TK_STACK = 0x20800000
 STACK, STOP = up.STACK, up.STOP
-
-
-def lv_msg(sel, layout, out=(0, 60, 640, 360)):
-    m = bytearray(0x28)
-    struct.pack_into("<HHHH", m, 0, 0x2001, 0x0305, 0x28, 1)
-    m[8], m[9], m[0xA] = sel, layout, 0x5A
-    struct.pack_into("<4H", m, 0x0C, 0, 0, 640, 480)
-    struct.pack_into("<4H", m, 0x14, *out)
-    m[0x1C], m[0x1D] = 3, 7
-    struct.pack_into("<I", m, 0x24, 0x11223344)
-    return bytes(m)
+DSQ_CTX = bytes.fromhex("4368012b03d004d3022b06d1")      # av-cam 0x63D7B338, branch at +4
 
 
 class HookCam(Cam):
-    """Cam plus stand-ins for the Sony code the hooks call or return to (reference-layout addresses)."""
+    """Cam plus a stand-in for the libmpr serializer body the tag hook returns to (reference-layout address)."""
 
     def __init__(self, img, **kw):
         super().__init__(img, **kw)
         mu = self.mu
-        for page in {a & ~0xFFF for a in (OSAL, GETPRINT, OBJ_RESUME, COL_RESUME, BIZ_RESUME, TKHD_RESUME)}:
-            mu.mem_map(page, 0x1000)
-        for page in (FRAME, PRM, OBJ_THIS, BIZ_THIS, DESC):
-            mu.mem_map(page, 0x1000)
+        mu.mem_map(TKHD_RESUME & ~0xFFF, 0x1000)
+        mu.mem_map(COL_RESUME & ~0xFFF, 0x1000)
+        mu.mem_map(DESC, 0x1000)
         mu.mem_map(TK_STACK - 0x8000, 0x10000)
-        mu.hook_add(UC_HOOK_CODE, self._osal, begin=OSAL, end=OSAL)
-        mu.hook_add(UC_HOOK_CODE, self._getprint, begin=GETPRINT, end=GETPRINT)
-        mu.hook_add(UC_HOOK_CODE, self._biz_body, begin=BIZ_RESUME, end=BIZ_RESUME)
         mu.hook_add(UC_HOOK_CODE, self._tkhd_body, begin=TKHD_RESUME, end=TKHD_RESUME)
-        self.sent, self.getprint, self.tk_seen = [], 0, []
+        self.tk_seen = []
         self.hk = {h["target"]: h for h in self.m["hooks"]}
 
     @property
     def bss(self):
         return up.MOD_BASE + len(self.m["code"])
-
-    def _osal(self, mu, addr, size, ud):
-        r = [mu.reg_read(getattr(A, f"UC_ARM_REG_R{i}")) for i in range(4)]
-        self.sent.append(("obj", r[0], r[1], r[2], bytes(mu.mem_read(r[2], r[3]))))
-        self._ret(mu, 0)
-
-    def _getprint(self, mu, addr, size, ud):
-        self.getprint += 1
-        self._ret(mu, 0)
-
-    def _biz_body(self, mu, addr, size, ud):
-        """setYUVLayout after its prologue: record (this=r5, prm=r4), then its epilogue."""
-        r4, r5, r7 = (mu.reg_read(x) for x in (A.UC_ARM_REG_R4, A.UC_ARM_REG_R5, A.UC_ARM_REG_R7))
-        self.sent.append(("biz", r5, 0, r4, bytes(mu.mem_read(r4, 0x28))))
-        sp = r7 - 0x10 + 0x48
-        regs = struct.unpack("<4I", mu.mem_read(sp, 16))
-        mu.reg_write(A.UC_ARM_REG_R4, regs[0])
-        mu.reg_write(A.UC_ARM_REG_R5, regs[1])
-        mu.reg_write(A.UC_ARM_REG_R7, regs[2])
-        mu.reg_write(A.UC_ARM_REG_SP, sp + 16)
-        mu.reg_write(A.UC_ARM_REG_R0, 0)
-        mu.reg_write(A.UC_ARM_REG_PC, regs[3])
 
     def _tkhd_body(self, mu, addr, size, ud):
         """The tkhd serializer after its 12-byte prologue: read desc = [r7+0xf0] (first stack argument), w/h at
@@ -421,10 +397,8 @@ class HookCam(Cam):
         mu.reg_write(A.UC_ARM_REG_SP, sp)
         mu.emu_start((up.MOD_BASE + (entry & ~1)) | 1, stop, count=2_000_000)
 
-    def set_opts(self, dsq, tag):
-        self.mu.mem_write(self.bss + 4, bytes([dsq, tag]))
-
     def col(self, target):
+        """Call the layout dispatcher hook and stop at its resume address; return the replayed registers."""
         entry_sp = STACK - 8
         self.mu.mem_write(entry_sp, struct.pack("<II", 0xCAFE5A5A, 0))
         self._go(self.hk[0x06562DA4]["entry"], COL_RESUME, entry_sp,
@@ -433,25 +407,6 @@ class HookCam(Cam):
                   A.UC_ARM_REG_LR: 0x06563361})
         names = ("R0", "R1", "R2", "R3", "R4", "R5", "R7", "R8", "SP")
         return {n: self.mu.reg_read(getattr(A, f"UC_ARM_REG_{n}")) for n in names}
-
-    def obj_send(self, m):
-        self.sent = []
-        self.mu.mem_write(FRAME + 0x14, m)
-        callee = {A.UC_ARM_REG_R4: 0x55, A.UC_ARM_REG_R5: 0x66, A.UC_ARM_REG_R8: 0x77, A.UC_ARM_REG_R10: 0x88,
-                  A.UC_ARM_REG_R6: OBJ_THIS, A.UC_ARM_REG_R7: FRAME}
-        self._go(self.hk[0x065140FA]["entry"], OBJ_RESUME, STACK, callee)
-        got = {k: self.mu.reg_read(k) for k in callee}
-        assert got == callee, f"callee-saved registers changed: {got}"
-        assert self.mu.reg_read(A.UC_ARM_REG_SP) == STACK, "stack not balanced at the resume address"
-        return self.mu.reg_read(A.UC_ARM_REG_R0)
-
-    def biz_send(self, m):
-        self.sent = []
-        self.mu.mem_write(PRM, m)
-        self._go(self.hk[0x055CF464]["entry"], STOP, STACK,
-                 {A.UC_ARM_REG_R0: BIZ_THIS, A.UC_ARM_REG_R1: PRM, A.UC_ARM_REG_LR: STOP | 1})
-        assert self.mu.reg_read(A.UC_ARM_REG_SP) == STACK
-        return self.mu.reg_read(A.UC_ARM_REG_R0)
 
     def tkhd(self, w, h, ver=0):
         d = bytearray(0x68)
@@ -477,9 +432,14 @@ class HookCam(Cam):
     def state(self):
         raw = bytes(self.mu.mem_read(self.bss, 256))
         o = 180                                         # after saved[18][8] (struct og_state)
-        lb, s4k24, col, dnlog, tnlog = struct.unpack_from("<IBBBB", raw, o)
-        cnt = struct.unpack_from("<8I", raw, o + 8)
-        return {"applied": raw[16], "lb": lb, "s4k24": s4k24, "col": col, "ds": cnt[:6], "tg": cnt[6:]}
+        lb, s4k24, dsq_st, tnlog, _sp = struct.unpack_from("<IBBBB", raw, o)
+        tg = struct.unpack_from("<2I", raw, o + 8)
+        lv = struct.unpack_from("<I", raw, o + 16)[0]
+        return {"applied": raw[16], "lb": lb, "s4k24": s4k24, "dsq_st": dsq_st, "tg": tg, "lv": lv}
+
+
+def dsq_bytes(img):
+    return bytes(img[DSQ_PA - PA0:DSQ_PA - PA0 + 2])
 
 
 class TestOpenGateHooks(unittest.TestCase):
@@ -492,11 +452,10 @@ class TestOpenGateHooks(unittest.TestCase):
     def test_hook_records_and_firmware_sites(self):
         blob = MOD.read_bytes()
         m = up.parse_mod(blob)
-        want = {0x055CF464: ("og_ds_biz_hook", "b0b592b004af05460c46f3f7f0ea"),
-                0x065140FA: ("og_ds_obj_hook", "3046664907f114022823adf61aef"),
-                0x06562DA4: ("og_ds_col_hook", "2de9f04784b004af054688463c6a"),
+        want = {0x06562DA4: ("og_ds_col_hook", "2de9f04784b004af054688463c6a"),
                 0x07E06914: ("og_tkhd_c", "2de9f04fb7b004af4ff00008")}
         self.assertEqual([h["target"] for h in m["hooks"]], list(want))
+        from elftools.elf.elffile import ELFFile
         for h, lib in zip(m["hooks"], HOOK_LIBS):
             sym, orig = want[h["target"]]
             self.assertEqual(h["orig"].hex(), orig)
@@ -505,101 +464,128 @@ class TestOpenGateHooks(unittest.TestCase):
             off = h["target"] - REF[lib]
             self.assertEqual(data[off:off + h["size"]], h["orig"], f"{sym} {lib}+{off:#x}")
             self.assertEqual(data.count(h["orig"]), 1)
-            # the jump fits inside the replaced bytes and the replay resumes right after them
             self.assertLessEqual(12 if h["target"] % 4 == 0 else 10, h["size"])
-        # no load-time relocation of the TEXTREL libraries lands in a hook window
-        from elftools.elf.elffile import ELFFile
-        for h, lib in zip(m["hooks"], HOOK_LIBS):
-            off = h["target"] - REF[lib]
             with (FW_LIB / lib).open("rb") as f:
                 for sec in ELFFile(f).iter_sections():
                     if sec["sh_type"] == "SHT_REL":
                         for r in sec.iter_relocations():
                             self.assertFalse(off - 4 < r["r_offset"] < off + h["size"], f"{lib} reloc {r['r_offset']:#x}")
+        for gone in ("og_ds_biz_hook", "og_ds_obj_hook"):
+            self.assertNotIn(gone, SYMS["symbols"])
 
-    def test_before_on_everything_passes_through(self):
-        vm = HookCam(up.stock_image())
-        vm.col(2)
-        self.assertEqual(vm.obj_send(lv_msg(1, 1)), 0)
-        self.assertEqual(vm.sent[0][3], FRAME + 0x14)            # the caller's own message, unmodified
-        self.assertEqual(vm.tkhd(3840, 2160)[1], 2160 << 16)
-
-    def test_column_hook_replays_prologue(self):
+    def test_layout_hook_replays_prologue_and_refreshes_flag(self):
         vm, img, log = self.on()
+        self.assertEqual(vm.state()["s4k24"], 1)
         r = vm.col(2)
         self.assertEqual((r["R2"], r["R3"]), (0, 2))
         self.assertEqual((r["R5"], r["R8"]), (0x21400000, 0x1234))
         self.assertEqual(r["R4"], 0xCAFE5A5A)                    # 5th argument through the replayed frame
         self.assertEqual(r["R7"], r["SP"] + 0x10)
-        self.assertEqual(vm.state()["col"], 2)
-        vm.col(0x0D)                                             # override cell: ignored
-        self.assertEqual(vm.state()["col"], 2)
-
-    def test_desqueeze_rewrites_auto_16_9_when_r726_held(self):
-        vm, img, log = self.on()
-        self.assertIn(" apply mode=R726 ", log)
-        self.assertIn(" hooks(on) dsq=1.185x tag=3:2 live=0 s4k24=1", log)   # live becomes 1 after the apply
-        st = vm.state()
-        self.assertEqual((st["applied"], st["s4k24"], st["col"]), (13, 1, 0xFF))
+        self.assertEqual(vm.state()["lv"], 1)
         before = bytes(img)
+        vm.fps = 2                                               # Record Setting changed to 30p while ON
         vm.col(2)
-        for send in (vm.obj_send, vm.biz_send):
-            with self.subTest(path=send.__name__):
-                src = lv_msg(1, 1)
-                self.assertEqual(send(src), 0)
-                self.assertEqual(len(vm.sent), 1)
-                kind, _ctx, _ep, ptr, out = vm.sent[0]
-                self.assertNotIn(ptr, (FRAME + 0x14, PRM))       # a copy; the caller's struct is untouched
-                self.assertEqual(out[8], 3)                       # panel + EVF
-                self.assertEqual(out[9], 0)                       # MAN
-                self.assertEqual(struct.unpack_from("<4H", out, 0x0C), (0, 0, 640, 480))
-                self.assertEqual(struct.unpack_from("<4H", out, 0x14), (0, 27, 640, 426))
-                self.assertEqual(out[0x1C], 0)
-                self.assertEqual(out[:8] + out[0xA:0xC] + out[0x1D:], src[:8] + src[0xA:0xC] + src[0x1D:])
-        self.assertEqual(vm.getprint, 1)
-        self.assertEqual(bytes(img), before)                     # hooks never write av-cam memory
-        self.assertIn("DSQ obj col=02 s4k24=1 sel/lay/asp=010103 in=0,0,640,480 out=0,60,640,360 -> MAN", vm.log.decode())
+        self.assertEqual(vm.state()["s4k24"], 0)
+        self.assertEqual(vm.tkhd(3840, 2160)[1], 2160 << 16)     # 30p clip keeps 16:9
+        vm.fps = 3
+        vm.col(0x0D)
+        self.assertEqual(vm.state()["s4k24"], 1)
+        self.assertEqual(vm.tkhd(3840, 2160)[1], 2560 << 16)
+        self.assertEqual(bytes(img), before)                     # the hook writes no camera memory
 
-    def test_desqueeze_passes_through_otherwise(self):
-        cases = {"option off": dict(dsq=1), "man": dict(msg=lv_msg(1, 0)), "line only": dict(msg=lv_msg(4, 1)),
-                 "column 0": dict(col=0), "column 1 (upstream's guess)": dict(col=1), "30p now": dict(fps=2), "not held (refused)": dict(stills=False)}
-        for name, c in cases.items():
+    def test_layout_hook_before_on_and_when_not_held(self):
+        vm = HookCam(up.stock_image())
+        vm.col(2)                                                # before ON: pass-through, no state
+        self.assertEqual(vm.state()["lv"], 0)
+        vm, img, log = self.on(stills=False)                     # ON refused: not live -> no Backup_read
+        n = len(vm.bread)
+        vm.col(2)
+        self.assertEqual(len(vm.bread), n)
+
+    def test_dsq_site_is_stock_av_cam_and_not_forbidden(self):
+        img = up.stock_image()
+        o = DSQ_PA - 4 - PA0
+        self.assertEqual(bytes(img[o:o + 12]), DSQ_CTX)
+        self.assertEqual(bytes(img).count(DSQ_CTX), 1)
+        for f in FORBIDDEN:
+            self.assertFalse(f - 0x60000000 <= DSQ_PA + 1 and DSQ_PA <= f - 0x60000000 + 3, hex(f))
+
+    def test_dsq_on_written_with_r726_and_off_restores(self):
+        vm, img, log = self.on()
+        self.assertIn(" dsq=on:written(patched)", log)
+        self.assertEqual(dsq_bytes(img), DSQ_PATCH)
+        self.assertTrue(img == expected("R726", dsq=True))
+        self.assertEqual(vm.state()["dsq_st"], 2)
+        log = vm.run(vm.m["off"], (0, 0, 0, 0), reason=0)
+        self.assertIn(" dsq=written(stock)", log)
+        self.assertLess(log.index(" dsq=written(stock)"), log.index("units restored="))   # same restore line
+        self.assertTrue(img == up.stock_image())
+
+    def test_dsq_option_off_leaves_branch_stock(self):
+        vm, img, log = self.on(dsq=1)
+        self.assertIn(" dsq=off:already(stock)", log)
+        self.assertEqual(dsq_bytes(img), DSQ_STOCK)
+        self.assertTrue(img == expected("R726", dsq=False))
+        log = vm.run(vm.m["off"], (1, 0, 0, 0), reason=0)
+        self.assertIn(" dsq=already(stock)", log)
+        self.assertTrue(img == up.stock_image())
+
+    def test_dsq_option_off_puts_back_an_earlier_branch(self):
+        """An earlier session left units and branch applied (bss zeroed by the loader): adopt + option Off -> stock."""
+        img = expected("R726", dsq=True)
+        vm = HookCam(img)
+        log = vm.run(vm.m["on"], (1, 0, 0, 0))
+        self.assertIn(" adopted_already_applied", log)
+        self.assertIn(" dsq=off:written(stock)", log)
+        self.assertTrue(img == expected("R726", dsq=False))
+
+    def test_dsq_adopted_when_already_patched(self):
+        img = expected("R726", dsq=True)
+        vm = HookCam(img)
+        log = vm.run(vm.m["on"], (0, 0, 0, 0))
+        self.assertIn(" adopted_already_applied", log)
+        self.assertIn(" dsq=on:already(patched)", log)
+        log = vm.run(vm.m["off"], (0, 0, 0, 0), reason=0)
+        self.assertIn(" dsq=written(stock)", log)
+        self.assertTrue(img == up.stock_image())
+
+    def test_dsq_foreign_context_never_written(self):
+        for name, poke in {"other branch": (DSQ_PA, b"\x05\xd0"), "context": (DSQ_PA - 2, b"\x02\x2b")}.items():
             with self.subTest(case=name):
-                vm, img, log = self.on(dsq=c.get("dsq", 0), stills=c.get("stills", True))
-                vm.col(c.get("col", 2))
-                if "fps" in c:
-                    vm.fps = c["fps"]
-                vm.obj_send(c.get("msg", lv_msg(1, 1)))
-                self.assertEqual(len(vm.sent), 1)
-                self.assertEqual(vm.sent[0][3], FRAME + 0x14, "the caller's own message must go out")
-                if "fps" in c:
-                    self.assertEqual(vm.state()["s4k24"], 0)     # refreshed: the tag hook now stays off
+                img = up.stock_image()
+                img[poke[0] - PA0:poke[0] - PA0 + 2] = poke[1]
+                vm = HookCam(img)
+                log = vm.run(vm.m["on"], (0, 0, 0, 0))
+                self.assertIn(" dsq=on:refused(foreign)", log)
+                self.assertIn(" st=ok", log)                              # Open Gate itself is not refused
+                self.assertEqual(bytes(img[poke[0] - PA0:poke[0] - PA0 + 2]), poke[1])
+                log = vm.run(vm.m["off"], (0, 0, 0, 0), reason=0)
+                self.assertIn(" dsq=refused(foreign)", log)
+                self.assertIn(" st=off", log)
+                self.assertEqual(bytes(img[poke[0] - PA0:poke[0] - PA0 + 2]), poke[1])
 
-    def test_desqueeze_hdmi_bit_goes_out_unchanged_first(self):
-        vm, img, log = self.on()
-        vm.col(2)
-        src = lv_msg(5, 1)
-        vm.obj_send(src)
-        self.assertEqual(len(vm.sent), 2)
-        self.assertEqual(vm.sent[0][4], src[:8] + bytes([4]) + src[9:])
-        self.assertEqual(vm.sent[1][4][8:10], bytes([3, 0]))
-        self.assertEqual(vm.state()["ds"][3], 1)                 # split counted
+    def test_dsq_nothing_written_in_movie_or_recording(self):
+        for kw in (dict(stills=False), dict(rec=1), dict(stills=False, pb=1, rec=1)):
+            with self.subTest(**kw):
+                vm, img, log = self.on(**kw)
+                self.assertNotIn(" dsq=on:", log)
+                self.assertNotIn(" dsq=off:", log)
+                self.assertTrue(img == up.stock_image())
 
-    def test_desqueeze_log_first_12_then_changes(self):
+    def test_dsq_off_in_movie_keeps_branch_until_photo(self):
         vm, img, log = self.on()
-        vm.col(2)
-        for _ in range(14):
-            vm.obj_send(lv_msg(1, 1))
-        vm.col(0)                                                # photo column: stock, logged as a change
-        vm.obj_send(lv_msg(1, 1))
-        vm.obj_send(lv_msg(1, 1))
-        vm.col(2)
-        vm.obj_send(lv_msg(1, 1))
-        lines = [x for x in vm.log.decode().splitlines() if x.startswith("DSQ ")]
-        self.assertEqual(len(lines), 14)
-        self.assertTrue(lines[12].startswith("DSQ obj col=00") and lines[12].endswith("-> stock"))
-        self.assertTrue(lines[13].startswith("DSQ obj col=02") and "-> MAN" in lines[13])
-        self.assertEqual(vm.state()["ds"][:3], (17, 15, 2))   # 15 rewritten, 2 photo-column skips
+        vm.stills = False
+        log = vm.run(vm.m["off"], (0, 0, 0, 0), reason=0)
+        self.assertIn("st=refused_not_stills", log)
+        self.assertEqual(dsq_bytes(img), DSQ_PATCH)
+        vm.stills = True
+        log = vm.run(vm.m["off"], (0, 0, 0, 0), reason=0)
+        self.assertIn(" dsq=written(stock)", log)
+        self.assertTrue(img == up.stock_image())
+
+    def test_before_on_tag_passes_through(self):
+        vm = HookCam(up.stock_image())
+        self.assertEqual(vm.tkhd(3840, 2160)[1], 2160 << 16)
 
     def test_tag_main_and_proxy_when_r726_held(self):
         vm, img, log = self.on()
@@ -617,21 +603,13 @@ class TestOpenGateHooks(unittest.TestCase):
             with self.subTest(case=name):
                 vm, img, log = self.on(**kw)
                 self.assertEqual(vm.tkhd(3840, 2160)[1], 2160 << 16)
-        vm, img, log = self.on()                                 # 30p seen by a later layout message
-        vm.col(2)
-        vm.fps = 2
-        vm.obj_send(lv_msg(1, 1))
-        self.assertEqual(vm.tkhd(3840, 2160)[1], 2160 << 16)
 
-    def test_off_restores_and_hooks_go_quiet(self):
+    def test_off_restores_and_tag_goes_quiet(self):
         vm, img, log = self.on()
-        vm.col(2)
         log = vm.run(vm.m["off"], (0, 0, 0, 0), reason=0)
         self.assertIn(" hooks(off) dsq=1.185x tag=3:2 live=1", log)   # logged before the restore
         self.assertEqual(vm.state()["applied"], 0)
         self.assertEqual(bytes(img), bytes(up.stock_image()))
-        vm.obj_send(lv_msg(1, 1))
-        self.assertEqual(vm.sent[0][3], FRAME + 0x14)
         self.assertEqual(vm.tkhd(3840, 2160)[1], 2160 << 16)
 
     def test_cfg_logs_options_and_writes_nothing(self):
@@ -639,10 +617,8 @@ class TestOpenGateHooks(unittest.TestCase):
         before = bytes(img)
         log = vm.run(SYMS["symbols"]["og_cfg"], (1, 1, 0, 0), reason=2)
         self.assertIn(" hooks(cfg) dsq=off tag=off live=1", log)
-        self.assertEqual(bytes(img), before)
-        vm.col(2)
-        vm.obj_send(lv_msg(1, 1))
-        self.assertEqual(vm.sent[0][3], FRAME + 0x14)            # desqueeze Off now
+        self.assertIn("desqueeze: Mod Status OFF and ON in Playback", log)
+        self.assertEqual(bytes(img), before)                     # the branch changes only at OFF / ON
         self.assertEqual(vm.tkhd(3840, 2160)[1], 2160 << 16)     # tag Off now
 
 

@@ -1,11 +1,13 @@
 /* cinema_geom.h — framing-guide geometry on the A7 III movie OSD plane (640x480 RGBA4444).
  * Pure integer C, no syscalls: compiled into the HUD mod and into the host tests.
  *
- * CALIBRATION ASSUMPTION (not camera-measured yet, see docs/CINEMA_UPDATE_RESEARCH.md §4):
- *   the 640x480 plane covers the whole 3:2 panel, so one OSD pixel is 9/8 as wide as it is tall, and the
- *   16:9 movie image fills the width: 640 x 405 rows starting at row 37 (centred, 37.5 rounded down).
- *   In these units a guide of aspect A (width/height) is 360*A pixels wide at full image height, or
- *   720/A rows tall at full image width. Change CG_IMG_* / CG_K_* if the camera test shows an offset.
+ * GEOMETRY (a13, 2026-12-22): the A7 III LCD is a 4:3 panel (640x480 dots; photo of the screen 2026-12-20: 1.32
+ *   wide per tall) and the 640x480 plane covers it with square pixels. Sony shows the 16:9 movie picture as
+ *   640 x 360 with 60-row bars (photo; av-cam bar calculator 0x63D7B338 in Unicorn: 16:9 picture on panel type 1
+ *   -> vbar 60/60). Until a12 this file assumed a 3:2 panel (640 x 405 from row 37): guides were 12% too tall.
+ *   A guide of aspect A (width/height) is 360*A pixels wide at full image height, or 640/A rows tall at full width.
+ *   Open Gate LV Desqueeze (av-cam branch 0x63D7B33C 07d0) shows the R726 picture in Sony's 3:2 window instead:
+ *   640 x 428 from row 26 (vbar 26/26, the bars of a 3:2 still).
  */
 #ifndef CINEMA_GEOM_H
 #define CINEMA_GEOM_H
@@ -14,11 +16,13 @@
 #define CG_OSD_W   640
 #define CG_OSD_H   480
 #define CG_IMG_X   0
-#define CG_IMG_Y   37
+#define CG_IMG_Y   60
 #define CG_IMG_W   640
-#define CG_IMG_H   405
+#define CG_IMG_H   360
 #define CG_K_W     360   /* guide width  = CG_K_W * num / den   (full image height) */
-#define CG_K_H     720   /* guide height = CG_K_H * den / num   (full image width)  */
+#define CG_K_H     640   /* guide height = CG_K_H * den / num   (full image width)  */
+#define CG_DSQ_Y   26    /* Open Gate with LV Desqueeze: Sony's 3:2 window */
+#define CG_DSQ_H   428
 
 typedef struct { int16_t x, y, w, h; } cg_rect_t;
 
@@ -74,26 +78,28 @@ static inline int cg_guide_rect(int id, cg_rect_t *r)
     return 1;
 }
 
-/* Crop of aspect an:ad on the screen image area, for a picture of aspect 16:9 (og = 0, normal video) or 3:2
- * (og = 1, Open Gate R726: the whole 3:2 sensor picture is squeezed into the same 16:9 screen area and the file is
- * tagged 3:2). A crop wider than the picture uses the full width (lines top and bottom), a narrower one the full
- * height (lines left and right). For og = 0 the result equals cg_guide_rect() for 1:1, 4:5 and 9:16. */
+/* Crop of aspect an:ad on the screen picture, for og = 0 (normal video: 16:9 picture, 640 x 360), og = 1 (Open
+ * Gate R726: the whole 3:2 sensor picture squeezed into the same 640 x 360) or og = 2 (Open Gate with LV Desqueeze:
+ * the 3:2 picture in Sony's 3:2 window, 640 x 428 from row 26). A crop wider than the picture uses the full width
+ * (lines top and bottom), a narrower one the full height (lines left and right). For og = 0 the result equals
+ * cg_guide_rect() for 1:1, 4:5 and 9:16. */
 static inline int cg_crop_rect(int an, int ad, int og, cg_rect_t *r)
 {
     int sn = og ? 3 : 16, sd = og ? 2 : 9;
+    int iy = og == 2 ? CG_DSQ_Y : CG_IMG_Y, ih = og == 2 ? CG_DSQ_H : CG_IMG_H;
     if (an <= 0 || ad <= 0) return 0;
     if (an * sd >= sn * ad) {
-        int h = cg_div_round(CG_IMG_H * sn * ad, sd * an);
-        if (h > CG_IMG_H) h = CG_IMG_H;
+        int h = cg_div_round(ih * sn * ad, sd * an);
+        if (h > ih) h = ih;
         r->x = CG_IMG_X;
         r->w = CG_IMG_W;
         r->h = (int16_t)h;
-        r->y = (int16_t)(CG_IMG_Y + (CG_IMG_H - h) / 2);
+        r->y = (int16_t)(iy + (ih - h) / 2);
     } else {
         int w = cg_div_round(CG_IMG_W * an * sd, ad * sn);
         if (w > CG_IMG_W) w = CG_IMG_W;
-        r->y = CG_IMG_Y;
-        r->h = CG_IMG_H;
+        r->y = (int16_t)iy;
+        r->h = (int16_t)ih;
         r->w = (int16_t)w;
         r->x = (int16_t)(CG_IMG_X + (CG_IMG_W - w) / 2);
     }

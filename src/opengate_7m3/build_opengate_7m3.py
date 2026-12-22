@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Build OpenGate7M3.mod ("Open Gate 3:2", SMOD v2 + RLC1 + SMNU, 4 hooks) for Sony A7 III (ILCE-7M3 FW 4.04).
+"""Build OpenGate7M3.mod ("Open Gate 3:2", SMOD v2 + RLC1 + SMNU, 2 hooks) for Sony A7 III (ILCE-7M3 FW 4.04).
 
 EXPERIMENTAL (experimental/opengate-r726). Adapted from upstream OpenGate7M3 v27 (see opengate_7m3.c header).
   public build (default, a4): always R726 Full 3:2; Guard/DFE log/PAL B/RC fit locked (og_cfgv()). Submenu:
   LV Desqueeze (1.185x / Off) and 3:2 File Tag (On / Off), both acting only while R726 is applied.
   --dev: the five upstream items plus the two (-DOG_DEV_MENU=1); never packaged.
-Hooks (reference layout, each original re-checked in the extracted 4.04 libraries on every build):
-  libBizFw +0x39464, libObj +0x2540FA, libObj +0x2A2DA4 (LV desqueeze), libmpr +0x817914 (tkhd 3:2 tag).
+Hooks (reference layout, originals re-checked in the extracted 4.04 libraries on every build): libObj +0x2A2DA4
+(layout dispatcher, pass-through: refreshes the tag's 4K 24p flag), libmpr +0x817914 (tkhd 3:2 tag). a6: LV desqueeze is one av-cam branch written by the mod itself (dsq_put), not a hook; the build checks its
+12 stock context bytes in av-cam.bin.
 Output: build/OpenGate7M3.mod (or build_dev/) + symbols.json. Never touches components/ or any pack.
 """
 import argparse
@@ -37,16 +38,16 @@ DEV_MENU = ["Mode:0:OpenGate R726 3:2|R731 3:2|R739 3:2|A3rL17 17:10|Probe read-
 # target (reference layout) : original bytes : entry symbol. Reference bases: libBizFw 0x05596000, libObj 0x062C0000,
 # libmpr 0x075EF000.
 HOOKS = [
-    ("libBizFw.so", 0x055CF464, "b0b592b004af05460c46f3f7f0ea", "og_ds_biz_hook"),   # VdfCh::setYUVLayout entry
-    ("libObj.so", 0x065140FA, "3046664907f114022823adf61aef", "og_ds_obj_hook"),     # ExecCommandSetYuvLayout send
     ("libObj.so", 0x06562DA4, "2de9f04784b004af054688463c6a", "og_ds_col_hook"),     # live layout dispatcher
     ("libmpr.so", 0x07E06914, "2de9f04fb7b004af4ff00008", "og_tkhd_c"),              # tkhd payload serializer
 ]
+AVCAM = pathlib.Path("/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/emulator/a7m3_inputs/av-cam.bin")
+AVCAM_BASE = 0x635C6000
+DSQ_CTX = (0x63D7B338, "4368012b03d004d3022b06d1")   # a6 desqueeze branch at +4 (03d0 -> 07d0), must match av-cam
 FW_LIB = pathlib.Path("/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/emulator/a7m3_extracted_404/usr/lib")
-FW_LIB_SHA = {"libBizFw.so": "5ae5eaf8", "libObj.so": "1117453a", "libmpr.so": "16b0260a"}
-N_RELOC_WORDS = 8              # isMovieRecording, isPlaybackOpen, OsalSndMsg, 2 x libBizFw, 2 x libObj, 1 x libmpr
-EXPORTS = ["og_on", "og_off", "og_cfg", "og_vu_api", "__smod_bss", "og_ds_biz_hook", "og_ds_obj_hook",
-           "og_ds_col_hook", "og_tkhd_c"]
+FW_LIB_SHA = {"libObj.so": "1117453a", "libmpr.so": "16b0260a"}
+N_RELOC_WORDS = 4              # isMovieRecording, isPlaybackOpen, 1 x libObj, 1 x libmpr (a6)
+EXPORTS = ["og_on", "og_off", "og_cfg", "og_vu_api", "__smod_bss", "og_ds_col_hook", "og_tkhd_c"]
 
 
 def run(cmd, cwd=None):
@@ -94,6 +95,14 @@ def check_hook_sites():
         assert data[off:off + len(orig)] == orig, f"{sym}: {lib}+{off:#x} holds {data[off:off + len(orig)].hex()}"
         assert data.count(orig) == 1, f"{sym}: original bytes not unique in {lib}"
         print(f"hook site ok: {sym} {lib}+{off:#x} ({len(orig)} B, unique)")
+    va, ctx_hex = DSQ_CTX
+    av, ctx = AVCAM.read_bytes(), bytes.fromhex(ctx_hex)
+    off = va - AVCAM_BASE
+    assert av[off:off + len(ctx)] == ctx, f"desqueeze context: av-cam {va:#x} holds {av[off:off + len(ctx)].hex()}"
+    assert av.count(ctx) == 1, "desqueeze context not unique in av-cam"
+    src = (HERE / "opengate_7m3.c").read_text()
+    assert ", ".join(f"0x{b:02x}" for b in ctx) in src, "OG_DSQ_CTX in opengate_7m3.c differs from DSQ_CTX"
+    print(f"desqueeze site ok: av-cam {va + 4:#x} 03d0 (12 B context, unique)")
 
 
 def main():

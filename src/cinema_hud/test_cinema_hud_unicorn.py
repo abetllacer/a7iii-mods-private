@@ -56,30 +56,34 @@ COL_RED = (255, 0, 0, 255)
 COL_YELLOW = (255, 232, 0, 255)
 COL_CYAN = (0, 232, 255, 255)
 AVCAM_VA, AVCAM_PA = 0x55000000, 0x03e0d000   # page holding Open Gate's fe_rec_0a rows (read-only)
+DSQ_VA, DSQ_PA = 0x55100000, 0x03d7b000       # a13: page holding Open Gate's LV Desqueeze branch (read-only)
+DSQ_CTX_STOCK = bytes.fromhex("4368012b03d004d3022b06d1")    # at +0x338; +0x33C = 03d0 stock / 07d0 desqueezed
+DSQ_CTX_ON = bytes.fromhex("4368012b07d004d3022b06d1")
 OG_STOCK = (0x0d620c60, 0x0d400c60)
 OG_R726 = (0x0fd20c60, 0x0fb00c60)
 
 
 def guide_rect(gid):
-    """Python twin of cg_guide_rect (cinema_geom.h)."""
+    """Python twin of cg_guide_rect (cinema_geom.h). a13: 4:3 panel, 16:9 picture 640 x 360 from row 60."""
     ratios = {1: (239, 100), 2: (235, 100), 3: (4, 3), 4: (1, 1), 5: (4, 5), 6: (9, 16)}
     num, den = ratios[gid]
     if num * 9 >= den * 16:
-        h = min((720 * den + num // 2) // num, 405)
-        return (0, 37 + (405 - h) // 2, 640, h)
+        h = min((640 * den + num // 2) // num, 360)
+        return (0, 60 + (360 - h) // 2, 640, h)
     w = min((360 * num + den // 2) // den, 640)
-    return ((640 - w) // 2, 37, w, 405)
+    return ((640 - w) // 2, 60, w, 360)
 
 
 def crop_rect(an, ad, og):
-    """Python twin of cg_crop_rect (cinema_geom.h)."""
+    """Python twin of cg_crop_rect (cinema_geom.h): og 0 16:9 video, 1 Open Gate squeezed, 2 desqueezed (3:2 window)."""
     sn, sd = (3, 2) if og else (16, 9)
+    iy, ih = (26, 428) if og == 2 else (60, 360)
     rnd = lambda a, b: (a + b // 2) // b
     if an * sd >= sn * ad:
-        h = min(rnd(405 * sn * ad, sd * an), 405)
-        return (0, 37 + (405 - h) // 2, 640, h)
+        h = min(rnd(ih * sn * ad, sd * an), ih)
+        return (0, iy + (ih - h) // 2, 640, h)
     w = min(rnd(640 * an * sd, ad * sn), 640)
-    return ((640 - w) // 2, 37, w, 405)
+    return ((640 - w) // 2, iy, w, ih)
 
 
 SOCIAL = {1: (1, 1), 2: (4, 5), 3: (9, 16), 4: (9, 16), 5: (4, 5), 6: (1, 1)}
@@ -135,6 +139,7 @@ class Cam:
         for va in (OSD_VA, OSD2_VA):
             uc.mem_map(va, 0x100000, UC_PROT_READ)
         uc.mem_map(AVCAM_VA, 0x1000, UC_PROT_READ)   # av-cam page: READ-ONLY, any write is a test failure
+        uc.mem_map(DSQ_VA, 0x1000, UC_PROT_READ)     # a13: desqueeze branch page, READ-ONLY as well
         uc.mem_map(GFXENG_VA, 0x1000, UC_PROT_ALL)
         uc.mem_map(CANVAS_VA, 0x1000, UC_PROT_ALL)
         uc.mem_map(LIVE_VU + 0x2ed000, 0x2000, UC_PROT_READ | UC_PROT_EXEC)
@@ -169,7 +174,9 @@ class Cam:
         self.avcam_maps = []      # (open flags, prot, length) of every av-cam page map
         self.munmaps = []
         self.avcam_fail = False
+        self.dsq_maps = []        # (open flags, prot, length) of every desqueeze-page map
         self.set_og(OG_STOCK)
+        self.set_dsq(DSQ_CTX_STOCK)
 
         uc.hook_add(UC_HOOK_INTR, self._svc)
         uc.hook_add(UC_HOOK_CODE, self._isrec, begin=ISREC, end=ISREC + 1)
@@ -202,6 +209,11 @@ class Cam:
         self.uc.mem_write(AVCAM_VA + 0x798, struct.pack("<I", words[0]))
         self.uc.mem_write(AVCAM_VA + 0x7a0, struct.pack("<I", words[1]))
         self.uc.mem_protect(AVCAM_VA, 0x1000, UC_PROT_READ)
+
+    def set_dsq(self, ctx):
+        self.uc.mem_protect(DSQ_VA, 0x1000, UC_PROT_ALL)
+        self.uc.mem_write(DSQ_VA + 0x338, ctx)
+        self.uc.mem_protect(DSQ_VA, 0x1000, UC_PROT_READ)
 
     def set_cfg(self, cfg):
         self.uc.mem_write(self.bss, bytes(cfg))
@@ -288,6 +300,9 @@ class Cam:
             length, prot, flags, fd, pgoff = r[1], r[2], r[3], r[4], r[5]
             if flags & 0x20:  # MAP_ANONYMOUS
                 ret = ANON_BASE
+            elif (pgoff << 12) == DSQ_PA:
+                self.dsq_maps.append((self.files[fd][3], prot, length))
+                ret = DSQ_VA
             elif (pgoff << 12) == AVCAM_PA:
                 self.avcam_maps.append((self.files[fd][3], prot, length))
                 ret = 0xfffffff3 if self.avcam_fail else AVCAM_VA   # -ENOMEM when asked to fail
@@ -618,7 +633,7 @@ class TestCinemaHudGpu(unittest.TestCase):
             c.gfx_events.clear()
             c.post_render()
             rects = [e for e in c.gfx_events if e[0] == "rect"]
-            want = (outline(COL_CYAN, (0, 37, 640, 405)) if v >= 4 else []) + outline(COL_YELLOW, crop_rect(*SOCIAL[v], 0))
+            want = (outline(COL_CYAN, (0, 60, 640, 360)) if v >= 4 else []) + outline(COL_YELLOW, crop_rect(*SOCIAL[v], 0))
             self.assertEqual(rects, want, v)
 
     def test_16_open_gate_auto_geometry(self):
@@ -631,12 +646,15 @@ class TestCinemaHudGpu(unittest.TestCase):
         for flags, prot, length in c.avcam_maps:
             self.assertEqual(flags, 0x80000, "O_RDONLY|O_CLOEXEC, no O_SYNC")
             self.assertEqual((prot, length), (1, 4096), "PROT_READ, one page")
-        self.assertEqual(len(c.munmaps), len(c.avcam_maps), "every av-cam map is unmapped again")
-        self.assertTrue(all(m == (AVCAM_VA, 4096) for m in c.munmaps))
+        self.assertEqual(len(c.dsq_maps), len(c.avcam_maps), "desqueeze branch read once per Open Gate check")
+        for flags, prot, length in c.dsq_maps:
+            self.assertEqual((flags, prot, length), (0x80000, 1, 4096))
+        self.assertEqual(sorted(set(c.munmaps)), [(AVCAM_VA, 4096), (DSQ_VA, 4096)])
+        self.assertEqual(len(c.munmaps), len(c.avcam_maps) + len(c.dsq_maps), "every map is unmapped again")
         c.now_ms += 100
         c.call("hud_step", c.now_ms)
-        expect = {4: ((0, 68, 640, 342), (200, 37, 240, 405)), 5: ((0, 68, 640, 342), (149, 37, 341, 405)),
-                  6: ((0, 68, 640, 342), (106, 37, 427, 405)), 3: (None, (200, 37, 240, 405))}
+        expect = {4: ((0, 88, 640, 304), (200, 60, 240, 360)), 5: ((0, 88, 640, 304), (149, 60, 341, 360)),
+                  6: ((0, 88, 640, 304), (106, 60, 427, 360)), 3: (None, (200, 60, 240, 360))}
         for v, (fr, cr) in expect.items():
             self.assertEqual(c.call("hud_tile_set", v), 1)
             self.assertEqual(crop_rect(*SOCIAL[v], 1), cr)
@@ -656,7 +674,7 @@ class TestCinemaHudGpu(unittest.TestCase):
         self.assertEqual(rects, outline(COL_YELLOW, crop_rect(9, 16, 0)))
 
     def test_17_guide_area_forced_and_unknown(self):
-        c = Cam(cfg=[0, 0, 0, 2], in_scene=0)          # Open Gate 3:2 forced: no av-cam read at all
+        c = Cam(cfg=[0, 0, 0, 2], in_scene=0)          # Open Gate 3:2 forced: no fe_rec read (desqueeze branch only)
         c.call("hud_life", 1)
         c.now_ms += 100
         c.call("hud_step", c.now_ms)
@@ -664,7 +682,7 @@ class TestCinemaHudGpu(unittest.TestCase):
         self.assertEqual(c.avcam_maps, [])
         c.gfx_events.clear()
         c.post_render()
-        self.assertEqual([e for e in c.gfx_events if e[0] == "rect"][0], ("rect", COL_CYAN, (0, 68, 640, 2)))
+        self.assertEqual([e for e in c.gfx_events if e[0] == "rect"][0], ("rect", COL_CYAN, (0, 88, 640, 2)))
         c.set_cfg([0, 0, 0, 1])                         # 16:9 video forced in MODS: redraw, normal geometry
         r = c.redraws
         c.call("hud_cfg", 2)
@@ -672,7 +690,7 @@ class TestCinemaHudGpu(unittest.TestCase):
         self.assertEqual(c.call("hud_tile_get"), 4, "the tile's guide survives")
         c.gfx_events.clear()
         c.post_render()
-        self.assertEqual([e for e in c.gfx_events if e[0] == "rect"][0], ("rect", COL_CYAN, (0, 37, 640, 2)))
+        self.assertEqual([e for e in c.gfx_events if e[0] == "rect"][0], ("rect", COL_CYAN, (0, 60, 640, 2)))
         # Auto with unknown rows (another Open Gate mode) or a failed map: 16:9 geometry, logged once
         c2 = Cam(cfg=[0, 0, 0, 0], in_scene=0)
         c2.set_og((0x0df60c60, 0x0dd40c60))
@@ -694,6 +712,60 @@ class TestCinemaHudGpu(unittest.TestCase):
             c3.now_ms += 1100
             c3.call("hud_step", c3.now_ms)
         self.assertEqual(len([x for x in c3.log if "hud_og" in x]), n, "a failure is logged once, not every second")
+
+
+    def test_18_open_gate_desqueeze_geometry(self):
+        """a13: Open Gate R726 + LV Desqueeze branch (07d0) -> crops of the 3:2 picture in Sony's 3:2 window."""
+        self.assertEqual(crop_rect(16, 9, 2), (0, 59, 640, 361))
+        self.assertEqual(crop_rect(9, 16, 2), (200, 26, 240, 428))
+        c = Cam(cfg=[0, 0, 0, 0], in_scene=0)
+        c.set_og(OG_R726)
+        c.set_dsq(DSQ_CTX_ON)
+        c.call("hud_life", 1)
+        self.assertTrue(any("hud_area 00000002" in x for x in c.log), c.log)
+        c.now_ms += 100
+        c.call("hud_step", c.now_ms)
+        for v in (1, 2, 3, 4, 5, 6):
+            self.assertEqual(c.call("hud_tile_set", v), 1)
+            c.gfx_events.clear()
+            c.post_render()
+            rects = [e for e in c.gfx_events if e[0] == "rect"]
+            want = (outline(COL_CYAN, crop_rect(16, 9, 2)) if v >= 4 else []) + outline(COL_YELLOW, crop_rect(*SOCIAL[v], 2))
+            self.assertEqual(rects, want, v)
+        # desqueeze put back (Open Gate still on): next check -> squeezed geometry
+        c.set_dsq(DSQ_CTX_STOCK)
+        c.now_ms += 1100
+        c.call("hud_step", c.now_ms)
+        c.call("hud_tile_set", 3)
+        c.gfx_events.clear()
+        c.post_render()
+        self.assertEqual([e for e in c.gfx_events if e[0] == "rect"], outline(COL_YELLOW, crop_rect(9, 16, 1)))
+
+    def test_19_desqueeze_read_only_when_open_gate(self):
+        """No Open Gate rows -> the branch is never read; a foreign context counts as not desqueezed."""
+        c = Cam(cfg=[0, 0, 0, 0], in_scene=0)
+        c.set_dsq(DSQ_CTX_ON)                         # branch patched but Open Gate rows stock: 16:9 geometry
+        c.call("hud_life", 1)
+        self.assertEqual(c.dsq_maps, [])
+        c.now_ms += 100
+        c.call("hud_step", c.now_ms)
+        c.call("hud_tile_set", 3)
+        c.gfx_events.clear()
+        c.post_render()
+        self.assertEqual([e for e in c.gfx_events if e[0] == "rect"], outline(COL_YELLOW, crop_rect(9, 16, 0)))
+        c2 = Cam(cfg=[0, 0, 0, 2], in_scene=0)        # forced Open Gate, context not Sony's: squeezed geometry
+        c2.set_dsq(bytes.fromhex("4368012b07d004d3022b06d2"))
+        c2.call("hud_life", 1)
+        c2.now_ms += 100
+        c2.call("hud_step", c2.now_ms)
+        c2.call("hud_tile_set", 3)
+        c2.gfx_events.clear()
+        c2.post_render()
+        self.assertEqual([e for e in c2.gfx_events if e[0] == "rect"], outline(COL_YELLOW, crop_rect(9, 16, 1)))
+        c3 = Cam(cfg=[0, 0, 0, 2], in_scene=0)        # forced Open Gate + desqueeze
+        c3.set_dsq(DSQ_CTX_ON)
+        c3.call("hud_life", 1)
+        self.assertTrue(any("hud_area 00000202" in x for x in c3.log), c3.log)
 
 
 if __name__ == "__main__":
