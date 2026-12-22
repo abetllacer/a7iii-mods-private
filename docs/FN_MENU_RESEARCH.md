@@ -214,7 +214,8 @@ Flash Comp tile plus patches of its 5 slider checks (more risk).
 
 ### 8.4 Icons
 - Flash option icons are **70x60** (`image_cmn_43.uxc`, block `0x2e`, compressed `0xe0000000`). A raw
-  RGBA4444 record must pad rows to a multiple of 16 px (Mods Tab Look v3 rule) -> declare width **80**.
+  RGBA4444 record must pad rows to a multiple of 16 px (Mods Tab Look v3 rule) -> declared width 80 (a2-a9).
+  **Wrong:** the tile button refuses pictures larger than itself (see §16); a10 uses **64×60**.
 - **`0x8159fe` has exactly one caller, `0x815a82` inside record-by-index `0x815a7c`** (whole-`.text` BL scan).
   So an icon hook at `0x815a7c` sees every record lookup and coexists with Mods Tab Look (which stays on `0x8159fe`).
 - Free icon slots: `image_DSLR_Only_43.uxc` block `0x66` has 558 index slots, **74 free** (`0xffff`):
@@ -321,7 +322,7 @@ left button).
 3. Settings manager singleton vptr -> our copy; answers our ProcIds (> `0x269`), passes everything else on.
 4. Hook `GEN_Label::setText` (`libObj 0x10dcc4`, 8 bytes, no PC-relative code) for our text IDs (block `0x7f0`).
 5. Hook `0x815a7c` (icon record by index) for our icon IDs in free slots of `image_DSLR_Only_43` block `0x66`
-   (not `0x12` / `0x19` / `0x1a`, used by Mods Tab Look). 70x60 RGBA4444, rows padded to 80 px.
+   (not `0x12` / `0x19` / `0x1a`, used by Mods Tab Look). 70x60 RGBA4444, rows padded to 80 px (a2-a9; refused by the tile, §16; a10: 64x60).
 6. False Color and Cinema HUD: a small mailbox read/write each. No change to their drawing.
 Hook clash check: shipped mods hook `0x6b23f88`, `0x6b23f9c`, `0x68a6dd8`, `0x68a6ee4`, `0x6ad59fe`; ours would be
 `0x063cdcc4` and `0x06ad5a7c`, no overlap.
@@ -427,3 +428,23 @@ Source, tests and camera steps: `src/fn_tiles/README.md`.
 - A redraw request from inside postRender does not survive: libObj's per-frame render `0x5e8490` renders, then
   `0x829b26` advances to the next buffer's dirty entry and clears it, and clears `gfxeng+0x232`. So the watcher
   cannot make Sony render more often; it can only act at the renders Sony makes.
+
+## 16. Why the tiles kept Sony's pictures (a9 photos), and the a10 fix
+
+- Photos (test 9): the False Color tile always shows a "3D" badge and the Guides tile a white rectangle, whatever the
+  choice; titles follow the choice. The a9 log has `fnt_icon` lookups for 8 of our 9 icons, each at its pick.
+- The Fn view (`viewUnified4`) never sets an ordinary tile's picture itself: per tile it only marks the option whose
+  prop 16 equals the current value (`0x199d3e` -> `setItemSelected`, vtable `+0xb8`). The tile widget is
+  `PAS_BtnFnMenu` (`viewUnified2`, vtable `0x8d50e0`, children: `GEN_Button` `+0x1c0`, `GEN_Icon` `+0x580` / `+0x7a0`,
+  17 `PAS_Icon`).
+- Its picture setter, vtable slot **`+0x1ac` = `0x57f426`**: `w = this->getWidth()` (`+0x24`), `h = this->getHeight()`
+  (`+0x28`), `ResourceManager::getImageSize(resid, &iw, &ih)`; **if `iw > w` or `ih > h` it returns without setting
+  the image**; otherwise `GEN_Icon(+0x580)::setImage(resid, false)`. Our 80-wide records were refused; the tile kept
+  the picture from the layout data.
+- Sony's own Fn option icons are 70×60 (`image_cmn_43.uxc`: Flash Off `0x28b`, Autoflash `0x28c`, Wireless `0x290`,
+  drive modes `0x104`, `0x11d`, `0xafe`; 1278 records of that size), so the button is at least 70×60.
+- Prop 20 (`(20, 1, n)` on Sony's Flash/Drive options, absent on ours) is read only by the option belts
+  (`PAS_MenuSelectBeltBaseFn`, `PAS_MenuSelectBeltBaseZako`) and `PAS_DialSelect`, not by the tile.
+- a10: icons 64×60 (≤ 70×60, rows a multiple of 16 px). Not camera-tested. a10 also logs the next 40 picture lookups
+  after each Fn open / press (`fnt_req`).
+

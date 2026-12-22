@@ -27,7 +27,7 @@ BIONZ_ROOT = pathlib.Path(
 MOD_LD = BIONZ_ROOT / "tools/native_camera/mlv2/mod_v2.ld"
 REF_LAYOUT = BIONZ_ROOT / "tools/native_camera/mlv2/reference_layout_ilce7m3.txt"
 BAD_RELOCS = {2, 24, 25, 26, 27, 21, 22, 38}
-BSS = 64
+BSS = 128   # a10: + diagnostic lookup window
 HOOKS = [
     "0x063cdcc4:d0f8dc322de9f0418b4200af:fnt_settext_entry",   # GEN_Label::setText(unsigned)
     "0x06ad5a7c:b0b500af0446fff7bcffb0f1:fnt_icon_entry",      # image record by index

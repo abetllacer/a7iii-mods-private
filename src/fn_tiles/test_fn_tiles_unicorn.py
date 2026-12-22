@@ -702,10 +702,12 @@ class TestFnTiles(unittest.TestCase):
         self.assertTrue(icons)
         for n, (k, kind, label) in enumerate(gen.ICONS):
             rec = c.run(ICONFN, DB, k)
-            self.assertEqual(rec, icons + n * (32 + 80 * 60 * 2))
+            self.assertEqual(rec, icons + n * (32 + 64 * 60 * 2))
             hdr = struct.unpack("<IIIII", c.uc.mem_read(rec, 20))
-            self.assertEqual(hdr, (0x1A000000 | (0x66 << 13) | k, 0x80000000, 80 | (60 << 16), 9600, 28))
-            px = struct.unpack("<4800H", c.uc.mem_read(rec + 4 + 28, 9600))
+            # a10: at most 70x60 (Sony's tile button refuses larger pictures), width a multiple of 16
+            self.assertTrue(gen.W <= 70 and gen.H <= 60 and gen.W % 16 == 0)
+            self.assertEqual(hdr, (0x1A000000 | (0x66 << 13) | k, 0x80000000, 64 | (60 << 16), 7680, 28))
+            px = struct.unpack("<3840H", c.uc.mem_read(rec + 4 + 28, 7680))
             self.assertEqual(list(px), gen.icon_pixels(kind, label), label)
         # a8: one "fnt_icon" line per icon (first use only), even when Sony asks again
         for k, kind, label in gen.ICONS:
@@ -722,6 +724,27 @@ class TestFnTiles(unittest.TestCase):
         c.off()
         c.idx_ret = 0x80
         self.assertEqual(c.run(ICONFN, DB, 0x22), 0x06F00080, "after OFF our slots are Sony's again")
+
+    def test_15b_lookup_diagnostic(self):
+        """a10: after a Fn open or a press, the next 40 record lookups are logged once each (block << 16 | index)."""
+        c = Cam()
+        c.on()
+        c.run(ICONFN, DB, 0x21)
+        self.assertFalse([x for x in c.log if x.startswith("fnt_req")], "nothing before a Fn open / press")
+        page = c.page()
+        names = 20
+        base = page + DATA_OFF + 4 * names + SLOT_SIZE * 4
+        c.w32(base, c.r32(base) + 1)                         # n_init++ (Fn open)
+        for k in (0x22, 0x21, 0x22, 0x46, 0x21):
+            c.run(ICONFN, DB, k)
+        self.assertEqual([x for x in c.log if x.startswith("fnt_req")],
+                         ["fnt_req 00660022", "fnt_req 00660021", "fnt_req 00660046"])
+        for k in range(0x100, 0x140):                        # window of 40 lookups, 5 already used
+            c.run(ICONFN, DB, k)
+        self.assertEqual(len([x for x in c.log if x.startswith("fnt_req")]), 3 + 35)
+        c.w32(base + 4 * 11, c.r32(base + 4 * 11) + 1)       # n_press++ -> new window, same picture logged again
+        c.run(ICONFN, DB, 0x22)
+        self.assertEqual([x for x in c.log if x.startswith("fnt_req")][-1], "fnt_req 00660022")
 
     def test_16_page_layout(self):
         c = Cam()

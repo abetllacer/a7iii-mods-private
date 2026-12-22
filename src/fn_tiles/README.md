@@ -28,7 +28,7 @@ How to choose (a3, camera-verified with a4):
   follow each press. Sony opens a setting's own screen on a press; our settings have none, so a press steps instead.
 - **Turn the front dial** on a tile: Sony's option strip should appear, as for Sony's own tiles (not camera-tested yet).
 
-Icons (80×60 RGBA4444, drawn by `gen_fn_tiles_data.py`; since a7 in the a6400 style the owner asked for): a white
+Icons (64×60 RGBA4444 since a10, drawn by `gen_fn_tiles_data.py`; since a7 in the a6400 style the owner asked for): a white
 frame filled with the palette's colour bars over OFF/709/SL3/ATM/SKN (Off shows the 709 bars, since a9), and a 16:9
 frame with teal dashed 1:1 / 4:5 / 9:16 crop lines and a centre cross (Off: teal dashed top/bottom lines and the cross). Preview on the normal and the orange (selected) tile:
 [fnt_icons_preview.png](fnt_icons_preview.png) (`gen_fn_tiles_data.py --preview out.ppm`).
@@ -221,14 +221,35 @@ Camera test 8 = camera test 7 with the a8 pack, plus a photo of the Fn menu.
 
 ## Camera test 8 result (2026-12-22, a8, log 20261222_135453)
 
-Owner: "still the old icon showing 3D and the box icon in the Fn". The log proves Sony draws our pictures: six
-`fnt_icon` lines (slots 0x22, 0x46, 0x25, 0x47, 0x2c, 0x33 = False Color Off/709/SL3/SKN, Guides Off/1:1). The
-"3D" picture is our a7 False Color Off icon (grey bars dark to light look like a shaded box when small) and the
-"box" is our a7 Guides Off icon (empty grey frame). `fnt_mgr4 00000000`: the Fn view's manager was not built at ON
+Owner: "still the old icon showing 3D and the box icon in the Fn". Six `fnt_icon` lines (slots 0x22, 0x46, 0x25,
+0x47, 0x2c, 0x33 = False Color Off/709/SL3/SKN, Guides Off/1:1): Sony looks our pictures up. **Wrong conclusion at
+the time:** that "3D" and the box were our grey Off icons. Test 9 photos show they are fixed pictures (see below). `fnt_mgr4 00000000`: the Fn view's manager was not built at ON
 and was patched at the first Fn open (a4 path); picks worked.
 
 a9: both Off icons are colourful (as the owner's a6400 photo, where the icon has colour bars while the live view is
 normal): False Color Off shows the 709 bars, Guides Off the teal dashed frame lines and the cross. Labels say OFF.
+
+## Camera test 9 result (2026-12-22, a9, log 20261222_135859)
+
+Owner: "no change", with five photos. The False Color tile always shows a small "3D" badge and the Guides tile a
+plain white rectangle, whatever the choice (Off / Atomos / Rec709, 4:5 / 1:1); the titles change correctly. The log
+shows Sony looking up 8 of our 9 icons, each when its choice is picked. So Sony asks for our pictures but doesn't
+show them.
+
+**Cause (static, viewUnified2):** the tile button `PAS_BtnFnMenu` sets its picture in vtable slot `+0x1ac`
+(`0x57f426`): it calls `ResourceManager::getImageSize(resid)` and, if the image is wider than `Widget::getWidth()`
+or taller than `getHeight()`, returns without setting it, so the tile keeps the layout's default picture ("3D",
+box). Sony's own Fn option icons are 70×60 (e.g. Flash Off `image_cmn_43` 0x28b), so the button is at least 70×60;
+our records were declared 80 wide (rows padded to 16 px), so they were refused. The `getImageSize` call is the record
+lookup our log saw.
+
+## a10 change (emulator-tested, not camera-tested)
+
+- Icons are 64×60: no wider than Sony's 70×60, rows still a multiple of 16 px (Mods Tab Look v3 rule). Same artwork,
+  narrower frames ([fnt_icons_preview.png](fnt_icons_preview.png)).
+- Diagnostic: after each Fn open or tile press, the next 40 picture lookups are logged once each as
+  `fnt_req BBBBIIII` (image block, index), at most 160 lines per ON. If the tiles still keep Sony's pictures, this
+  shows what the Fn menu asked for.
 
 ## Camera test 5 (a5; the owner runs every step)
 
