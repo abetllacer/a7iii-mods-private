@@ -28,7 +28,7 @@ sys.path.insert(0, str(ROOT))
 import build_custom_pack as bcp  # noqa: E402
 
 OUT = ROOT / "experimental" / "fntiles_update"
-VERSION = "fntiles-test-a11"
+VERSION = "fntiles-test-a12"
 BASE = ROOT / "experimental" / "final_update"
 BASE_TAR_SHA = "eab022e2c911c4cfce109585407108c1d3bc2b2e14a6b7c5fec1350bbc1f5cdc"
 CINEMA = ROOT / "experimental" / "cinema_update"
@@ -37,11 +37,11 @@ REPLACE = {   # name: (build output, pinned sha, sha of the final build's copy)
                        "00bf3ad32ca0aa9fd1996db5a0b240bdcbeb020c9aa93a8ab374ae2d26bd83b9",   # v2.12: re-armed every render
                        "ea183ac6eb88986db5a1c085eb0e3999ab2fe068232cdfc82ae57fc0b5226f8d"),
     "CinemaHUD.mod": (ROOT / "src" / "cinema_hud" / "build" / "CinemaHUD.mod",
-                      "17202c943d70515cc091229b5bb4b97719a080ef8fe4fa608f094ea2537be7cb",    # tile v2: live guide + redraw
+                      "2c40a774cb0e6690e82ffb143d029ea5084af8b25f4955caf9c8a63b34164ccd",    # v3: combined guides + Open Gate geometry
                       "31c671641382f3a27820bce6b88467cdf9a0801a09c01c5fbb6a1e0cbe2a642b"),
 }
 ADD = ("FnTiles.mod", ROOT / "src" / "fn_tiles" / "build" / "FnTiles.mod",
-       "f7cf634e63f177141229dbe84c3bab44dc29a847c7e8195040ff594cde002ddb")   # a11: a10 without the picture-lookup log (64x60 icons)
+       "130f909a8472b8a7a769d34c9ed621fdb2ba28ac9c01a027be4376370006ed2b")   # a12: Guides 16:9+9:16 / 16:9+4:5 / 16:9+1:1
 DROP = "NoTvNag.mod"
 V2_MAX_MODS = 12                   # mlv2 core.c V2_MAX_MODS
 PROD = ["MLV2.TAR", "libJit.so", "manifest.json", "run_a7m3_ram_test.py"]
@@ -150,7 +150,7 @@ def main():
     (OUT / "run_a7m3_ram_test.py").write_text(runner)
     lines = ["EXPERIMENTAL Fn Tiles test pack (final build + Fn Tiles; False Color and Cinema HUD with the Fn tile"
              " mailbox). Not a release.",
-             "camera: Fn Tiles a10 64x60 icons show on the tiles; a11 = a10 without the diagnostic log, not camera-tested",
+             "camera: Fn Tiles a11 icons and picks OK; a12 = combined guides + HUD Open Gate geometry, not camera-tested",
              f"left out for this test only: {DROP} (loader limit {V2_MAX_MODS} mods)",
              f"base: experimental/final_update/MLV2.TAR {BASE_TAR_SHA}",
              f"MLV2.TAR  {len(tar)} B  {tsha}", f"libJit.so {len(lj)} B  {sha(lj)}", f"mods: {n_mods}"]

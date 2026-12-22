@@ -5,7 +5,11 @@
  *
  * Features (only what stock firmware lacks):
  *   - Recording red frame (thin / medium / thick, optional blink) while the camera reports MOVIE RECORDING.
- *   - Social guides 1:1, 4:5, 9:16 (yellow outline).
+ *   - Social guides 1:1, 4:5, 9:16 (yellow outline), and on the Fn tile also 16:9 + 9:16, 16:9 + 4:5, 16:9 + 1:1
+ *     (the 16:9 frame in cyan). v3 (2026-12-22): the guides follow the recorded picture. Normal video: the screen image
+ *     is the 16:9 picture. Open Gate R726: the whole 3:2 sensor picture is squeezed into the same screen area, so the
+ *     crops are taken from the 3:2 picture (16:9 becomes lines top and bottom). "Guide Area" Auto reads two words of
+ *     an Open Gate table in av-cam once a second (read-only /dev/mem, one 4 KiB page, mapped and unmapped each time).
  *
  * How it works:
  *   - Registers hud_post_render_cb in Sony's built-in GraphicsEngine::postRender slot (gfxeng + 0x22c / +0x231)
@@ -32,7 +36,7 @@
 #define HUD_MAGIC  0x48554433u   /* "HUD3" (GPU postRender layout) */
 
 /* Submenu option bytes at __smod_bss + 0 (pack: --submenu-bss-off 0), in item order. */
-enum { CFG_FRAME, CFG_BLINK, CFG_SOCIAL, CFG_N };
+enum { CFG_FRAME, CFG_BLINK, CFG_SOCIAL, CFG_AREA, CFG_N };   /* Guide Area: 0 Auto, 1 16:9 video, 2 Open Gate */
 #define STATE_OFF 16u
 
 /* GraphicsEngine postRender callback slot offsets (verified in ILCE-7M3 FW 4.04 libObj.so +0x5e1426). */
@@ -88,9 +92,12 @@ struct hud_state {
     uint32_t win_ms, win_left;
     uint32_t pr_calls, pr_drawn, pr_in_scene;
     uint32_t tile_ge;       /* GraphicsEngine the Fn tile was published with (FnTiles mailbox), 0 = not published */
-    uint32_t guide;         /* active Social Guide 0 Off, 1 1:1, 2 4:5, 3 9:16 (Fn tile or MODS) */
+    uint32_t guide;         /* active Social Guide 0..CG_SOCIAL_N-1 (Fn tile; MODS sets 0..3) */
     uint32_t social_seen;   /* Social Guide byte as the loader last wrote it (a tile pick does not touch it) */
     uint32_t redraw_ok;     /* 1 = hud_obj_api[7] holds the 4.04 bytes */
+    uint32_t og;            /* guide geometry in use: 0 = 16:9 video, 1 = Open Gate 3:2 (read at draw time) */
+    uint32_t og_cls;        /* last av-cam check: 0 not read, 1 stock, 2 Open Gate R726, 3 other, 4 map error */
+    uint32_t last_og_ms;
 };
 _Static_assert(sizeof(struct hud_state) + STATE_OFF <= 16 + 256, "hud_state must fit the BSS");
 #define S ((volatile struct hud_state *)(__smod_bss + STATE_OFF))
@@ -115,11 +122,56 @@ static uint32_t fp_match_n(uint32_t fn_addr, const uint8_t *expected, int len)
 }
 #define fp_match(fn, expected) fp_match_n((fn), (expected), 16)
 
-/* cg guide id of the active Social Guide, 0 = none. */
-static uint8_t hud_guide_id(volatile struct hud_state *s)
+/* ---------------- Open Gate check for the guide geometry (read-only) ----------------
+ * Two words of Open Gate's fe_rec_0a rows in av-cam (og_avcam_sites.h, class 0, any TV system): stock in normal
+ * video, the R726 values while Open Gate holds R726 (A2 and B, both 3:2 too, share them). The page is mapped
+ * PROT_READ through /dev/mem opened O_RDONLY without O_SYNC: Normal WBWA, the memory type Open Gate itself writes
+ * these rows with, so the read sees its stores. Mapped, read and unmapped every time: no pointer is kept. */
+#define OG_DET_PAGE   0x03e0d000u
+#define OG_DET_W0     0x798u
+#define OG_DET_W1     0x7a0u
+#define OG_DET_STOCK0 0x0d620c60u
+#define OG_DET_STOCK1 0x0d400c60u
+#define OG_DET_R726_0 0x0fd20c60u
+#define OG_DET_R726_1 0x0fb00c60u
+_Static_assert(OG_DET_PAGE >= 0x02e68000u && OG_DET_PAGE + 0x1000u <= 0x048c6000u, "inside the av-cam memrsv");
+
+static uint32_t og_read_cls(uint32_t *w0, uint32_t *w1)
 {
-    uint32_t g = s->guide;
-    return (uint8_t)(s->on && g && g <= 3u ? CG_GUIDE_11 + g - 1u : 0u);
+    long fd = cs_sc3(CS_NR_OPEN, (long)"/dev/mem", CS_O_RDONLY_CLOEXEC, 0);
+    if (fd < 0) return 4u;
+    long m = cs_sc6(CS_NR_MMAP2, 0, 4096, 1 /* PROT_READ */, 1 /* MAP_SHARED */, fd, (long)(OG_DET_PAGE >> 12));
+    cs_sc3(CS_NR_CLOSE, fd, 0, 0);
+    if (cs_is_err(m) || !m) return 4u;
+    *w0 = *(const volatile uint32_t *)(uintptr_t)((uint32_t)m + OG_DET_W0);
+    *w1 = *(const volatile uint32_t *)(uintptr_t)((uint32_t)m + OG_DET_W1);
+    cs_sc3(CS_NR_MUNMAP, m, 4096, 0);
+    if (*w0 == OG_DET_STOCK0 && *w1 == OG_DET_STOCK1) return 1u;
+    if (*w0 == OG_DET_R726_0 && *w1 == OG_DET_R726_1) return 2u;
+    return 3u;
+}
+
+/* Update s->og from the Guide Area option (Auto reads av-cam). Returns 1 when the geometry changed. */
+static int og_update(volatile struct hud_state *s, uint32_t now)
+{
+    uint32_t area = CFG(CFG_AREA), og = 0u;
+    if (area == 2u) {
+        og = 1u;
+    } else if (area == 0u) {
+        uint32_t w0 = 0u, w1 = 0u, cls = og_read_cls(&w0, &w1);
+        if (cls != s->og_cls) {
+            s->og_cls = cls;
+            cs_log(HUD_LOG, "hud_og", (cls << 24) | (w0 & 0xffffffu));
+            if (cls == 3u) cs_log(HUD_LOG, "hud_og_w1", w1);
+        }
+        og = cls == 2u ? 1u : 0u;
+    }
+    s->last_og_ms = now ? now : 1u;
+    if (og == s->og) return 0;
+    s->og = og;
+    __sync_synchronize();
+    cs_log(HUD_LOG, "hud_area", (area << 8) | og);
+    return 1;
 }
 
 /* Sony's full-redraw request: UI thread only, outside a render (tile pick / MODS callbacks). */
@@ -172,7 +224,8 @@ void hud_post_render_cb(void)
     s->pr_calls++;
     if (!s->plane_pa || s->busy) return;
     uint8_t ft = s->want.frame_t;
-    uint8_t soc = s->want.social ? hud_guide_id(s) : 0u;   /* plane/menu gate from the step, guide read now */
+    uint32_t g = s->guide;                                  /* plane/menu gate from the step, guide read now */
+    uint8_t soc = (uint8_t)(s->want.social && g < CG_SOCIAL_N ? g : 0u);
     if (!(ft | soc)) return;
 
     void *(*get_canvas)(void) = (void *(*)(void))hud_obj_api[2];
@@ -190,10 +243,15 @@ void hud_post_render_cb(void)
     set_scissor(0, 0, CD_W, CD_H);
     if (!in_scene) begin_scene((const void *)0);
 
-    cg_rect_t r;
-    if (soc && cg_guide_rect(soc, &r)) {
+    cg_rect_t fr, cr;
+    int m = soc ? cg_social_rects(soc, s->og ? 1 : 0, &fr, &cr) : 0;
+    if (m & 1) {
+        const hud_gpu_color_t cyan = { 0x00u, 0xe8u, 0xffu, 0xffu };
+        gpu_outline(canvas, fr.x, fr.y, fr.w, fr.h, 2, &cyan);
+    }
+    if (m & 2) {
         const hud_gpu_color_t yellow = { 0xffu, 0xe8u, 0x00u, 0xffu };
-        gpu_outline(canvas, r.x, r.y, r.w, r.h, 2, &yellow);
+        gpu_outline(canvas, cr.x, cr.y, cr.w, cr.h, 2, &yellow);
     }
     if (ft) {
         const hud_gpu_color_t red = { 0xffu, 0x00u, 0x00u, 0xffu };
@@ -211,7 +269,7 @@ void hud_post_render_cb(void)
 #define BUSY_MIN 36
 static int is_ours(uint16_t px)
 {
-    return px == CD_RED || px == CD_YELLOW;
+    return px == CD_RED || px == CD_YELLOW || px == CD_CYAN;
 }
 
 static int overlay_busy(volatile const uint16_t *fb)
@@ -297,6 +355,10 @@ __attribute__((used)) void hud_step(uint32_t now)
     pr_log(s, now);
     if (!fb) return;
 
+    /* 2b. Guide geometry (Open Gate or not), once a second. A change comes with a mode switch or a MODS visit, which
+     * repaint the whole screen, so no redraw request here (never from inside a render). */
+    if (!s->last_og_ms || now - s->last_og_ms >= 1000u) og_update(s, now);
+
     /* 3. Sony menu / playback on the plane: stop drawing until it goes away. */
     int busy = overlay_busy(fb);
     if (busy != (int)s->busy) { s->busy = (uint32_t)busy; cs_log(HUD_LOG, "hud_busy", (uint32_t)busy); }
@@ -333,14 +395,15 @@ static void pr_register(volatile struct hud_state *s)
 __attribute__((used)) int hud_tile_get(void)
 {
     volatile struct hud_state *s = S;
-    return (s->magic == HUD_MAGIC && s->on && s->guide <= 3u) ? (int)s->guide : 0;
+    return (s->magic == HUD_MAGIC && s->on && s->guide < CG_SOCIAL_N) ? (int)s->guide : 0;
 }
 
 __attribute__((used)) int hud_tile_set(int v)
 {
     volatile struct hud_state *s = S;
-    if (v < 0 || v > 3) return 0;
+    if (v < 0 || v >= CG_SOCIAL_N) return 0;
     if (s->magic != HUD_MAGIC || !s->on) return 0;
+    if (v) og_update(s, cs_now_ms());   /* fresh geometry for the first frame of the new guide */
     uint32_t old = s->guide;
     s->guide = (uint32_t)v;
     __sync_synchronize();
@@ -384,6 +447,8 @@ __attribute__((used)) void hud_life(int on)
     s->win_left = 12u; s->win_ms = 0u;
     s->pr_calls = s->pr_drawn = s->pr_in_scene = 0u;
     s->guide = s->social_seen = CFG(CFG_SOCIAL) <= 3u ? CFG(CFG_SOCIAL) : 0u;
+    s->og = 0u; s->og_cls = 0u; s->last_og_ms = 0u;
+    og_update(s, cs_now_ms());
     if (!s->redraw_ok) {
         s->redraw_ok = fp_match_n(hud_obj_api[7], REDRAW_FP, 32);
         if (!s->redraw_ok) cs_log(HUD_LOG, "hud_redraw_fp", 0u);   /* no redraw request; guides still switch */
@@ -394,7 +459,8 @@ __attribute__((used)) void hud_life(int on)
     if (s->gfxeng && fnt_publish((uint8_t *)(uintptr_t)s->gfxeng, FNT_TILE_GUIDES,
                                  (uint32_t)(uintptr_t)&hud_tile_get, (uint32_t)(uintptr_t)&hud_tile_set))
         s->tile_ge = s->gfxeng;
-    cs_log(HUD_LOG, "hud_on", ((uint32_t)CFG(CFG_FRAME) << 8) | ((uint32_t)CFG(CFG_BLINK) << 4) | CFG(CFG_SOCIAL));
+    cs_log(HUD_LOG, "hud_on", ((uint32_t)CFG(CFG_AREA) << 12) | ((uint32_t)CFG(CFG_FRAME) << 8) |
+                              ((uint32_t)CFG(CFG_BLINK) << 4) | CFG(CFG_SOCIAL));
 }
 
 /* Option changed while ON (reason 2). The loader rewrites every option byte from its own copy, so the Social Guide byte
@@ -404,13 +470,17 @@ __attribute__((used)) void hud_cfg(int reason)
 {
     volatile struct hud_state *s = S;
     uint32_t c = CFG(CFG_SOCIAL) <= 3u ? CFG(CFG_SOCIAL) : 0u;
-    cs_log(HUD_LOG, "hud_cfg", ((uint32_t)reason << 16) | ((uint32_t)CFG(CFG_FRAME) << 8) |
-                               ((uint32_t)CFG(CFG_BLINK) << 4) | c);
-    if (s->magic != HUD_MAGIC || !s->on || c == s->social_seen) return;
-    s->social_seen = c;
-    if (c != s->guide) {
-        s->guide = c;
-        __sync_synchronize();
-        hud_redraw(s);
+    cs_log(HUD_LOG, "hud_cfg", ((uint32_t)reason << 16) | ((uint32_t)CFG(CFG_AREA) << 12) |
+                               ((uint32_t)CFG(CFG_FRAME) << 8) | ((uint32_t)CFG(CFG_BLINK) << 4) | c);
+    if (s->magic != HUD_MAGIC || !s->on) return;
+    int redraw = og_update(s, cs_now_ms()) && s->guide;   /* Guide Area may have changed */
+    if (c != s->social_seen) {
+        s->social_seen = c;
+        if (c != s->guide) {
+            s->guide = c;
+            __sync_synchronize();
+            redraw = 1;
+        }
     }
+    if (redraw) hud_redraw(s);
 }

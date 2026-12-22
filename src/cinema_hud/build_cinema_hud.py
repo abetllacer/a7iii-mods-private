@@ -28,7 +28,8 @@ BSS = 16 + 256   # 8 option bytes (+pad) then struct hud_state
 SUBMENU = [
     "Red Frame:2:Off|Thin|Medium|Thick",
     "Frame Blink:0:Off|On",
-    "Social Guide:0:Off|1:1|4:5|9:16",
+    "Social Guide:0:Off|1:1|4:5|9:16",          # the loader allows 6 options: combos are on the Fn tile only
+    "Guide Area:0:Auto|16:9 video|Open Gate 3:2",
 ]
 EXPORTS = ["hud_life", "hud_cfg", "hud_tile_get", "hud_tile_set", "hud_step", "hud_post_render_cb", "hud_vu_api", "hud_obj_api", "__smod_bss"]
 

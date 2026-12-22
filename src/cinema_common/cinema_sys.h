@@ -18,9 +18,11 @@
 #define CS_NR_NANOSLEEP 162
 #define CS_NR_RTSIGMASK 175
 #define CS_NR_MMAP2     192
+#define CS_NR_MUNMAP    91
 #define CS_NR_CLOCKGET  263
 
 #define CS_O_RDONLY_SYNC 0x101000
+#define CS_O_RDONLY_CLOEXEC 0x80000   /* no O_SYNC: Normal WBWA, the memory type Open Gate writes av-cam with */
 #define CS_O_RDWR_SYNC   0x101002
 #define CS_O_LOGAPPEND   0x441      /* O_WRONLY|O_CREAT|O_APPEND */
 

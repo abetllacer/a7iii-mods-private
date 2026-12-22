@@ -1,7 +1,8 @@
 /* FnTiles (SMOD v2, 2 hooks) for Sony A7 III (ILCE-7M3 FW 4.04) - EXPERIMENTAL, RAM only.
  *
  * In movie mode the Fn menu's Drive Mode tile becomes "False Color" (Off / Rec709 / S-Log3 / Atomos / Skin) and the
- * Flash Mode tile becomes "Guides" (Off / 1:1 / 4:5 / 9:16), with Sony's own tile look, title text and icons. In
+ * Flash Mode tile becomes "Guides" (Off / 1:1 / 4:5 / 9:16 / 16:9+9:16 / 16:9+4:5 / 16:9+1:1; a12 added the
+ * last three), with Sony's own tile look, title text and icons. In
  * every other mode both tiles are Sony's, unchanged. The MODS menu stays the master switch: a tile is grey while its
  * mod (False Color, Cinema HUD) is OFF there. Wireless Flash (list position 65) is kept for a future tile.
  *
@@ -51,19 +52,22 @@ struct fnt_bss { uint32_t page; uint32_t texts; uint32_t icons; uint32_t err; ui
 
 /* Text, '\0'-separated (no pointer tables: they would need absolute relocations). */
 static const char STRTAB[] = "False Color\0Guides\0False Color display (MODS)\0Social guides (MODS)\0"
-                             "Off\0Rec709\0S-Log3\0Atomos\0Skin\0" "1:1\0" "4:5\0" "9:16";
-enum { S_FC, S_GUIDES, S_FC_HELP, S_GUIDES_HELP, S_OFF, S_709, S_SL3, S_ATM, S_SKIN, S_11, S_45, S_916, S_N };
+                             "Off\0Rec709\0S-Log3\0Atomos\0Skin\0" "1:1\0" "4:5\0" "9:16\0"
+                             "16:9+9:16\0" "16:9+4:5\0" "16:9+1:1";
+enum { S_FC, S_GUIDES, S_FC_HELP, S_GUIDES_HELP, S_OFF, S_709, S_SL3, S_ATM, S_SKIN, S_11, S_45, S_916,
+       S_C916, S_C45, S_C11, S_N };
 _Static_assert(S_N <= FNT_NSTR, "strings");
 
+#define FNT_MAXOPT 7u   /* options per tile, Off included (Cinema HUD's CG_SOCIAL_N) */
 struct tile_def {
     uint8_t mbox_tile, pos, api_props, api_item, api_vt, str_title, str_help, nopt;
-    uint8_t opt_str[5], opt_icon[5];
+    uint8_t opt_str[FNT_MAXOPT], opt_icon[FNT_MAXOPT];
 };
 static const struct tile_def TILES[2] = {
     { FNT_TILE_FC, FNT_POS_DRIVE, A_PROPS_DRIVE, A_ITEM_DRIVE, A_VT_DRIVE, S_FC, S_FC_HELP, 5u,
       { S_OFF, S_709, S_SL3, S_ATM, S_SKIN }, { 0u, 1u, 2u, 3u, 4u } },
-    { FNT_TILE_GUIDES, FNT_POS_FLASH, A_PROPS_FLASH, A_ITEM_FLASH, A_VT_FLASH, S_GUIDES, S_GUIDES_HELP, 4u,
-      { S_OFF, S_11, S_45, S_916, 0u }, { 5u, 6u, 7u, 8u, 0u } },
+    { FNT_TILE_GUIDES, FNT_POS_FLASH, A_PROPS_FLASH, A_ITEM_FLASH, A_VT_FLASH, S_GUIDES, S_GUIDES_HELP, 7u,
+      { S_OFF, S_11, S_45, S_916, S_C916, S_C45, S_C11 }, { 5u, 6u, 7u, 8u, 9u, 10u, 11u } },
 };
 
 static inline uint32_t rd32(uint32_t a) { return *(const volatile uint32_t *)(uintptr_t)a; }

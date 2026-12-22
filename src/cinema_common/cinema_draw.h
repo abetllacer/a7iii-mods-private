@@ -16,6 +16,7 @@
 #define CD_WHITE   0xfffcu
 #define CD_GREY    0xcccau
 #define CD_YELLOW  0xfe0fu
+#define CD_CYAN    0x0effu   /* 16:9 frame of the combined social guides */
 #define CD_BOXBG   0x000bu   /* dark, ~70 % */
 
 static inline void cd_fill(volatile uint16_t *fb, int x, int y, int w, int h, uint16_t c)

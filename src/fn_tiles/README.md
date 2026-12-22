@@ -258,6 +258,24 @@ pick; 7 False Color picks shown in 22-241 ms; 11 Guides picks. The `fnt_req` win
 other images (blocks 0x3c, 0x2e, 0x27) before our tiles' lookups; the log is no longer needed and should be removed
 before a final build.
 
+## a12 change (emulator-tested, not camera-tested)
+
+- Camera check a11 (2026-12-22, log 20261222_144643): all 9 icons used, 12 False Color picks shown in 20–268 ms,
+  11 Guides picks. The owner then asked for combined guides, for normal and Open Gate recording.
+- **Guides tile:** 7 choices: Off, 1:1, 4:5, 9:16, **16:9+9:16, 16:9+4:5, 16:9+1:1** (Sony's title text shows the full
+  name; the icon shows "+9:16" etc. with cyan 16:9 lines). New icons in free slots `0xd9..0xdb` of
+  `image_DSLR_Only_43` block `0x66` (checked: `0xffff` in the 4.04 index at file offset `0x10`).
+- **Cinema HUD v3** draws the 16:9 frame in cyan and the crop in yellow. Geometry follows the recorded picture:
+  normal video = the 16:9 picture (16:9 frame = the image edge; singles unchanged); Open Gate R726 = crops of the 3:2
+  picture squeezed into the same screen area (16:9 = lines at rows 68 / 408, 9:16 = 240 px wide, 4:5 = 341, 1:1 = 427).
+- New MODS item **Cinema HUD → Guide Area: Auto / 16:9 video / Open Gate 3:2**. Auto reads two words of Open Gate's
+  `fe_rec_0a` rows in av-cam (PA `0x03e0d798` / `0x03e0d7a0`: stock = 16:9, R726 values = Open Gate) once a second,
+  read-only: `/dev/mem` O_RDONLY without O_SYNC (the memory type Open Gate writes with), one page PROT_READ, unmapped
+  after each read. The MODS menu allows 6 choices per item, so the combined guides are on the Fn tile only.
+- Assumption to check on camera: in Open Gate the live view shows the whole 3:2 picture squeezed into the normal
+  16:9 screen area (LV desqueeze had no visible effect, so the screen stays squeezed).
+- FnTiles.mod `130f909a…` (17960 B), CinemaHUD.mod `2c40a774…`. Pack `experimental/fntiles_update` a12: MLV2.TAR `8ba34ce4…`.
+
 ## a11 change (emulator-tested, not camera-tested)
 
 a10 without the `fnt_req` lookup log: `fn_tiles.c` and the build are the a9 code again; only the 64×60 icons stay from

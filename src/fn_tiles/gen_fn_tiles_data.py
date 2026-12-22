@@ -108,6 +108,7 @@ FONT = {
     "1": "00100 01100 00100 00100 00100 00100 01110", "4": "00010 00110 01010 10010 11111 00010 00010",
     "5": "11111 10000 11110 00001 00001 10001 01110", "6": "00110 01000 10000 11110 10001 10001 01110",
     ":": "00000 01100 01100 00000 01100 01100 00000",
+    "+": "00000 00100 00100 11111 00100 00100 00000",
 }
 # a10: 64x60. Sony's Fn tile button (PAS_BtnFnMenu vtable +0x1ac, viewUnified2 0x57f426) asks getImageSize() and
 # keeps its old picture if the image is wider or taller than the button; Sony's own Fn icons are 70x60, so the
@@ -116,6 +117,7 @@ FONT = {
 W, H, VIS = 64, 60, 64
 WHITE, GREY, DIM = (255, 255, 255), (150, 150, 150), (110, 110, 110)
 TEAL = (0, 215, 190)            # guide crop lines, as on the a6400 Fn tile
+CYAN = (0, 230, 255)            # a12: the 16:9 frame of the combined guides (Cinema HUD draws it in cyan too)
 PAL_STRIPS = {
     "off": [DIM],
     "rec709": [(128, 0, 160), (0, 96, 255), (128, 128, 128), (0, 200, 0), (255, 128, 192), (255, 230, 0), (230, 0, 0)],
@@ -129,6 +131,8 @@ ICONS = [
     (0x2D, ("fc", "atomos"), "ATM"), (0x33, ("fc", "skin"), "SKN"),
     (0x46, ("guide", None), "OFF"), (0x47, ("guide", (1, 1)), "1:1"), (0x9F, ("guide", (4, 5)), "4:5"),
     (0xA0, ("guide", (9, 16)), "9:16"),
+    # a12: 16:9 frame + crop (free slots 0xd9..0xdb); the full name ("16:9+9:16") is Sony's title text above
+    (0xD9, ("combo", (9, 16)), "+9:16"), (0xDA, ("combo", (4, 5)), "+4:5"), (0xDB, ("combo", (1, 1)), "+1:1"),
 ]
 
 
@@ -207,6 +211,10 @@ def icon_pixels(kind, label):
             fill(px, cx - 1, cy - 5, 2, 10, rgba4444(WHITE))
         else:
             a, b = kind[1]
+            if kind[0] == "combo":
+                # solid cyan 16:9 lines top and bottom (as the HUD draws them in Open Gate), then the crop
+                for y in (fy + 5, fy + fh - 7):
+                    fill(px, fx + 2, y, fw - 4, 2, rgba4444(CYAN))
             w = max(6, round(fh * a / b))
             x0 = fx + (fw - w) // 2
             dashed_vline(px, x0, fy + 2, fh - 4, rgba4444(TEAL))

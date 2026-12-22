@@ -459,7 +459,7 @@ class TestFnTiles(unittest.TestCase):
         self.assertEqual((fc, gd), (c.slot(0)[1], c.slot(1)[1]))
         page = c.page()
         self.assertTrue(page <= fc < page + 0x2000 and page <= gd < page + 0x2000)
-        for node, proc, title, nopt in ((fc, 0x7F0, 0x02FE0000, 5), (gd, 0x7F1, 0x02FE0001, 4)):
+        for node, proc, title, nopt in ((fc, 0x7F0, 0x02FE0000, 5), (gd, 0x7F1, 0x02FE0001, 7)):
             self.assertEqual(c.r32(node), BASE_VPTR)
             self.assertEqual(c.r32(node + 0x10), ROOT, "Sony's init adopted our item without copying it")
             p, sentinel = c.props(node)
@@ -673,7 +673,8 @@ class TestFnTiles(unittest.TestCase):
         c.w32(label + 0x2DC, 0x02FE0003)
         # our ids: setTextDirect with our string, Sony's setText never runs
         for i, s in enumerate(["False Color", "Guides", "False Color display (MODS)", "Social guides (MODS)", "Off",
-                               "Rec709", "S-Log3", "Atomos", "Skin", "1:1", "4:5", "9:16"]):
+                               "Rec709", "S-Log3", "Atomos", "Skin", "1:1", "4:5", "9:16",
+                               "16:9+9:16", "16:9+4:5", "16:9+1:1"]):
             c.texts.clear()
             c.resume_regs = None
             c.run(SETTEXT, label, 0x02FE0000 | i)
@@ -754,8 +755,11 @@ class TestFnTiles(unittest.TestCase):
             self.assertEqual(c.owner_calls, [("get", 0), ("set", 0, want)])
             self.assertEqual(c.lib_writes, [], "a press writes nothing in Sony's memory")
         self.assertEqual(c.redraws, [view] * 4)
-        # Guides: 4 options
+        # Guides: 7 options (a12: 16:9 + 9:16 / 4:5 / 1:1 after 9:16)
         c.owner[1][1] = 3
+        self.assertEqual(c.press(0x7F1, view)[0], 1)
+        self.assertEqual(c.owner[1][1], 4)
+        c.owner[1][1] = 6
         self.assertEqual(c.press(0x7F1, view)[0], 1)
         self.assertEqual(c.owner[1][1], 0)
         c.owner[1][1] = 1
@@ -784,10 +788,10 @@ class TestFnTiles(unittest.TestCase):
         self.assertEqual(c.mgr_calls, [(4, MGR4, 0x29, 3)])
         self.assertEqual(c.press(0x7F2, view)[0], 0x44, "unused tile id 0x7f2 is Sony's")
         stats = (c.data("n_press"), c.data("n_redraw"), c.data("n_press_skip"))
-        self.assertEqual(stats, (10, 7, 2))
+        self.assertEqual(stats, (11, 8, 2))   # a12: one more Guides press
         c.off()
         line = next(x for x in c.log if x.startswith("fnt_press"))
-        self.assertEqual(int(line.split()[1], 16) >> 8, (10 << 16) | (7 << 8) | 2, line)
+        self.assertEqual(int(line.split()[1], 16) >> 8, (11 << 16) | (8 << 8) | 2, line)
         self.assertEqual((c.r32(ROOT), c.r32(MGR)), (BASE_VPTR, MGR_VT + 8))
         # after OFF a stale caller with our vtable reaches Sony's +0x58 even for our ProcId
         self.assertEqual(c.r32(MGR4), MGR_VT + 8, "OFF restored vu4's manager")
