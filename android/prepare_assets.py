@@ -1,10 +1,10 @@
 """Verify and package an explicitly selected repository bundle for Android."""
 import argparse, ast, hashlib, io, json, pathlib, shutil, tarfile
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-CINEMA_SOURCE = "c904b733edb3c25e8b47d1a6c1a1ee401b7ad389"
+CINEMA_SOURCE = "1ce851384185220fd2b9fccce298491c475462f9"
 CINEMA_PINS = {
-    "MLV2.TAR": (389120, "fa46d3ed7a84cb7f041ccfc140dd9ab5bb869d3b10647cb443e94e88f9100171"),
-    "libJit.so": (17116, "c7d0685bc664b550fc4e7ff9e5192c49721885cfbd32822b74177a06ae65b042"),
+    "MLV2.TAR": (389120, "86d2715f3efd6ccf465101c3d7dd47c860bbeb8d3ae8a3a7dc9e8297dec99e14"),
+    "libJit.so": (17116, "909dea6a106f90506c5612eafa931643c4cfbfd15741c24311560832786fad30"),
 }
 STABLE_PINS = {
     "MLV2.TAR": (286720, "128439d9861bddefee652d9cb51b3ff8e1d1d81ac9c9a83c304845e88fb9f6d8"),
@@ -24,7 +24,7 @@ def prepare(out, variant):
     manifest = json.loads((bundle/"manifest.json").read_text())
     if (manifest.get("target"), manifest.get("firmware")) != ("ILCE-7M3", "4.04"):
         raise ValueError("Wrong camera or firmware")
-    if variant == "cinema" and (manifest.get("stable") is not False or manifest.get("version") != "final-update-20261222"):
+    if variant == "cinema" and (manifest.get("stable") is not False or manifest.get("version") != "final-update-20261222b"):
         raise ValueError("Missing experimental pack marker")
     if variant == "stable" and manifest.get("stable") is False:
         raise ValueError("Experimental pack cannot be packaged as stable")
