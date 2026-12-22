@@ -1,4 +1,4 @@
-# Open Gate 1080p 60p — test plan (2026-12-22, offline, not built)
+# Open Gate 1080p 60p — test plan (2026-12-22; built 2026-12-23 as test pack `experimental/opengate_hd60`, a13t)
 
 ## Starting point
 
@@ -28,14 +28,16 @@ Full height at the stock pace would need 103.2 %: it cannot fit. So a full-heigh
 Period 800 is a stock value (4K 30p crop runs it) and the HD rate at 800 (0.65 words/clk) stays far below the
 rate R726 runs on the camera (1.047). Upstream found no firmware floor on the period.
 
-## What the faster pace changes (R726 / upstream T2 template)
+## What the faster pace changes (R726 template)
 
-R726 changed exactly these timing words for its pace; the HD equivalents (lead rule P - 201 holds for HD: 709):
+R726 changed exactly these timing words for its pace (H2 836 -> 726, transfer hi 835 -> 725). It kept the lead
+word 0xFC0A1524 at its stock 635; only the older modes A2/D1/A3p moved it to P - 201. The HD build follows R726,
+so the lead stays 709. The HD equivalents:
 
 | Site | Address | Stock | Notes |
 |---|---|---|---|
 | transfer word (P-1, lines-1) | VA `0x63E1C24C` | `0x038D0481` | lines already +X in the 24p recipe |
-| lead | VA `0x63E1C254` | `0x2C5` (709) | P - 201 |
+| lead | VA `0x63E1C254` | `0x2C5` (709) | **kept** (R726 kept its lead) |
 | ROM row 18 H2 / V2 | VA `0x63E21114` / `0x63E21118` | 910 / 1154 | |
 | ROM row 19 H2 / V2 | VA `0x63E2112C` / `0x63E21130` | 910 / 1154 | the list is shared: both rows move |
 | boot-built T14 row 18 H2 / V2 | PA `0x042008D8` / `0x042008DC` | 910 / 1154 | stride 0x78 (row 19 at 0x04200950/54 is camera-proven) |

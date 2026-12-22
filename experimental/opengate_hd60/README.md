@@ -1,0 +1,99 @@
+# Open Gate HD 60p test — TEST pack (Open Gate a13t, NOT camera-tested)
+
+Never the final pack. Base: final pack 2026-12-22b (`experimental/final_update_v2`), with one change:
+`OpenGate7M3.mod` a10 → a7mods-a13t. The other 11 mods are the final pack's own bytes.
+
+## Why this test
+
+1080p 24p Open Gate works on Sony's own HD drive. Test a12u "Full fixed" was tripod-checked: vertical squeeze 1.184,
+0 repeated frames, clean bottom rows. HD 60p and HD 30p use drive 0x05, which shares every table that recipe changes
+with HD 24p. The only difference is the timing row: row 18 instead of row 19. 60p has a shorter frame
+(455 × 2640 clocks), and full 3:2 height at Sony's line pace would need 103 % of it. So this test tries:
+
+| HD60 Test | Extra rows | Transfer pace | Frame busy | Picture | Expected squeeze |
+|---|---|---|---|---|---|
+| +128 rows | +128 | 910 (stock) | 97.1 % | about 1.58:1 | 1.113 |
+| Full P860 | +208 | 860 | 97.5 % | 3:2 | 1.184 |
+| Full P800 | +208 | 800 | 90.7 % | 3:2 | 1.184 |
+
+Plan and numbers: `docs/OPENGATE_HD60_PLAN.md`.
+
+## What the test build does
+
+- Menu **Open Gate 3:2** gets a third item, **HD60 Test: +128 rows | Full P860 | Full P800**.
+- **XAVC S HD 60p** at ON, 6K 24p/30p **OFF**: applies the picked test. With 6K ON it refuses and writes nothing.
+- **XAVC S 4K 24p** at ON: R726, as in the final pack.
+- Any other Record Setting (HD 24p included) is refused, and nothing is written.
+- Every variant:
+  - applies the a12u front-end recipe;
+  - writes V2 for timing rows 18 and 19 (ROM, plus the boot-built twins);
+  - writes the transfer lines.
+- The two pace variants also change:
+  - H2 for rows 18 and 19 (ROM and twins);
+  - the transfer pace;
+  - the two derived bytes, to 45 or 42 (stock is 48).
+- The lead word stays at stock, as R726 does.
+- Before any store, every boot-built value is checked against its expected stock value: row 18 and row 19 twins
+  (910, 1154) and both derived bytes (48). If any differs, the build refuses and writes nothing. The ON log prints
+  them: `fhd row19=910,1154 row18=910,1154 drv18,19=48,48`.
+- A new HD60 Test pick takes effect at the next ON. Turn Open Gate **OFF** first.
+- OFF restores every byte. Stock bytes are checked before each write, and every write is read back.
+- The 3:2 file tag is written on HD 60p clips.
+
+## Camera steps
+
+Before you start: **pull the battery**. This unloads the old test pack.
+Then put the battery back in, power on, and connect USB. The camera must be on a **tripod**, pointed at a still scene.
+
+1. On the camera: **MENU → File Format: XAVC S HD**, **Record Setting: 60p 50M**. Check 6K 24p/30p is OFF.
+2. On the Mac, load the pack:
+
+   ```bash
+   cd ~/Movies/Sony-A7III-10bit-Research/mods_menu_custom_opengate/experimental/opengate_hd60
+   ```
+
+   ```bash
+   sudo ../../../mods_menu_custom/.venv/bin/python run_a7m3_ram_test.py --run --pmca-dir ~/Movies/Sony-A7III-10bit-Research/mods_menu_custom
+   ```
+
+3. Unplug USB. Press **MENU** once, then close it.
+4. Mode dial to **Movie**. Record a **10-second stock clip** with Open Gate OFF. Move your hand in part of the frame.
+5. Press **Playback**. **MENU → MODS → Open Gate 3:2 → HD60 Test: +128 rows**, then **Open Gate 3:2 → ON**.
+   Leave the menu.
+6. Back to movie live view. Note whether it is smooth or glitchy. Record a **10-second clip**, with your hand
+   moving in part of the frame. Then press **Playback** and wait 2 seconds.
+7. In Playback: **Open Gate OFF → HD60 Test: Full P860 → Open Gate ON**. Repeat step 6.
+8. In Playback: **Open Gate OFF → HD60 Test: Full P800 → Open Gate ON**. Repeat step 6.
+9. In Playback: **Open Gate OFF**.
+10. Plug USB back in and fetch the logs:
+
+    ```bash
+    sudo ../../../mods_menu_custom/.venv/bin/python run_a7m3_ram_test.py --fetch-logs --pmca-dir ~/Movies/Sony-A7III-10bit-Research/mods_menu_custom
+    ```
+
+    Then put the card in the Mac.
+
+If the picture breaks badly or the camera restarts, stop. Fetch the logs if you can. A battery pull puts
+everything back to stock.
+
+What I check afterwards:
+- repeated frames and the bottom rows of each clip;
+- Sony's camera log, for Lost CAMOUT_V;
+- the vertical scale against the stock clip.
+
+## Files
+
+- `MLV2.TAR` 399360 B `5e808b59d87610fe53855e3964ef4698b17386cef2bc8af5ad23edd504d2f23c`
+- `libJit.so` 17116 B `27d6b8fa78bc0b0347aa9e103c68e50f3c290ea3acd687e6722d1e9806ead3d9`
+- `OpenGate7M3.mod` a7mods-a13t 64252 B `89bd5516847cb54c058029ea21a2f83d407b7a16c33cdbf91ab164c42752580d`
+
+How it was built:
+- Module: `src/opengate_7m3/build_opengate_7m3.py --hd60` (output `build_hd60/`). The public build (`bbe46690…`) and
+  the a12u test build (`c64b12da…`) are unchanged.
+- Tables: `src/opengate_7m3/og_avcam_sites_hd60.h`, from
+  `tools/opengate/gen_og_fhd.py --variants 0x400:128dfp910:60p128,0x40:208fp860:60F860,0x1000:208fp800:60F800 --out og_avcam_sites_hd60.h`.
+  - Log names: `mode=60p128`, `mode=60F860`, `mode=60F800`.
+- Pack: `tools/cinema/build_ogrowtest_pack.py --hd60`.
+- Emulator tests: `src/opengate_7m3/test_opengate_hd60_unicorn.py` (11 tests). Also run:
+  - `test_opengate_rowtest_unicorn.py` (10 tests);
+  - `test_opengate_7m3_unicorn.py` (90 tests).

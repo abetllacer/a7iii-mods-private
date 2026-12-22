@@ -33,6 +33,8 @@ NAME = "Open Gate 3:2"
 OG_ITEMS = ["LV Desqueeze:0:Top|Centred|Off", "3/2 File Tag:0:On|Off"]   # a9: cfg[CFG_DSQ] 0 top 1 centred 2 off; cfg[CFG_TAG]
 ROWTEST_MENU = OG_ITEMS + ["HD Test:0:+16 fixed|Full fixed|FE stock"]  # a12u front-end test: cfg[CFG_ROWS] = 2
 ROWTEST_VARIANTS = "0x400:16df:HD16f,0x40:208f:HD208f,0x1000:16ds:FEstk"  # FE before-scaler fields only; FE stock
+HD60_MENU = OG_ITEMS + ["HD60 Test:0:+128 rows|Full P860|Full P800"]   # a13t HD 60p test: cfg[CFG_ROWS] = 2
+HD60_VARIANTS = "0x400:128dfp910:60p128,0x40:208fp860:60F860,0x1000:208fp800:60F800"   # FE fix recipe + 60p pace
 # a12t (pack opengate_hdmargin, commit 991028d): "HD Test:0:+4|+12|+16 spare", "0x400:4d:HD4,0x40:12d:HD12,0x1000:16dv48:HD16v".
 # a12s (pack opengate_hdbisect, commit 6ff87c6): "HD Test:0:+0|+16 D14|3:2 only", "0x400:0:HD0,0x40:16d:HD16s,0x1000:tbb:RC32".
 # a12r (pack opengate_rowtest, commit d1a435f) used "HD Rows:0:+16|+64|+128" and "0x400:16,0x1000:64,0x40:128".
@@ -124,18 +126,23 @@ def main():
     ap.add_argument("--dev", action="store_true", help="developer build: the five upstream menu items")
     ap.add_argument("--rowtest", action="store_true",
                     help="HD 24p test build (a12u front-end test: +16 fixed / full fixed / FE stock); never the final pack")
+    ap.add_argument("--hd60", action="store_true",
+                    help="HD 60p test build (a13t: +128 at stock pace / full at pace 860 / full at pace 800); never the final pack")
     a = ap.parse_args()
-    assert not (a.dev and a.rowtest)
+    assert sum((a.dev, a.rowtest, a.hd60)) <= 1
     subprocess.run([sys.executable, str(CUSTOM_ROOT / "tools" / "opengate" / "gen_og_fhd.py"), "--check"],
                    check=True)   # a11: og_avcam_sites.h = upstream tables + FHD24
     if a.rowtest:
         subprocess.run([sys.executable, str(CUSTOM_ROOT / "tools" / "opengate" / "gen_og_fhd.py"), "--check",
                         "--variants", ROWTEST_VARIANTS, "--out", "og_avcam_sites_rowtest.h"], check=True)
+    if a.hd60:
+        subprocess.run([sys.executable, str(CUSTOM_ROOT / "tools" / "opengate" / "gen_og_fhd.py"), "--check",
+                        "--variants", HD60_VARIANTS, "--out", "og_avcam_sites_hd60.h"], check=True)
     subprocess.run([sys.executable, str(CUSTOM_ROOT / "tools" / "opengate" / "gen_og_coord.py"), "--check"],
                    check=True)
     sys.path.insert(0, str(BIONZ_ROOT))
     check_hook_sites()
-    out_dir = HERE / ("build_dev" if a.dev else "build_rowtest" if a.rowtest else "build")
+    out_dir = HERE / ("build_dev" if a.dev else "build_rowtest" if a.rowtest else "build_hd60" if a.hd60 else "build")
     if out_dir.exists():
         shutil.rmtree(out_dir)
     out_dir.mkdir(parents=True)
@@ -143,7 +150,8 @@ def main():
           "-mfloat-abi=softfp", "-mfpu=vfpv4-d16", "-mno-unaligned-access", "-Os", "-ffreestanding", "-fno-builtin",
           "-nostdlib", "-fno-stack-protector", "-fomit-frame-pointer", "-fno-unwind-tables",
           "-fno-asynchronous-unwind-tables", "-Wall", "-Wextra", "-Werror", "-fpie", "-fvisibility=hidden",
-          "-DTARGET_ILCE7M3=1", f"-DOG_DEV_MENU={1 if a.dev else 0}", f"-DOG_ROWTEST={1 if a.rowtest else 0}",
+          "-DTARGET_ILCE7M3=1", f"-DOG_DEV_MENU={1 if a.dev else 0}", f"-DOG_ROWTEST={1 if a.rowtest or a.hd60 else 0}",
+          f"-DOG_HD60={1 if a.hd60 else 0}",
           f"-I{HERE}"]
     obj_c, obj_s = out_dir / "opengate_7m3.o", out_dir / "og_tramp.o"
     elf_out, mod_out = out_dir / "opengate_7m3.elf", out_dir / "OpenGate7M3.mod"
@@ -158,7 +166,7 @@ def main():
            "--reloc-layout", str(REF_LAYOUT), "--out", str(mod_out)]
     for _lib, target, orig_hex, sym in HOOKS:
         cmd += ["--hook", f"{target:#010x}:{orig_hex}:{sym}"]
-    items = DEV_MENU if a.dev else ROWTEST_MENU if a.rowtest else PUBLIC_MENU
+    items = DEV_MENU if a.dev else ROWTEST_MENU if a.rowtest else HD60_MENU if a.hd60 else PUBLIC_MENU
     if items:
         cmd += ["--submenu-bss-off", "4", "--submenu-cfg", "og_cfg"]
     for item in items:
@@ -174,7 +182,7 @@ def main():
     (out_dir / "symbols.json").write_text(json.dumps({"symbols": syms, "bss": BSS, "dev": a.dev, "meta": meta},
                                                      indent=2))
     print(json.dumps({"name": meta.get("name"), "size": len(blob), "sha256": hashlib.sha256(blob).hexdigest(),
-                      "submenu_items": meta.get("submenu_items"), "dev": a.dev, "rowtest": a.rowtest}, indent=2))
+                      "submenu_items": meta.get("submenu_items"), "dev": a.dev, "rowtest": a.rowtest, "hd60": a.hd60}, indent=2))
 
 
 if __name__ == "__main__":

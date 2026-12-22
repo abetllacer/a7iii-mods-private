@@ -10,6 +10,7 @@ fields before the scaler: +16 rows, and the full 3:2 height (+208); FE stock = +
 production root pack and the experimental cinema_update, final_update, final_update_v2, fntiles_update, opengate_fhd,
 opengate_rowtest, opengate_hdbisect and opengate_hdmargin folders are checked unchanged.
 Outputs: MLV2.TAR, libJit.so, manifest.json, run_a7m3_ram_test.py, BUILD_INFO.txt, SHA256SUMS.
+With --hd60: the HD 60p test pack (a13t) into experimental/opengate_hd60/ (a12u's folder then protected too).
 (Earlier packs built by this script: a12r row test at commit d1a435f, a12s bisect at commit 6ff87c6, a12t margin
 test at commit 991028d.)
 """
@@ -37,6 +38,23 @@ SHIPPED_SHA = "3ad4f7f128dc65e651a19aa40f9cd800d4b272d31df607016d7de36a330a0ddb"
 PROD = ["MLV2.TAR", "libJit.so", "manifest.json", "run_a7m3_ram_test.py"]
 KEEP = ["cinema_update", "final_update", "final_update_v2", "fntiles_update", "opengate_fhd", "opengate_rowtest",
         "opengate_hdbisect", "opengate_hdmargin"]
+INFO = ["Open Gate HD 24p FRONT-END test pack (a12u) = final pack 2026-12-22b with OpenGate7M3.mod a10 -> a12u.",
+        "Menu: Open Gate 3:2 -> HD Test +16 fixed | Full fixed | FE stock. XAVC S HD 24p at ON (6K OFF): +16 rows"
+        " and +208 rows with only the FE fields before the vertical scaler raised; +16 rows with FE record 12"
+        " stock. 4K 24p = R726.",
+        "a12t on the camera: +4, +12, +16 spare all repeat every second frame, same 5 damaged bottom rows."]
+if "--hd60" in sys.argv[1:]:
+    # a13t HD 60p test pack (build_opengate_7m3.py --hd60): same base, OpenGate7M3.mod a10 -> a13t
+    OUT = ROOT / "experimental" / "opengate_hd60"
+    VERSION = "opengate-hd60-a13t"
+    NEW = ROOT / "src" / "opengate_7m3" / "build_hd60" / NAME
+    NEW_SHA = "89bd5516847cb54c058029ea21a2f83d407b7a16c33cdbf91ab164c42752580d"  # a7mods-a13t HD 60p test
+    KEEP = KEEP + ["opengate_hdfront"]
+    INFO = ["Open Gate HD 60p test pack (a13t) = final pack 2026-12-22b with OpenGate7M3.mod a10 -> a13t.",
+            "Menu: Open Gate 3:2 -> HD60 Test +128 rows | Full P860 | Full P800. XAVC S HD 60p at ON (6K OFF): the a12u"
+            " front-end recipe (camera-tested at HD 24p) on timing rows 18 + 19; +128 rows at the stock transfer pace"
+            " (97.1 % of the 60p frame); +208 rows (3:2) at pace 860 (97.5 %) and 800 (90.7 %). 4K 24p = R726.",
+            "a12u on the camera (HD 24p, tripod): Full fixed squeeze 1.184, 0 repeated frames, clean bottom rows."]
 
 
 def sha(b):
@@ -77,7 +95,7 @@ def main():
         raise SystemExit(f"the final pack's {NAME} is missing or not a10")
     raw = NEW.read_bytes()
     if sha(raw) != NEW_SHA:
-        raise SystemExit(f"{NAME} {sha(raw)} is not the pinned a12u build {NEW_SHA}")
+        raise SystemExit(f"{NAME} {sha(raw)} is not the pinned test build {NEW_SHA}")
     entries[idx[0]] = (NAME, raw, entries[idx[0]][2])
 
     infos, spans = [], []
@@ -124,11 +142,7 @@ def main():
     if '"/tmp_bt/mods/og_camlog.txt"' not in runner:          # a11b/a12: the camera-log copy (diagnostic)
         runner = runner.replace(anchor, anchor + '    "/tmp_bt/mods/og_camlog.txt",\n')
     (OUT / "run_a7m3_ram_test.py").write_text(runner)
-    lines = ["Open Gate HD 24p FRONT-END test pack (a12u) = final pack 2026-12-22b with OpenGate7M3.mod a10 -> a12u.",
-             "Menu: Open Gate 3:2 -> HD Test +16 fixed | Full fixed | FE stock. XAVC S HD 24p at ON (6K OFF): +16 rows"
-             " and +208 rows with only the FE fields before the vertical scaler raised; +16 rows with FE record 12"
-             " stock. 4K 24p = R726.",
-             "a12t on the camera: +4, +12, +16 spare all repeat every second frame, same 5 damaged bottom rows.",
+    lines = INFO + [
              f"base: experimental/final_update_v2/MLV2.TAR {BASE_TAR_SHA}",
              f"MLV2.TAR  {len(tar)} B  {tsha}", f"libJit.so {len(lj)} B  {sha(lj)}", f"mods: {len(infos)}"]
     lines += [f"  {i['file']:22s} {i['display_name']:22s} {i['bytes']:7d} B  {i['sha256'][:16]}  hooks "

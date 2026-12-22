@@ -176,7 +176,15 @@
 #ifndef OG_ROWTEST
 #define OG_ROWTEST 0
 #endif
-#if OG_ROWTEST
+#ifndef OG_HD60
+#define OG_HD60 0      /* a13t: HD 60p test build (build_opengate_7m3.py --hd60, implies OG_ROWTEST) */
+#endif
+#if OG_HD60 && !OG_ROWTEST
+#error "OG_HD60 needs OG_ROWTEST"
+#endif
+#if OG_HD60
+#include "og_avcam_sites_hd60.h"      /* HD 60p test: +128 stock pace / full pace 860 / full pace 800 (--variants) */
+#elif OG_ROWTEST
 #include "og_avcam_sites_rowtest.h"   /* HD 24p row-size test: FHD +16 / +64 / +128 (generator --variants) */
 #else
 #include "og_avcam_sites.h"
@@ -186,7 +194,9 @@
 #ifndef OG_DEV_MENU
 #define OG_DEV_MENU 0
 #endif
-#if OG_ROWTEST
+#if OG_HD60
+#define OG_A7MODS_BUILD "a7mods-a13t"
+#elif OG_ROWTEST
 #define OG_A7MODS_BUILD "a7mods-a12u"
 #else
 #define OG_A7MODS_BUILD "a7mods-a12"
@@ -1317,6 +1327,18 @@ static int og_apply(int m, uintptr_t mpr_base, int mpr_ident) {
         lb_str(&l, " fhd row19=");
         if (r19) { lb_dec(&l, ld_w(r19, 4)); lb_ch(&l, ','); lb_dec(&l, ld_w(r19 + 4, 4)); } else lb_str(&l, "map_err");
         pg_drop(&g);
+#if OG_HD60
+        /* a13t: row 18 (HD 60p / 30p) twin and the two derived bytes the pace variants change (read only; their
+         * segments check the same stock values before any store) */
+        const volatile uint8_t *r18 = pg_at(&g, OG_T14_ROW18_PA);
+        lb_str(&l, " row18=");
+        if (r18) { lb_dec(&l, ld_w(r18, 4)); lb_ch(&l, ','); lb_dec(&l, ld_w(r18 + 4, 4)); } else lb_str(&l, "map_err");
+        pg_drop(&g);
+        const volatile uint8_t *dv = pg_at(&g, OG_DERIVED18_PA);
+        lb_str(&l, " drv18,19=");
+        if (dv) { lb_dec(&l, dv[0]); lb_ch(&l, ','); lb_dec(&l, dv[0x30]); } else lb_str(&l, "map_err");
+        pg_drop(&g);
+#endif
         lb_flush(&l);
     }
     if (og_lockouts(g.fd, 0, (uint32_t *)0, m == OG_MODE_R726 && ST->want6k) < 0) goto out;   /* a7mods change 3 */
@@ -1920,8 +1942,20 @@ static int og_rec_setting(uint32_t *fmt, uint32_t *fps) {
     *fmt = base ? cset_read_u8(base, CSET_ID_FORMAT) : CSET_UNKNOWN;
     *fps = base ? cset_read_u8(base, CSET_ID_FPS) : CSET_UNKNOWN;
     if (!base) return -1;
+#if OG_HD60
+    if (*fps == 0u && *fmt == 1u) return 3;       /* a13t: XAVC S HD 60p (HD 60p test build only) */
+#endif
     return *fps != 3u ? 0 : *fmt == 6u ? 1 : *fmt == 1u ? 2 : 0;
 }
+
+/* og_rec_setting value the FHD modes of this build need: 2 = XAVC S HD 24p, 3 = XAVC S HD 60p (a13t test build) */
+#if OG_HD60
+#define OG_FHD_SET 3
+#define OG_FHD_REFUSE " st=refused_record_setting (HD 60p test: set XAVC S HD, Record Setting 60p) nothing_written"
+#else
+#define OG_FHD_SET 2
+#define OG_FHD_REFUSE " st=refused_record_setting (FHD: set File Format XAVC S HD, Record Setting 24p) nothing_written"
+#endif
 
 /* a12: the public "Open Gate" entry always applies R726. XAVC S HD 24p at ON = the 6K path (6K 24p/30p ON: HD 24p
  * reads through the 4K 24p drive 0x1f that R726 changes); the lockout then requires 6K ON. FHD24 (a11, own HD
@@ -1933,7 +1967,7 @@ static int og_rec_setting(uint32_t *fmt, uint32_t *fps) {
  * (a12s: +0 / +16 D14 / CalcRC 3:2 only. a12t: +4 / +12 / +16 with 48 spare core lines.) */
 static int og_pick_format(void) {
     uint32_t fmt, fps;
-    if (og_rec_setting(&fmt, &fps) != 2) return OG_MODE_R726;
+    if (og_rec_setting(&fmt, &fps) != OG_FHD_SET) return OG_MODE_R726;   /* a13t: HD 60p in the HD 60p build */
     uint8_t r = ST->cfg[CFG_ROWS];
     return r == 0u ? OG_MODE_FHD2 : r == 1u ? OG_MODE_FHD : OG_MODE_FHD3;
 }
@@ -1950,15 +1984,17 @@ static int og_gate_setting(int m) {
     l.n = 0;
     uint32_t fmt, fps;
     int s = og_rec_setting(&fmt, &fps);
-    int ok = og_is_fhd(m) ? s == 2 : s == 1 || (s == 2 && ST->want6k);
+    int ok = og_is_fhd(m) ? s == OG_FHD_SET : s == 1 || (s == 2 && ST->want6k);
     lb_str(&l, " gate setting fmt="); lb_hex2(&l, fmt); lb_str(&l, " fps="); lb_hex2(&l, fps);
     int rc = -1;
     if (s < 0) lb_str(&l, " st=refused_setting_unreadable nothing_written");
     else if (!ok)
-        lb_str(&l, og_is_fhd(m) ? " st=refused_record_setting (FHD: set File Format XAVC S HD, Record Setting 24p)"
-                                      " nothing_written"
+        lb_str(&l, og_is_fhd(m) ? OG_FHD_REFUSE
                                     : " st=refused_record_setting (set XAVC S 4K 24p, or XAVC S HD 24p with 6K 24p/30p"
                                       " ON) nothing_written");
+#if OG_HD60
+    else if (s == 3) { lb_str(&l, " setting=hd60"); rc = 0; }
+#endif
     else { lb_str(&l, s == 2 ? (og_is_fhd(m) ? " setting=hd24" : " setting=hd24 via=6k") : " setting=4k24"); rc = 0; }
     lb_flush(&l);
     return rc;
@@ -1996,7 +2032,12 @@ static uint8_t og_read_s4k24(void) {
     if (!b) return 0u;
     if (ST->via6k && ST->six_lost) return 0u;      /* a12: 6K seen OFF: HD no longer goes through R726 */
     uint32_t want = og_is_fhd(ST->applied) || ST->via6k ? 1u : 6u;
-    return cset_read_u8(b, CSET_ID_FORMAT) == want && cset_read_u8(b, CSET_ID_FPS) == 3u ? 1u : 0u;
+#if OG_HD60
+    uint32_t fps = og_is_fhd(ST->applied) ? 0u : 3u;               /* a13t: the HD 60p variants tag 60p clips */
+#else
+    uint32_t fps = 3u;
+#endif
+    return cset_read_u8(b, CSET_ID_FORMAT) == want && cset_read_u8(b, CSET_ID_FPS) == fps ? 1u : 0u;
 }
 
 /* ON (from og_run, menu thread): cache the libbackup base and the setting for the tag hook. */
@@ -2538,6 +2579,11 @@ static void og_run_body(int on, int reason) {
         if (ST->via6k)
             log1(" NEXT: movie mode in XAVC S HD 24p only (6K path). Keep 6K 24p/30p ON while Open Gate is ON: Playback, "
                  "then Open Gate OFF before 6K OFF or any Record Setting change", "");
+#if OG_HD60
+        else if (og_is_fhd(mode))
+            log1(" NEXT: movie mode in XAVC S HD 60p only. HD 24p / 30p share these tables: before changing "
+                 "the Record Setting, Playback, then Open Gate OFF", "");
+#endif
         else if (og_is_fhd(mode))
             log1(" NEXT: movie mode in XAVC S HD 24p only. HD 30p / 60p / 120p share these tables: before changing "
                  "the Record Setting, Playback, then Open Gate OFF", "");

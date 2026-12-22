@@ -65,6 +65,14 @@ FE_R28 = 0x63E13618                             # FE record 28: record 12's clas
 DRV_4K, DRV_HD, DRV_LEN = 0x63E15610, 0x63E1579C, 0xC0
 ROM19 = 0x63E20F58 + 0x18 * 19                  # {455, 3300, 0, 910, 1154, 0}
 T14_19 = 0x64200008 + 0x78 * 19 + 0x60          # boot-built copy: H2 at +0x60, V2 at +0x64 (slot 28: 0x64200D88)
+# HD 60p test (drive 0x05): timing row 18 {455, 2640, 0, 910, 1154, 0} shares the transfer list with row 19, so a
+# 60p variant moves both rows. Boot-built twins at the same stride as row 19 (camera-proven); derived bytes
+# round(24 * H2 / 455) at 0x64201B6C - (28 - row) * 0x30 (upstream QEMU: rows 24, 25, 26, 28). Stock re-checked
+# on the camera before any store (segments below), like row 19.
+ROM18 = 0x63E20F58 + 0x18 * 18
+T14_18 = 0x64200008 + 0x78 * 18 + 0x60
+DERIVED = {18: 0x64201B6C - 10 * 0x30, 19: 0x64201B6C - 9 * 0x30}
+HMAX_HD, VMAX_60, P_HD = 455, 2640, 910
 REGLIST = {0x0012: 0x646F04D0, 0x002C: 0x646F0650, 0x002E: 0x646F0668,
            0x0728: 0x646F13B8, 0x0729: 0x646F13D0, 0x072A: 0x646F13E8, 0x072B: 0x646F1400, 0x0717: None}
 COL = 17
@@ -166,12 +174,17 @@ def fe_class(fw, o, quarter):
     raise SystemExit(f"FAIL: fe+{o:#x}: record 28 differs by {d}, neither before nor after the scaler")
 
 
-def plan_fhd(fw, units, x, keep_d14=False, test=False, vpad=0, fe_mode="r726"):
+def plan_fhd(fw, units, x, keep_d14=False, test=False, vpad=0, fe_mode="r726", period=None):
     """keep_d14: leave the defect-mask origin at stock (HD bisect test). test: allow x = 0 (HD bisect test only).
     vpad: extra core lines beyond the picture (timing row 19 V2 and the DFE transfer lines), HD margin test only.
     fe: "r726" = every FE field R726 changes (a11-a12t), "fix" = only the fields before the vertical scaler (a12u),
-    "stock" = FE record 12 untouched (a12u control)."""
+    "stock" = FE record 12 untouched (a12u control).
+    period: HD 60p test (drive 0x05, a13t): None = HD 24p only (row 19); else timing rows 18 and 19 both get +x lines
+    and transfer pace / H2 = period (910 = stock pace), with the derived bytes; busy <= 98 % of the 60p frame."""
     assert vpad == 0 or test
+    assert period is None or (test and 700 <= period <= P_HD)
+    per = P_HD if period is None else period
+    busy = None
     assert fe_mode in ("r726", "fix", "stock") and (fe_mode == "r726" or test)
     p = Plan(fw, x)
     if x % 4 or not (0 <= x if test else 0 < x) <= 208:
@@ -250,8 +263,8 @@ def plan_fhd(fw, units, x, keep_d14=False, test=False, vpad=0, fe_mode="r726"):
                 if not keep_d14:
                     p.words[hva] = [hv, (D14_ORIGIN << 16) | 0x0101, 4, 0, 0, nm]
             elif reg == 0xFC0A1520:                # transfer: hi period-1 (kept 909), lo lines
-                assert hv == (909 << 16 | 1153), hex(hv)
-                p.words[hva] = [hv, (909 << 16) | (1153 + x + vpad), 4, 0, NTSC, nm]
+                assert hv == ((P_HD - 1) << 16 | 1153), hex(hv)
+                p.words[hva] = [hv, ((per - 1) << 16) | (1153 + x + vpad), 4, 0, NTSC, nm]
             else:
                 for sh, s, t in halves(st, tg):
                     if s == t:
@@ -275,6 +288,19 @@ def plan_fhd(fw, units, x, keep_d14=False, test=False, vpad=0, fe_mode="r726"):
     assert 910 * (1154 + x + vpad) < 455 * 3300                   # core frame inside the 47.952 Hz sensor frame
     p.words[ROM19 + 0x10] = [1154, 1154 + x + vpad, 4, 0, NTSC, "fhd_timing_rom19"]
     p.words[T14_19 + 4] = [1154, 1154 + x + vpad, 4, 2, NTSC, "fhd_timing_rt19"]
+    if period is not None:                                        # HD 60p: row 18 too, and the pace on both rows
+        assert [fw.u32(ROM18 + 4 * i) for i in range(6)] == [HMAX_HD, VMAX_60, 0, P_HD, 1154, 0]
+        busy = per * (1154 + x + vpad) / (HMAX_HD * VMAX_60)
+        if busy > 0.98:
+            raise SystemExit(f"FAIL: 60p core frame {busy:.1%} busy (period {per}, {1154 + x + vpad} lines)")
+        p.words[ROM18 + 0x10] = [1154, 1154 + x + vpad, 4, 0, NTSC, "fhd_timing_rom18"]
+        p.words[T14_18 + 4] = [1154, 1154 + x + vpad, 4, 2, NTSC, "fhd_timing_rt18"]
+        if per != P_HD:
+            d0, d1 = round(24 * P_HD / HMAX_HD), round(24 * per / HMAX_HD)
+            for rom, t14, r in ((ROM18, T14_18, 18), (ROM19, T14_19, 19)):
+                p.words[rom + 0xC] = [P_HD, per, 4, 0, NTSC, f"fhd_timing_rom{r}"]
+                p.words[t14] = [P_HD, per, 4, 2, NTSC, f"fhd_timing_rt{r}"]
+                p.words[DERIVED[r]] = [d0, d1, 1, 3, NTSC, f"fhd_timing_derived{r}"]
 
     # --- sensor register list, column 17
     def col(reg):
@@ -295,7 +321,9 @@ def plan_fhd(fw, units, x, keep_d14=False, test=False, vpad=0, fe_mode="r726"):
     p.notes.append(f"sensor window A {a0}->{a1} B {b0}->{b1} c 4->{c}; "
                    + (f"FE step 4096->{step_new}" if fe_mode != "stock" else "FE step kept") + f"; rows +{x}"
                    + ("; D14 kept" if keep_d14 else "") + (f"; core V +{vpad} spare" if vpad else "")
-                   + {"r726": "", "fix": "; FE before-scaler fields only", "stock": "; FE record stock"}[fe_mode])
+                   + {"r726": "", "fix": "; FE before-scaler fields only", "stock": "; FE record stock"}[fe_mode]
+                   + (f"; HD 60p rows 18+19 pace {per} {busy:.1%} busy" if period is not None else ""))
+    p.hd60 = period is not None
     return p
 
 
@@ -326,18 +354,19 @@ def build(fw, units, segs, variants):
             assert test
             pv = TbbOnly()
         else:
-            m = re.fullmatch(r"(\d+)(d?)([fs]?)(?:v(\d+))?", spec)
+            m = re.fullmatch(r"(\d+)(d?)([fs]?)(?:v(\d+))?(?:p(\d+))?", spec)
             assert m, spec
             x = int(m.group(1))
             pv = plan_fhd(fw, base_units, x, keep_d14=bool(m.group(2)), test=test, vpad=int(m.group(4) or 0),
-                          fe_mode={"": "r726", "f": "fix", "s": "stock"}[m.group(3)])
+                          fe_mode={"": "r726", "f": "fix", "s": "stock"}[m.group(3)],
+                          period=int(m.group(5)) if m.group(5) else None)
         p = p if p and p.x >= pv.x else pv
         tag = "fhd_" if not test else f"fhd{bit:x}_"
         mine = []
         for va, (st, tg, wd, cls, sys_, name) in sorted(pv.words.items()):
             if st == tg:
                 continue
-            if cls != 2:
+            if cls not in (2, 3):                       # 2 / 3 = boot-built (zero in the file)
                 assert fw.u32(va) == st, hex(va)
             mine.append(dict(pa=va - PA_DELTA, stock=st, target=tg, width=wd, sys=sys_, modes=bit, cls=cls,
                              name=name.replace("fhd_", tag, 1) if name.startswith("fhd_") else tag + name))
@@ -368,13 +397,19 @@ def build(fw, units, segs, variants):
             blocks.append((khd, 12, f"fhd_dfe_{name}", 0))
     blocks.append((ROM19 + 0xC, 8, "fhd_timing_rom19", NTSC))
     blocks.append((T14_19, 8, "fhd_timing_rt19 (boot-built)", NTSC))
+    hd60 = any(getattr(v, "hd60", False) for v in variants_plans)
+    if hd60:                                                      # HD 60p test builds only
+        blocks.append((ROM18 + 0xC, 8, "fhd_timing_rom18", NTSC))
+        blocks.append((T14_18, 8, "fhd_timing_rt18 (boot-built)", NTSC))
+        for r in (18, 19):
+            blocks.append((DERIVED[r], 1, f"fhd_timing_derived{r} (boot-built)", NTSC))
     for va, ln, name, sys_ in blocks:
         pa = va - PA_DELTA
         while ln:
             part = min(ln, 0x1000 - (pa & 0xFFF))
             if "boot-built" in name:
-                data = struct.pack("<II", 910, 1154)
-                assert part == 8
+                data = struct.pack("<II", P_HD, 1154) if ln == 8 else bytes([round(24 * P_HD / HMAX_HD)])
+                assert part == ln
             else:
                 data = fw.raw(pa + PA_DELTA, part)
             segs.append(dict(pa=pa, fnv=fnv(data), len=part, sys=sys_, modes=BIT_ALL, name=name))
@@ -413,8 +448,10 @@ def render(base_text, units, segs, new_units, p, x, out_name="og_avcam_sites.h")
                   " * Do not edit by hand: change the generator and run it. */\n")
     else:
         banner = (f"/* {out_name}: generated by tools/opengate/gen_og_fhd.py --variants from og_avcam_sites_up.h\n"
-                  " * (upstream planner output, unchanged) + HD 24p row-size TEST variants (XAVC S HD 24p, 59.94 Hz only,\n"
-                  " * EXPERIMENTAL, row-test build only): "
+                  + (" * (upstream planner output, unchanged) + HD 60p TEST variants (XAVC S HD 60p, 59.94 Hz only,\n"
+                     if any(getattr(v, "hd60", False) for v in variants_plans) else
+                     " * (upstream planner output, unchanged) + HD 24p row-size TEST variants (XAVC S HD 24p, 59.94 Hz only,\n")
+                  + " * EXPERIMENTAL, row-test build only): "
                   + "; ".join(f"bit {v.bit:#x} {v.label} {v.n} units ({v.notes[0]})" for v in variants_plans)
                   + ".\n * Do not edit by hand: change the generator and run it. */\n")
     head = head.replace("#ifndef OG_AVCAM_SITES_H", banner + "#ifndef OG_AVCAM_SITES_H", 1)
@@ -423,6 +460,11 @@ def render(base_text, units, segs, new_units, p, x, out_name="og_avcam_sites.h")
              f"#define OG_T14_ROW19_PA {T14_19 - PA_DELTA:#010x}u\n#define OG_FHD_N_UNITS {v40.n}u\n")
     for v, k in ((v, k) for k, b in (("2", 0x400), ("3", 0x1000)) for v in variants_plans if v.bit == b):
         extra += f"#define OG_FHD{k}_BIT {v.bit:#x}u\n#define OG_FHD{k}_ROWS {v.x}u\n#define OG_FHD{k}_N_UNITS {v.n}u\n"
+    if any(getattr(v, "hd60", False) for v in variants_plans):
+        assert all(v.hd60 for v in variants_plans), "a 60p test build holds 60p variants only"
+        extra += (f"#define OG_HD60_TABLES 1\n#define OG_T14_ROW18_PA {T14_18 - PA_DELTA:#010x}u\n"
+                  f"#define OG_DERIVED18_PA {DERIVED[18] - PA_DELTA:#010x}u\n")
+        assert DERIVED[19] - DERIVED[18] == 0x30 and DERIVED[18] >> 12 == DERIVED[19] >> 12   # one page (mod log)
     if len(variants_plans) > 1:                  # test builds: log names (lb_mode), at most 6 characters
         for v, k in ((v, {0x40: "", 0x400: "2", 0x1000: "3"}[v.bit]) for v in variants_plans):
             assert v.label and len(v.label) <= 6 and v.label.isascii(), v.label
@@ -449,7 +491,7 @@ def main():
     ap.add_argument("--list", action="store_true", help="print every FHD24 unit")
     ap.add_argument("--variants", help="test builds: BIT:SPEC:LABEL,... (bits 0x40, 0x400, 0x1000; 0x40 required;"
                     " SPEC N rows, Nd rows with D14 kept, NdvM also M spare core lines, Nf / Ns FE before-scaler fields only /"
-                    " FE stock, tbb = CalcRC byte only)")
+                    " FE stock, tbb = CalcRC byte only, ...pP = HD 60p test with transfer pace P, 910 = stock pace)")
     ap.add_argument("--out", help="output header (default og_avcam_sites.h)")
     a = ap.parse_args()
     variants = [(BIT, str(a.rows), None)]
