@@ -41,6 +41,20 @@ Experimental, RAM-only Mod Loader v2 (`MLV2`) pack for the **Sony A7 III (`ILCE-
 
 Test footage: **23.976 fps, 197.19 Mbps, H.264 4:2:2 (10-bit coded from an 8-bit sensor/ISP source)**. The camera records a squeezed 3840 × 2160 file; the 3840 × 2560 result shown here is desqueezed in post, not a native 3840 × 2560 recording. The original clip is compressed H.264, not RAW video.
 
+### Open Gate 3:2 — LCD Desqueeze & Cinema HUD (December 22, 2026)
+
+| Open Gate recording — desqueezed live view | Open Gate 3:2 settings |
+|---|---|
+| <img src="docs/images/a7iii_opengate_desqueezed_live_rec.webp" alt="Sony A7 III recording in Open Gate with desqueezed rear LCD preview, red recording frame, yellow aspect guide and thirds grid" width="360"> | <img src="docs/images/a7iii_opengate_desqueeze_menu.webp" alt="Open Gate 3:2 menu showing Mod Status ON, LV Desqueeze Top and 3/2 File Tag On" width="360"> |
+| The rear LCD displays the expanded 3:2 composition while recording, with the Cinema HUD red REC border, aspect guide, rule-of-thirds grid and exposure information visible. | Open Gate enabled with LV Desqueeze set to **Top** and the **3/2 File Tag** enabled. The hotfix also supports Centred and Off preview options. |
+
+| Open Gate — XAVC S 4K 24p recording | Fn menu — 4:3 framing guide |
+|---|---|
+| <img src="docs/images/a7iii_opengate_4k24_cinema_hud.webp" alt="Active XAVC S 4K 24p recording on the A7 III with Cinema HUD red REC frame, yellow horizontal framing guide, thirds grid and stock shooting information" width="360"> | <img src="docs/images/a7iii_opengate_fn_4x3_guide.webp" alt="Movie Fn menu showing the 4:3 guide selected and its yellow framing outline over the live image" width="360"> |
+| Live 4K 24p recording with the red recording indicator, aspect guide, grid, audio meters and exposure settings on the same screen. | Select the **4:3 guide** directly from the movie Fn menu. The overlay lets you compose for a different delivery aspect ratio while using the Open Gate image area. |
+
+These are actual photos of the A7 III rear LCD during camera testing. The desqueeze changes the live-view presentation, and the guides are monitoring overlays rather than a change to the encoded video resolution. EVF and HDMI desqueeze are not supported in this release.
+
 ### False Color
 
 | False Color menu — S-Log3 palette and legend | Live false color exposure monitoring |
