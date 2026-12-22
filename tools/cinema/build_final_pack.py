@@ -6,7 +6,8 @@ Changes, all sha-pinned to builds that ran on the owner's camera:
   - FalseColor.mod  -> v2.12 (Off option, ON at pack load, Fn tile picks re-armed every render until shown)
   - CinemaHUD.mod   -> a19 (Fn tile mailbox: 14 Guides + Grid; 4:3 screen geometry; Open Gate squeezed /
                        desqueezed centred / desqueezed top geometry; solid thirds; ON at pack load)
-  - OpenGate7M3.mod -> a7mods-a9 (power-on repair at each Playback entry; LV Desqueeze Top | Centred | Off on the LCD)
+  - OpenGate7M3.mod -> a7mods-a10 (power-on repair at each Playback entry; LV Desqueeze Top | Centred | Off on the LCD,
+    a pick applies at once in Playback / a photo mode, else at the next Playback entry; camera a20 2026-12-22)
   - ArriCurves.mod  -> S-Cinetone from Sony's published graphs (camera run 2026-12-21; ARRI Classic unchanged)
   - FnTiles.mod added at the end (Drive Mode -> False Color, Flash Mode -> Guides, Wireless Flash -> Grid, movie only)
   - NoTvNag.mod ("Remove NTSC/PAL Banner") removed: the owner sees no banner after the pack loads even with it OFF, and
@@ -30,7 +31,7 @@ sys.path.insert(0, str(ROOT))
 import build_custom_pack as bcp  # noqa: E402
 
 OUT = ROOT / "experimental" / "final_update_v2"
-VERSION = "final-update-20261222"
+VERSION = "final-update-20261222b"
 FNT_TEST = ROOT / "experimental" / "fntiles_update"
 BASE = ROOT / "experimental" / "final_update"
 BASE_TAR_SHA = "eab022e2c911c4cfce109585407108c1d3bc2b2e14a6b7c5fec1350bbc1f5cdc"
@@ -43,7 +44,7 @@ REPLACE = {   # name: (build output, pinned sha, sha of the final build's copy)
                       "e21eaffef816f8240c438773ad45e4eba7be1e77772610d7940c2812adf92074",    # a19: top layout geometry (og 3)
                       "31c671641382f3a27820bce6b88467cdf9a0801a09c01c5fbb6a1e0cbe2a642b"),
     "OpenGate7M3.mod": (ROOT / "src" / "opengate_7m3" / "build" / "OpenGate7M3.mod",
-                        "051d8935e099aead5e7c5275c9c7d2b490d38fb598e2f5634ce555c2519e4e9a",  # a7mods-a9: LV Desqueeze Top site
+                        "3ad4f7f128dc65e651a19aa40f9cd800d4b272d31df607016d7de36a330a0ddb",  # a7mods-a10: LV Desqueeze pick applies at once
                         "7429210bf237daa7ce37c2c3a1c814c41609d899850284f8fc91928af2ec3499"),
     "ArriCurves.mod": (ROOT / "src" / "arri_curves" / "build" / "ArriCurves.mod",
                        "9996a4d1d4e4f00d047a7cc7b683f706eba5dd85844f61536dcef7fd8ab048d9",   # S-Cinetone measured (a12)
