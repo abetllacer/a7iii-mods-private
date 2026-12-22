@@ -1,0 +1,20 @@
+Final build 2026-12-22 (all 12 mods; Fn Tiles added, Remove NTSC/PAL Banner removed). See README.md.
+camera-verified: Fn Tiles (a11 icons, picks; a19), Cinema HUD a19 (14 Guides, Grid, Open Gate geometry), False Color v2.12 (a6), Open Gate a9 (R726, 3:2 tag, power-on repair a14, LV Desqueeze Top a19), Arri Curves S-Cinetone (a12), the rest as in the 2026-12-20 final build
+not seen on camera: Open Gate OFF with LV Desqueeze Top (the a19 run left it ON)
+removed: NoTvNag.mod (loader limit 12 mods)
+base: experimental/final_update/MLV2.TAR eab022e2c911c4cfce109585407108c1d3bc2b2e14a6b7c5fec1350bbc1f5cdc
+MLV2.TAR  389120 B  fa46d3ed7a84cb7f041ccfc140dd9ab5bb869d3b10647cb443e94e88f9100171
+libJit.so 17116 B  c7d0685bc664b550fc4e7ff9e5192c49721885cfbd32822b74177a06ae65b042
+mods: 12
+  Pro422Advanced.mod     Pro 422 Advanced          6220 B  39aac775fcbbf110  hooks []
+  CinemaHUD.mod          Cinema HUD                8332 B  e21eaffef816f824  hooks []
+  Face120p.mod           Face Track 120p           2848 B  9af3f91dc91a818c  hooks []
+  FilmSims3D.mod         Film Sims 3D            158844 B  f7e604d12a7a22e1  hooks ['0x06b23f9c']
+  RecipeLab.mod          Recipe Lab               10348 B  9896e093e3cd3047  hooks ['0x06b23f88']
+  ArriCurves.mod         Arri Curves               1972 B  9996a4d1d4e4f00d  hooks []
+  MenuTouchFull.mod      Full Touch Menu           5104 B  24ec76dc39f1908a  hooks ['0x068a6dd8', '0x068a6ee4']
+  Sixk2430.mod           6K 24p/30p                2200 B  462a18e66b3aaadb  hooks []
+  ModsTabLook.mod        Mods Tab Look             1996 B  d3c6cf786da79235  hooks ['0x06ad59fe']
+  OpenGate7M3.mod        Open Gate 3:2            53728 B  051d8935e099aead  hooks ['0x06562da4', '0x07e06914']
+  FalseColor.mod         False Color              13452 B  00bf3ad32ca0aa9f  hooks []
+  FnTiles.mod            Fn Tiles                 24296 B  3b665e15b9b68531  hooks ['0x063cdcc4', '0x06ad5a7c']
