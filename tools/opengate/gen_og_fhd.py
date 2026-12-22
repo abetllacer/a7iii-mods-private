@@ -149,8 +149,10 @@ class Plan:
         return v + self.x
 
 
-def plan_fhd(fw, units, x, keep_d14=False, test=False):
-    """keep_d14: leave the defect-mask origin at stock (HD bisect test). test: allow x = 0 (HD bisect test only)."""
+def plan_fhd(fw, units, x, keep_d14=False, test=False, vpad=0):
+    """keep_d14: leave the defect-mask origin at stock (HD bisect test). test: allow x = 0 (HD bisect test only).
+    vpad: extra core lines beyond the picture (timing row 19 V2 and the DFE transfer lines), HD margin test only."""
+    assert vpad == 0 or test
     p = Plan(fw, x)
     if x % 4 or not (0 <= x if test else 0 < x) <= 208:
         raise SystemExit("FAIL: --rows must be a multiple of 4 in 4..208 (quarter fields, sensor start >= 59)")
@@ -225,7 +227,7 @@ def plan_fhd(fw, units, x, keep_d14=False, test=False):
                     p.words[hva] = [hv, (D14_ORIGIN << 16) | 0x0101, 4, 0, 0, nm]
             elif reg == 0xFC0A1520:                # transfer: hi period-1 (kept 909), lo lines
                 assert hv == (909 << 16 | 1153), hex(hv)
-                p.words[hva] = [hv, (909 << 16) | (1153 + x), 4, 0, NTSC, nm]
+                p.words[hva] = [hv, (909 << 16) | (1153 + x + vpad), 4, 0, NTSC, nm]
             else:
                 for sh, s, t in halves(st, tg):
                     if s == t:
@@ -234,7 +236,9 @@ def plan_fhd(fw, units, x, keep_d14=False, test=False):
                         raise SystemExit(f"FAIL: {name} {reg:#x}: R726 delta {t - s}")
                     w = p.words.get(hva)
                     cur = (w[1] if w else hv) >> sh & 0xFFFF
-                    p.set_half(hva, sh, p.line(cur, f"{name} {reg:#x}"), nm, 0, NTSC if name == "trs" else 0)
+                    # 0xFC0A1564 hi = the transfer line count of 0xFC0A1520 lo (R726 moves both alike): spare too
+                    pad = vpad if reg == 0xFC0A1564 and sh == 16 else 0
+                    p.set_half(hva, sh, p.line(cur, f"{name} {reg:#x}") + pad, nm, 0, NTSC if name == "trs" else 0)
             lines_hd.setdefault(name, []).append(reg)
     for k4, (khd, name) in PORTS.items():
         if khd is None:
@@ -244,8 +248,9 @@ def plan_fhd(fw, units, x, keep_d14=False, test=False):
 
     # --- timing row 19 V2 (ROM + boot-built copy), H2 kept
     assert [fw.u32(ROM19 + 4 * i) for i in range(6)] == [455, 3300, 0, 910, 1154, 0]
-    p.words[ROM19 + 0x10] = [1154, 1154 + x, 4, 0, NTSC, "fhd_timing_rom19"]
-    p.words[T14_19 + 4] = [1154, 1154 + x, 4, 2, NTSC, "fhd_timing_rt19"]
+    assert 910 * (1154 + x + vpad) < 455 * 3300                   # core frame inside the 47.952 Hz sensor frame
+    p.words[ROM19 + 0x10] = [1154, 1154 + x + vpad, 4, 0, NTSC, "fhd_timing_rom19"]
+    p.words[T14_19 + 4] = [1154, 1154 + x + vpad, 4, 2, NTSC, "fhd_timing_rt19"]
 
     # --- sensor register list, column 17
     def col(reg):
@@ -264,7 +269,7 @@ def plan_fhd(fw, units, x, keep_d14=False, test=False):
         if v != stock[r]:
             p.set_byte(col(r), v, "fhd_reglist", 1)
     p.notes.append(f"sensor window A {a0}->{a1} B {b0}->{b1} c 4->{c}; FE step 4096->{step_new}; rows +{x}"
-                   + ("; D14 kept" if keep_d14 else ""))
+                   + ("; D14 kept" if keep_d14 else "") + (f"; core V +{vpad} spare" if vpad else ""))
     return p
 
 
@@ -295,8 +300,10 @@ def build(fw, units, segs, variants):
             assert test
             pv = TbbOnly()
         else:
-            x = int(spec.rstrip("d"))
-            pv = plan_fhd(fw, base_units, x, keep_d14=spec.endswith("d"), test=test)
+            m = re.fullmatch(r"(\d+)(d?)(?:v(\d+))?", spec)
+            assert m, spec
+            x = int(m.group(1))
+            pv = plan_fhd(fw, base_units, x, keep_d14=bool(m.group(2)), test=test, vpad=int(m.group(3) or 0))
         p = p if p and p.x >= pv.x else pv
         tag = "fhd_" if not test else f"fhd{bit:x}_"
         mine = []
@@ -414,7 +421,7 @@ def main():
     ap.add_argument("--check", action="store_true")
     ap.add_argument("--list", action="store_true", help="print every FHD24 unit")
     ap.add_argument("--variants", help="test builds: BIT:SPEC:LABEL,... (bits 0x40, 0x400, 0x1000; 0x40 required;"
-                    " SPEC N rows, Nd rows with D14 kept, tbb = CalcRC byte only)")
+                    " SPEC N rows, Nd rows with D14 kept, NdvM also M spare core lines, tbb = CalcRC byte only)")
     ap.add_argument("--out", help="output header (default og_avcam_sites.h)")
     a = ap.parse_args()
     variants = [(BIT, str(a.rows), None)]

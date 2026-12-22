@@ -1,4 +1,21 @@
-# Open Gate HD 24p bisect test — TEST pack (Open Gate a12s, NOT camera-tested)
+# Open Gate HD 24p bisect test — TEST pack (Open Gate a12s, camera-tested 2026-12-22)
+
+## Camera result (2026-12-22, logs `camera_logs/20261222_225530`)
+
+All three applied and restored cleanly (HD0 2 bytes, HD16s 108 bytes, RC32 1 byte, every restore err=0).
+
+| HD Test | Clip | Frames | Repeated frames | You saw |
+|---|---|---|---|---|
+| +0 | C0055 | 216 | 0 % | fine |
+| +16 D14 | C0056 | 396 | **50 %** (every second frame) | — |
+| 3:2 only | C0057 | 156 | 0 % | fine in live view and recording |
+
+(C0054, 24 frames, is a short extra clip, 0 % repeats. Repeats are counted as frame-to-frame changes near zero.)
+
+**Verdict:** the defect-mask origin guess and the CalcRC 3:2 byte are both innocent. The break comes from the
+height changes themselves: any extra rows on the HD 24p drive repeat every second frame, with the defect-mask
+origin at stock too. Follow-up: the margin test `../opengate_hdmargin/` (a12t).
+
 
 Test pack only, never the final pack. It is the final pack 2026-12-22b with one change: `OpenGate7M3.mod`
 a10 → **a7mods-a12s**, the HD test build.

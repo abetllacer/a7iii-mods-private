@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""Unicorn tests of the a12s HD BISECT test build (build_rowtest/OpenGate7M3.mod, build_opengate_7m3.py --rowtest).
+"""Unicorn tests of the HD 24p TEST build (build_rowtest/OpenGate7M3.mod, build_opengate_7m3.py --rowtest), a12t.
 
-The test build adds a third menu item, "HD Test" (+0 | +16 D14 | 3:2 only). With XAVC S HD 24p at ON (6K OFF) Open
-Gate applies one variant (tables og_avcam_sites_rowtest.h from gen_og_fhd.py --variants): "+0" = the defect-mask
-origin guess + the CalcRC 3:2 byte, "+16 D14" = +16 rows with the origin kept at stock, "3:2 only" = the CalcRC byte
-alone. With XAVC S 4K 24p it applies R726 as in the public build. Never packaged in the final pack.
-Uses the harness of test_opengate_7m3_unicorn.py (same environment variables) with this build's module and symbols.
+The test build adds a third menu item, "HD Test" (+4 | +12 | +16 spare). With XAVC S HD 24p at ON (6K OFF) Open Gate
+applies one variant (tables og_avcam_sites_rowtest.h from gen_og_fhd.py --variants): +4 rows, +12 rows, or +16 rows
+with 48 spare core lines (timing row 19 V2 and the DFE transfer pair 0xFC0A1520 / 0xFC0A1564); the defect-mask origin
+stays stock in all three. With XAVC S 4K 24p it applies R726 as in the public build. Never packaged in the final pack.
 """
 import json
 import re
@@ -27,7 +26,8 @@ SITES = [dict(pa=int(a, 16), stock=int(b, 16), target=int(c, 16), width=int(w), 
               cls=int(k), name=n.strip())
          for a, b, c, w, s_, m, k, n in re.findall(t._UNIT_RE, (HERE / "og_avcam_sites_rowtest.h").read_text())]
 # menu index -> (mode bit, rows, log name, own units)
-VARIANTS = {0: (0x400, 0, "HD0", 1), 1: (0x40, 16, "HD16s", 105), 2: (0x1000, 0, "RC32", 0)}
+VARIANTS = {0: (0x400, 4, "HD4", 105), 1: (0x40, 12, "HD12", 105), 2: (0x1000, 16, "HD16v", 105)}
+SPARE = {0: 0, 1: 0, 2: 48}
 D14_PA = 0x03E1A39C                     # DFE img0 list word of 0xFC0A1D14 (stock 0x006A0101)
 FHD_ALL = 0x400 | 0x1000 | 0x40
 
@@ -57,16 +57,16 @@ def on(vm, rows, dsq=2):
 class TestRowTestBuild(unittest.TestCase):
     def test_generated_table_is_current(self):
         r = subprocess.run([sys.executable, str(t.GEN), "--check", "--variants",
-                            "0x400:0:HD0,0x40:16d:HD16s,0x1000:tbb:RC32",
+                            "0x400:4d:HD4,0x40:12d:HD12,0x1000:16dv48:HD16v",
                             "--out", "og_avcam_sites_rowtest.h"], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
     def test_menu_and_build_tag(self):
         blob = t.MOD.read_bytes()
         self.assertIn(b"HD Test", blob)
-        for opt in (b"+0", b"+16 D14", b"3:2 only"):
+        for opt in (b"+4", b"+12", b"+16 spare"):
             self.assertIn(opt, blob)
-        self.assertIn(b"a7mods-a12s", blob)
+        self.assertIn(b"a7mods-a12t", blob)
         self.assertNotIn(b"og_test_build", blob)
 
     def test_table(self):
@@ -92,12 +92,17 @@ class TestRowTestBuild(unittest.TestCase):
                                 self.assertFalse(v["pa"] < u["pa"] + u["width"] and u["pa"] < v["pa"] + v["width"],
                                                  f"{u['name']} overlaps {v['name']}")
                 own[idx] = {u["pa"]: u for u in us if u["cls"] != 5}
-        self.assertEqual(list(own[0]), [D14_PA])                          # +0: the origin guess only
-        self.assertEqual((own[0][D14_PA]["stock"], own[0][D14_PA]["target"]), (0x006A0101, 0x00000101))
-        self.assertNotIn(D14_PA, own[1])                                  # +16 D14: origin kept at stock
-        self.assertEqual(own[2], {})                                      # 3:2 only: no own unit
-        # +16 D14 = the a12r +16 variant minus the origin word (a12r +16 had 106 units)
-        self.assertEqual(len(own[1]), 105)
+        for idx in VARIANTS:
+            self.assertNotIn(D14_PA, own[idx])                            # origin kept at stock everywhere
+            self.assertEqual(set(own[idx]), set(own[2]))                  # same sites, different values
+        rows = {idx: VARIANTS[idx][1] for idx in VARIANTS}
+        for idx in VARIANTS:                                              # core frame / transfer pair follow
+            v2 = 1154 + rows[idx] + SPARE[idx]
+            self.assertEqual(own[idx][0x03E21130]["target"], v2)           # ROM timing row 19 V2
+            self.assertEqual(own[idx][0x04200954]["target"], v2)           # boot-built copy
+            self.assertEqual(own[idx][0x03E1C24C]["target"], 909 << 16 | (v2 - 1))   # 0xFC0A1520
+            self.assertEqual(own[idx][0x03E1C2C4]["target"], (v2 - 1) << 16)         # 0xFC0A1564
+            self.assertEqual(own[idx][0x03E0E218]["target"] >> 16, 0x47A + rows[idx])   # FE height: rows only
         # everything else in the table is the public one
         pub = [u for u in t.SITES if not u["modes"] & 0x40]
         mine = [dict(u, modes=u["modes"] & ~FHD_ALL) for u in SITES if u["modes"] & ~FHD_ALL]
@@ -112,7 +117,7 @@ class TestRowTestBuild(unittest.TestCase):
                 vm = Cam(img, fmt=1, fps=3, stills=False, pb=1)
                 log = on(vm, idx)
                 self.assertIn(f"OG_ON rsn=1 mode={name} ", log)
-                self.assertIn(" build=a7mods-a12s", log)
+                self.assertIn(" build=a7mods-a12t", log)
                 self.assertIn(" setting=hd24", log)
                 self.assertNotIn("via=6k", log)
                 self.assertIn(" fhd row19=910,1154", log)
@@ -133,32 +138,22 @@ class TestRowTestBuild(unittest.TestCase):
         self.assertIn(" st=ok", on(vm, 0))
         log = on(vm, 1)                                                  # HD Test changed, Open Gate ON again
         self.assertIn(f"units restored={len(units_of(0x400))} stock=0 skipped=0 err=0", log)
-        self.assertIn(" mode=HD16s ", log)
+        self.assertIn(" mode=HD12 ", log)
         self.assertIn(" st=ok", log)
         self.assertTrue(img == expected(0x40))
         log = on(vm, 1)
         self.assertIn(" st=ok_unchanged", log)
         log = on(vm, 2)
-        self.assertIn(" mode=RC32 ", log)
+        self.assertIn(" mode=HD16v ", log)
         self.assertIn(" st=ok", log)
         self.assertTrue(img == expected(0x1000))
-
-    def test_rc32_writes_only_the_calcrc_byte(self):
-        img = up.stock_image()
-        vm = Cam(img, fmt=1, fps=3, stills=False, pb=1)
-        self.assertIn(" st=ok", on(vm, 2))
-        want = up.stock_image()
-        o = 0x035D6432 - PA0
-        self.assertEqual(want[o], 0x14)
-        want[o] = 0x0E
-        self.assertTrue(img == want, up.first_diff(bytes(img), bytes(want)))
 
     def test_leftovers_of_another_variant_refuse(self):
         img = expected(0x40)                                             # +16 D14 bytes left, fresh mod state
         snap = bytes(img)
         vm = Cam(img, fmt=1, fps=3, stills=False, pb=1)
         log = on(vm, 0)
-        self.assertIn(" mode=HD0 ", log)
+        self.assertIn(" mode=HD4 ", log)
         self.assertNotIn(" st=ok", log)
         self.assertEqual(bytes(img), snap)
 
@@ -176,7 +171,7 @@ class TestRowTestBuild(unittest.TestCase):
         snap = bytes(img)
         vm = Cam(img, fmt=1, fps=3)
         log = on(vm, 0)
-        self.assertIn(" mode=HD0 ", log)
+        self.assertIn(" mode=HD4 ", log)
         self.assertIn(" lockout sixk=on f120=stock g3c=00 guard_ro=00 st=refused_6k_on", log)
         self.assertEqual(bytes(img), snap)
 
