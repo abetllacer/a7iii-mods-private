@@ -1,6 +1,18 @@
 # Open Gate HD 24p front-end test — TEST pack (Open Gate a12u, camera-tested 2026-12-22)
 
-## Camera result (2026-12-22, logs `camera_logs/20261222_232428`) — SMOOTH, but no squeeze
+## Tripod result (2026-12-22, clips C0067 stock / C0068 Full fixed) — SQUEEZE WORKS
+
+**Correction to the handheld verdict below: Full fixed IS squeezed.** On a tripod, the Full fixed clip matches
+the stock clip at a vertical scale of **1.184** (expected 1344/1136 = 1.183), horizontal 1.000, centre offset
+8 rows; match error 3.3 against 158 with no scaling. That is the full sensor height (about 4038 of 4000 sensor
+rows) in a 1080p frame, desqueeze 1.185 = 16:9 -> 3:2. The handheld TV measurement was thrown off by
+perspective.
+
+- C0068: High, 1920x1080, 23.976p, 216 frames, **0 repeated frames**, bottom rows clean.
+- Logs could not be fetched (USB did not answer); the clips are the evidence.
+- So **1080p 24p Open Gate works on Sony's own HD 24p drive**, without the 6K mode.
+
+## Camera result (2026-12-22, logs `camera_logs/20261222_232428`) — SMOOTH (handheld squeeze check was wrong)
 
 All three applied and restored cleanly (HD16f 80 units / 82 bytes, HD208f 85 / 163, FEstk 41 / 43; every restore
 err=0). You saw a clean live view in all three.
@@ -16,7 +28,7 @@ Sony's log copy has **no** `Lost CAMOUT_V` line, the first clean log on the HD d
 **The front-end fix works:** the 26 after-scaler fields were the cause of every repeated frame and the damaged
 bottom rows in a11-a12t.
 
-**But Full fixed is not squeezed.** The 16:9 TV in the shot (handheld) measures width/height about 1.86 in C0062
+**(Wrong, see the tripod result above.) Handheld, Full fixed looked not squeezed.** The 16:9 TV in the shot (handheld) measures width/height about 1.86 in C0062
 and 1.89 in C0063; a 0.845 vertical squeeze would give about 2.2. The front end most likely kept rows 1:1 and
 dropped the extra rows: its vertical step (4846) is not applied on the HD drive. Record 28 shows that this
 record class can scale vertically, so something else on the HD path (another field, the drive descriptor or the
