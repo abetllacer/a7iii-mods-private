@@ -19,7 +19,8 @@
 #define FNT_MBOX_MAGIC   0x31544e46u   /* "FNT1" */
 #define FNT_TILE_FC      0u            /* Drive Mode tile in movie mode */
 #define FNT_TILE_GUIDES  1u            /* Flash Mode tile in movie mode */
-#define FNT_NTILE        4u            /* 2 used; Wireless Flash kept for a future mod */
+#define FNT_TILE_GRID    2u            /* Wireless Flash tile in movie mode (Cinema HUD rule of thirds) */
+#define FNT_NTILE        4u            /* 3 used */
 
 struct fnt_tile_fns {
     uint32_t get;   /* int (*)(void), Thumb bit set; 0 = owning mod is OFF */

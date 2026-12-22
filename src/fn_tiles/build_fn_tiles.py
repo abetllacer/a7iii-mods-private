@@ -142,7 +142,7 @@ def main():
         cmd += ["--data-symbol", d]
     meta = json.loads(run(cmd, cwd=BIONZ_ROOT))
     relocs = meta.get("reloc_words", [])
-    assert len(relocs) == 21, f"expected 21 relocated words (20 API + 1 trampoline), got {len(relocs)}: {relocs}"
+    assert len(relocs) == 23, f"expected 23 relocated words (22 API + 1 trampoline), got {len(relocs)}: {relocs}"
     assert meta.get("hooks") == 2, meta.get("hooks")
     syms = symbols(elf_out)
     missing = [e for e in EXPORTS if e not in syms]

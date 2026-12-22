@@ -2,9 +2,10 @@
  *
  * In movie mode the Fn menu's Drive Mode tile becomes "False Color" (Off / Rec709 / S-Log3 / Atomos / Skin) and the
  * Flash Mode tile becomes "Guides" (Off / 1:1 / 4:5 / 9:16 / 16:9+9:16 / 16:9+4:5 / 16:9+1:1; a12 added the
- * last three), with Sony's own tile look, title text and icons. In
- * every other mode both tiles are Sony's, unchanged. The MODS menu stays the master switch: a tile is grey while its
- * mod (False Color, Cinema HUD) is OFF there. Wireless Flash (list position 65) is kept for a future tile.
+ * last three; a15 added Sony's aspect markers 4:3 / 13:9 / 14:9 / 15:9 / 1.66:1 / 1.85:1 / 2.35:1), and the Wireless
+ * Flash tile becomes "Grid" (Off / Thirds, a15), with Sony's own tile look, title text and icons. In every other mode
+ * the tiles are Sony's, unchanged. The MODS menu stays the master switch: a tile is grey while its mod (False Color,
+ * Cinema HUD) is OFF there.
  *
  * How (docs/FN_MENU_RESEARCH.md sections 8-10):
  *  - Sony's Fn menu (viewUnified4, loaded by Sony's view manager and never unloaded) reads its tiles from a static
@@ -42,7 +43,7 @@
 
 enum { A_GE, A_ISMOVIE, A_DLOPEN, A_DLSYM, A_TEXTDIRECT, A_IDX, A_TBASE, A_CC_VT, A_CC_INIT, A_PROPS_DRIVE,
        A_PROPS_FLASH, A_ITEM_DRIVE, A_ITEM_FLASH, A_MGR_OBJ, A_MGR_VT, A_MGR_GET, A_SETTEXT, A_ICONFN, A_VT_DRIVE,
-       A_VT_FLASH, A_N };
+       A_VT_FLASH, A_PROPS_WFL, A_ITEM_WFL, A_N };
 extern const uint32_t fnt_api[A_N] __attribute__((visibility("hidden")));
 extern uint8_t __smod_bss[] __attribute__((visibility("hidden")));
 
@@ -51,24 +52,34 @@ struct fnt_bss { uint32_t page; uint32_t texts; uint32_t icons; uint32_t err; ui
 #define DATA(page) ((volatile struct fnt_data *)(uintptr_t)((page) + FNT_DATA_OFF))
 
 /* Text, '\0'-separated (no pointer tables: they would need absolute relocations). */
-static const char STRTAB[] = "False Color\0Guides\0False Color display (MODS)\0Social guides (MODS)\0"
+static const char STRTAB[] = "False Color\0Guides\0False Color display (MODS)\0Frame guides (MODS)\0"
                              "Off\0Rec709\0S-Log3\0Atomos\0Skin\0" "1:1\0" "4:5\0" "9:16\0"
-                             "16:9+9:16\0" "16:9+4:5\0" "16:9+1:1";
+                             "16:9+9:16\0" "16:9+4:5\0" "16:9+1:1\0"
+                             "4:3\0" "13:9\0" "14:9\0" "15:9\0" "1.66:1\0" "1.85:1\0" "2.35:1\0"
+                             "Grid\0Rule of thirds (MODS)\0Thirds";
 enum { S_FC, S_GUIDES, S_FC_HELP, S_GUIDES_HELP, S_OFF, S_709, S_SL3, S_ATM, S_SKIN, S_11, S_45, S_916,
-       S_C916, S_C45, S_C11, S_N };
+       S_C916, S_C45, S_C11, S_43, S_139, S_149, S_159, S_166, S_185, S_235, S_GRID, S_GRID_HELP, S_THIRDS, S_N };
 _Static_assert(S_N <= FNT_NSTR, "strings");
 
-#define FNT_MAXOPT 7u   /* options per tile, Off included (Cinema HUD's CG_SOCIAL_N) */
+#define FNT_MAXOPT 14u  /* options per tile, Off included (Cinema HUD's CG_SOCIAL_N) */
+#define NTILES     3u
 struct tile_def {
     uint8_t mbox_tile, pos, api_props, api_item, api_vt, str_title, str_help, nopt;
     uint8_t opt_str[FNT_MAXOPT], opt_icon[FNT_MAXOPT];
 };
-static const struct tile_def TILES[2] = {
+/* Wireless Flash's item is a plain CmnViewSettingNode (CautionConfig .init 0x7bb84c calls the base constructor), so
+ * its class table is _ZTV18CmnViewSettingNode itself. */
+static const struct tile_def TILES[NTILES] = {
     { FNT_TILE_FC, FNT_POS_DRIVE, A_PROPS_DRIVE, A_ITEM_DRIVE, A_VT_DRIVE, S_FC, S_FC_HELP, 5u,
       { S_OFF, S_709, S_SL3, S_ATM, S_SKIN }, { 0u, 1u, 2u, 3u, 4u } },
-    { FNT_TILE_GUIDES, FNT_POS_FLASH, A_PROPS_FLASH, A_ITEM_FLASH, A_VT_FLASH, S_GUIDES, S_GUIDES_HELP, 7u,
-      { S_OFF, S_11, S_45, S_916, S_C916, S_C45, S_C11 }, { 5u, 6u, 7u, 8u, 9u, 10u, 11u } },
+    { FNT_TILE_GUIDES, FNT_POS_FLASH, A_PROPS_FLASH, A_ITEM_FLASH, A_VT_FLASH, S_GUIDES, S_GUIDES_HELP, 14u,
+      { S_OFF, S_11, S_45, S_916, S_C916, S_C45, S_C11, S_43, S_139, S_149, S_159, S_166, S_185, S_235 },
+      { 5u, 6u, 7u, 8u, 9u, 10u, 11u, 12u, 13u, 14u, 15u, 16u, 17u, 18u } },
+    { FNT_TILE_GRID, FNT_POS_WFLASH, A_PROPS_WFL, A_ITEM_WFL, A_CC_VT, S_GRID, S_GRID_HELP, 2u,
+      { S_OFF, S_THIRDS }, { 19u, 20u } },
 };
+_Static_assert(NTILES <= FNT_NSLOT && NTILES <= FNT_NTILE, "tiles");
+_Static_assert(FNT_NICON == 21u, "icons: 5 False Color + 14 Guides + 2 Grid");
 
 static inline uint32_t rd32(uint32_t a) { return *(const volatile uint32_t *)(uintptr_t)a; }
 static inline void wr32(uint32_t a, uint32_t v) { *(volatile uint32_t *)(uintptr_t)a = v; }
@@ -305,8 +316,8 @@ static void fnt_on(void)
     if (rd32(mgr) != mgr_vt + 8u) { fnt_fail(0x03u, rd32(mgr)); return; }
     /* Drive Mode and Flash Mode are subclasses (CmnViewSettingNodeDriveMode / ...FlashMode) that only replace the
      * destructors and clone(); every other slot is the base class's, so initSettingNode (+8) must be Sony's. */
-    uint32_t item_vptr[2];
-    for (uint32_t t = 0u; t < 2u; t++) {
+    uint32_t item_vptr[NTILES];
+    for (uint32_t t = 0u; t < NTILES; t++) {
         uint32_t item = fnt_api[TILES[t].api_item], props = fnt_api[TILES[t].api_props];
         item_vptr[t] = fnt_api[TILES[t].api_vt] + 8u;
         if (rd32(item_vptr[t] + 8u) != fnt_api[A_CC_INIT] || rd32(item_vptr[t] + 0x0cu) != rd32(base_vptr + 0x0cu)) {
@@ -335,8 +346,8 @@ static void fnt_on(void)
         fnt_fail(0x13u, rd32(root + 8u));
         return;
     }
-    uint32_t word[2], cur[2];
-    for (uint32_t t = 0u; t < 2u; t++) {
+    uint32_t word[NTILES], cur[NTILES];
+    for (uint32_t t = 0u; t < NTILES; t++) {
         word[t] = list + 4u * TILES[t].pos;
         cur[t] = rd32(word[t]);
         if (!is_sony(cur[t], item_vptr[t], fnt_api[TILES[t].api_props])) {
@@ -367,7 +378,9 @@ static void fnt_on(void)
         DATA(page)->icon_len = 0u;
     }
     volatile struct fnt_data *d = DATA(page);
-    uint32_t icons = d->magic == FNT_PAGE_MAGIC ? d->icons : 0u;
+    /* a15: icons from an earlier ON are reused only if they are this build's set (same version and size) */
+    uint32_t icons = (d->magic == FNT_PAGE_MAGIC && d->version == FNT_VERSION && d->icon_len == ICON_MAP_LEN) ?
+                     d->icons : 0u;
     for (uint32_t i = 0u; i < FNT_PAGE_SIZE; i += 4u) wr32(page + i, 0u);
     for (uint32_t i = 0u; i < FNT_BLOB_LEN; i++) *(volatile uint8_t *)(uintptr_t)(page + FNT_BLOB_OFF + i) = FNT_BLOB_BIN[i];
     if (!icons) icons = icons_build();
@@ -377,9 +390,9 @@ static void fnt_on(void)
 
     struct heap h = { page, FNT_HEAP_OFF };
     uint32_t root_vt = put_copy(&h, cc_vt, CC_VT_LEN), mgr_vtc = put_copy(&h, mgr_vt, MGR_VT_LEN);
-    uint32_t item[2] = { 0u, 0u };
+    uint32_t item[NTILES] = { 0u };
     int ok = root_vt && mgr_vtc && put_strings(&h, d);
-    for (uint32_t t = 0u; ok && t < 2u; t++) ok = (item[t] = put_tile(&h, t, base_vptr)) != 0u;
+    for (uint32_t t = 0u; ok && t < NTILES; t++) ok = (item[t] = put_tile(&h, t, base_vptr)) != 0u;
     if (!ok) { fnt_fail(0x22u, h.top); return; }
     wr32(root_vt + 8u + 0x08u, (page + FNT_E_ROOT_INIT) | 1u);
     wr32(mgr_vtc + 8u + 0x0cu, (page + FNT_E_GET) | 1u);
@@ -394,7 +407,7 @@ static void fnt_on(void)
     d->base_init = fnt_api[A_CC_INIT];
     d->base_vptr = base_vptr;
     d->proc_base = FNT_PROC_BASE;
-    d->ntile = 2u;
+    d->ntile = NTILES;
     d->mgr_orig[0] = rd32(mgr_vt + 8u + 0x0cu);
     d->mgr_orig[1] = rd32(mgr_vt + 8u + 0x24u);
     d->mgr_orig[2] = rd32(mgr_vt + 8u + 0x2cu);
@@ -407,7 +420,7 @@ static void fnt_on(void)
     d->mgr = mgr;
     d->mgr_vptr_orig = mgr_vt + 8u;
     d->mgr_vptr_ours = mgr_vtc + 8u;
-    for (uint32_t t = 0u; t < 2u; t++) {
+    for (uint32_t t = 0u; t < NTILES; t++) {
         d->slot[t].word = word[t];
         d->slot[t].ours = item[t];
         d->slot[t].sony = cur[t];
@@ -415,7 +428,7 @@ static void fnt_on(void)
         d->slot[t].vptr = item_vptr[t];
         d->nopt[t] = TILES[t].nopt;
     }
-    d->nslot = 2u;
+    d->nslot = NTILES;
     d->state = FNT_STATE_IDLE;
     __sync_synchronize();
     d->magic = FNT_PAGE_MAGIC;

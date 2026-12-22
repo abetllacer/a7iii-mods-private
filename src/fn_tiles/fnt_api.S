@@ -28,6 +28,8 @@ fnt_api:
     .word 0x06ad5a7c   /* [17] libObj +0x815a7c icon record by index (hooked, address for the log)           */
     .word 0x1574c538   /* [18] CC +0x952538 _ZTV27CmnViewSettingNodeDriveMode (Drive Mode item's class)        */
     .word 0x1572ad28   /* [19] CC +0x930d28 _ZTV27CmnViewSettingNodeFlashMode (Flash Mode item's class)        */
+    .word 0x157d2f50   /* [20] CC +0x9d8f50 properties object of cmnViewSettingNodeRootWirelessFlash (.bss)   */
+    .word 0x1586cfa8   /* [21] CC +0xa72fa8 cmnViewSettingNodeRootWirelessFlash (.bss; class = [7])           */
 
 /* Original first 12 bytes of GEN_Label::setText(unsigned) (libObj +0x10dcc4), then back to +0x10dcd0. The flags of
  * "cmp r3, r1" reach the "beq" at +0x10dcd4: add r7,sp,#0 and ldr.w pc keep them. */

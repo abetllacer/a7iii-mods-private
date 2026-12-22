@@ -5,6 +5,9 @@
  *
  * Features (only what stock firmware lacks):
  *   - Recording red frame (thin / medium / thick, optional blink) while the camera reports MOVIE RECORDING.
+ *   - v4 (2026-12-22): the Guides tile adds Sony's aspect markers 4:3, 13:9, 14:9, 15:9, 1.66:1, 1.85:1, 2.35:1
+ *     (yellow, crops of the recorded picture), and a Grid tile (Wireless Flash in movie mode) draws the rule of
+ *     thirds (light grey, 1 px) on top of any guide.
  *   - Social guides 1:1, 4:5, 9:16 (yellow outline), and on the Fn tile also 16:9 + 9:16, 16:9 + 4:5, 16:9 + 1:1
  *     (the 16:9 frame in cyan). v3 (2026-12-22): the guides follow the recorded picture. Normal video: the screen image
  *     is the 16:9 picture. Open Gate R726: the whole 3:2 sensor picture is squeezed into the same screen area, so the
@@ -98,6 +101,7 @@ struct hud_state {
     uint32_t og;            /* guide geometry: 0 = 16:9 video, 1 = Open Gate 3:2, 2 = Open Gate desqueezed (read at draw time) */
     uint32_t og_cls;        /* last av-cam check: 0 not read, 1 stock, 2 Open Gate R726, 3 other, 4 map error */
     uint32_t last_og_ms;
+    uint32_t grid;          /* Grid tile (FnTiles: Wireless Flash tile in movie mode): 0 Off, 1 rule of thirds */
 };
 _Static_assert(sizeof(struct hud_state) + STATE_OFF <= 16 + 256, "hud_state must fit the BSS");
 #define S ((volatile struct hud_state *)(__smod_bss + STATE_OFF))
@@ -250,7 +254,8 @@ void hud_post_render_cb(void)
     uint8_t ft = s->want.frame_t;
     uint32_t g = s->guide;                                  /* plane/menu gate from the step, guide read now */
     uint8_t soc = (uint8_t)(s->want.social && g < CG_SOCIAL_N ? g : 0u);
-    if (!(ft | soc)) return;
+    uint8_t grd = (uint8_t)(s->want.social && s->grid == 1u);  /* thirds: same gate as the guides */
+    if (!(ft | soc | grd)) return;
 
     void *(*get_canvas)(void) = (void *(*)(void))hud_obj_api[2];
     void *canvas = get_canvas();
@@ -268,6 +273,16 @@ void hud_post_render_cb(void)
     if (!in_scene) begin_scene((const void *)0);
 
     cg_rect_t fr, cr;
+    if (grd) {
+        /* rule of thirds over the recorded picture, 1 px light grey lines (drawn first: guides stay on top) */
+        const hud_gpu_color_t grey = { 0xffu, 0xffu, 0xffu, 0xccu };
+        cg_rect_t pr;
+        cg_picture_rect((int)s->og, &pr);
+        for (int i = 1; i <= 2; i++) {
+            gpu_fill_rect(canvas, pr.x + (pr.w * i) / 3, pr.y, 1, pr.h, &grey);
+            gpu_fill_rect(canvas, pr.x, pr.y + (pr.h * i) / 3, pr.w, 1, &grey);
+        }
+    }
     int m = soc ? cg_social_rects(soc, (int)s->og, &fr, &cr) : 0;
     if (m & 1) {
         const hud_gpu_color_t cyan = { 0x00u, 0xe8u, 0xffu, 0xffu };
@@ -293,7 +308,7 @@ void hud_post_render_cb(void)
 #define BUSY_MIN 36
 static int is_ours(uint16_t px)
 {
-    return px == CD_RED || px == CD_YELLOW || px == CD_CYAN;
+    return px == CD_RED || px == CD_YELLOW || px == CD_CYAN || px == CD_WHITE;   /* white = thirds */
 }
 
 static int overlay_busy(volatile const uint16_t *fb)
@@ -436,11 +451,35 @@ __attribute__((used)) int hud_tile_set(int v)
     return 1;
 }
 
+/* Fn tile (FnTiles: Wireless Flash tile in movie mode) = Grid: 0 Off, 1 rule of thirds. Combines with any guide. */
+__attribute__((used)) int hud_grid_get(void)
+{
+    volatile struct hud_state *s = S;
+    return (s->magic == HUD_MAGIC && s->on && s->grid == 1u) ? 1 : 0;
+}
+
+__attribute__((used)) int hud_grid_set(int v)
+{
+    volatile struct hud_state *s = S;
+    if (v < 0 || v > 1) return 0;
+    if (s->magic != HUD_MAGIC || !s->on) return 0;
+    if (v) og_update(s, cs_now_ms());
+    uint32_t old = s->grid;
+    s->grid = (uint32_t)v;
+    __sync_synchronize();
+    cs_log(HUD_LOG, "hud_grid", ((uint32_t)v << 8) | (old & 0xffu));
+    if (old != (uint32_t)v) hud_redraw(s);
+    return 1;
+}
+
 __attribute__((used)) void hud_life(int on)
 {
     volatile struct hud_state *s = S;
     if (!on) {
-        if (s->tile_ge) fnt_unpublish((uint8_t *)(uintptr_t)s->tile_ge, FNT_TILE_GUIDES);   /* tile greys out first */
+        if (s->tile_ge) {   /* tiles grey out first */
+            fnt_unpublish((uint8_t *)(uintptr_t)s->tile_ge, FNT_TILE_GRID);
+            fnt_unpublish((uint8_t *)(uintptr_t)s->tile_ge, FNT_TILE_GUIDES);
+        }
         s->tile_ge = 0u;
         s->on = 0u;
         s->want.frame_t = 0u;
@@ -472,6 +511,7 @@ __attribute__((used)) void hud_life(int on)
     s->pr_calls = s->pr_drawn = s->pr_in_scene = 0u;
     s->guide = s->social_seen = CFG(CFG_SOCIAL) <= 3u ? CFG(CFG_SOCIAL) : 0u;
     s->og = 0u; s->og_cls = 0u; s->last_og_ms = 0u;
+    s->grid = 0u;
     og_update(s, cs_now_ms());
     if (!s->redraw_ok) {
         s->redraw_ok = fp_match_n(hud_obj_api[7], REDRAW_FP, 32);
@@ -481,8 +521,11 @@ __attribute__((used)) void hud_life(int on)
     __sync_synchronize();
     pr_register(s);
     if (s->gfxeng && fnt_publish((uint8_t *)(uintptr_t)s->gfxeng, FNT_TILE_GUIDES,
-                                 (uint32_t)(uintptr_t)&hud_tile_get, (uint32_t)(uintptr_t)&hud_tile_set))
+                                 (uint32_t)(uintptr_t)&hud_tile_get, (uint32_t)(uintptr_t)&hud_tile_set)) {
         s->tile_ge = s->gfxeng;
+        fnt_publish((uint8_t *)(uintptr_t)s->gfxeng, FNT_TILE_GRID,
+                    (uint32_t)(uintptr_t)&hud_grid_get, (uint32_t)(uintptr_t)&hud_grid_set);
+    }
     cs_log(HUD_LOG, "hud_on", ((uint32_t)CFG(CFG_AREA) << 12) | ((uint32_t)CFG(CFG_FRAME) << 8) |
                               ((uint32_t)CFG(CFG_BLINK) << 4) | CFG(CFG_SOCIAL));
 }

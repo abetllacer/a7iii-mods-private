@@ -74,6 +74,21 @@ def gen_fw():
     assert struct.unpack("<I", rd4(0x29E778, 4))[0] == 0x2A4E54, "GOT word of its guard (.bss)"
     assert rd4(0x19D94E, 4) == bytes.fromhex("c4f83c01"), "str.w r0, [r4, #0x13c]"
     assert rd4(0x19AFC2, 4) == bytes.fromhex("d4f83c01"), "press action: ldr.w r0, [r4, #0x13c]"
+    # a15: the three tile items and their property objects (fnt_api.S [9]..[12], [20], [21]) and their Fn list
+    # positions (viewUnified4 .rel.dyn R_ARM_ABS32 words in root A's child list)
+    _, symscc = readers.setdefault("CautionConfig.so", elf_reader("CautionConfig.so"))
+    for name, off in (("cmnViewSettingNodeRootDriveMode", 0xA72440), ("cmnViewSettingNodeRootFlashMode", 0xA73CF4),
+                      ("cmnViewSettingNodeRootWirelessFlash", 0xA72FA8),
+                      ("cmnViewSettingPropertiesWirelessFlashRoot", 0x9D8F50), ("_ZTV18CmnViewSettingNode", 0x918EC0)):
+        assert symscc.get(name) == off, (name, hex(symscc.get(name) or 0))
+    from elftools.elf.relocation import RelocationSection
+    e4 = ELFFile(open(FW_LIB / "viewUnified4.so", "rb"))
+    dsym = e4.get_section_by_name(".dynsym")
+    rel = {r["r_offset"]: dsym.get_symbol(r["r_info_sym"]).name for sec in e4.iter_sections()
+           if isinstance(sec, RelocationSection) for r in sec.iter_relocations() if r["r_info_sym"]}
+    for pos, name in ((0, "cmnViewSettingNodeRootDriveMode"), (18, "cmnViewSettingNodeRootFlashMode"),
+                      (65, "cmnViewSettingNodeRootWirelessFlash")):
+        assert rel.get(0x2A05EC + 4 * pos) == name, (pos, rel.get(0x2A05EC + 4 * pos))
     out += ["",
             f"#define FNT_VU4_TOINST    0x{toinst:x}u   /* {VU4_SYMBOL} (Thumb), gives the library base */",
             "#define FNT_VU4_GETTER    0x19d4bcu",
@@ -92,6 +107,7 @@ def gen_fw():
             "#define FNT_VU4_MGR_GUARD 0x2a4e54u   /* its construction guard (bit 0 set once built) */",
             "#define FNT_POS_DRIVE     0u          /* cmnViewSettingNodeRootDriveMode */",
             "#define FNT_POS_FLASH     18u         /* cmnViewSettingNodeRootFlashMode */",
+            "#define FNT_POS_WFLASH    65u         /* cmnViewSettingNodeRootWirelessFlash (a15 Grid tile) */",
             "", "#endif", ""]
     return "\n".join(out)
 
@@ -109,6 +125,8 @@ FONT = {
     "5": "11111 10000 11110 00001 00001 10001 01110", "6": "00110 01000 10000 11110 10001 10001 01110",
     ":": "00000 01100 01100 00000 01100 01100 00000",
     "+": "00000 00100 00100 11111 00100 00100 00000",
+    "2": "01110 10001 00001 00010 00100 01000 11111", "8": "01110 10001 10001 01110 10001 10001 01110",
+    ".": "00000 00000 00000 00000 00000 01100 01100",
 }
 # a10: 64x60. Sony's Fn tile button (PAS_BtnFnMenu vtable +0x1ac, viewUnified2 0x57f426) asks getImageSize() and
 # keeps its old picture if the image is wider or taller than the button; Sony's own Fn icons are 70x60, so the
@@ -133,6 +151,11 @@ ICONS = [
     (0xA0, ("guide", (9, 16)), "9:16"),
     # a12: 16:9 frame + crop (free slots 0xd9..0xdb); the full name ("16:9+9:16") is Sony's title text above
     (0xD9, ("combo", (9, 16)), "+9:16"), (0xDA, ("combo", (4, 5)), "+4:5"), (0xDB, ("combo", (1, 1)), "+1:1"),
+    # a15: Sony's aspect markers (crops of the 16:9 picture; free slots 0xdc..0xe2) and the Grid tile (0xe5, 0xe6)
+    (0xDC, ("marker", (4, 3)), "4:3"), (0xDD, ("marker", (13, 9)), "13:9"), (0xDE, ("marker", (14, 9)), "14:9"),
+    (0xDF, ("marker", (15, 9)), "15:9"), (0xE0, ("marker", (166, 100)), "1.66"),
+    (0xE1, ("marker", (185, 100)), "1.85"), (0xE2, ("marker", (235, 100)), "2.35"),
+    (0xE5, ("grid", False), "OFF"), (0xE6, ("grid", True), "ON"),
 ]
 
 
@@ -183,6 +206,13 @@ def dashed_vline(px, x, y0, h, col, t=2, on=4, off=2):
                 px[y * W + x + dx] = col
 
 
+def dashed_hline(px, x0, y, w, col, t=2, on=4, off=2):
+    for x in range(x0, x0 + w):
+        if (x - x0) % (on + off) < on:
+            for dy in range(t):
+                px[(y + dy) * W + x] = col
+
+
 def icon_pixels(kind, label):
     """a6400-style tiles: a white frame with the palette's colour bars (False Color), or a 16:9 frame with teal
     dashed crop lines and a centre cross (Guides); the choice in white below, like Sony's own Fn icons."""
@@ -196,6 +226,34 @@ def icon_pixels(kind, label):
         for x in range(ix, ix + iw):
             fill(px, x, fy + t, 1, fh - 2 * t, rgba4444(bars[(x - ix) * len(bars) // iw]))
         rect(px, fx, fy, fw, fh, rgba4444(WHITE), t)
+        draw_text(px, label, (VIS - text_w(label, 2)) // 2, 44, 2, rgba4444(WHITE))
+    elif kind[0] == "grid":
+        # a15 Grid tile: the 16:9 frame split in thirds; Off = dim lines, On = white
+        fx, fy, fw, fh = 2, 2, 60, 36
+        rect(px, fx, fy, fw, fh, rgba4444(WHITE), 2)
+        col = rgba4444(WHITE if kind[1] else DIM)
+        for i in (1, 2):
+            fill(px, fx + fw * i // 3 - 1, fy + 2, 2, fh - 4, col)
+            fill(px, fx + 2, fy + fh * i // 3 - 1, fw - 4, 2, col)
+        draw_text(px, label, (VIS - text_w(label, 2)) // 2, 44, 2, rgba4444(WHITE))
+    elif kind[0] == "marker":
+        # a15 Sony-style aspect marker: teal dashed crop of the 16:9 frame (sides if narrower, top/bottom if wider)
+        fx, fy, fw, fh = 2, 2, 60, 36
+        rect(px, fx, fy, fw, fh, rgba4444(WHITE), 2)
+        a, b = kind[1]
+        if a * 9 < 16 * b:
+            w = round(fw * a * 9 / (16 * b))
+            x0 = fx + (fw - w) // 2
+            dashed_vline(px, x0, fy + 2, fh - 4, rgba4444(TEAL))
+            dashed_vline(px, x0 + w - 2, fy + 2, fh - 4, rgba4444(TEAL))
+        else:
+            h = round(fh * 16 * b / (9 * a))
+            y0 = fy + (fh - h) // 2
+            dashed_hline(px, fx + 2, y0, fw - 4, rgba4444(TEAL))
+            dashed_hline(px, fx + 2, y0 + h - 2, fw - 4, rgba4444(TEAL))
+        cx, cy = fx + fw // 2, fy + fh // 2
+        fill(px, cx - 5, cy - 1, 10, 2, rgba4444(WHITE))
+        fill(px, cx - 1, cy - 5, 2, 10, rgba4444(WHITE))
         draw_text(px, label, (VIS - text_w(label, 2)) // 2, 44, 2, rgba4444(WHITE))
     else:
         fx, fy, fw, fh = 2, 2, 60, 36

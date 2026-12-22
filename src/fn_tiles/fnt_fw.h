@@ -35,5 +35,6 @@ static const uint8_t FNT_FP_VU4_MGRUSE[8] = { 0x09, 0xf7, 0xab, 0xfe, 0xc4, 0xf8
 #define FNT_VU4_MGR_GUARD 0x2a4e54u   /* its construction guard (bit 0 set once built) */
 #define FNT_POS_DRIVE     0u          /* cmnViewSettingNodeRootDriveMode */
 #define FNT_POS_FLASH     18u         /* cmnViewSettingNodeRootFlashMode */
+#define FNT_POS_WFLASH    65u         /* cmnViewSettingNodeRootWirelessFlash (a15 Grid tile) */
 
 #endif

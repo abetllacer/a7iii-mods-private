@@ -22,7 +22,7 @@ BIONZ_ROOT = pathlib.Path(
 )
 MOD_LD = BIONZ_ROOT / "tools/native_camera/mlv2/mod_v2.ld"
 REF_LAYOUT = BIONZ_ROOT / "tools/native_camera/mlv2/reference_layout_ilce7m3.txt"
-BAD_RELOCS = {2, 24, 25, 26, 27, 21, 22, 38}
+BAD_RELOCS = {2, 24, 25, 26, 27, 21, 22, 38, 96}   # 96 R_ARM_GOT_PREL: an address through an unrelocated GOT word
 BSS = 16 + 256   # 8 option bytes (+pad) then struct hud_state
 
 SUBMENU = [
@@ -31,7 +31,7 @@ SUBMENU = [
     "Social Guide:0:Off|1:1|4:5|9:16",          # the loader allows 6 options: combos are on the Fn tile only
     "Guide Area:0:Auto|16:9 video|Open Gate 3:2",
 ]
-EXPORTS = ["hud_life", "hud_cfg", "hud_tile_get", "hud_tile_set", "hud_step", "hud_post_render_cb", "hud_vu_api", "hud_obj_api", "__smod_bss"]
+EXPORTS = ["hud_life", "hud_cfg", "hud_tile_get", "hud_tile_set", "hud_grid_get", "hud_grid_set", "hud_step", "hud_post_render_cb", "hud_vu_api", "hud_obj_api", "__smod_bss"]
 
 
 def run(cmd, cwd=None):

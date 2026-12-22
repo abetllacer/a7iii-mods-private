@@ -15,14 +15,14 @@
 
 #define FNT_PAGE_SIZE   0x2000u
 #define FNT_PAGE_MAGIC  0x50544e46u    /* "FNTP" */
-#define FNT_VERSION     4u
+#define FNT_VERSION     5u     /* a15: 3 tiles, 21 icons */
 #define FNT_BLOB_OFF    0x040u         /* stub code */
 #define FNT_BLOB_MAX    0x5c0u         /* ... ends at 0x600, inside the first 4 KiB */
 #define FNT_DATA_OFF    0x600u         /* struct fnt_data */
 #define FNT_HEAP_OFF    0x800u         /* items, options, properties, vtable copies, strings */
 #define FNT_PROC_BASE   0x7f0u         /* our ProcIds; Sony's manager lookup returns nothing above 0x269 */
 #define FNT_NSLOT       4u
-#define FNT_NSTR        16u
+#define FNT_NSTR        32u
 
 /* viewUnified4 (ViewFnMenu) addresses the press stub checks before it uses anything (FW 4.04, link offsets). */
 #define FNT_VU4_PRESS_RET  0x19afcfu   /* return address of the +0x58 call in Fn action 0x11 (blx r3 at 0x19afcc) */

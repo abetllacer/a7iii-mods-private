@@ -106,18 +106,28 @@ static inline int cg_crop_rect(int an, int ad, int og, cg_rect_t *r)
     return 1;
 }
 
-/* Social guide sets (Fn tile / MODS value): 0 Off, 1 1:1, 2 4:5, 3 9:16, 4 16:9 + 9:16, 5 16:9 + 4:5, 6 16:9 + 1:1.
- * Returns a mask: bit 0 = *frame holds the 16:9 frame, bit 1 = *crop holds the social crop. */
-#define CG_SOCIAL_N 7
+/* Guide sets (Fn tile / MODS value): 0 Off, 1 1:1, 2 4:5, 3 9:16, 4 16:9 + 9:16, 5 16:9 + 4:5, 6 16:9 + 1:1, then
+ * Sony's aspect markers 7 4:3, 8 13:9, 9 14:9, 10 15:9, 11 1.66:1, 12 1.85:1, 13 2.35:1 (crops of the recorded
+ * picture, like the social ones). Returns a mask: bit 0 = *frame holds the 16:9 frame, bit 1 = *crop holds the crop. */
+#define CG_SOCIAL_N 14
 static inline int cg_social_rects(int set, int og, cg_rect_t *frame, cg_rect_t *crop)
 {
-    static const uint8_t num[CG_SOCIAL_N] = { 0, 1, 4, 9, 9, 4, 1 };
-    static const uint8_t den[CG_SOCIAL_N] = { 0, 1, 5, 16, 16, 5, 1 };
+    static const uint16_t num[CG_SOCIAL_N] = { 0, 1, 4, 9, 9, 4, 1, 4, 13, 14, 15, 166, 185, 235 };
+    static const uint16_t den[CG_SOCIAL_N] = { 0, 1, 5, 16, 16, 5, 1, 3, 9, 9, 9, 100, 100, 100 };
     int m = 0;
     if (set <= 0 || set >= CG_SOCIAL_N) return 0;
-    if (set >= 4 && cg_crop_rect(16, 9, og, frame)) m |= 1;
+    if (set >= 4 && set <= 6 && cg_crop_rect(16, 9, og, frame)) m |= 1;
     if (cg_crop_rect(num[set], den[set], og, crop)) m |= 2;
     return m;
+}
+
+/* The recorded picture on the screen (rule of thirds): og 0 / 1 the 640 x 360 picture from row 60, og 2 Sony's 3:2
+ * window (LV Desqueeze). */
+static inline void cg_picture_rect(int og, cg_rect_t *r)
+{
+    r->x = CG_IMG_X; r->w = CG_IMG_W;
+    r->y = (int16_t)(og == 2 ? CG_DSQ_Y : CG_IMG_Y);
+    r->h = (int16_t)(og == 2 ? CG_DSQ_H : CG_IMG_H);
 }
 
 static inline void cg_image_rect(cg_rect_t *r)

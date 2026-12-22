@@ -36,6 +36,8 @@ CC_VT, CC_INIT = 0x15712EC0, 0x1547C869
 VT_DRIVE, VT_FLASH = 0x1574C538, 0x1572AD28        # CmnViewSettingNodeDriveMode / ...FlashMode class tables
 PROPS_DRIVE, PROPS_FLASH = 0x157E6CA8, 0x15863D98
 ITEM_DRIVE, ITEM_FLASH = 0x1586C440, 0x1586DCF4
+PROPS_WFL, ITEM_WFL = 0x157D2F50, 0x1586CFA8          # a15 Grid tile: Wireless Flash (plain CmnViewSettingNode)
+POS_WFL = 65
 MGR, MGR_VT = 0x14DCDC18, 0x14BEB718
 ISMOVIE, SETTEXT, SETTEXT_RESUME = 0x1465AC14, 0x063CDCC4, 0x063CDCD0
 TEXTDIRECT, IDX, TBASE, ICONFN = 0x063CD26A, 0x06AD59FE, 0x06AD59E8, 0x06AD5A7C
@@ -51,6 +53,8 @@ GOT_MGR4, GOT_GUARD4 = VU4 + 0x29D074, VU4 + 0x29E778
 
 # fake addresses (hooked)
 F_GET_FC, F_SET_FC, F_GET_G, F_SET_G = FAKE + 0x00, FAKE + 0x10, FAKE + 0x20, FAKE + 0x30
+F_GET_GR, F_SET_GR = FAKE + 0x40, FAKE + 0x50
+F_GET, F_SET = (F_GET_FC, F_GET_G, F_GET_GR), (F_SET_FC, F_SET_G, F_SET_GR)
 F_MGR = [FAKE + 0x100 + 0x10 * i for i in range(5)]       # Sony getValue, isGrayedOut, isValueGrayedOut, setValue, +0x58
 OTHER_NODES = FAKE + 0x1000                                 # Sony's other 80 Fn children
 CLONES = FAKE + 0x4000                                      # copies made by the emulated initSettingNode
@@ -132,7 +136,7 @@ class Cam:
         self.texts, self.mgr_calls, self.owner_calls, self.redraws = [], [], [], []
         self.init_calls, self.clone_next = 0, CLONES
         self.dlopen_ret, self.dlsym_off = HANDLE, 0x197AD5
-        self.owner = {0: [True, 0], 1: [True, 0]}       # tile -> [published, value]
+        self.owner = {0: [True, 0], 1: [True, 0], 2: [True, 0]}   # tile -> [published, value]
         self.idx_ret, self.tbase_ret = 0x40, 0x06F00000
         self.resume_regs = None
         self.ge_null = False
@@ -146,7 +150,7 @@ class Cam:
                 uc.mem_write(t, bytes(p))
         uc.hook_add(UC_HOOK_INTR, self._svc)
         self.fw_hooks = (GETINST, DLOPEN, DLSYM, ISMOVIE, TEXTDIRECT, IDX, TBASE, CC_INIT & ~1, SETTEXT_RESUME,
-                         F_GET_FC, F_SET_FC, F_GET_G, F_SET_G, *F_MGR, REDRAW)
+                         *F_GET, *F_SET, *F_MGR, REDRAW)
         for a in self.fw_hooks:
             uc.hook_add(UC_HOOK_CODE, self._fw, begin=a, end=a + 1)
         uc.hook_add(UC_HOOK_MEM_WRITE, self._wr)
@@ -173,7 +177,8 @@ class Cam:
         for slot, f in zip((0x0C, 0x24, 0x2C, 0x44, 0x58), F_MGR):
             self.w32(MGR_VT + 8 + slot, f | 1)
         self.w32(MGR, MGR_VT + 8)
-        for item, props, vt in ((ITEM_DRIVE, PROPS_DRIVE, VT_DRIVE), (ITEM_FLASH, PROPS_FLASH, VT_FLASH)):
+        for item, props, vt in ((ITEM_DRIVE, PROPS_DRIVE, VT_DRIVE), (ITEM_FLASH, PROPS_FLASH, VT_FLASH),
+                                (ITEM_WFL, PROPS_WFL, CC_VT)):
             self.uc.mem_write(item, bytes(40))
             self.w32(item, vt + 8)
             self.w32(item + 0x0C, props)
@@ -188,6 +193,7 @@ class Cam:
             self.w32(LIST + 4 * i, node)
         self.w32(LIST + 0, ITEM_DRIVE)
         self.w32(LIST + 4 * 18, ITEM_FLASH)
+        self.w32(LIST + 4 * POS_WFL, ITEM_WFL)
         self.w32(DB, 0x00660000)                            # u16 at +2 = image block 0x66
         self.w32(GOT_VIEW, VU4 + 0x292188)                  # R_ARM_RELATIVE: ViewFnMenu class table
         self.w32(GOT_MGR4, MGR4)                            # R_ARM_RELATIVE: vu4's manager instance and its guard
@@ -231,12 +237,12 @@ class Cam:
             self.resume_regs = dict(r0=r[0], r1=r[1], r3=r[3], sp=uc.reg_read(UC_ARM_REG_SP),
                                     r7=uc.reg_read(UC_ARM_REG_R7), cpsr=uc.reg_read(UC_ARM_REG_CPSR))
             uc.reg_write(UC_ARM_REG_PC, STOP | 1)
-        elif addr in (F_GET_FC, F_GET_G):
-            t = 0 if addr == F_GET_FC else 1
+        elif addr in F_GET:
+            t = F_GET.index(addr)
             self.owner_calls.append(("get", t))
             self._ret(self.owner[t][1])
-        elif addr in (F_SET_FC, F_SET_G):
-            t = 0 if addr == F_SET_FC else 1
+        elif addr in F_SET:
+            t = F_SET.index(addr)
             self.owner_calls.append(("set", t, r[0]))
             self.owner[t][1] = r[0]
             self._ret(1)
@@ -297,6 +303,12 @@ class Cam:
         uc.reg_write(UC_ARM_REG_R0, ret & 0xFFFFFFFF)
 
     # ---- driving ----
+    def _clear_it(self):
+        """A call stopped inside an IT block (at STOP or a stand-in) leaves CPSR IT bits set; a real call starts with
+        them clear. Without this the next call skips or predicates its first instructions (a15 test artefact)."""
+        cpsr = self.uc.reg_read(UC_ARM_REG_CPSR)
+        self.uc.reg_write(UC_ARM_REG_CPSR, cpsr & ~0x0600FC00)
+
     def run(self, addr, *args):
         uc = self.uc
         uc.reg_write(UC_ARM_REG_SP, STACK_TOP - 256)
@@ -306,6 +318,7 @@ class Cam:
         # Unicorn quirk: a cached block whose first instruction is a stand-in that rewrote pc is re-run without that
         # instruction's hook. Drop all cached blocks before each call.
         uc.ctl_flush_tb()
+        self._clear_it()
         uc.emu_start(addr | 1, STOP, count=2_000_000)
         return uc.reg_read(UC_ARM_REG_R0)
 
@@ -318,6 +331,7 @@ class Cam:
         uc.reg_write(UC_ARM_REG_R4, r4)
         uc.reg_write(UC_ARM_REG_LR, lr | 1)
         uc.ctl_flush_tb()
+        self._clear_it()
         uc.emu_start(addr | 1, lr & ~1, count=2_000_000)
         assert uc.reg_read(UC_ARM_REG_SP) == STACK_TOP - 256, "stack balanced"
         return uc.reg_read(UC_ARM_REG_R0), uc.reg_read(UC_ARM_REG_R4)
@@ -363,7 +377,7 @@ class Cam:
     def publish(self, tile, on=True):
         mb = self.hub() + 0x100
         assert self.r32(mb) == 0x31544E46
-        g, s = (F_GET_FC, F_SET_FC) if tile == 0 else (F_GET_G, F_SET_G)
+        g, s = F_GET[tile], F_SET[tile]
         self.w32(mb + 8 + 8 * tile + 4, s | 1 if on else 0)
         self.w32(mb + 8 + 8 * tile, g | 1 if on else 0)
 
@@ -407,9 +421,9 @@ class TestFnTiles(unittest.TestCase):
                       if va <= lib_off < va + fsz)
             self.assertEqual(orig, fw, hex(t))
         libs = [lib for _, lib, _ in m["relocs"]]
-        self.assertEqual(len(libs), 21)
+        self.assertEqual(len(libs), 23)
         self.assertEqual((libs.count("libObj.so"), libs.count("viewUnified2.so"), libs.count("CautionConfig.so")),
-                         (9, 4, 8))
+                         (9, 4, 10))
         self.assertEqual(m["tail"][:4], b"", "no submenu")
 
     def test_02_firmware_header_matches(self):
@@ -453,13 +467,15 @@ class TestFnTiles(unittest.TestCase):
         c = Cam(movie=True)
         c.on()
         w = c.open_fn()
-        self.assertEqual(write_addrs(w), sorted([LIST, LIST + 72]), "stubs write only the two list entries")
+        WL = LIST + 4 * POS_WFL
+        self.assertEqual(write_addrs(w), sorted([LIST, LIST + 72, WL]), "stubs write only the three list entries")
         self.assertEqual(c.init_calls, 1, "Sony's initSettingNode still runs")
-        fc, gd = c.r32(LIST), c.r32(LIST + 72)
-        self.assertEqual((fc, gd), (c.slot(0)[1], c.slot(1)[1]))
+        fc, gd, gr = c.r32(LIST), c.r32(LIST + 72), c.r32(WL)
+        self.assertEqual((fc, gd, gr), (c.slot(0)[1], c.slot(1)[1], c.slot(2)[1]))
         page = c.page()
-        self.assertTrue(page <= fc < page + 0x2000 and page <= gd < page + 0x2000)
-        for node, proc, title, nopt in ((fc, 0x7F0, 0x02FE0000, 5), (gd, 0x7F1, 0x02FE0001, 7)):
+        self.assertTrue(all(page <= n < page + 0x2000 for n in (fc, gd, gr)))
+        for node, proc, title, nopt in ((fc, 0x7F0, 0x02FE0000, 5), (gd, 0x7F1, 0x02FE0001, 14),
+                                        (gr, 0x7F2, 0x02FE0000 + 22, 2)):
             self.assertEqual(c.r32(node), BASE_VPTR)
             self.assertEqual(c.r32(node + 0x10), ROOT, "Sony's init adopted our item without copying it")
             p, sentinel = c.props(node)
@@ -474,20 +490,28 @@ class TestFnTiles(unittest.TestCase):
                 self.assertEqual((op[15], op[16]), (i, i))
                 self.assertEqual(op[1] & 0xFFFFFF00, 0x020CC000)
         self.assertEqual(c.data("n_movie"), 1)
-        self.assertEqual(c.data("n_swap"), 2)
-        self.assertEqual((c.slot(0)[4], c.slot(1)[4]), (VT_DRIVE + 8, VT_FLASH + 8))
+        self.assertEqual(c.data("n_swap"), 3)
+        self.assertEqual((c.slot(0)[4], c.slot(1)[4], c.slot(2)[4]), (VT_DRIVE + 8, VT_FLASH + 8, BASE_VPTR))
+        self.assertEqual(c.slot(2)[3], PROPS_WFL)
+        # a15: option icons, in the order of fnt_icons.h (Guides 1..13 then Grid Off/Thirds)
+        kids = c.r32(gd + 4)
+        icon = [c.props(c.r32(kids + 4 * i))[0][1] & 0xFFF for i in range(14)]
+        self.assertEqual(icon, [k for k, _, _ in gen.ICONS[5:19]])
+        kids = c.r32(gr + 4)
+        self.assertEqual([c.props(c.r32(kids + 4 * i))[0][1] & 0xFFF for i in range(2)], [0xE5, 0xE6])
 
     def test_05_photo_open_keeps_sony_tiles(self):
         c = Cam(movie=False)
         c.on()
         self.assertEqual(c.open_fn(), [])
-        self.assertEqual((c.r32(LIST), c.r32(LIST + 72)), (ITEM_DRIVE, ITEM_FLASH))
+        self.assertEqual((c.r32(LIST), c.r32(LIST + 72), c.r32(LIST + 4 * POS_WFL)), (ITEM_DRIVE, ITEM_FLASH, ITEM_WFL))
         c.movie = True
         c.open_fn()
         self.assertNotEqual(c.r32(LIST), ITEM_DRIVE)
         c.movie = False
         c.open_fn()
-        self.assertEqual((c.r32(LIST), c.r32(LIST + 72)), (ITEM_DRIVE, ITEM_FLASH), "back to Sony in photo mode")
+        self.assertEqual((c.r32(LIST), c.r32(LIST + 72), c.r32(LIST + 4 * POS_WFL)), (ITEM_DRIVE, ITEM_FLASH, ITEM_WFL),
+                         "back to Sony in photo mode")
         self.assertEqual(c.init_calls, 3)
 
     def test_06_sony_copy_is_tracked_and_restored(self):
@@ -545,21 +569,31 @@ class TestFnTiles(unittest.TestCase):
         self.assertEqual(c.mgr(0x0C, 0x0A, out), 0x40)
         self.assertEqual(c.r32(out), 0x55)
         self.assertEqual(c.mgr(0x24, 0x09, 0), 0x41)
-        self.assertEqual(c.mgr(0x2C, 0x7F2, 1), 0x42, "unused tile id 0x7f2 is Sony's")
+        self.assertEqual(c.mgr(0x2C, 0x7F3, 1), 0x42, "unused tile id 0x7f3 is Sony's")
         self.assertEqual(c.mgr(0x44, 0x10, 7), 0x43)
         self.assertEqual([k for k, *_ in c.mgr_calls], [0, 1, 2, 3])
         self.assertEqual(c.mgr_calls[3][1:], (MGR, 0x10, 7))
         c.publish(0, on=False)
         self.assertEqual(c.mgr(0x24, 0x7F0, 0), 1, "grey again when False Color goes OFF in MODS")
+        # a15 Grid tile (0x7f2): grey until Cinema HUD publishes it, then its own get/set
+        self.assertEqual(c.mgr(0x24, 0x7F2, 0), 1)
+        c.publish(2)
+        c.owner[2][1] = 1
+        self.assertEqual(c.mgr(0x24, 0x7F2, 0), 0)
+        self.assertEqual(c.mgr(0x0C, 0x7F2, out), 1)
+        self.assertEqual(c.r32(out), 1)
+        self.assertEqual(c.mgr(0x44, 0x7F2, 0), 1)
+        self.assertEqual(c.owner[2][1], 0)
+        self.assertIn(("set", 2, 0), c.owner_calls)
 
     def test_09_off_restores_everything(self):
         c = Cam(movie=True)
         c.on()
         c.open_fn()
         w = c.off()
-        self.assertEqual(write_addrs(w), sorted([ROOT, MGR, MGR4, LIST, LIST + 72]))
+        self.assertEqual(write_addrs(w), sorted([ROOT, MGR, MGR4, LIST, LIST + 72, LIST + 4 * POS_WFL]))
         self.assertEqual((c.r32(ROOT), c.r32(MGR), c.r32(MGR4)), (BASE_VPTR, MGR_VT + 8, MGR_VT + 8))
-        self.assertEqual((c.r32(LIST), c.r32(LIST + 72)), (ITEM_DRIVE, ITEM_FLASH))
+        self.assertEqual((c.r32(LIST), c.r32(LIST + 72), c.r32(LIST + 4 * POS_WFL)), (ITEM_DRIVE, ITEM_FLASH, ITEM_WFL))
         self.assertTrue(any(x.startswith("fnt_off 00") for x in c.log), c.log)
         self.assertEqual(c.page(), 0)
         page = c.r32(c.hub() + 0x104)
@@ -577,6 +611,16 @@ class TestFnTiles(unittest.TestCase):
         self.assertEqual(c.r32(LIST), c.slot(0)[1])
         c.off()
         self.assertEqual(c.r32(LIST), ITEM_DRIVE)
+        # a15: an icon mapping from another build (other size, e.g. a12's 12 icons) is not reused
+        page = c.r32(c.hub() + 0x104)
+        c.w32(page + DATA_OFF + 4 * 20 + SLOT_SIZE * 4 + 4 * 10, 12 * 7712)   # icon_len of an older pack
+        anon = c.anon_next
+        c.on()
+        self.assertEqual(c.page(), page, "same permanent page")
+        self.assertNotEqual(c.data("icons"), icons, "new icon mapping")
+        self.assertGreater(c.anon_next, anon)
+        self.assertEqual(c.data("icon_len"), (21 * 7712 + 0xFFF) & ~0xFFF)
+        c.off()
 
     def test_10_off_leaves_foreign_words(self):
         c = Cam(movie=True)
@@ -586,7 +630,7 @@ class TestFnTiles(unittest.TestCase):
         c.w32(LIST, OTHER_NODES)         # and the Drive Mode entry
         c.w32(MGR4, 0x15712F10)          # and vu4's manager vptr
         w = c.off()
-        self.assertEqual(write_addrs(w), sorted([MGR, LIST + 72]))
+        self.assertEqual(write_addrs(w), sorted([MGR, LIST + 72, LIST + 4 * POS_WFL]))
         self.assertEqual(c.r32(MGR4), 0x15712F10)
         self.assertEqual(c.r32(ROOT), 0x15712F00)
         self.assertEqual(c.r32(LIST), OTHER_NODES)
@@ -628,6 +672,9 @@ class TestFnTiles(unittest.TestCase):
             "mgr4_half_built": lambda c: c.w32(MGR4, 0),                               # guard set, vptr zero
             "root_count": lambda c: c.w32(ROOT + 8, 81),
             "list_entry": lambda c: c.w32(LIST + 72, OTHER_NODES),
+            "wfl_item_props": lambda c: c.w32(ITEM_WFL + 0x0C, PROPS_FLASH),
+            "wfl_item_subclass": lambda c: c.w32(ITEM_WFL, VT_FLASH + 8),
+            "wfl_list_entry": lambda c: c.w32(LIST + 4 * POS_WFL, OTHER_NODES + 40),
             "ge_null": lambda c: setattr(c, "ge_null", True),
         }
         for name, spoil in cases.items():
@@ -672,16 +719,18 @@ class TestFnTiles(unittest.TestCase):
         label = FAKE + 0xA000
         c.w32(label + 0x2DC, 0x02FE0003)
         # our ids: setTextDirect with our string, Sony's setText never runs
-        for i, s in enumerate(["False Color", "Guides", "False Color display (MODS)", "Social guides (MODS)", "Off",
+        for i, s in enumerate(["False Color", "Guides", "False Color display (MODS)", "Frame guides (MODS)", "Off",
                                "Rec709", "S-Log3", "Atomos", "Skin", "1:1", "4:5", "9:16",
-                               "16:9+9:16", "16:9+4:5", "16:9+1:1"]):
+                               "16:9+9:16", "16:9+4:5", "16:9+1:1",
+                               "4:3", "13:9", "14:9", "15:9", "1.66:1", "1.85:1", "2.35:1",
+                               "Grid", "Rule of thirds (MODS)", "Thirds"]):
             c.texts.clear()
             c.resume_regs = None
             c.run(SETTEXT, label, 0x02FE0000 | i)
             self.assertEqual(c.texts, [(label, s)])
             self.assertIsNone(c.resume_regs)
         # unused id in our block and Sony ids: Sony's code continues with the replayed prologue
-        for resid, cur in ((0x02FE000F, 0x02FE000F), (0x02010203, 0x99), (0x02FE0003, 0x02FE0003)):
+        for resid, cur in ((0x02FE001F, 0x02FE001F), (0x02010203, 0x99), (0x02FE0003, 0x02FE0003)):
             if resid == 0x02FE0003:
                 c.off()
             c.w32(label + 0x2DC, cur)
@@ -755,13 +804,23 @@ class TestFnTiles(unittest.TestCase):
             self.assertEqual(c.owner_calls, [("get", 0), ("set", 0, want)])
             self.assertEqual(c.lib_writes, [], "a press writes nothing in Sony's memory")
         self.assertEqual(c.redraws, [view] * 4)
-        # Guides: 7 options (a12: 16:9 + 9:16 / 4:5 / 1:1 after 9:16)
+        # Guides: 14 options (a12: 16:9 + 9:16 / 4:5 / 1:1 after 9:16; a15: 4:3 .. 2.35:1 after those)
         c.owner[1][1] = 3
         self.assertEqual(c.press(0x7F1, view)[0], 1)
         self.assertEqual(c.owner[1][1], 4)
         c.owner[1][1] = 6
         self.assertEqual(c.press(0x7F1, view)[0], 1)
+        self.assertEqual(c.owner[1][1], 7)
+        c.owner[1][1] = 13
+        self.assertEqual(c.press(0x7F1, view)[0], 1)
         self.assertEqual(c.owner[1][1], 0)
+        # Grid: Off <-> Thirds
+        c.publish(2)
+        c.owner[2][1] = 0
+        c.press(0x7F2, view)
+        self.assertEqual(c.owner[2][1], 1)
+        c.press(0x7F2, view)
+        self.assertEqual(c.owner[2][1], 0)
         c.owner[1][1] = 1
         c.press(0x7F1, view)
         self.assertEqual(c.owner[1][1], 2)
@@ -786,12 +845,12 @@ class TestFnTiles(unittest.TestCase):
         c.mgr_calls.clear()
         self.assertEqual(c.press(0x29, view)[0], 0x44)
         self.assertEqual(c.mgr_calls, [(4, MGR4, 0x29, 3)])
-        self.assertEqual(c.press(0x7F2, view)[0], 0x44, "unused tile id 0x7f2 is Sony's")
+        self.assertEqual(c.press(0x7F3, view)[0], 0x44, "unused tile id 0x7f3 is Sony's")
         stats = (c.data("n_press"), c.data("n_redraw"), c.data("n_press_skip"))
-        self.assertEqual(stats, (11, 8, 2))   # a12: one more Guides press
+        self.assertEqual(stats, (14, 11, 2))   # a15: one more Guides press and two Grid presses
         c.off()
         line = next(x for x in c.log if x.startswith("fnt_press"))
-        self.assertEqual(int(line.split()[1], 16) >> 8, (11 << 16) | (8 << 8) | 2, line)
+        self.assertEqual(int(line.split()[1], 16) >> 8, (14 << 16) | (11 << 8) | 2, line)
         self.assertEqual((c.r32(ROOT), c.r32(MGR)), (BASE_VPTR, MGR_VT + 8))
         # after OFF a stale caller with our vtable reaches Sony's +0x58 even for our ProcId
         self.assertEqual(c.r32(MGR4), MGR_VT + 8, "OFF restored vu4's manager")

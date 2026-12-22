@@ -86,7 +86,18 @@ def crop_rect(an, ad, og):
     return ((640 - w) // 2, iy, w, ih)
 
 
-SOCIAL = {1: (1, 1), 2: (4, 5), 3: (9, 16), 4: (9, 16), 5: (4, 5), 6: (1, 1)}
+SOCIAL = {1: (1, 1), 2: (4, 5), 3: (9, 16), 4: (9, 16), 5: (4, 5), 6: (1, 1),
+          7: (4, 3), 8: (13, 9), 9: (14, 9), 10: (15, 9), 11: (166, 100), 12: (185, 100), 13: (235, 100)}
+COL_WHITE = (255, 255, 255, 204)
+
+
+def thirds(og):
+    """Rule of thirds as the HUD draws it: two 1 px vertical lines, then two horizontal, over the picture."""
+    iy, ih = (26, 428) if og == 2 else (60, 360)
+    out = []
+    for i in (1, 2):
+        out += [("rect", COL_WHITE, (640 * i // 3, iy, 1, ih)), ("rect", COL_WHITE, (0, iy + ih * i // 3, 640, 1))]
+    return out
 
 
 def outline(col, r):
@@ -579,7 +590,7 @@ class TestCinemaHudGpu(unittest.TestCase):
             self.assertEqual(rects[0], ("rect", COL_YELLOW, (gx, gy, gw, 2)), v)
         self.assertEqual(c.call("hud_tile_set", 2), 1)
         self.assertEqual(c.redraws, 3, "same guide: no redraw")
-        self.assertEqual(c.call("hud_tile_set", 7), 0)
+        self.assertEqual(c.call("hud_tile_set", 14), 0)
         self.assertEqual(c.call("hud_tile_set", 0xffffffff), 0)
         self.assertEqual(c.call("hud_tile_get"), 2)
         self.assertEqual(c.call("hud_tile_set", 0), 1)
@@ -767,6 +778,102 @@ class TestCinemaHudGpu(unittest.TestCase):
         c3.call("hud_life", 1)
         self.assertTrue(any("hud_area 00000202" in x for x in c3.log), c3.log)
 
+    def test_20_sony_aspect_markers(self):
+        """Guides 7..13 = Sony's aspect markers, crops of the recorded picture (yellow), in all three geometries."""
+        self.assertEqual(crop_rect(4, 3, 0), (80, 60, 480, 360))
+        self.assertEqual(crop_rect(235, 100, 0), (0, 104, 640, 272))
+        self.assertEqual(crop_rect(185, 100, 0), (0, 67, 640, 346))
+        self.assertEqual(crop_rect(13, 9, 1), (12, 60, 616, 360), "Open Gate 3:2: 13:9 is narrower -> side lines")
+        self.assertEqual(crop_rect(14, 9, 1)[2], 640, "Open Gate 3:2: 14:9 is wider -> lines top and bottom")
+        for area, og in ((1, 0), (2, 1)):
+            c = Cam(cfg=[0, 0, 0, area], in_scene=0)
+            c.call("hud_life", 1)
+            c.now_ms += 100
+            c.call("hud_step", c.now_ms)
+            for v in range(7, 14):
+                self.assertEqual(c.call("hud_tile_set", v), 1)
+                self.assertEqual(c.call("hud_tile_get"), v)
+                c.gfx_events.clear()
+                c.post_render()
+                rects = [e for e in c.gfx_events if e[0] == "rect"]
+                self.assertEqual(rects, outline(COL_YELLOW, crop_rect(*SOCIAL[v], og)), (og, v))
+                for _, _, (x, y, w, h) in rects:
+                    self.assertTrue(0 <= x and x + w <= 640 and 60 <= y and y + h <= 420, (v, x, y, w, h))
+
+    def test_21_grid_tile_thirds(self):
+        """FnTiles' Wireless Flash tile (movie mode) = Grid: thirds over the picture, with or without a guide."""
+        c = Cam(cfg=[0, 0, 0, 1], in_scene=0)
+        c.call("hud_life", 1)
+        cb, _ = c.ge_slot()
+        mb = (cb & ~0xfff) + 0x100
+        rd = lambda a: struct.unpack("<I", c.uc.mem_read(a, 4))[0]
+        self.assertEqual(rd(mb + 24), (MOD_BASE + SYMS["symbols"]["hud_grid_get"]) | 1)
+        self.assertEqual(rd(mb + 28), (MOD_BASE + SYMS["symbols"]["hud_grid_set"]) | 1)
+        self.assertEqual(c.call("hud_grid_get"), 0, "Off at ON")
+        c.now_ms += 100
+        c.call("hud_step", c.now_ms)
+        c.gfx_events.clear()
+        c.post_render()
+        self.assertFalse([e for e in c.gfx_events if e[0] == "rect"])
+        r = c.redraws
+        self.assertEqual(c.call("hud_grid_set", 1), 1)
+        self.assertEqual(c.call("hud_grid_get"), 1)
+        self.assertEqual(c.redraws, r + 1, "Sony asked to redraw at once")
+        c.gfx_events.clear()
+        c.post_render()
+        self.assertEqual([e for e in c.gfx_events if e[0] == "rect"], thirds(0))
+        self.assertEqual(thirds(0)[0][2], (213, 60, 1, 360))
+        self.assertEqual(c.call("hud_tile_set", 12), 1)  # 1.85:1 + thirds
+        c.gfx_events.clear()
+        c.post_render()
+        self.assertEqual([e for e in c.gfx_events if e[0] == "rect"],
+                         thirds(0) + outline(COL_YELLOW, crop_rect(185, 100, 0)), "thirds first, guide on top")
+        self.assertEqual(c.call("hud_grid_set", 2), 0)
+        self.assertEqual(c.call("hud_grid_set", -1), 0)
+        self.assertEqual(c.call("hud_grid_get"), 1)
+        self.assertEqual(c.call("hud_grid_set", 0), 1)
+        c.gfx_events.clear()
+        c.post_render()
+        self.assertEqual([e for e in c.gfx_events if e[0] == "rect"], outline(COL_YELLOW, crop_rect(185, 100, 0)))
+        c.call("hud_life", 0)
+        self.assertEqual((rd(mb + 24), rd(mb + 28)), (0, 0), "MODS OFF greys the Grid tile too")
+        self.assertEqual(c.call("hud_grid_set", 1), 0, "OFF: picks refused")
+        c.call("hud_life", 1)
+        self.assertEqual(c.call("hud_grid_get"), 0, "ON again starts Off")
+
+    def test_22_grid_desqueeze_window(self):
+        """Open Gate with LV Desqueeze: thirds over Sony's 3:2 window (640 x 428 from row 26)."""
+        c = Cam(cfg=[0, 0, 0, 2], in_scene=0)
+        c.set_dsq(DSQ_CTX_ON)
+        c.call("hud_life", 1)
+        c.now_ms += 100
+        c.call("hud_step", c.now_ms)
+        c.call("hud_grid_set", 1)
+        c.gfx_events.clear()
+        c.post_render()
+        self.assertEqual([e for e in c.gfx_events if e[0] == "rect"], thirds(2))
+
+    def test_23_grid_hidden_under_sony_menu(self):
+        """The thirds follow the guides' gate: nothing while Sony paints a menu, nothing outside movie mode, and the
+        HUD's own white lines never count as a Sony menu."""
+        c = Cam(cfg=[0, 0, 0, 1], in_scene=0)
+        c.call("hud_life", 1)
+        c.call("hud_grid_set", 1)
+        c.set_osd_opaque(True)
+        c.call("hud_step", 100)
+        c.gfx_events.clear()
+        c.post_render()
+        self.assertEqual(c.gfx_events, [], "Sony menu up")
+        c.set_osd_opaque(False)
+        c.call("hud_step", 200)
+        c.gfx_events.clear()
+        c.post_render()
+        self.assertEqual([e for e in c.gfx_events if e[0] == "rect"], thirds(0))
+        c.maps_plane = 0
+        c.call("hud_step", 800)
+        c.gfx_events.clear()
+        c.post_render()
+        self.assertEqual(c.gfx_events, [], "left movie mode")
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
