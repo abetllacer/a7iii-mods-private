@@ -3,14 +3,14 @@
 Experimental, RAM-only Mod Loader v2 (`MLV2`) pack for the **Sony A7 III (`ILCE-7M3`), Firmware 4.04 only**. Adds a **MODS** tab (`MENU → tab 7`) without flashing camera firmware.
 
 > [!TIP]
-> **December 20, 2026 — Open Gate & False Color update is now available!**
+> **December 22, 2026 — Final Update v2 + Open Gate a10 hotfix**
 >
-> The [Final Update pack](experimental/final_update/) includes **12 mods**, including **Open Gate 3:2 at 4K 24p**, **in-camera False Color** on the rear LCD, and Arri Curves v2. Open Gate recording and the False Color palette/legend have been tested on the A7 III. [**Download the Android APK v0.9.0**](https://github.com/abetllacer/a7iii-mods-private/raw/refs/heads/main/downloads/A7IIIModsInstaller-Final-v0.9.0.apk).
+> The [latest 12-mod pack](experimental/final_update_v2/) brings **Open Gate 3:2 with working LCD live-view desqueeze (Top / Centred / Off)**, the **Fn menu shortcuts**, expanded Cinema HUD guides and grid, **False Color v2.12**, and the rebuilt **S-Cinetone curve**. These updates have been tested on the A7 III. The a10 hotfix lets you change LV Desqueeze without switching Open Gate OFF and back ON.
 >
-> The December 18 Cinema stability fixes for Film Sims 3D, Recipe Lab and Cinema HUD are retained: reload-safe shared GPU `postRender` hub (`PRH1`), zero-blink overlays, and `ERR 25` protection. Perform the **Full Cold Reset** in Step 1 before loading this update.
+> [**Download the latest Android APK v0.9.2**](https://github.com/abetllacer/a7iii-mods-private/raw/refs/heads/main/downloads/A7IIIModsInstaller-Final-v0.9.2.apk) — includes the latest hotfix, a required safety acknowledgment screen, and the simplified installer. Perform a **Full Cold Reset** before installing a new pack.
 
 > [!IMPORTANT]
-> **Open Gate's in-camera LiveView Desqueeze is not functional yet.** The LCD/EVF may still show squeezed proportions; this does not mean Open Gate recording has failed. The 3:2 file-aspect tag works, and footage can be desqueezed in post. The new S-Cinetone approximation is still awaiting camera validation. This is an experimental release: test it before important shoots.
+> **Open Gate live-view desqueeze now works on the rear LCD only.** The EVF and HDMI remain squeezed. After power OFF/ON with Open Gate enabled, enter Playback once and half-press the shutter before recording to restore the Open Gate sensor settings. Test a short clip if you see a black strip. The S-Cinetone curve is camera-tested, but its full exposure response has not been measured. The Android v0.9.2 build and payload checks passed; physical USB-OTG testing of this exact APK is still pending.
 
 > [!CAUTION]
 > **SECURITY WARNING — malicious GitHub comments**
@@ -22,11 +22,14 @@ Experimental, RAM-only Mod Loader v2 (`MLV2`) pack for the **Sony A7 III (`ILCE-
 ## ⚠️ Disclaimer — Use at Your Own Risk
 
 > [!CAUTION]
-> **Unofficial, experimental software — not affiliated with, endorsed by, or supported by Sony.** Provided **AS IS**, without warranty of any kind. Camera modifications can cause freezes, recording failure, overheating, corrupted footage, or equipment issues. RAM-only operation is designed to be reversible, but does not guarantee safety or recovery.
+> **Unofficial, experimental software — not affiliated with, endorsed by, or supported by Sony.** Provided **AS IS**, without warranty of any kind. Camera modifications can cause freezes, recording failure, overheating, corrupted footage, or equipment issues. RAM-only operation is designed to be reversible, but does not guarantee safety or recovery. To the extent permitted by applicable law, the creator and contributors disclaim liability for damage, lost footage or other losses.
 >
 > - **Sony A7 III (`ILCE-7M3`), Firmware `4.04` ONLY.** Never run on other models or firmware versions.
 > - **Test on non-critical shoots first.** Use a charged battery, keep backups, and never unplug USB or pull the battery during an active transfer or recording.
 > - **Return to stock (Full Cold Reset):** power OFF, remove the battery, flip the power switch **ON for 5 seconds** (drains internal capacitor), flip **OFF**, wait **10 seconds**, then reinsert the battery.
+
+> [!WARNING]
+> **Known restart risk:** Film Sims 3D and Recipe Lab have previously caused intermittent camera restarts and loss of the RAM mods. The shared GPU rendering and ERR 25 fixes are retained, but the cause of every restart is not confirmed. A restart also occurred once during a December 22 Guides/Fn + Open Gate desqueeze test (not reproduced in the next two runs). Avoid experimental mods on critical shoots; save logs if a restart occurs, and use the APK to reapply only after a safe Full Cold Reset.
 
 ## Camera-Verified Proof
 
@@ -62,39 +65,47 @@ Test footage: **23.976 fps, 197.19 Mbps, H.264 4:2:2 (10-bit coded from an 8-bit
 
 ## Packs & Included Mods
 
-- **Final Update — latest experimental pack ([`experimental/final_update/`](experimental/final_update/)):** `MLV2.TAR` `eab022e2…` + `libJit.so` `8777d5d9…` — 12 mods including Open Gate R726, False Color v2.10, and Arri Curves v2.
-- **Cinema Update — previous camera-tested pack (`experimental/cinema_update/`):** `MLV2.TAR` `c9dd80f0…` + `libJit.so` `34e2c16b…` *(Pro 422 Advanced, Cinema HUD, **Face Track 120p**, Film Sims 3D, Recipe Lab, shared reload-safe `PRH1` GPU hub, zero-blink Photo & Movie overlays, zero background threads, and `ERR 25` fix)*
-- **Previous stable pack (repo root):** `MLV2.TAR` `128439d9…` + `libJit.so` `9275ed72…`
+- **Final Update v2 (2026-12-22b) — latest experimental pack:** [`experimental/final_update_v2/`](experimental/final_update_v2/) · [manifest](experimental/final_update_v2/manifest.json) · [SHA-256 checksums](experimental/final_update_v2/SHA256SUMS). `MLV2.TAR` `86d2715f…` + `libJit.so` `909dea6a…`. 12 mods, Open Gate a10 hotfix. Fn Tiles replaces Remove NTSC/PAL Banner (the loader has 12 slots).
+- **December 20 Final Update — earlier pack:** [`experimental/final_update/`](experimental/final_update/) · `MLV2.TAR` `eab022e2…` + `libJit.so` `8777d5d9…`.
+- **Cinema Update — earlier camera-tested pack:** [`experimental/cinema_update/`](experimental/cinema_update/) · `MLV2.TAR` `c9dd80f0…` + `libJit.so` `34e2c16b…`. Includes shared reload-safe PRH1 GPU hub and ERR 25 fixes.
+- **Previous stable pack (repo root):** `MLV2.TAR` `128439d9…` + `libJit.so` `9275ed72…`.
 
-### Working mods — Final Update (12 mods)
+### Working mods — Final Update v2 (12 mods)
+
+**Camera-verified** means a feature was confirmed on actual A7 III hardware in documented testing. **Previously tested / retained** means the previously working mod bytes are unchanged; not every combination has been re-tested in the hotfix.
 
 | Mod | What works | Status |
 |---|---|---|
-| **Open Gate 3:2** | Full-sensor 3:2 at 4K 23.976p (R726; 99.8% vertical coverage), 3:2 file tagging, recording with Pro 422 Advanced 200M | ✅ Working — camera-verified |
-| **False Color** | In-camera exposure monitoring on rear LCD, Skin / Rec709 / S-Log3 / Atomos-style palettes and exposure legend | ✅ Working — camera-tested; v2.10 menu cleanup |
-| **Pro 422 Advanced** | H.264 High 4:2:2, up to 200 Mbps, in 4K 24p/30p and HD 24p/30p/60p/120p; optional v7h oversampled HD 60p. Sensor/ISP remains 8-bit. | ✅ Working — camera-verified |
-| **Cinema HUD** | Red recording frame, 1:1 / 4:5 / 9:16 guides, zero-blink GPU overlays | ✅ Working — camera-verified |
-| **Face Track 120p** | Face Detection and Face Priority AF at HD 120p/100p, with Pro 422 Advanced 200M | ✅ Working — camera-verified |
-| **Film Sims 3D** | 56 hardware 3D-LUT looks for video and JPEG; GPU banner and ERR 25 fix | ✅ Working — camera-verified |
-| **Recipe Lab** | 77 colour recipes, selection/locking and GPU banner | ✅ Working — camera-verified |
-| **6K 24p/30p** | 6K-oversampled Full HD recording at 24p/30p; see mandatory activation steps | ✅ Working — camera-verified |
-| **Arri Curves v2** | ARRI Classic gamma curve (unchanged); adds S-Cinetone-style curve | ⚠️ ARRI Classic retained; new S-Cinetone curve awaiting hardware testing |
-| **Remove NTSC/PAL Banner** | Disables startup warning following a power cycle | ✅ Working — camera-verified |
-| **Full Touch Menu** | Touch navigation in Sony menus (not inside MODS) | ✅ Working |
-| **Mods Tab Look** | Custom MODS tab icon | ✅ Working |
+| **Open Gate 3:2** | Near-full-sensor 3:2 at 4K 23.976p (R726), 3:2 file tag, Pro 422 Advanced 200M together, LCD desqueeze Top / Centred / Off, Playback repair after OFF/ON, a10 desqueeze menu switching | ✅ Camera-verified; see known limits below |
+| **False Color** | Rear LCD exposure mapping and legend; Off, Skin, Rec709, S-Log3 and Atomos-style choices; fast switching from Fn | ✅ Camera-verified — v2.12; absolute IRE calibration across all modes not established |
+| **Pro 422 Advanced** | H.264 High 4:2:2, up to 200 Mbps, in 4K 24p/30p and HD 24p/30p/60p/120p; optional v7h oversampled HD 60p. 10-bit coded, 8-bit underlying source | ✅ Previously camera-verified; retained; 4K24 + Open Gate verified |
+| **Cinema HUD** | Red REC frame, 14 guide choices including Off, combined social/cinema guides, solid rule-of-thirds grid; guide geometry follows Open Gate desqueeze | ✅ Camera-verified — a19 HUD |
+| **Face Track 120p** | Face Detection and Face Priority AF at HD 120p/100p, with Pro 422 Advanced 200M | ✅ Previously camera-verified; retained |
+| **Film Sims 3D** | 56 hardware 3D-LUT looks for video and JPEG; GPU banner and ERR 25 fix | ✅ Previously camera-verified; retained — intermittent restart risk |
+| **Recipe Lab** | 77 colour recipes, selection/locking and GPU banner | ✅ Previously camera-verified; retained — intermittent restart risk |
+| **6K 24p/30p** | 6K-oversampled Full HD at 24p/30p; see mandatory activation steps | ✅ Previously camera-verified; retained |
+| **Arri Curves** | ARRI Classic and rebuilt S-Cinetone-style gamma curve | ✅ Camera-verified S-Cinetone curve; full exposure calibration pending |
+| **Fn Tiles** | Movie Fn menu shortcuts: Drive Mode → False Color, Flash Mode → Guides, Wireless Flash → Grid; normal Sony functions remain in photo modes | ✅ Camera-verified; replaces Remove NTSC/PAL Banner |
+| **Full Touch Menu** | Touch navigation in Sony menus (not inside MODS) | ✅ Previously working; retained |
+| **Mods Tab Look** | Custom MODS tab icon | ✅ Previously working; retained |
 
-#### New feature status
+#### Latest camera test status and known limits
 
 | Feature | Status |
 |---|---|
-| Open Gate 4K24 recording | ✅ Camera-verified |
-| Open Gate + Pro 422 Advanced 200 Mbps | ✅ Camera-verified |
-| Open Gate 3:2 file metadata tag | ✅ Camera-verified |
-| In-camera Open Gate LiveView Desqueeze (LCD/EVF) | ❌ Not working yet — desqueeze in post |
-| False Color exposure monitoring and legend (rear LCD only) | ✅ Working — owner visually validated v2.9; v2.10 removes the test legend option |
-| S-Cinetone-style curve | ⚠️ Experimental — not camera-tested |
-| Final Update Android installer v0.9.0 | ⚠️ Build and payload tests passed; physical USB-OTG validation pending |
+| Open Gate 4K24 recording, 3:2 file tag and Pro 422 Advanced 200M together | ✅ Camera-verified |
+| Open Gate power-cycle repair by entering Playback | ✅ Camera-verified |
+| Open Gate LV Desqueeze — rear LCD Top mode and Top / Centred / Off menu changes | ✅ Camera-verified (a10 hotfix); applies when returning from Playback/photo mode or at the next Playback press |
+| Open Gate LV Desqueeze — EVF / HDMI | ❌ Not supported; picture remains squeezed |
+| Open Gate OFF switch while LV Desqueeze Top is active | ⚠️ Not yet directly observed on camera; desqueeze Off restoration was verified |
+| Fn Tiles default-on, icons and option switching | ✅ Camera-verified |
+| Cinema HUD 14 guide choices, grid, Open Gate geometry and no blinking | ✅ Camera-verified |
+| False Color v2.12 rapid palette switching (rear LCD only) | ✅ Camera-verified; not applied to footage, EVF or HDMI |
+| Rebuilt S-Cinetone curve | ✅ Camera-verified; black, grey and 109% top response not fully measured |
+| Restart-free operation in all combinations | ⚠️ Not established; one intermittent Guides/Fn + Open Gate restart on December 22; prior Film Sims 3D / Recipe Lab restart reports |
+| Android installer v0.9.2 | ✅ Build, simulated USB safety tests and all embedded payload checks passed; ⚠️ physical USB-OTG validation of this exact APK pending |
 
+For the latest pack-specific test details and limitations, see the [Final Update v2 documentation](experimental/final_update_v2/README.md).
 
 **Key notes:**
 - **Pro 422** outputs 10-bit coded 4:2:2 H.264 (the underlying sensor/ISP remains 8-bit; gains are higher bitrate, 4:2:2 chroma, and 10-bit coding precision). Camera playback cannot decode 4:2:2 10-bit — use VLC or DaVinci Resolve.
@@ -107,7 +118,7 @@ Test footage: **23.976 fps, 197.19 Mbps, H.264 4:2:2 (10-bit coded from an 8-bit
 > [!WARNING]
 > **Enable and disable Open Gate only from Playback (recommended) or a photo mode (P/A/S/M), never directly from the movie shooting screen or during recording.** Use NTSC XAVC S 4K 24p only. Keep **6K 24p/30p** and **Face Track 120p** OFF while Open Gate is active.
 
-1. Install the Final Update pack and set the camera to **NTSC → XAVC S 4K → 24p 100M**.
+1. Install the latest Final Update v2 pack and set the camera to **NTSC → XAVC S 4K → 24p 100M**.
 2. Stop recording, press **Playback**, then press **MENU → MODS → Open Gate 3:2**.
 3. Set **Mod Status → ON**. R726 is the default and only public sensor mode.
 4. Leave the menu and exit Playback (or half-press the shutter). Record normally in Movie mode.
@@ -117,10 +128,28 @@ Test footage: **23.976 fps, 197.19 Mbps, H.264 4:2:2 (10-bit coded from an 8-bit
 
 **Recording quality:** Open Gate R726 at 23.976p was tested with Pro 422 Advanced at approximately **200 Mbps, 4:2:2** (10-bit coded H.264; underlying sensor/ISP remains 8-bit). Upstream measurements cover 99.9% of the still frame's width and 99.8% of its height. It is near-full-sensor 3:2 readout, not native 6K recording or native 3840 × 2560 encoding.
 
+### In-camera LV Desqueeze (now working)
+
+With Open Gate ON, choose **MENU → MODS → Open Gate 3:2 → LV Desqueeze**:
+
+- **Top (default):** 3:2 image aligned to the top of the rear LCD, with exposure/status information below.
+- **Centred:** 3:2 image centred on the LCD, with thin bars above and below.
+- **Off:** original squeezed preview.
+
+**Open Gate a10 hotfix:** If you choose a mode from Playback or a photo mode, the change is visible when you return to movie. If you choose it from movie mode, press Playback once, then half-press the shutter to apply the change. No need to toggle Open Gate OFF/ON just to change the preview. The EVF and HDMI still show the squeezed image.
+
+### Black bar after switching the camera OFF/ON
+
+With Open Gate enabled, a standby power cycle can restore some sensor geometry values to stock, causing a black strip/banding that can appear in recorded footage. After every OFF/ON cycle with Open Gate enabled:
+
+1. Turn the camera ON, press **Playback** once, then **half-press the shutter** to return to live view.
+2. Verify the preview and record a short test clip before important footage.
+3. If the strip persists, from Playback set Open Gate OFF then ON; return to movie and test again.
+4. If it still persists, perform a safe Full Cold Reset and reload the pack.
+
 ### Desqueeze in post-production
 
-> [!NOTE]
-> The **LV Desqueeze** menu option is present but currently has **no visible effect** on the camera's screen. This is still being worked on. The separate **3/2 File Tag** option has been camera-verified and sets 3:2 display metadata, without changing the encoded resolution.
+The **3/2 File Tag** option is camera-verified and sets display metadata without changing the encoded resolution. LCD desqueeze changes the preview, not the encoded pixels.
 
 - Files are encoded at **3840 × 2160** (vertically squeezed).
 - If your editor respects the 3:2 file tag, no extra desqueeze is needed.
@@ -132,18 +161,34 @@ See the [Open Gate documentation and camera test results](src/opengate_7m3/READM
 
 ## False Color — How to Use
 
+False Color v2.12, Cinema HUD and Fn Tiles start enabled after the first MENU opening following installation.
+
 1. Go to **MENU → MODS → False Color**.
-2. Choose a palette: **Skin** (default), **Rec709**, **S-Log3**, or **Atomos**.
-3. Select **Legend → On** to display the exposure colour scale, then set **Mod Status → ON**.
-4. Turn Mod Status OFF to restore the normal LCD image. If the display does not immediately refresh, switch LCD/EVF once; if needed, perform a Full Cold Reset.
+2. Choose **Skin**, **Rec709**, **S-Log3**, or **Atomos**; choose **Off** to disable the palette.
+3. Select **Legend → On** for the exposure colour scale; ensure Mod Status is ON.
+4. In movie mode, the Fn **False Color** tile can cycle the palette, including Off, without reopening MODS.
 
 False Color is an exposure-monitoring aid on the **rear LCD only**. It does **not** bake the colours into recorded footage, nor change HDMI output or the EVF. Palette selection should match the picture profile and exposure workflow; the legend has been visually checked on the camera. The exposure bands are approximate and absolute IRE calibration has not been independently established across all modes.
 
 See the [False Color documentation](src/false_color/README.md) for palette details.
 
-### Arri Curves v2
+## Fn Tiles & Cinema HUD — How to Use
 
-Arri Curves now includes **ARRI Classic** and an experimental **S-Cinetone** approximation. It changes the gamma curve of a Picture Profile using **S-Log3**; it does not reproduce Sony's native S-Cinetone colour science. Use only one of Arri Curves, Film Sims 3D and Recipe Lab at a time. [Read the Arri Curves v2 notes](src/arri_curves/README.md).
+After installation, disconnect USB as instructed, **press MENU once and close it** to initialize the mods. Configure **MENU → Camera Settings 2 → Function Menu Set** so that **Drive Mode**, **Flash Mode**, and **Wireless Flash** are assigned to Fn slots (Wireless Flash normally needs to be added).
+
+In movie mode, press **Fn** and use the centre button to cycle:
+
+| Fn slot (original Sony label) | Movie mode shortcut |
+|---|---|
+| Drive Mode | False Color: Off / Rec709 / S-Log3 / Atomos / Skin |
+| Flash Mode | Guides: Off / 1:1 / 4:5 / 9:16 / 16:9+9:16 / 16:9+4:5 / 16:9+1:1 / 4:3 / 13:9 / 14:9 / 15:9 / 1.66:1 / 1.85:1 / 2.35:1 |
+| Wireless Flash | Grid: Off / Thirds |
+
+In photo modes, these slots keep their normal Sony functions. Cinema HUD guides and grid follow the Open Gate preview geometry when **Guide Area → Auto** is selected. The thirds grid can appear alongside an aspect guide.
+
+### Arri Curves
+
+Arri Curves includes **ARRI Classic** and a rebuilt **S-Cinetone-style curve**, based on Sony's published S-Cinetone graphs. The new curve was camera-tested; full black, grey and 109% highlight calibration is still pending. It changes the gamma curve using **S-Log3**; it does not reproduce Sony's native S-Cinetone colour science. Use only one of Arri Curves, Film Sims 3D and Recipe Lab at a time. [Read the Arri Curves v2 notes](src/arri_curves/README.md).
 
 ### ⚠️ 6K 24p/30p — Mandatory Activation Steps
 
@@ -176,14 +221,14 @@ python3 -m venv .venv
 1. Connect camera and unmount only the verified *Sony DSC Media* disk (`diskutil list external` → `diskutil unmountDisk /dev/diskN`).
 2. Preflight (must report `PREFLIGHT READY: detected 054C:0C02`):
    ```bash
-   cd experimental/final_update
+   cd experimental/final_update_v2
    ../../.venv/bin/python run_a7m3_ram_test.py --check
    ```
 3. Load to RAM:
    ```bash
    sudo ../../.venv/bin/python run_a7m3_ram_test.py --run
    ```
-4. Unplug USB → **MENU → tab 7 (MODS)**. Optional logs before power-off: reconnect USB, unmount, run `sudo ../../.venv/bin/python run_a7m3_ram_test.py --fetch-logs`.
+4. After transfer completes, unplug USB → **MENU → tab 7 (MODS)**, then close MENU once to initialize the mods. Optional logs before power-off: reconnect USB, unmount, run `sudo ../../.venv/bin/python run_a7m3_ram_test.py --fetch-logs`.
 
 ### 3. Windows (Administrator PowerShell)
 1. Install Python 3 (`Add Python to PATH`). Clone or download ZIP and open PowerShell **as Administrator** in the folder:
@@ -192,33 +237,38 @@ python3 -m venv .venv
    .\.venv\Scripts\python.exe -m pip install -r requirements.txt
    ```
 2. Connect camera in Mass Storage mode. If needed, install **WinUSB** via [Zadig](https://zadig.akeo.ie/) *only* for Sony USB ID **`054C:0C02`** (and **`054C:0336`** in service mode).
-3. Run preflight and load from `experimental\final_update\`:
+3. Run preflight and load from the repository root:
    ```powershell
+   cd experimental\final_update_v2
    ..\..\.venv\Scripts\python.exe run_a7m3_ram_test.py --check
    ..\..\.venv\Scripts\python.exe run_a7m3_ram_test.py --run
    ```
+4. Once transfer completes, unplug USB → **MENU → tab 7 (MODS)**, then close MENU once to initialize the mods.
 
 ### 4. Android Mod Installer (USB OTG, Experimental)
-**[Download Android Mod Installer — Final Update v0.9.0 APK](https://github.com/abetllacer/a7iii-mods-private/raw/refs/heads/main/downloads/A7IIIModsInstaller-Final-v0.9.0.apk)** *(source: [android-mod-installer](https://github.com/abetllacer/a7iii-mods-private/tree/1b634be0fa0f8d09b363dabcc6a1f71d53a933e3/android))*
 
-This debug APK includes the exact Final Update 12-mod pack. [GitHub Actions build](https://github.com/abetllacer/a7iii-mods-private/actions/runs/50626401232), simulated USB transfer safety tests (18 chunks), and verification of all embedded mod hashes passed. This APK still requires physical USB-OTG camera testing. SHA-256: `66c2a61845bf843e4435ed8ec765d849c9fafd8c8ee8ad0ec202dd5e153a2ec9`.
+**[Download Android Mod Installer — Final Update v0.9.2 Hotfix APK](https://github.com/abetllacer/a7iii-mods-private/raw/refs/heads/main/downloads/A7IIIModsInstaller-Final-v0.9.2.apk)** *(source: [android-mod-installer](https://github.com/abetllacer/a7iii-mods-private/tree/169a0a11f9443e6b10204c9fe4682dda48813233/android))*
 
-Previous [Cinema v0.8.4 APK](downloads/A7IIIModsInstaller-Cinema-v0.8.4.apk) remains available for users who prefer the earlier pack.
+This debug APK embeds the exact December 22b pack (12 mods, Open Gate a10). [GitHub Actions build](https://github.com/abetllacer/a7iii-mods-private/actions/runs/51038652078), simulated USB transfer safety tests (19 chunks), and verification of all embedded payload hashes passed. This exact APK still requires physical USB-OTG camera testing.
+
+**APK SHA-256:** `887e54af02fdd8f6008042616137bd4066193089e23d3631169b9fdf2d395b31`.
+
+Previous [Final v0.9.0 APK](downloads/A7IIIModsInstaller-Final-v0.9.0.apk) and [Cinema v0.8.4 APK](downloads/A7IIIModsInstaller-Cinema-v0.8.4.apk) remain available as earlier packs.
 
 **Requirements:** Android 9+ phone with USB OTG support and a reliable USB-C / OTG data cable (not charge-only).
 
-1. **Install the APK:** Download the APK above, tap the `.apk`, and allow *Install unknown apps* when prompted. If Android rejects the update because the debug signing key differs, preserve any installer logs and complete a Full Cold Reset before uninstalling the old APK.
+1. **Install the APK:** Download the latest APK and allow *Install unknown apps* if prompted. If Android rejects the update because the debug signing key differs, finish any pending installer verification, save your technical logs and perform a Full Cold Reset before uninstalling the old APK.
 2. **Prepare the camera:**
-   - Confirm **ILCE-7M3 FW 4.04**, charged battery, and **remove both SD cards** (required for Android).
-   - Perform the **Full Cold Reset (capacitor drain)** in Step 1 above before loading the new pack.
-   - Set **Bluetooth Function = Off** (power-cycle if it was on) and **USB Connection = Mass Storage**.
-3. **Connect & install:**
-   - Plug the camera into your phone via USB OTG, open **A7 III MODS Final**, and tap **Allow** on Android's USB permission prompt.
-   - Tap **Apply Final Mods** once and wait until the transfer finishes — do not unplug or tap again while transferring.
-4. **Verify & finish:**
-   - Unplug USB (keep battery inserted) and check **MENU → tab 7 (MODS)**.
-   - Optional receipt check: reconnect USB within 5 minutes while the app is open and grant USB permission for automatic read-only verification.
-   - Power OFF the camera, reinsert your SD cards, power ON, and test before important shoots.
+   - Confirm **ILCE-7M3 FW 4.04**, charged battery, **both SD cards removed** and camera storage unmounted on the phone.
+   - Perform the **Full Cold Reset (capacitor drain)** in Step 1 before a new installation.
+   - Set **Bluetooth Function = Off** (power-cycle if previously on) and **USB Connection = Mass Storage**.
+3. **Open the app:** At every fresh launch, review the safety disclaimer and camera requirements. Tick **I understand the risks** and tap **Continue** to open the simplified main installer screen.
+4. **Connect & install:** Plug the prepared camera into the phone via USB OTG, grant Android USB permission as requested, and tap **Apply Final Mods** once. Wait until transfer completes; do not disconnect, remove the battery or close the app during transfer.
+5. **Verify & finish:**
+   - When instructed, unplug USB (keep the battery inserted) and press **MENU → tab 7 (MODS)**. Close MENU once to initialize the mods.
+   - Reconnect USB within five minutes while the app remains open and grant USB permission as needed for automatic read-only receipt verification. If verification is pending, finish it without reinstalling.
+   - Power OFF safely, reinsert the SD cards and power ON; test the features before any critical shoot. With Open Gate enabled, use the Playback repair procedure after a normal power cycle.
+   - Use **Technical log** for diagnostics and **Safety requirements** to review preparation instructions again.
 
 ### 5. Return to Stock / Troubleshooting
 - **Return to stock (Full Cold Reset):** stop recording, power OFF, remove the battery, flip power **ON for 5 s** (capacitor drain), flip **OFF**, wait **10 s**, and reinsert the battery.
@@ -234,6 +284,6 @@ Previous [Cinema v0.8.4 APK](downloads/A7IIIModsInstaller-Cinema-v0.8.4.apk) rem
 | **Recipe Lab** | **André Domingues ([voxivoid](https://github.com/voxivoid))** — [recipe-lab-sony-pmca](https://github.com/voxivoid/recipe-lab-sony-pmca) (GPL-3.0) |
 | **Film Sims 3D** | **[nolan2628](https://github.com/nolan2628)** — [ZVE10-Plugin](https://github.com/nolan2628/ZVE10-Plugin) (GPL-3.0) |
 | **Sony USB Transport** | **[ma1co](https://github.com/ma1co)** & [Sony-PMCA-RE](https://github.com/ma1co/Sony-PMCA-RE) contributors (MIT) |
-| **Pro 422 Advanced, Cinema HUD, Face Track 120p, False Color, 6K 24p/30p, Remove NTSC/PAL Banner, Zero-Blink GPU `postRender` & A7 III Integration** | **[Abet Llacer (abetllacer)](https://github.com/abetllacer)** & community contributors |
+| **Pro 422 Advanced, Cinema HUD, Face Track 120p, False Color, 6K 24p/30p, Remove NTSC/PAL Banner (historical), Zero-Blink GPU `postRender` & A7 III Integration** | **[Abet Llacer (abetllacer)](https://github.com/abetllacer)** & community contributors |
 
 Upstream GPL-3.0 and MIT licences remain in effect; see [`LICENSES/`](LICENSES/) (and [`share/A7III-FW404-RecipeLab-FilmSims3D-RAM-Pack/LICENSES/`](share/A7III-FW404-RecipeLab-FilmSims3D-RAM-Pack/LICENSES/)).

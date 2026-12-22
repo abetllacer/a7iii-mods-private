@@ -1,12 +1,11 @@
-# A7 III MODS — Final build 2026-12-22
+# A7 III MODS — Final build 2026-12-22b (Open Gate a10 hotfix)
 
-Sony **ILCE-7M3 (A7 III), firmware 4.04 only**. Everything runs in RAM: nothing is written to the camera's flash or
-settings. A **Full Cold Reset** (see below) always brings the camera back to stock.
+Sony **ILCE-7M3 (A7 III), firmware 4.04 only**. This experimental pack is designed for RAM-only operation without flashing the camera firmware. A **Full Cold Reset** (see below) is the documented stock-recovery procedure; this does not guarantee safety or recovery. See the [main safety disclaimer](../../README.md#️-disclaimer--use-at-your-own-risk).
 
 | File | SHA-256 |
 |---|---|
-| `MLV2.TAR` (389,120 B) | `fa46d3ed7a84cb7f041ccfc140dd9ab5bb869d3b10647cb443e94e88f9100171` |
-| `libJit.so` (17,116 B) | `c7d0685bc664b550fc4e7ff9e5192c49721885cfbd32822b74177a06ae65b042` |
+| `MLV2.TAR` (389,120 B) | `86d2715f3efd6ccf465101c3d7dd47c860bbeb8d3ae8a3a7dc9e8297dec99e14` |
+| `libJit.so` (17,116 B) | `909dea6a106f90506c5612eafa931643c4cfbfd15741c24311560832786fad30` |
 
 Built by `tools/cinema/build_final_pack.py` from the 2026-12-20 final build (`experimental/final_update/`, unchanged).
 
