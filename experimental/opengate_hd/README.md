@@ -61,4 +61,6 @@ drv18,19=48,48`, `st=ok`, and on every OFF `err=0`.
 
 ## Camera result
 
-_Not run yet._
+2026-12-23: the owner ran this pack on the camera: "i tested it and its all working" (HD 24p, 30p and 60p with
+6K OFF). No logs or clips were handed over for this run. The same bytes became the final build 2026-12-23
+(`experimental/final_update_v3/`). Not yet seen on the camera: the power-on repair with the HD table.
