@@ -158,7 +158,7 @@
 #ifndef OG_DEV_MENU
 #define OG_DEV_MENU 0
 #endif
-#define OG_A7MODS_BUILD "a7mods-a6"
+#define OG_A7MODS_BUILD "a7mods-a7"
 
 #define OG_MAGIC 0x4f473733u /* "OG73" */
 
@@ -215,9 +215,23 @@ struct og_state {
     uint8_t  s4k24;              /* 1 = the Record Setting read at ON was XAVC S 4K 24p (the tag hook reads only this) */
     uint8_t  dsq_st;             /* a6: desqueeze site after our last look: DSQ_* (log only; decisions read the bytes) */
     uint8_t  tg_nlog;            /* tkhd calls logged since ON (bounded) */
-    uint8_t  spare_a6;
+    uint8_t  dsq_held;           /* a7: 1 = the apply of this ON left the desqueeze branch patched */
     uint32_t tg_seen, tg_rw;
     uint32_t lv_seen;            /* a6: live-view layouts seen by the dispatcher hook (flag refreshes) */
+    /* a7 (2026-12-22): power-on repair (og_tick_cb, shared PRH1 postRender hub slot 6). A power switch OFF/ON
+     * puts 7 of the 209 R726 units back to stock (camera log 20261222_154748); the tick checks every unit at
+     * each Playback entry and stores the target again only where a unit holds its stock value. */
+    uint32_t ge;                 /* GraphicsEngine instance while the tick is published (0 = not published) */
+    uint32_t tick_ms;            /* time of the last throttled tick */
+    uint32_t ticks;              /* throttled ticks since ON */
+    uint16_t rp_checks;          /* Playback entries checked */
+    uint16_t rp_fixed;           /* units stored again by repairs */
+    uint8_t  lock;               /* 1 while og_run or a repair runs (ldrexb/strexb; Linux memory, not /dev/mem) */
+    uint8_t  tick_live;          /* 1 while og_tick_cb may act */
+    uint8_t  pb_prev;            /* og_playback() at the last tick */
+    uint8_t  rp_state;           /* RP_*: last repair result; RP_STOPPED ends repairs until the next ON */
+    uint8_t  rp_nlog;            /* repair log lines written since ON (bounded) */
+    uint8_t  spare_a7[3];
 };
 
 /* ---------------------------------------------------------------- platform layer */
@@ -967,16 +981,19 @@ static int dsq_put(pg_t *g, int want) {
     return st == (want ? DSQ_PATCHED : DSQ_STOCK) ? 1 : -2;
 }
 
-static void lb_dsq(lbuf_t *l, const char *what, int r) {
-    /* fixed-width names in one string: no pointer table (the loader allows no absolute relocation) */
-    static const char res[] = "written\0\0\0\0\0already\0\0\0\0\0refused\0\0\0\0\0rb_mismatch";
+/* fixed-width names in one string: no pointer table (the loader allows no absolute relocation) */
+static void lb_dsq_name(lbuf_t *l, int st) {
     static const char nm[] = "unseen\0\0stock\0\0\0patched\0foreign\0maperr\0\0";
+    uint32_t si = st >= 0 && st <= DSQ_MAPERR ? (uint32_t)st : 0u;
+    lb_str(l, nm + 8u * si);
+}
+static void lb_dsq(lbuf_t *l, const char *what, int r) {
+    static const char res[] = "written\0\0\0\0\0already\0\0\0\0\0refused\0\0\0\0\0rb_mismatch";
     uint32_t ri = r == 1 ? 0u : r == 0 ? 1u : r == -1 ? 2u : 3u;
-    uint32_t si = ST->dsq_st <= DSQ_MAPERR ? ST->dsq_st : 0u;
     lb_str(l, what);
     lb_str(l, res + 12u * ri);
     lb_ch(l, '(');
-    lb_str(l, nm + 8u * si);
+    lb_dsq_name(l, ST->dsq_st);
     lb_ch(l, ')');
 }
 
@@ -1216,6 +1233,7 @@ static int og_apply(int m, uintptr_t mpr_base, int mpr_ident) {
             int want = ST->cfg[CFG_DSQ] == 0u;
             int r = dsq_put(&g, want);
             lb_dsq(&l, want ? " dsq=on:" : " dsq=off:", r);
+            ST->dsq_held = (uint8_t)(want && r >= 0);
         }
         lb_str(&l, " st=ok");
         rc = 0;
@@ -1281,6 +1299,7 @@ static int og_apply(int m, uintptr_t mpr_base, int mpr_ident) {
         int want = ST->cfg[CFG_DSQ] == 0u;   /* menu byte itself (og_cfgv locks the others) */
         int r = dsq_put(&g, want);
         lb_dsq(&l, want ? " dsq=on:" : " dsq=off:", r);
+        ST->dsq_held = (uint8_t)(want && r >= 0);
     }
     lb_str(&l, " maps="); lb_dec(&l, g.maps);
     lb_str(&l, " st=ok");
@@ -1798,6 +1817,8 @@ static void og_hooks_log(lbuf_t *l) {
     lb_str(l, " s4k24="); lb_ch(l, (char)('0' + (ST->s4k24 & 1u)));
     lb_str(l, " layouts="); lb_dec(l, ST->lv_seen);
     lb_str(l, " tkhd seen/rw="); lb_dec(l, ST->tg_seen); lb_ch(l, '/'); lb_dec(l, ST->tg_rw);
+    lb_str(l, " ticks="); lb_dec(l, ST->ticks);
+    lb_str(l, " repair checks/stored="); lb_dec(l, ST->rp_checks); lb_ch(l, '/'); lb_dec(l, ST->rp_fixed);
 }
 
 static uint32_t tg_rd32(uint32_t a) {
@@ -1846,8 +1867,279 @@ __attribute__((visibility("default"))) uint32_t og_tkhd_c(uint32_t a0, uint32_t 
 }
 #endif
 
+/* ---------------------------------------------------------------- a7: power-on repair
+ * Camera 2026-12-22 (a13): after a power switch OFF/ON with Open Gate ON, the bottom of the 4K picture is black
+ * (in the clip too) until Mod Status OFF and ON in Playback. The OFF log found 7 of the 209 R726 units back at
+ * stock (most likely the 7 sensor reglist words 0x046F04E0..0x046F1410, the only .data block of R726, set up
+ * again when the camera core restarts); the other 202 and the desqueeze branch kept the Open Gate values.
+ * The repair: a tick in the shared PRH1 postRender hub (slot 6) reads isPlaybackOpen (one global load in
+ * viewUnified2) about 5 times a second. At each Playback entry, not recording, it reads every unit of the held
+ * mode through a read-only mapping. All target: nothing more. Some stock and none foreign: av-cam identity, TV
+ * system and lockouts are checked again, then only those units get their target, each read back, then every
+ * unit is read back through fresh mappings. Any mismatch puts stock back in the units this repair wrote and stops
+ * repairs until the next ON (no retry after a failed store). Any foreign value: nothing is written. Leaving
+ * Playback then starts 4K with the full table (the rows are read at 4K entry), as after Mod Status OFF and ON. */
+#if !defined(OG_HOST_SIM)
+#include "../cinema_common/cinema_pr_hub.h"
+#define OG_HUB_SLOT   6u    /* PRH1: 0 HUD, 1 Recipe Lab, 2 FS3D, 3 AC, 4 LV Probe, 5 False Color, 6 Open Gate */
+#define OG_TICK_MS    200u
+#define OG_RP_PA_MAX  12u   /* unit addresses listed per repair */
+#define OG_RP_REFUSE_LOG 3u /* refusal reports per ON */
+enum { RP_NONE = 0, RP_CLEAN = 1, RP_FIXED = 2, RP_REFUSED = 3, RP_STOPPED = 4 };
+/* libObj.so 4.04 (ref base 0x062C0000), relocated by RLC1 (og_trampoline.S): [0] GraphicsEngine::sys_getInstance,
+ * [1] GraphicsEngine::postRender (fingerprint only). The same words and bytes as Cinema HUD / False Color. */
+extern const uint32_t og_obj_api[] __attribute__((visibility("hidden")));
+static const uint8_t OG_GETINST_FP[16] = {0x03, 0x4b, 0x04, 0x4a, 0x7b, 0x44, 0x80, 0xb5,
+                                          0x00, 0xaf, 0x9b, 0x58, 0x18, 0x68, 0x80, 0xbd};
+static const uint8_t OG_POSTR_FP[16] = {0x90, 0xf8, 0x31, 0x32, 0xb0, 0xb5, 0x05, 0x46,
+                                        0x00, 0xaf, 0x9b, 0xb1, 0xd0, 0xf8, 0x2c, 0x32};
+static int og_fp16(uint32_t fn, const uint8_t *want) {
+    const volatile uint8_t *p = (const volatile uint8_t *)(uintptr_t)(fn & ~1u);
+    for (int i = 0; i < 16; i++) if (p[i] != want[i]) return 0;
+    return 1;
+}
+static uint32_t og_now_ms(void) {
+    long ts[2] = {0, 0};
+    sc3(263 /* clock_gettime */, 1 /* CLOCK_MONOTONIC */, (long)ts, 0);
+    return (uint32_t)ts[0] * 1000u + (uint32_t)(ts[1] / 1000000L);
+}
+static void og_nap_ms(uint32_t ms) {
+    long ts[2] = {0, (long)ms * 1000000L};
+    sc3(162 /* nanosleep */, (long)ts, 0, 0);
+}
+/* The lock byte lives in the mod's bss (Linux memory): exclusives are fine there (not on the /dev/mem alias). */
+static int og_lock_try(void) { return __atomic_exchange_n(&ST->lock, (uint8_t)1, __ATOMIC_ACQUIRE) == 0; }
+static void og_lock_give(void) { __atomic_store_n(&ST->lock, (uint8_t)0, __ATOMIC_RELEASE); }
+
+static void lb_unit(lbuf_t *l, const char *what, const og_unit_t *u, uint32_t cur) {
+    lb_str(l, what); lb_hex(l, u->pa);
+    lb_str(l, " cur="); lb_hex(l, cur);
+    lb_str(l, " stock="); lb_hex(l, u->stock);
+    lb_str(l, " og="); lb_hex(l, u->target);
+}
+
+/* Runs only from og_tick_cb, with the lock held, at a Playback entry. */
+static void og_repair(void) {
+    if (!og_hooks_live() || ST->rp_state == RP_STOPPED) return;
+    ST->rp_checks++;
+    if (og_recording() != 0) return;                /* recording, or not the 4.04 function: never store */
+    lbuf_t m;
+    m.n = 0;
+    pg_t g;
+    g.page = 0xffffffffu;
+    g.va = (volatile uint8_t *)0;
+    g.maps = 0;
+    g.prot = 1;                                     /* the check reads only */
+    g.fd = open_devmem(&m);
+    if (g.fd < 0) {
+        if (ST->rp_nlog < OG_RP_REFUSE_LOG) { ST->rp_nlog++; log1("OG_FIX" OG_BUILD_TAG " st=open_err", ""); }
+        return;
+    }
+    int sys = ST->sys;
+    uint16_t bit = run_bit(OG_MODE_R726, ST->applied_cfg[3]);
+    uint32_t n_tg = 0, n_st = 0, n_fo = 0, n_err = 0;
+    for (uint32_t i = 0; i < OG_AV_N_UNITS; i++) {
+        const og_unit_t *u = &OG_AV_UNITS[i];
+        if (!unit_on(u, bit, sys)) continue;
+        const volatile uint8_t *p = pg_at(&g, u->pa);
+        if (!p) { n_err++; continue; }
+        uint32_t c = ld_w(p, u->width);
+        if (c == u->target) n_tg++;
+        else if (c == u->stock) n_st++;
+        else n_fo++;
+    }
+    int ds = ST->dsq_held ? dsq_state(&g) : DSQ_UNSEEN;
+    pg_drop(&g);
+    int ds_need = ds == DSQ_STOCK, ds_bad = ds == DSQ_FOREIGN || ds == DSQ_MAPERR;
+    int refuse = n_fo || n_err || ds_bad;
+    if (!n_st && !ds_need && !refuse) {
+        ST->rp_state = RP_CLEAN;
+        sc3(6, g.fd, 0, 0);
+        return;
+    }
+    if (refuse && ST->rp_nlog >= OG_RP_REFUSE_LOG) {   /* same refusal again: stay quiet, write nothing */
+        ST->rp_state = RP_REFUSED;
+        sc3(6, g.fd, 0, 0);
+        return;
+    }
+    {
+        lbuf_t h;
+        h.n = 0;
+        lb_str(&h, "OG_FIX" OG_BUILD_TAG " playback_check="); lb_dec(&h, ST->rp_checks);
+        lb_str(&h, " mode="); lb_mode(&h, ST->applied);
+        lb_str(&h, " units target="); lb_dec(&h, n_tg);
+        lb_str(&h, " stock="); lb_dec(&h, n_st);
+        lb_str(&h, " foreign="); lb_dec(&h, n_fo);
+        lb_str(&h, " map_err="); lb_dec(&h, n_err);
+        if (ST->dsq_held) { lb_str(&h, " dsq="); lb_dsq_name(&h, ds); }
+        for (int k = 0; k < m.n && h.n < (int)sizeof(h.b) - 1; k++) lb_ch(&h, m.b[k]);
+        lb_flush(&h);
+        uint32_t listed = 0;                        /* which units: stock (power-on) and foreign ones */
+        for (uint32_t i = 0; i < OG_AV_N_UNITS && listed < OG_RP_PA_MAX; i++) {
+            const og_unit_t *u = &OG_AV_UNITS[i];
+            if (!unit_on(u, bit, sys)) continue;
+            const volatile uint8_t *p = pg_at(&g, u->pa);
+            if (!p) continue;
+            uint32_t c = ld_w(p, u->width);
+            if (c == u->target) continue;
+            lbuf_t t;
+            t.n = 0;
+            lb_unit(&t, c == u->stock ? " at_stock pa=" : " foreign pa=", u, c);
+            lb_flush(&t);
+            listed++;
+        }
+        pg_drop(&g);
+    }
+    if (refuse) {
+        ST->rp_nlog++;
+        ST->rp_state = RP_REFUSED;
+        log1(" st=refused (a value is neither stock nor Open Gate) nothing_written: Playback, MENU, Open Gate "
+             "OFF then ON, or a battery pull", "");
+        sc3(6, g.fd, 0, 0);
+        return;
+    }
+    /* Before any store: the same av-cam identity, TV system and lockouts as the apply. */
+    uint32_t h28 = 0, h27 = 0;
+    int ok_id = oril_ok(&g), tv = tv_system(&g, &h28, &h27);
+    pg_drop(&g);
+    if (!ok_id || tv != sys) {
+        ST->rp_state = RP_STOPPED;
+        log1(ok_id ? " st=refused_tv_system nothing_written" : " st=refused_avcam_id nothing_written",
+             " (repairs stopped until the next ON)");
+        sc3(6, g.fd, 0, 0);
+        return;
+    }
+    if (og_lockouts(g.fd, 0, &g.maps) < 0) {        /* logs its own line */
+        ST->rp_state = RP_STOPPED;
+        sc3(6, g.fd, 0, 0);
+        return;
+    }
+    g.prot = 3;
+    uint8_t done[(OG_AV_N_UNITS + 7u) / 8u];
+    for (uint32_t i = 0; i < sizeof done; i++) done[i] = 0;
+    uint32_t n_fix = 0;
+    int bad = 0, ds_fixed = 0;
+    for (uint32_t i = 0; i < OG_AV_N_UNITS && !bad; i++) {
+        const og_unit_t *u = &OG_AV_UNITS[i];
+        if (!unit_on(u, bit, sys)) continue;
+        volatile uint8_t *p = pg_at(&g, u->pa);
+        if (!p) { bad = 1; break; }
+        uint32_t c = ld_w(p, u->width);
+        if (c == u->target) continue;
+        if (c != u->stock) { bad = 1; break; }      /* changed since the check: store nothing more */
+        st_w(p, u->width, u->target);
+        dmb();
+        done[i >> 3] |= (uint8_t)(1u << (i & 7u));
+        if (ld_w(p, u->width) != u->target) { bad = 1; break; }
+        n_fix++;
+    }
+    int r_ds = 0;
+    if (!bad && ds_need) {
+        r_ds = dsq_put(&g, 1);
+        if (r_ds < 0) bad = 1;
+        else ds_fixed = r_ds == 1;
+    }
+    if (!bad && av_verify(&g, bit, sys) < 0) bad = 1;
+    lbuf_t l;
+    l.n = 0;
+    lb_str(&l, " repair stored="); lb_dec(&l, n_fix);
+    if (ds_need) lb_dsq(&l, " dsq=", r_ds);
+    if (bad) {
+        uint32_t left = 0;
+        for (int32_t i = (int32_t)OG_AV_N_UNITS - 1; i >= 0; i--) {
+            if (!(done[i >> 3] & (1u << (i & 7)))) continue;
+            const og_unit_t *u = &OG_AV_UNITS[i];
+            volatile uint8_t *p = pg_at(&g, u->pa);
+            if (!p) { left++; continue; }
+            uint32_t c = ld_w(p, u->width);
+            if (c == u->target) {
+                st_w(p, u->width, u->stock);
+                dmb();
+                if (ld_w(p, u->width) != u->stock) left++;
+            } else if (c != u->stock) {
+                left++;
+            }
+        }
+        if (ds_fixed && dsq_put(&g, 0) < 0) left++;
+        ST->rp_state = RP_STOPPED;
+        if (left) ST->pending = 1;                  /* hooks pass through; OFF restores what is still held */
+        lb_str(&l, " st=store_failed rollback=");
+        if (left) { lb_str(&l, "incomplete n="); lb_dec(&l, left); } else lb_str(&l, "ok");
+        lb_str(&l, " (repairs stopped until the next ON: Playback, MENU, Open Gate OFF then ON)");
+    } else {
+        ST->rp_fixed = (uint16_t)(ST->rp_fixed + n_fix);
+        ST->rp_state = RP_FIXED;
+        lb_str(&l, " final_rb=ok st=ok (leave Playback: 4K reads the rows at entry)");
+    }
+    lb_str(&l, " maps="); lb_dec(&l, g.maps);
+    pg_drop(&g);
+    sc3(6, g.fd, 0, 0);
+    lb_flush(&l);
+}
+
+/* Shared PRH1 postRender hub, slot 6 (render thread, every frame; throttled to OG_TICK_MS). Hidden like
+ * fc_tick_cb: its address is taken PC-relative. A default-visibility symbol goes through a GOT word that nothing
+ * relocates (the emulator caught the slot holding the function's first instruction word). */
+__attribute__((used)) void og_tick_cb(void) {
+    if (ST->magic != OG_MAGIC || !ST->tick_live) return;
+    uint32_t now = og_now_ms();
+    if (ST->tick_ms && now - ST->tick_ms < OG_TICK_MS) return;
+    ST->tick_ms = now ? now : 1u;
+    ST->ticks++;
+    int pb = og_playback();                         /* 2 = not the 4.04 function: counts as not open */
+    if (pb != 1 || ST->pb_prev == 1) {
+        ST->pb_prev = (uint8_t)pb;
+        return;
+    }
+    if (!og_lock_try()) return;                     /* og_run is busy: the entry is seen again next tick */
+    ST->pb_prev = 1u;
+    if (ST->tick_live) og_repair();
+    og_lock_give();
+}
+
+/* From og_run (menu thread, lock held) after an ON that leaves R726 held. */
+static void og_tick_in(void) {
+    lbuf_t l;
+    l.n = 0;
+    lb_str(&l, " repair_tick=");
+    if (!og_fp16(og_obj_api[1], OG_POSTR_FP) || !og_fp16(og_obj_api[0], OG_GETINST_FP)) {
+        lb_str(&l, "off (libObj is not the 4.04 one)");
+        lb_flush(&l);
+        return;
+    }
+    uint8_t *ge = ((uint8_t *(*)(void))og_obj_api[0])();
+    if (!ge) {
+        lb_str(&l, "off (no GraphicsEngine)");
+        lb_flush(&l);
+        return;
+    }
+    ST->ge = (uint32_t)(uintptr_t)ge;
+    ST->pb_prev = (uint8_t)og_playback();           /* ON happens in Playback or a photo mode */
+    ST->tick_ms = 0;
+    ST->rp_state = RP_NONE;
+    ST->tick_live = 1u;
+    dmb();
+    if (!pr_hub_register(ge, OG_HUB_SLOT, (uint32_t)(uintptr_t)&og_tick_cb)) {
+        ST->tick_live = 0;
+        ST->ge = 0;
+        lb_str(&l, "off (hub)");
+    } else {
+        lb_str(&l, "on (slot 6: checks the R726 units at each Playback entry)");
+    }
+    lb_flush(&l);
+}
+
+/* From og_run (lock held) before any store: the tick stops acting, then the slot is cleared (20 ms drain). */
+static void og_tick_out(void) {
+    ST->tick_live = 0;
+    dmb();
+    if (ST->ge) pr_hub_unregister((uint8_t *)(uintptr_t)ST->ge, OG_HUB_SLOT);
+    ST->ge = 0;
+}
+#endif
+
 /* ---------------------------------------------------------------- lifecycle */
-static void og_run(int on, int reason) {
+static void og_run_body(int on, int reason) {
     lbuf_t l;
     l.n = 0;
     if (ST->magic != OG_MAGIC) {
@@ -1946,6 +2238,28 @@ static void og_run(int on, int reason) {
     ST->applied_cfg[3] = og_cfgv(CFG_RCFIT);
     if (og_apply(mode, base, ident) == 0)
         log1(" NEXT: toggle to stills, then to movie 4K (boot-built rows are read at 4K entry)", "");
+}
+
+/* a7: one store path at a time. og_run waits up to 0.5 s for a running power-on repair, clears the tick before
+ * anything else, and publishes it again after an ON that leaves R726 held. */
+static void og_run(int on, int reason) {
+#if !defined(OG_HOST_SIM)
+    int got = og_lock_try();
+    for (int i = 0; !got && i < 50; i++) {
+        og_nap_ms(10);
+        got = og_lock_try();
+    }
+    if (!got) {
+        log1(on ? "OG_ON" : "OG_OFF", " busy (the power-on check did not finish in 0.5 s) nothing_done: toggle again");
+        return;
+    }
+    og_tick_out();
+#endif
+    og_run_body(on, reason);
+#if !defined(OG_HOST_SIM)
+    if (on && og_hooks_live()) og_tick_in();
+    og_lock_give();
+#endif
 }
 
 __attribute__((visibility("default"))) void og_on(int reason) { og_run(1, reason); }

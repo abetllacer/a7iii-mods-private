@@ -12,6 +12,14 @@
 og_vu_api:
     .word 0x14659db3
     .word 0x1465b585
+/* a7 (2026-12-22) power-on repair tick, libObj.so 4.04 (ref base 0x062C0000), the same words as Cinema HUD /
+ * False Color: [0] +0x5e1079 GraphicsEngine::sys_getInstance(), [1] +0x5e1427 GraphicsEngine::postRender()
+ * (16-byte fingerprint only; never called). */
+.global og_obj_api
+.hidden og_obj_api
+og_obj_api:
+    .word 0x068a1079
+    .word 0x068a1427
 /* a7mods change 5 (2026-12-20) / a6 (2026-12-22): two Open Gate hooks (libObj layout dispatcher, libmpr tkhd,
  * below). Reference-layout addresses (tools/native_camera/mlv2/reference_layout_ilce7m3.txt: libObj 0x062C0000,
  * libmpr 0x075EF000); Mod Loader v2 relocates every .word (RLC1) and the hook targets to the live bases. Originals
@@ -19,7 +27,7 @@ og_vu_api:
  * load-time relocation lands in a hook window.
  * a6: the libObj OsalSndMsg word (og_vu_api[2]) and the two layout-message hooks are gone; the libObj layout
  * dispatcher hook stays as a pass-through (refreshes the tag hook's 4K 24p flag, no rewrite). */
-/* a Thumb mark right after the word closes the data region, so the packer sees an 8-byte table, not the tables
+/* a Thumb mark right after the word closes the data region, so the packer sees a 16-byte table, not the tables
  * that follow in .rodata (same layout as p4a_trampoline.S) */
 .balign 4
 .global og_trampoline_end

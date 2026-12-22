@@ -4,8 +4,9 @@ Status (2026-12-20): **R726 camera-confirmed** (Camera results below: P → Movi
 Advanced 4K24 200M). **a4 added LV Desqueeze and the 3/2 File Tag**: on the camera the tag fired, the desqueeze did
 not (wrong layout column). **a5 (pack a9) on the camera: the desqueeze now rewrites the movie live view, the tag
 is confirmed in the clips, OFF restores cleanly**, but the screen stayed squashed. **a6 (2026-12-22, pack a13,
-not camera-tested): LV Desqueeze rebuilt as one av-cam display branch** (section "a6" below). Branch
-`experimental/opengate-r726`.
+not camera-tested): LV Desqueeze rebuilt as one av-cam display branch** (section "a6" below). **a7 (2026-12-22,
+pack a14, not camera-tested): power-on repair** for the black bottom bar after a power switch OFF/ON (section "a7"
+below). Branch `experimental/opengate-r726`.
 
 What it does: RAM-only port of upstream **OpenGate7M3 v27** (AlexAzarcoya97, prism-mods `baf5237`, research
 bionz-x-research `d4d4581`, MIT). R726 reads the full 3:2 sensor area at 4K 23.976p and squeezes it into the stock
@@ -22,6 +23,47 @@ bionz-x-research `d4d4581`, MIT). R726 reads the full 3:2 sensor area at 4K 23.9
   (tested through FFmpeg VideoToolbox) rejects the same frames every time in C0004 / C0006 / C0007 / C0010, and in
   a 2026-12-09 clip recorded before this Open Gate mod existed, so Open Gate is not the trigger. The exact
   bitstream feature it refuses is not identified.
+
+## a7: power-on repair (2026-12-22, pack a14, not camera-tested)
+
+**Camera run a13 (2026-12-22, logs `20261222_154528` and `20261222_154748`):** after a power switch OFF/ON with
+Open Gate ON, the live view had a black bar at the bottom, and it was in the clips too. Open Gate OFF and ON in
+Playback fixed it. The OFF log shows why: `units restored=202 stock=7`. 7 of the 209 R726 values were back at
+Sony's values before the OFF, so the camera ran a half-applied mode. The log doesn't name the 7. Most likely they
+are the 7 sensor register-list words `0x046F04E0`–`0x046F1410`: the only block of exactly 7, and the only R726
+block in av-cam's writable data, which the camera core sets up again when it restarts. The desqueeze branch kept
+its value (`dsq=written(stock)` at OFF). The desqueeze has nothing to do with the bar: the bar is in the file, and
+the desqueeze only changes the screen bars.
+
+**a7:** while R726 is held, Open Gate gets slot 6 in the shared screen-callback hub (the same hub as Cinema HUD /
+False Color; slots 0–5 are theirs). About 5 times a second it asks Sony whether Playback is open (one flag read).
+**At each Playback entry**, if not recording:
+1. It reads all 209 units through read-only mappings. All Open Gate values: nothing more, nothing logged.
+2. Some at Sony's value and none different from both: it checks av-cam's identity, the TV system and the 6K /
+   Face Track 120p / G+0x3c lockouts again, then writes the Open Gate value **only into those units**, reads each
+   back, then reads all 209 back through fresh mappings. The desqueeze branch is put back the same way if this ON
+   set it.
+3. Any unit with a third value: nothing is written (`st=refused`; Open Gate OFF/ON or a battery pull).
+4. A failed write or readback: the units this repair wrote get Sony's value back, and repairs stop until the next
+   ON (no retry after a failed store).
+
+Leaving Playback then starts 4K with the full table, as after Open Gate OFF/ON. Never in movie shooting, never while
+recording. A menu ON/OFF waits for a running check (lock) and clears the slot first (20 ms drain). OFF clears the
+slot; the hub itself stays installed (never NULL).
+
+- Log: `OG_FIX playback_check=N mode=R726 units target=… stock=… foreign=…`, one `at_stock pa=… cur=… stock=… og=…`
+  line per unit found at Sony's value (up to 12), then `repair stored=N final_rb=ok st=ok`. ON logs
+  `repair_tick=on (slot 6 …)`; the `hooks(…)` line adds `ticks=` and `repair checks/stored=`.
+- Bug caught in Unicorn before any camera run: the first build exported the tick function, so its address went
+  through an unrelocated GOT word and slot 6 held the function's first instruction word (the camera would have
+  jumped to garbage). The tick is now hidden like False Color's, and the build refuses GOT relocations (type 96).
+- Offline: Unicorn 50 tests (36 earlier + 14 repair: slot 6 published; the 7 units repaired at a Playback entry,
+  writes only inside R726 bytes; the two 1-byte units too; a clean entry maps read-only and logs nothing; 200 ms
+  throttle; a foreign unit refuses and goes quiet after 3 reports; recording / movie / unknown isPlaybackOpen never
+  check; the desqueeze branch is put back only when this ON set it; OFF clears the slot and the tick goes quiet;
+  lock held → the tick waits and a menu OFF reports busy after 0.5 s; a unit changing during the repair rolls back
+  and stops repairs; 6K lockout rechecked before any store). Host simulator builds with and without the developer
+  menu.
 
 ## a6: LV Desqueeze as one av-cam branch (2026-12-22, pack a13, not camera-tested)
 
@@ -193,6 +235,8 @@ while Open Gate is ON, so **don't turn 6K on while Open Gate is on.**
 - Record **only XAVC S 4K 24p**. Don't switch to HD, 30p or 120p while it is ON. Don't turn on 6K 24p/30p or Face
   Track 120p.
 - Pulling the battery always returns the camera to stock.
+- After a power switch OFF/ON (a7, pack a14): press Playback once, then go back to movie, before recording. The mod
+  puts back the values the power cycle reset (log `OG_FIX`). Older packs: Open Gate OFF and ON in Playback.
 
 ## Camera test 1 (Open Gate only; the owner runs every step)
 

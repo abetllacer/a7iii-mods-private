@@ -8,6 +8,8 @@ Changes, all sha-pinned:
     (a13: 4:3 screen geometry 640x360 from row 60, Open Gate desqueeze geometry 640x428 from row 26)
   - OpenGate7M3.mod replaced in place (a13): a7mods-a6, LV Desqueeze = one av-cam branch (0x63D7B33C 03d0 -> 07d0)
     instead of the two layout-message hooks; the layout dispatcher hook stays as a pass-through (4K 24p flag)
+    (a14: a7mods-a7, power-on repair: PRH1 hub slot 6 checks the R726 units at each Playback entry and stores
+    again only the units a power switch OFF/ON put back at stock)
   - FnTiles.mod added at the end: Drive Mode tile -> False Color, Flash Mode tile -> Guides, movie mode only
     (src/fn_tiles/build/, 2 hooks in libObj: GEN_Label::setText, image record by index)
   - NoTvNag.mod ("Remove NTSC/PAL Banner") left out of THIS TEST PACK ONLY: the loader holds at most 12 mods
@@ -31,7 +33,7 @@ sys.path.insert(0, str(ROOT))
 import build_custom_pack as bcp  # noqa: E402
 
 OUT = ROOT / "experimental" / "fntiles_update"
-VERSION = "fntiles-test-a13"
+VERSION = "fntiles-test-a14"
 BASE = ROOT / "experimental" / "final_update"
 BASE_TAR_SHA = "eab022e2c911c4cfce109585407108c1d3bc2b2e14a6b7c5fec1350bbc1f5cdc"
 CINEMA = ROOT / "experimental" / "cinema_update"
@@ -43,7 +45,7 @@ REPLACE = {   # name: (build output, pinned sha, sha of the final build's copy)
                       "eb871b8abbe64ed73f9035f73ca061c9f2708c79161e58f4d636f6131dbee67b",    # a13: 4:3 geometry + desqueeze
                       "31c671641382f3a27820bce6b88467cdf9a0801a09c01c5fbb6a1e0cbe2a642b"),
     "OpenGate7M3.mod": (ROOT / "src" / "opengate_7m3" / "build" / "OpenGate7M3.mod",
-                        "0c0fb2e7d0e98f4de1a154cdfe31ca1f7d59f4b8b1f37ed9ba3300008e58740a",  # a7mods-a6: desqueeze branch
+                        "d570969f546e8aa6099fd00056577bccebfdd0795d82f3f2ef4bb095b66780b5",  # a7mods-a7: power-on repair
                         "7429210bf237daa7ce37c2c3a1c814c41609d899850284f8fc91928af2ec3499"),
 }
 ADD = ("FnTiles.mod", ROOT / "src" / "fn_tiles" / "build" / "FnTiles.mod",
@@ -156,8 +158,9 @@ def main():
     (OUT / "run_a7m3_ram_test.py").write_text(runner)
     lines = ["EXPERIMENTAL Fn Tiles test pack (final build + Fn Tiles; False Color and Cinema HUD with the Fn tile"
              " mailbox). Not a release.",
-             "camera: Fn Tiles a11 icons and picks OK; a12 combined guides not reported; a13 = Open Gate a6 desqueeze"
-             " branch + HUD 4:3 geometry, not camera-tested",
+             "camera: Fn Tiles a11 icons and picks OK; a12 combined guides not reported; a13 loaded (desqueeze not"
+             " checked; power switch OFF/ON left a black bottom bar, 7 R726 units at stock); a14 = Open Gate a7"
+             " power-on repair at each Playback entry, not camera-tested",
              f"left out for this test only: {DROP} (loader limit {V2_MAX_MODS} mods)",
              f"base: experimental/final_update/MLV2.TAR {BASE_TAR_SHA}",
              f"MLV2.TAR  {len(tar)} B  {tsha}", f"libJit.so {len(lj)} B  {sha(lj)}", f"mods: {n_mods}"]

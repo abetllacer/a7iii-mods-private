@@ -1,17 +1,17 @@
 {
   "target": "ILCE-7M3",
   "firmware": "4.04",
-  "version": "fntiles-test-a13",
+  "version": "fntiles-test-a14",
   "stable": false,
   "base": "final_update MLV2.TAR eab022e2c911c4cfce109585407108c1d3bc2b2e14a6b7c5fec1350bbc1f5cdc",
   "files": {
     "MLV2.TAR": {
       "bytes": 378880,
-      "sha256": "8f7c7fd0bb458c397429f5541e64327bbbbebd71613ee06e8bf8a0fa7d203d98"
+      "sha256": "85fbfcf8d5f35ac6a916bf0858bc6e506fbd703faa897b5dd42b6b909dfb5a21"
     },
     "libJit.so": {
       "bytes": 17116,
-      "sha256": "587cc942d801c1a054fa87b488557a126796a048f40d791a11d6cfc64694fef4"
+      "sha256": "451a02d3e4c7551255acdbe50a6c8b2c4928d87378d4709e498c2b361c9eac26"
     },
     "Pro422Advanced.mod": {
       "display_name": "Pro 422 Advanced",
@@ -60,8 +60,8 @@
     },
     "OpenGate7M3.mod": {
       "display_name": "Open Gate 3:2",
-      "bytes": 48572,
-      "sha256": "0c0fb2e7d0e98f4de1a154cdfe31ca1f7d59f4b8b1f37ed9ba3300008e58740a"
+      "bytes": 53084,
+      "sha256": "d570969f546e8aa6099fd00056577bccebfdd0795d82f3f2ef4bb095b66780b5"
     },
     "FalseColor.mod": {
       "display_name": "False Color",

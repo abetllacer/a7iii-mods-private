@@ -74,12 +74,20 @@ SIXK_PA, G3C_PA = 0x03957624, 0x0433CCAC
 F120 = [(0x03B2F67E, bytes([0x4F, 0xF0, 0x01, 0x00]))]
 FORBIDDEN = [0x6433CCAC, 0x635D6106, 0x63957D66, 0x63957FE2, 0x63957624, 0x63689922]
 MODES = {"R726": 0, "R731": 1, "R739": 2, "A3rL17": 3, "P": 4}
+# a7: libObj GraphicsEngine API (reference base: the RLC1 words need no bias), the instance and anonymous pages
+GETINST, POSTR = 0x068A1078, 0x068A1426
+GETINST_FP = bytes.fromhex("034b044a7b4480b500af9b58186880bd")
+POSTR_FP = bytes.fromhex("90f83132b0b5054600af9bb1d0f82c32")
+GE = 0x21900000
+ANON_BASE = 0x31000000
+HUB_SLOT = 6
 # Pro 422 Advanced 4K 24p 200M row (avc 6 B) -- a non-stock value inside the coordinated bytes
 P4A_4K24_AVC = (0x03E34209, bytes.fromhex("7a3302010406"))
 
 
 class Cam(up.ArmMachine):
-    def __init__(self, img, stills=True, rec=0, isrec_fp=True, fmt=6, fps=3, backup=True, pb=0, ispb_fp=True):
+    def __init__(self, img, stills=True, rec=0, isrec_fp=True, fmt=6, fps=3, backup=True, pb=0, ispb_fp=True,
+                 obj_fp=True):
         super().__init__(MOD.read_bytes(), img, None)
         assert SYMS["symbols"]["__smod_bss"] == len(self.m["code"]), "bss must follow code"
         self.stills, self.rec, self.fmt, self.fps, self.backup, self.pb = stills, rec, fmt, fps, backup, pb
@@ -94,9 +102,19 @@ class Cam(up.ArmMachine):
         mu.hook_add(UC_HOOK_CODE, self._isrec, begin=ISREC, end=ISREC + 1)
         mu.hook_add(UC_HOOK_CODE, self._ispb, begin=ISPB, end=ISPB + 1)
         mu.hook_add(UC_HOOK_CODE, self._bread, begin=LB_BASE + LB_READ, end=LB_BASE + LB_READ + 1)
+        mu.mem_map(GETINST & ~0xFFF, 0x1000)                 # a7: getInstance + postRender fingerprints
+        mu.mem_write(GETINST, GETINST_FP if obj_fp else b"\x70\x47" * 8)
+        mu.mem_write(POSTR, POSTR_FP)
+        mu.mem_map(GE, 0x1000)
+        mu.hook_add(UC_HOOK_CODE, self._getinst, begin=GETINST, end=GETINST + 1)
         self.isrec_calls = 0
         self.ispb_calls = 0
+        self.getinst_calls = 0
         self.bread = []
+        self.now_ms = 5000
+        self.naps = []
+        self.anon = []
+        self.map3_hook = None
 
     def _ret(self, mu, r0):
         mu.reg_write(A.UC_ARM_REG_R0, r0)
@@ -110,6 +128,10 @@ class Cam(up.ArmMachine):
         self.ispb_calls += 1
         self._ret(mu, self.pb)
 
+    def _getinst(self, mu, addr, size, ud):
+        self.getinst_calls += 1
+        self._ret(mu, GE)
+
     def _bread(self, mu, addr, size, ud):
         bid, buf = mu.reg_read(A.UC_ARM_REG_R0), mu.reg_read(A.UC_ARM_REG_R1)
         self.bread.append(bid)
@@ -122,6 +144,27 @@ class Cam(up.ArmMachine):
 
     def _svc(self, mu, i, ud):
         nr = mu.reg_read(A.UC_ARM_REG_R7)
+        r = [mu.reg_read(x) for x in (A.UC_ARM_REG_R0, A.UC_ARM_REG_R1, A.UC_ARM_REG_R2, A.UC_ARM_REG_R3,
+                                      A.UC_ARM_REG_R4, A.UC_ARM_REG_R5)]
+        if nr == 192 and r[4] == 0xFFFFFFFF:                 # a7: the shared hub page (anonymous RWX)
+            assert r[1] == 4096 and r[2] == 7 and r[3] == 0x22, r
+            va = ANON_BASE + 0x1000 * len(self.anon)
+            mu.mem_map(va, 0x1000)
+            self.anon.append(va)
+            mu.reg_write(A.UC_ARM_REG_R0, va)
+            return
+        if nr == 162:                                        # nanosleep: record, no time passes
+            sec, nsec = struct.unpack("<ii", mu.mem_read(r[0], 8))
+            self.naps.append(sec * 1000 + nsec // 1000000)
+            mu.reg_write(A.UC_ARM_REG_R0, 0)
+            return
+        if nr == 192 and r[2] == 3 and self.map3_hook:       # a test changes memory as a page is mapped for stores
+            self.map3_hook(r[5] << 12)
+        if nr == 263:                                        # clock_gettime(CLOCK_MONOTONIC)
+            assert r[0] == 1
+            mu.mem_write(r[1], struct.pack("<ii", self.now_ms // 1000, (self.now_ms % 1000) * 1000000))
+            mu.reg_write(A.UC_ARM_REG_R0, 0)
+            return
         if nr == 5:
             path = bytes(mu.mem_read(mu.reg_read(A.UC_ARM_REG_R0), 64)).split(b"\0", 1)[0].decode()
             if path == "/proc/self/maps":
@@ -138,6 +181,35 @@ class Cam(up.ArmMachine):
                 mu.reg_write(A.UC_ARM_REG_R0, fd)
                 return
         super()._svc(mu, i, ud)
+
+    @property
+    def bss_va(self):
+        return up.MOD_BASE + len(self.m["code"])
+
+    def tick(self, dt=250):
+        """One postRender call of the hub slot (render thread): og_tick_cb, dt ms after the last one."""
+        self.now_ms += dt
+        mu = self.mu
+        mu.reg_write(A.UC_ARM_REG_SP, up.STACK)
+        mu.reg_write(A.UC_ARM_REG_LR, up.STOP | 1)
+        self.log = b""
+        mu.emu_start((up.MOD_BASE + (SYMS["symbols"]["og_tick_cb"] & ~1)) | 1, up.STOP, count=400_000_000)
+        return self.log.decode()
+
+    def rp(self):
+        raw = bytes(self.mu.mem_read(self.bss_va, 256))
+        ge, tick_ms, ticks, checks, fixed = struct.unpack_from("<IIIHH", raw, 200)
+        lock, live, pb_prev, rp_state, nlog = raw[216:221]
+        return {"ge": ge, "ticks": ticks, "checks": checks, "fixed": fixed, "lock": lock, "live": live,
+                "pb_prev": pb_prev, "state": rp_state, "nlog": nlog, "dsq_held": raw[187], "applied": raw[16],
+                "pending": raw[25]}
+
+    def hub(self):
+        cur = struct.unpack("<I", self.mu.mem_read(GE + 0x22C, 4))[0]
+        if not cur:
+            return None, []
+        page = cur & ~0xFFF
+        return cur, list(struct.unpack("<8I", self.mu.mem_read(page + 8, 32)))
 
 
 def cfg(mode):
@@ -620,6 +692,246 @@ class TestOpenGateHooks(unittest.TestCase):
         self.assertIn("desqueeze: Mod Status OFF and ON in Playback", log)
         self.assertEqual(bytes(img), before)                     # the branch changes only at OFF / ON
         self.assertEqual(vm.tkhd(3840, 2160)[1], 2160 << 16)     # tag Off now
+
+
+REGLIST = [u for u in up.units_of("R726", NTSC) if 0x046F0000 <= u["pa"] < 0x046F2000]
+
+
+def put(img, u, val):
+    img[u["pa"] - PA0:u["pa"] - PA0 + u["width"]] = val.to_bytes(u["width"], "little")
+
+
+def power_cycle(img, units=REGLIST):
+    """What the camera log of 2026-12-22 shows after a power switch OFF/ON: these units back at stock."""
+    for u in units:
+        put(img, u, u["stock"])
+
+
+class TestOpenGateRepair(unittest.TestCase):
+    """a7: power-on repair in the PRH1 hub slot 6 (og_tick_cb), at each Playback entry."""
+
+    def on(self, dsq=0, **kw):
+        kw.setdefault("stills", False)
+        kw.setdefault("pb", 1)                               # ON from Playback, as on the camera
+        img = up.stock_image()
+        vm = Cam(img, **kw)
+        log = vm.run(vm.m["on"], (dsq, 0, 0, 0))
+        self.assertIn(" st=ok", log)
+        return vm, img, log
+
+    def enter_playback(self, vm):
+        vm.pb = 0
+        self.assertEqual(vm.tick(), "")                      # back in movie: nothing
+        vm.pb = 1
+        return vm.tick()
+
+    def test_reglist_is_the_seven_data_units(self):
+        self.assertEqual(len(REGLIST), 7)
+        self.assertEqual(sorted(u["cls"] for u in REGLIST), [1] * 7)
+        self.assertEqual(len(up.units_of("R726", NTSC)), 209)
+
+    def test_on_publishes_tick_in_slot6(self):
+        vm, img, log = self.on()
+        self.assertIn(" repair_tick=on (slot 6", log)
+        self.assertLess(log.index(" st=ok"), log.index(" repair_tick=on"))
+        cur, slots = vm.hub()
+        self.assertEqual(cur & 0xFFF, 0x41)
+        self.assertEqual(slots[HUB_SLOT], (up.MOD_BASE + SYMS["symbols"]["og_tick_cb"]) | 1)
+        self.assertEqual([x for i, x in enumerate(slots) if i != HUB_SLOT], [0] * 7)
+        self.assertEqual(vm.mu.mem_read(GE + 0x231, 1), b"\x01")
+        st = vm.rp()
+        self.assertEqual((st["ge"], st["live"], st["pb_prev"], st["lock"], st["dsq_held"]), (GE, 1, 1, 0, 1))
+
+    def test_no_tick_when_on_is_refused_or_libobj_differs(self):
+        img = up.stock_image()
+        vm = Cam(img, stills=False, pb=0)                    # movie mode: refused
+        log = vm.run(vm.m["on"], (0, 0, 0, 0))
+        self.assertIn("st=refused_not_stills", log)
+        self.assertNotIn("repair_tick", log)
+        self.assertEqual(vm.hub(), (None, []))
+        vm, img, log = self.on(obj_fp=False)
+        self.assertIn(" repair_tick=off (libObj is not the 4.04 one)", log)
+        self.assertEqual(vm.getinst_calls, 0)
+        self.assertEqual(vm.hub(), (None, []))
+
+    def test_power_cycle_units_repaired_at_playback_entry(self):
+        vm, img, log = self.on()
+        power_cycle(img)
+        mixed = bytes(img)
+        log = self.enter_playback(vm)
+        self.assertIn("OG_FIX playback_check=1 mode=R726 units target=202 stock=7 foreign=0 map_err=0 "
+                      "dsq=patched mmdbg=0", log)
+        self.assertEqual(log.count(" at_stock pa="), 7)
+        for u in REGLIST:
+            self.assertIn(f" at_stock pa={u['pa']:08x} cur={u['stock']:08x}", log)
+        self.assertIn(" lockout sixk=stock f120=stock g3c=00", log)
+        self.assertIn(" repair stored=7 final_rb=ok st=ok", log)
+        self.assertTrue(img == expected("R726", dsq=True), up.first_diff(bytes(img), bytes(expected("R726", True))))
+        changed = {PA0 + i for i in range(len(img)) if img[i] != mixed[i]}
+        self.assertTrue(changed <= unit_bytes("R726"))
+        self.assertTrue(all(f - 0x60000000 not in changed for f in FORBIDDEN))
+        st = vm.rp()
+        self.assertEqual((st["checks"], st["fixed"], st["state"], st["lock"]), (1, 7, 2, 0))
+        log = vm.run(vm.m["off"], (0, 0, 0, 0), reason=0)
+        self.assertIn(" repair checks/stored=1/7", log)
+        self.assertIn("units restored=209 stock=0 skipped=0 err=0", log)
+        self.assertTrue(img == up.stock_image())
+
+    def test_byte_units_and_code_byte_repaired_too(self):
+        vm, img, log = self.on()
+        small = [u for u in up.units_of("R726", NTSC) if u["width"] == 1]
+        self.assertEqual(sorted(u["pa"] for u in small), [0x035D6432, 0x04201B6C])   # CalcRC tbb, derived byte
+        power_cycle(img, REGLIST + small)
+        log = self.enter_playback(vm)
+        self.assertIn("units target=200 stock=9 foreign=0", log)
+        self.assertIn(" at_stock pa=04201b6c cur=00000026 stock=00000026 og=00000021", log)
+        self.assertIn(" at_stock pa=035d6432 cur=00000014 stock=00000014 og=0000000e", log)
+        self.assertIn(" repair stored=9 final_rb=ok st=ok", log)
+        self.assertTrue(img == expected("R726", dsq=True))
+
+    def test_clean_entry_writes_and_logs_nothing(self):
+        vm, img, log = self.on()
+        before = bytes(img)
+        maps0 = len(vm.prots)
+        self.assertEqual(self.enter_playback(vm), "")
+        self.assertEqual(bytes(img), before)
+        self.assertTrue(all(p == 1 for p in vm.prots[maps0:]))   # the check maps read-only
+        self.assertEqual(vm.rp()["checks"], 1)
+        self.assertEqual(vm.rp()["state"], 1)
+        self.assertEqual(vm.tick(), "")                      # still in Playback: no new entry, no check
+        self.assertEqual(vm.rp()["checks"], 1)
+
+    def test_throttle_200ms(self):
+        vm, img, log = self.on()
+        n = vm.ispb_calls
+        vm.tick(250)
+        vm.tick(50)
+        vm.tick(100)
+        self.assertEqual(vm.ispb_calls, n + 1)
+        vm.tick(60)
+        self.assertEqual(vm.ispb_calls, n + 2)
+
+    def test_foreign_value_refuses_nothing_written(self):
+        vm, img, log = self.on()
+        power_cycle(img)
+        other = [u for u in up.units_of("R726", NTSC) if u not in REGLIST][5]
+        put(img, other, other["target"] ^ 0x1)
+        snap = bytes(img)
+        for k in range(5):
+            log = self.enter_playback(vm)
+            if k < 3:
+                self.assertIn("stock=7 foreign=1", log)
+                self.assertIn(f" foreign pa={other['pa']:08x}", log)
+                self.assertIn(" st=refused (a value is neither stock nor Open Gate) nothing_written", log)
+            else:
+                self.assertEqual(log, "")                    # same refusal: quiet
+            self.assertEqual(bytes(img), snap)
+        self.assertEqual(vm.rp()["state"], 3)
+
+    def test_recording_movie_or_unknown_playback_never_check(self):
+        for kw in (dict(rec=1), dict(isrec_fp=False)):
+            with self.subTest(**kw):
+                vm, img, log = self.on()
+                vm.rec = kw.get("rec", 0)
+                if "isrec_fp" in kw:
+                    vm.mu.mem_write(ISREC, b"\x70\x47" * 8)
+                power_cycle(img)
+                snap = bytes(img)
+                self.assertEqual(self.enter_playback(vm), "")
+                self.assertEqual(bytes(img), snap)
+        vm, img, log = self.on()
+        power_cycle(img)
+        snap = bytes(img)
+        vm.pb = 0
+        for _ in range(5):
+            self.assertEqual(vm.tick(), "")                  # movie shooting: never a check
+        vm.mu.mem_write(ISPB, b"\x70\x47" * 8)               # not the 4.04 isPlaybackOpen: counts as closed
+        vm.pb = 1
+        self.assertEqual(vm.tick(), "")
+        self.assertEqual(bytes(img), snap)
+        self.assertEqual(vm.rp()["checks"], 0)
+
+    def test_desqueeze_branch_put_back_only_when_held(self):
+        vm, img, log = self.on()
+        img[DSQ_PA - PA0:DSQ_PA - PA0 + 2] = DSQ_STOCK
+        log = self.enter_playback(vm)
+        self.assertIn("units target=209 stock=0 foreign=0 map_err=0 dsq=stock", log)
+        self.assertIn(" repair stored=0 dsq=written(patched) final_rb=ok st=ok", log)
+        self.assertEqual(dsq_bytes(img), DSQ_PATCH)
+        vm, img, log = self.on(dsq=1)                        # option Off: the branch is not ours to put back
+        self.assertEqual(vm.rp()["dsq_held"], 0)
+        power_cycle(img)
+        log = self.enter_playback(vm)
+        self.assertNotIn(" dsq=", log)
+        self.assertEqual(dsq_bytes(img), DSQ_STOCK)
+        self.assertTrue(img == expected("R726", dsq=False))
+
+    def test_off_clears_slot_then_tick_is_quiet(self):
+        vm, img, log = self.on()
+        log = vm.run(vm.m["off"], (0, 0, 0, 0), reason=0)
+        self.assertIn(" st=off", log)
+        cur, slots = vm.hub()
+        self.assertEqual(cur & 0xFFF, 0x41)                  # the hub stays at [ge+0x22c] (never NULL)
+        self.assertEqual(slots[HUB_SLOT], 0)
+        self.assertIn(20, vm.naps)                           # the 20 ms drain
+        self.assertEqual(vm.rp()["live"], 0)
+        power_cycle(img)
+        snap = bytes(img)
+        self.assertEqual(self.enter_playback(vm), "")
+        self.assertEqual(bytes(img), snap)
+
+    def test_lock_held_tick_waits_and_menu_reports_busy(self):
+        vm, img, log = self.on()
+        power_cycle(img)
+        snap = bytes(img)
+        vm.mu.mem_write(vm.bss_va + 216, b"\x01")             # a repair (or og_run) holds the lock
+        vm.pb = 0
+        vm.tick()
+        vm.pb = 1
+        self.assertEqual(vm.tick(), "")
+        self.assertEqual(vm.rp()["pb_prev"], 0)              # the entry is kept for the next tick
+        self.assertEqual(bytes(img), snap)
+        n = len(vm.naps)
+        log = vm.run(vm.m["off"], (0, 0, 0, 0), reason=0)
+        self.assertIn("OG_OFF busy (the power-on check did not finish in 0.5 s) nothing_done", log)
+        self.assertEqual(vm.naps[n:], [10] * 50)
+        self.assertEqual(bytes(img), snap)
+        vm.mu.mem_write(vm.bss_va + 216, b"\x00")
+        log = vm.tick()
+        self.assertIn(" repair stored=7 final_rb=ok st=ok", log)
+        self.assertEqual(vm.rp()["lock"], 0)
+
+    def test_value_changing_during_repair_rolls_back_and_stops(self):
+        vm, img, log = self.on()
+        power_cycle(img)
+        last = REGLIST[-1]
+
+        def on_map3(pa):                                     # the store pass maps its pages read-write
+            if pa == last["pa"] & ~0xFFF:
+                put(img, last, last["stock"] ^ 0x100)        # changed after the check
+
+        vm.map3_hook = on_map3
+        log = self.enter_playback(vm)
+        self.assertIn(" repair stored=6 st=store_failed rollback=ok (repairs stopped until the next ON", log)
+        for u in REGLIST[:-1]:
+            self.assertEqual(bytes(img[u["pa"] - PA0:u["pa"] - PA0 + u["width"]]),
+                             u["stock"].to_bytes(u["width"], "little"))
+        st = vm.rp()
+        self.assertEqual((st["state"], st["pending"], st["lock"]), (4, 0, 0))
+        snap = bytes(img)
+        self.assertEqual(self.enter_playback(vm), "")        # stopped: no retry
+        self.assertEqual(bytes(img), snap)
+
+    def test_lockout_rechecked_before_store(self):
+        vm, img, log = self.on()
+        power_cycle(img)
+        img[SIXK_PA - PA0] ^= 0xFF                           # 6K mod turned on after Open Gate
+        snap = bytes(img)
+        log = self.enter_playback(vm)
+        self.assertIn("refused_6k_on", log)
+        self.assertNotIn(" repair stored=", log)
+        self.assertEqual(bytes(img), snap)
+        self.assertEqual(vm.rp()["state"], 4)
 
 
 if __name__ == "__main__":
