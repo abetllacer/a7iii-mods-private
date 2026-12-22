@@ -15,13 +15,13 @@
 Frame at 59.94 Hz = 455 x 2640 = 1,201,200 clocks. The transfer feeds the front end one 520-word line per
 period P (stock 910), for 1154 + X lines.
 
-| Variant | Extra rows | Period / lead | Busy | Rate (words/clk) | Picture |
+| Variant | Extra rows | Period (lead kept 709) | Busy | Rate (words/clk) | Picture |
 |---|---|---|---|---|---|
-| stock | 0 | 910 / 709 | 87.4 % | 0.571 | 16:9 |
-| A | +128 | 910 / 709 (stock pace) | 97.1 % | 0.571 | about 1.58:1 |
-| B | +208 | 860 / 659 | 97.5 % | 0.605 | full 3:2 |
-| C | +208 | 800 / 599 | 90.7 % | 0.650 | full 3:2 |
-| (24p, works) | +208 | 910 / 709 | 82.5 % of 47.952 Hz | 0.571 | full 3:2 |
+| stock | 0 | 910 | 87.4 % | 0.571 | 16:9 |
+| A | +128 | 910 (stock pace) | 97.1 % | 0.571 | about 1.58:1 |
+| B | +208 | 860 | 97.5 % | 0.605 | full 3:2 |
+| C | +208 | 800 | 90.7 % | 0.650 | full 3:2 |
+| (24p, works) | +208 | 910 | 82.5 % of 47.952 Hz | 0.571 | full 3:2 |
 | (R726 4K, works) | +624 | 726 | 98.2 % | 1.047 | full 3:2 |
 
 Full height at the stock pace would need 103.2 %: it cannot fit. So a full-height 60p needs a faster pace.
