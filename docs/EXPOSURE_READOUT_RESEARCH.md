@@ -207,3 +207,13 @@ Logs: `experimental/expo_info/camera_logs/20261223_200310/` (git-ignored).
 - **Sony's record-quality, frame-rate and battery icons** (`ACT_IconMovieRecQuality`, `ACT_IconFrameRate`,
   `ACT_IconBattery`) don't call `getModelInfo` themselves. They update through the widget cache framework, so the
   offline route to their values is long.
+
+## Test d (2026-12-23, not camera-tested)
+
+Pack `experimental/expo_info/` (MLV2.TAR `32e0f44b…`, CinemaHUD `55c871f1…`, 22392 B).
+- **PP label:** picture profile (`"model/CAMERA"` 0x4a id 0x275) drawn at the strip's top-left ('PP10', 'PP OFF',
+  14 px) and after WB on the micro line. It is read with WB every third strip read, and independently of the
+  `"@M00B"` name check.
+- **Faster scan:** 16 groups per read with a 6 ms budget (test c: 6 groups took 2–5 ms), so a pass takes ~9 s at
+  Sony's ~1.7 redraws/s. Pass lines carry the movie model name and camera time.
+- **Camera steps:** Record Setting 24p → 30p → 60p → 120p → 24p and File Format 4K → HD, 30 s apart, from live view.

@@ -52,8 +52,8 @@
 #define EX_WB_N      3u                /* white balance every 3rd read (about 0.3 s) */
 #define MR_NEED      ((1u << 8) | (1u << 16) | (1u << 17) | (1u << 18))   /* getModelInfo + ParamList ctor/dtor/get */
 #define MR_MAX       96u               /* list elements walked at most */
-#define EX_SC_PER_READ 6u              /* scan: groups per read (217 groups: a full pass in about 4 s) */
-#define EX_SC_BUDGET_MS 3u             /* ... or fewer when they took this long */
+#define EX_SC_PER_READ 16u             /* scan: groups per read (test c: 6 per read took 2-5 ms; Sony redraws only */
+#define EX_SC_BUDGET_MS 6u             /* ~1.7 times/s in standby, so a pass took ~22 s) ... or fewer after 6 ms */
 #define EX_SC_DUMPS  12u               /* a group is written at most 12 times per ON (first + 11 changes) */
 #define EX_SC_NOISY  3u                /* changed on 3 passes in a row: muted */
 #define EX_SC_FILE_MAX 15000u          /* bytes per scan file before the next one */
@@ -230,11 +230,11 @@ static int mr_elems(struct mr_list *pl, const uint32_t **beg)
 static void ex_wb_read(volatile struct hud_state *s, int first)
 {
     volatile struct ex_scan *sc = SC;
+    if ((s->ex_fp & MR_NEED) != MR_NEED) return;
     const char *m = mr_model(s, 0u);
-    if (!m || (s->ex_fp & MR_NEED) != MR_NEED) return;
     struct mr_list pl;
     int32_t mode = -1, t = 0;
-    if (mr_open(&pl, m, 0x13u)) {
+    if (m && mr_open(&pl, m, 0x13u)) {
         const uint32_t *e = mr_find(&pl, 0x138u);
         if (e) mode = (int32_t)e[4];
         const uint32_t *f = mr_find(&pl, 0x141u);
@@ -247,11 +247,23 @@ static void ex_wb_read(volatile struct hud_state *s, int first)
             cs_log(HUD_LOG, "hud_sc_walk", ((uint32_t)sc->walk << 16) | ((uint32_t)n & 0xffffu));
         }
     }
-    mr_close(&pl);
+    if (m) mr_close(&pl);
     ex_log1(s, first || mode != s->ex_wb_mode || (uint32_t)t != s->ex_wb_t,
             "hud_exp_wb", ((uint32_t)mode << 16) | ((uint32_t)t & 0xffffu));
     s->ex_wb_mode = (int16_t)mode;
     s->ex_wb_t = (uint16_t)t;
+    /* Picture profile: "model/CAMERA" group 0x4a id 0x275 (camera test c, 12-23: 0x0a -> 0 -> 8 -> 0x0a as the owner
+     * set PP10 -> Off -> PP8 -> PP10; group 0x49 holds that profile's settings and changed with it). */
+    const char *mc = (s->ex_fp & (1u << 15)) ? mr_model(s, 5u) : (const char *)0;
+    int32_t pp = -1;
+    if (mc && mr_open(&pl, mc, 0x4au)) {
+        const uint32_t *e = mr_find(&pl, 0x275u);
+        if (e) pp = (int32_t)e[4];
+    }
+    if (mc) mr_close(&pl);
+    if (pp < -1 || pp > 0x7fff) pp = 0x7fff;
+    ex_log1(s, first || pp != s->ex_pp, "hud_exp_pp", (uint32_t)pp);
+    s->ex_pp = (int16_t)pp;
 }
 
 /* ---- settings scan (diagnostic) ---- */
@@ -378,13 +390,15 @@ static void ex_scan_note(volatile struct hud_state *s, volatile struct ex_scan *
         ex_wr_s(&w, "pass "); ex_wr_x(&w, sc->pass, 4);
         ex_wr_s(&w, " ms "); ex_wr_x(&w, sc->max_ms, 4);
         ex_wr_s(&w, " dumped "); ex_wr_x(&w, sc->pass_dumps, 4);
+        ex_wr_s(&w, " movie "); ex_wr_name(&w, mr_model(s, 1u));
+        ex_wr_s(&w, " t"); ex_wr_x(&w, cs_now_ms(), 8);
     } else {
         ex_wr_s(&w, "== on fp "); ex_wr_x(&w, s->ex_fp, 8);
         ex_wr_s(&w, " movie "); ex_wr_name(&w, mr_model(s, 1u));
         ex_wr_s(&w, " still "); ex_wr_name(&w, mr_model(s, 2u));
     }
     ex_wr_c(&w, '\n');
-    ex_wr_close(sc, &w, pass_end ? 28u : 60u);
+    ex_wr_close(sc, &w, pass_end ? 60u : 60u);
 }
 
 static void ex_scan_step(volatile struct hud_state *s)
@@ -546,12 +560,26 @@ static char *ex_fmt_wb(char *p, int32_t mode, uint32_t t)
     return ex_put(p, "WB--");
 }
 
+/* "PP OFF", "PP1".."PP10", "PP--" for any other value. */
+static char *ex_fmt_pp(char *p, int32_t pp)
+{
+    p = ex_put(p, "PP");
+    if (pp == 0) return ex_put(p, " OFF");
+    if (pp < 1 || pp > 10) return ex_put(p, "--");
+    return ex_num(p, (uint32_t)pp);
+}
+
+static int ex_pp_on(volatile const struct hud_state *s)
+{
+    return (s->ex_fp & MR_NEED) == MR_NEED && (s->ex_fp & (1u << 15)) && s->ex_pp >= 0;
+}
+
 static int ex_wb_on(volatile const struct hud_state *s)
 {
     return (s->ex_fp & MR_NEED) == MR_NEED && (s->ex_fp & (1u << 12)) && s->ex_wb_mode >= 0;
 }
 
-/* The line drawn: "<shutter>  *  <iris>  *  ISO <n>  *  <ev>  *  <wb>" ('*' = grey middle dot). */
+/* The line drawn: "<shutter>  *  <iris>  *  ISO <n>  *  <ev>  *  <wb>  *  <pp>" ('*' = grey middle dot). */
 static int ex_build(volatile const struct hud_state *s, char *buf)
 {
     char *p = buf;
@@ -563,6 +591,7 @@ static int ex_build(volatile const struct hud_state *s, char *buf)
     p = ex_fmt_iso(p, s->ex_iso_code, s->ex_iso);
     if (b & (1u << 6)) { p = ex_put(p, "  *  "); p = ex_fmt_ev(p, s->ex_ev); }
     if (ex_wb_on(s)) { p = ex_put(p, "  *  "); p = ex_fmt_wb(p, s->ex_wb_mode, s->ex_wb_t); }
+    if (ex_pp_on(s)) { p = ex_put(p, "  *  "); p = ex_fmt_pp(p, s->ex_pp); }
     *p = 0;
     return (int)(p - buf);
 }
@@ -618,13 +647,14 @@ static const hud_gpu_color_t EX_GREY = { 0x8cu, 0x8cu, 0x8cu, 0xffu };
 static const hud_gpu_color_t EX_DIM = { 0x3au, 0x3au, 0x3au, 0xffu };
 static const hud_gpu_color_t EX_AMBER = { 0xffu, 0xb2u, 0x28u, 0xffu };
 
-/* Layout H "EV scale" in a strip of h >= 52 rows at y0: "1/50  F2.8" left, "ISO 800  AWB" right (16 px), between them
+/* Layout H "EV scale" in a strip of h >= 52 rows at y0: "PP10" top-left (14 px), "1/50  F2.8" left, "ISO 800  AWB"
+ * right (16 px), between them
  * a -2..+2 EV scale (45 px per EV, ticks every 1/3 EV) with an amber marker and the value above it. -2..+2 is the
  * movie-mode range: Sony's own movie code stops exposure comp at +-6 thirds, and on the camera (12-23) the dial's
  * +-3 read back as +-2.0. */
 static int ex_draw_scale(void *canvas, volatile const struct hud_state *s, int y0, int h)
 {
-    char a[24], c[16], r[24], l[16], w[16];
+    char a[24], c[16], r[24], l[16], w[16], q[12];
     *ex_fmt_shutter(a, s->ex_ss_num, s->ex_ss_den) = 0;
     *((s->ex_fp & (1u << 5)) ? ex_fmt_iris(c, s->ex_ap[0]) : ex_put(c, "F--")) = 0;
     *ex_fmt_iso(r, s->ex_iso_code, s->ex_iso) = 0;
@@ -639,6 +669,10 @@ static int ex_draw_scale(void *canvas, volatile const struct hud_state *s, int y
         xr -= 20;
     }
     n += ex_draw_text(canvas, xr - ex_text_w(r, 1), yv, r, 1, &EX_WHITE, &EX_GREY);
+    if (ex_pp_on(s)) {                                     /* picture profile: the strip's top-left, 14 px */
+        *ex_fmt_pp(q, s->ex_pp) = 0;
+        n += ex_draw_text(canvas, 18, y0 + b + 4, q, 0, &EX_WHITE, &EX_GREY);
+    }
     gpu_fill_rect(canvas, cx - 90, ly, 181, 1, &EX_GREY);
     n++;
     for (int k = -EX_EV_MAX; k <= EX_EV_MAX; k++) {
@@ -668,7 +702,7 @@ static void ex_draw(void *canvas, volatile struct hud_state *s)
     if (h >= EX_SCALE_H) {
         n += ex_draw_scale(canvas, s, y0, h);
     } else {
-        char line[80];
+        char line[96];
         ex_build(s, line);
         n += ex_draw_text(canvas, CD_W / 2 - ex_text_w(line, 0) / 2, y0 + (h - 14) / 2, line, 0, &EX_WHITE, &EX_GREY);
     }

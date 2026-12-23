@@ -129,6 +129,7 @@ def _load_scan_slots():
 
 
 SCAN_SLOTS = _load_scan_slots()
+SC_PASS = -(-len(SCAN_SLOTS) // 16)       # strip reads per full scan pass (EX_SC_PER_READ 16; no time budget hit here)
 
 
 def ex_w(t, cap):
@@ -148,15 +149,18 @@ def ex_text(x, y, t, cap, col, dot=EX_GREY):
     return out
 
 
-def expo_rects(line, y0, ev=None, wb=None):
+def expo_rects(line, y0, ev=None, wb=None, pp=None):
     """The strip exactly as cinema_expo.inc.h draws it. line = the micro line ("A  *  B  *  C[  *  D]"); a strip of 52+
     rows gets layout H (EV scale) from the same values, a shorter one the micro line itself. ev = EV steps for the
-    marker (default: from the line's last value). wb = white balance label (right of ISO / end of the micro line)."""
+    marker (default: from the line's last value). wb = white balance label (right of ISO / end of the micro line).
+    pp = picture profile label (top-left of layout H / after WB on the micro line)."""
     h = 480 - y0
     out = [("rect", EX_BLACK, (0, y0, 640, h))]
     if h < 52:
         if wb:
             line = line + "  *  " + wb
+        if pp:
+            line = line + "  *  " + pp
         return out + ex_text(320 - ex_w(line, 14) // 2, y0 + (h - 14) // 2, line, 14, EX_WHITE)
     parts = line.split("  *  ")
     sh, ir, iso = parts[:3]
@@ -171,6 +175,8 @@ def expo_rects(line, y0, ev=None, wb=None):
         out += ex_text(xr, yv, wb, 16, EX_WHITE)
         xr -= 20
     out += ex_text(xr - ex_w(iso, 16), yv, iso, 16, EX_WHITE)
+    if pp:
+        out += ex_text(18, y0 + b + 4, pp, 14, EX_WHITE)
     out.append(("rect", EX_GREY, (cx - 90, ly, 181, 1)))
     for k in range(-6, 7):                         # -2..+2 EV, 15 px per 1/3 EV
         if k % 3 == 0:
@@ -463,7 +469,10 @@ class Cam:
         uc.reg_write(UC_ARM_REG_R0, ret & 0xffffffff)
         uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
 
-    def scan_text(self, n=0):
+    def scan_text(self, n=None):
+        """One scan file, or (n None) all of them in order, as the owner's fetch gets them."""
+        if n is None:
+            return "".join(self.scan_text(i) for i in range(16))
         return self.fs.get(f"/tmp_bt/mods/cinema_sc{n}.log", b"").decode()
 
     def _pend_wr(self, uc, access, addr, size, value, ud):
@@ -1458,9 +1467,10 @@ class TestExposureInfo(unittest.TestCase):
         self.assertEqual(c.gfx_events[1], ("begin", 0))
         self.assertEqual(c.gfx_events[-1], ("end",))
         self.assertTrue(all(c.ex_calls[i] == 1 for i in range(1, 8)), c.ex_calls)
-        self.assertEqual((c.ex_calls[8], c.ex_calls[16], c.ex_calls[17]), (1, 1, 1), "one WB query, list freed")
+        self.assertEqual((c.ex_calls[8], c.ex_calls[16], c.ex_calls[17]), (2, 2, 2), "WB + PP queries, lists freed")
         self.assertEqual((c.ex_calls[9], c.ex_calls[10], c.ex_calls[11]), (0, 0, 0), "no scan: layout not checked")
-        self.assertEqual(c.gmi_calls, [("@M00B", 0x13)])
+        self.assertEqual(c.gmi_calls, [("@M00B", 0x13), ("model/CAMERA", 0x4a)])
+        self.assertIn("hud_exp_pp ffffffff", c.log, "group absent: PP not read")
         self.assertEqual(c.pl_live, [])
         for tag, val in (("hud_exp_ss", 0x00010032), ("hud_exp_iso", 0x002e0320), ("hud_exp_ap", 0x011800b4),
                          ("hud_exp_ap3", 2200), ("hud_exp_ev", 0x00010003), ("hud_exp_wb", 0xffff0000)):
@@ -1574,15 +1584,15 @@ class TestExposureInfo(unittest.TestCase):
         self.assertIn("hud_exp_ss 00010064", c.log)
         self.assertEqual(sum(1 for x in c.log if x.startswith(("hud_exp_iso", "hud_exp_ev"))), 2,
                          "a shutter change logs only the shutter")
-        tags = ("hud_exp_ss ", "hud_exp_iso ", "hud_exp_ap ", "hud_exp_ap3 ", "hud_exp_ev ", "hud_exp_wb ")
+        tags = ("hud_exp_ss ", "hud_exp_iso ", "hud_exp_ap ", "hud_exp_ap3 ", "hud_exp_ev ", "hud_exp_wb ", "hud_exp_pp ")
         before = sum(1 for x in c.log if x.startswith(tags))
-        self.assertEqual(before, 7, "first read: 5 values + WB, then 1 line for the shutter change")
+        self.assertEqual(before, 8, "first read: 5 values + WB + PP, then 1 line for the shutter change")
         for k in range(450):                      # the value log stops at 400 lines per ON
             c.ex["ssd"] = 200 + k
             self.draw(c, dt=120)
-        self.assertEqual(sum(1 for x in c.log if x.startswith(tags)), 400, "values + WB share 400 lines")
-        self.assertIn("hud_exp_ss 00010250", c.log, "393 more shutter changes fit (1/200 .. 1/592)")
-        self.assertNotIn("hud_exp_ss 00010251", c.log)
+        self.assertEqual(sum(1 for x in c.log if x.startswith(tags)), 400, "values + WB + PP share 400 lines")
+        self.assertIn("hud_exp_ss 0001024f", c.log, "392 more shutter changes fit (1/200 .. 1/591)")
+        self.assertNotIn("hud_exp_ss 00010250", c.log)
 
     def test_38_red_frame_stays_on_top(self):
         c = self.on(cfg=(2, 0, 0, 0, 1))
@@ -1657,15 +1667,24 @@ class TestExposureInfo(unittest.TestCase):
 
     def test_43_model_reader_fails_closed(self):
         for bad, why in (((8,), "getModelInfo"), ((16,), "ParamList ctor"), ((17,), "ParamList dtor"),
-                         ((18,), "ParamList get"), ((12,), '"@M00B" string')):
+                         ((18,), "ParamList get")):
             with self.subTest(why=why):
                 c = self.on(ex_bad=bad)
                 c.model[("@M00B", 0x13)] = self.WB
+                c.model[("model/CAMERA", 0x4a)] = [(0x275, 1, 8)]
                 for _ in range(40):
                     got = self.draw(c, dt=110)
-                self.assertEqual(got, expo_rects(self.LINE, 420), "no WB label")
+                self.assertEqual(got, expo_rects(self.LINE, 420), "no WB or PP label")
                 self.assertEqual((c.ex_calls[8], c.ex_calls[16]), (0, 0), "nothing of the reader is called")
                 self.assertEqual(c.fs.get("/tmp_bt/mods/cinema_sc0.log"), None, "no scan")
+        c = self.on(ex_bad=(12,))                          # "@M00B" name not 4.04: no WB and no scan, PP still read
+        c.model[("@M00B", 0x13)] = self.WB
+        c.model[("model/CAMERA", 0x4a)] = [(0x275, 1, 8)]
+        for _ in range(40):
+            got = self.draw(c, dt=110)
+        self.assertEqual(got, expo_rects(self.LINE, 420, pp="PP8"))
+        self.assertEqual(set(c.gmi_calls), {("model/CAMERA", 0x4a)})
+        self.assertEqual(c.fs.get("/tmp_bt/mods/cinema_sc0.log"), None, "no scan: the layout check needs WB")
         c = self.on(ex_bad=(10, 13))                       # movie name getter / "@M007" not 4.04: those groups skipped
         c.model[("@M00B", 0x13)] = self.WB
         for _ in range(40):
@@ -1687,7 +1706,7 @@ class TestExposureInfo(unittest.TestCase):
     def test_44_settings_scan_first_pass(self):
         c = self.on()
         self.scan_model(c)
-        for _ in range(38):                                # 217 groups, 6 per read: one pass in 37 reads
+        for _ in range(SC_PASS + 1):                       # 217 groups, 16 per read: one pass in 14 reads
             self.draw(c, dt=110)
         self.assertIn("hud_sc_walk 00010002", c.log, "Sony's get() returned an element of the walked array")
         lines = c.scan_text().splitlines()
@@ -1704,7 +1723,7 @@ class TestExposureInfo(unittest.TestCase):
         self.assertTrue(any(x.startswith("scB18 n02 ok1 d0 t") for x in lines))
         self.assertTrue(any(x.startswith("scP04 n00 ok1 d0 t") for x in lines), "empty group")
         self.assertTrue(any(x.startswith("scB04 n00 ok0 d0 t") for x in lines), "group missing: getModelInfo false")
-        self.assertIn("pass 0000 ms 0000 dumped 00d9", lines)
+        self.assertTrue(any(x.startswith("pass 0000 ms 0000 dumped 00d9 movie @M0D4 t") for x in lines), lines[-3:])
         order = [SLOT_KINDS[e >> 8] for e in SCAN_SLOTS]
         self.assertEqual("".join(dict.fromkeys(order)), "MS7PBC", "movie, still, power models first")
         allowed = {(kinds[SLOT_KINDS[e >> 8]], e & 0xff) for e in SCAN_SLOTS}
@@ -1715,22 +1734,22 @@ class TestExposureInfo(unittest.TestCase):
     def test_45_settings_scan_changes_only(self):
         c = self.on()
         self.scan_model(c)
-        for _ in range(38):
+        for _ in range(SC_PASS + 1):
             self.draw(c, dt=110)
         n0 = len(c.scan_text().splitlines())
-        for _ in range(37):
+        for _ in range(2 * SC_PASS):
             self.draw(c, dt=110)
         new = c.scan_text().splitlines()[n0:]
         self.assertEqual([x for x in new if " ok" in x], [], "nothing changed: nothing written")
         c.model[("@M00F", 0x30)] = [(0x1bc, 1, 9), (0x1bd, 1, 2)]      # a picture profile change, say
-        for _ in range(37):
+        for _ in range(2 * SC_PASS):
             self.draw(c, dt=110)
         new = c.scan_text().splitlines()[n0:]
         self.assertEqual([x[:9] for x in new if " ok" in x], ["scS30 n02"], "only the changed group")
         self.assertIn("scS30 01bc/01 00000009", new)
         for k in range(10):                                # changing on every pass (a live value): muted after 3
             c.model[("@M007", 0x05)] = [(0x110, 1, 100 + k)]
-            for _ in range(37):
+            for _ in range(SC_PASS):
                 self.draw(c, dt=110)
         hdr = [x for x in c.scan_text().splitlines() if x.startswith("sc705 n")]
         self.assertEqual([x[14:16] for x in hdr], ["d0", "d1", "d2", "df"])
@@ -1739,12 +1758,13 @@ class TestExposureInfo(unittest.TestCase):
                          "sc705 0110/01 00000065", "elements up to the 2nd change (101); muted at the 3rd")
         for k in range(14):                                # the owner's changes, a quiet pass between: never muted
             c.model[("model/CAMERA", 0x18)] = [(0x157, 1, 0x70 + k)]
-            for _ in range(74):
+            for _ in range(3 * SC_PASS):
                 self.draw(c, dt=110)
         hdr = [x for x in c.scan_text().splitlines() if x.startswith("scC18 n")]
         self.assertEqual([x[14:16] for x in hdr], ["d0"] + [f"d{k:x}" for k in range(1, 12)], "first + 11 changes")
         c.rec = 1                                          # recording: no scan (WB and the strip still update)
-        c.call("hud_step", c.now_ms + 10)
+        c.now_ms += 1100                                   # the recording flag is polled about once a second
+        c.call("hud_step", c.now_ms)
         t0 = c.scan_text()
         c.model[("@M00F", 0x30)] = [(0x1bc, 1, 3), (0x1bd, 1, 2)]
         for _ in range(40):
@@ -1786,8 +1806,41 @@ class TestExposureInfo(unittest.TestCase):
         self.assertIn("hud_sc_walk 00020002", c.log)
         self.assertEqual(c.scan_text(), "")
         self.assertEqual(got, expo_rects(self.LINE, 420, wb="AWB"), "WB itself still reads through get()")
-        self.assertEqual(set(c.gmi_calls), {("@M00B", 0x13)})
+        self.assertEqual(set(c.gmi_calls), {("@M00B", 0x13), ("model/CAMERA", 0x4a)})
 
+
+    def test_47_picture_profile_label(self):
+        for pp, lbl in ((0, "PP OFF"), (1, "PP1"), (8, "PP8"), (10, "PP10"), (11, "PP--"), (0x30, "PP--")):
+            with self.subTest(lbl=lbl):
+                c = self.on()
+                c.model[("@M00B", 0x13)] = self.WB
+                c.model[("model/CAMERA", 0x4a)] = [(0x274, 1, 3), (0x275, 1, pp)]
+                self.assertEqual(self.draw(c), expo_rects(self.LINE, 420, wb="AWB", pp=lbl))
+                self.assertIn(f"hud_exp_pp {pp:08x}", c.log)
+                self.assertEqual(c.pl_live, [])
+        c = Cam(cfg=[0, 0, 0, 0, 1], in_scene=0)          # Open Gate centred: after WB on the micro line
+        c.set_og(OG_R726)
+        c.set_dsq(DSQ_CTX_ON)
+        c.call("hud_life", 1)
+        c.call("hud_step", 100)
+        c.model[("@M00B", 0x13)] = self.WB
+        c.model[("model/CAMERA", 0x4a)] = [(0x275, 1, 10)]
+        self.assertEqual(self.draw(c), expo_rects(self.LINE, 454, wb="AWB", pp="PP10"))
+        c = self.on()                                      # follows a change at the next WB read (every 3rd)
+        c.model[("model/CAMERA", 0x4a)] = [(0x275, 1, 10)]
+        self.assertEqual(self.draw(c, dt=110), expo_rects(self.LINE, 420, pp="PP10"))
+        c.model[("model/CAMERA", 0x4a)] = [(0x275, 1, 0)]
+        for _ in range(3):
+            got = self.draw(c, dt=110)
+        self.assertEqual(got, expo_rects(self.LINE, 420, pp="PP OFF"))
+        self.assertIn("hud_exp_pp 00000000", c.log)
+        c = self.on(ex_bad=(15,))                          # "model/CAMERA" name not 4.04: no PP label, no C groups
+        c.model[("@M00B", 0x13)] = self.WB
+        c.model[("model/CAMERA", 0x4a)] = [(0x275, 1, 10)]
+        for _ in range(SC_PASS + 1):
+            got = self.draw(c, dt=110)
+        self.assertEqual(got, expo_rects(self.LINE, 420, wb="AWB"))
+        self.assertFalse([m for m, g in c.gmi_calls if m == "model/CAMERA"])
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

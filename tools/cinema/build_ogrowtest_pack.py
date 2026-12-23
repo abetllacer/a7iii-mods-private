@@ -360,12 +360,12 @@ if "--hudpend" in sys.argv[1:]:
 if "--expo" in sys.argv[1:]:
     # Owner 2026-12-23: design D ("micro line") picked for our own shutter / ISO / aperture readout. Private.
     OUT = ROOT / "experimental" / "expo_info"
-    VERSION = "expo-info-c-on-v5"
+    VERSION = "expo-info-d-on-v5"
     BASE = ROOT / "experimental" / "final_update_v5"
     BASE_TAR_SHA = "03abe2cbae3dd8e9b42f07ebbee8a16cd2c7261ccb65d3e59472d71e2d5a956b"
     NAME = "CinemaHUD.mod"
     NEW = ROOT / "src" / "cinema_hud" / "build" / NAME
-    NEW_SHA = "5875fae70172000fa40d90f4ac967adfb2f7041dfb4b95e6818eb2be57752a2c"     # hud_pendfix + Exposure Info H c
+    NEW_SHA = "55c871f107fd144c6820ce8e3a7cebf2e59cbfb92baca1bec090b45bf092b722"     # hud_pendfix + Exposure Info H d
     SCAN_LOGS = True
     SHIPPED_SHA = "2eda7b20a772aee3442808fbbedeac6db0a537d4ce0b4c4273b584f443245769"  # Cinema HUD in v4/v5
     KEEP = KEEP + ["opengate_hdfront", "opengate_hd60", "opengate_hd", "final_update_v3", "opengate_hd120",
@@ -399,6 +399,11 @@ if "--expo" in sys.argv[1:]:
             " passes in a row is muted after one 'zz' line) to /tmp_bt/mods/cinema_sc0..15.log (~15 kB each). Runs only if Sony's get() returns an element of the list's"
             " own array (hud_sc_walk 0001xxxx). Purpose: find which values follow Picture Profile, Record Setting and"
             " battery for the top bar (test d).",
+            "Test d (after camera test c, 12-23: WB labels confirmed, PP found at 'model/CAMERA' 0x4a id 0x275):"
+            " picture profile drawn at the strip's top-left in layout H ('PP10', 'PP OFF'; 14 px) and after WB on the"
+            " micro line, read with WB every third read (hud_exp_pp). Scan 16 groups per read (6 ms budget) instead of 6:"
+            " Sony redraws only ~1.7 times/s in movie standby, so test c's pass took ~22 s; now ~9 s. Pass lines carry"
+            " the movie model name and time.",
             "Cinema HUD also has hud_pendfix's clean-up through Sony's 'full redraws pending' count and the"
             " render-paced blink (same code; not camera-tested yet).",
             "Every other entry is v5's own bytes."]

@@ -162,6 +162,8 @@ struct hud_state {
     uint32_t ex_logs, ex_pn;        /* value log lines this ON, getter reads this ON */
     int16_t  ex_wb_mode;            /* WB mode code ("@M00B" 0x13 id 0x138), -1 = not read */
     uint16_t ex_wb_t;               /* id 0x141: colour temperature / 100 K */
+    int16_t  ex_pp;                 /* picture profile ("model/CAMERA" 0x4a id 0x275): 0 Off, 1..10; -1 = not read */
+    uint16_t ex_pad;
     int32_t  ex_ss_num, ex_ss_den, ex_iso_code, ex_iso, ex_ap[3], ex_ev, ex_ev_step;
     uint16_t ex_rects, ex_max_ms;   /* rectangles in the last strip, slowest strip draw (ms) this log window */
     uint32_t ex_draws;
@@ -708,6 +710,7 @@ __attribute__((used)) void hud_life(int on)
     s->ex_rects = s->ex_max_ms = 0u;
     s->ex_wb_mode = -1;
     s->ex_wb_t = 0u;
+    s->ex_pp = -1;
     ex_scan_on();
     cs_log(HUD_LOG, "hud_exp_fp", s->ex_fp);   /* 0x7fffe = all 18 parts hold the 4.04 bytes (0xfe: the 7 getters) */
     og_update(s, cs_now_ms());
