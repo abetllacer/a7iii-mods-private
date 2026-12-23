@@ -153,10 +153,11 @@ from Playback.
 Tip: do the Playback step before every recording after a power OFF/ON. A battery pull removes all mods instead (the
 camera is stock until you load the pack again).
 
-**HD 120p: switch off from a photo mode.** At power-on the camera resets its sensor register list. For 4K and HD
-24p / 30p / 60p that only puts back 6–7 window values (the black strip above). HD 120p Open Gate uses a whole column
-of that list, which would come back blank while 120p still points at it, so the camera would start 120p with
-incomplete sensor settings until Playback repairs them. That state has never been tried, so avoid it:
+**HD 120p: switch off from a photo mode.** At power-on the camera rebuilds its sensor register list (in the 4K logs,
+every Open Gate value in that list was back at stock after a power OFF/ON). 4K and HD 24p / 30p / 60p change only 6–7
+values there (the black strip above). HD 120p Open Gate fills a spare column of that list (112 values, empty in stock)
+and points 120p at it. After a power-on that column is expected to be empty again while 120p still points at it, so
+120p would start with blank sensor settings until Playback repairs them. That has never been tried, so avoid it:
 1. Before you switch the camera OFF with 120p Open Gate ON, turn the dial to a **photo mode** (P / A / S / M), or turn
    Open Gate OFF first.
 2. Switch ON (the camera starts in the photo mode), **press Playback once**, then turn the dial back to **Movie**.

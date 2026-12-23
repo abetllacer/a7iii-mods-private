@@ -18,7 +18,8 @@ You need: tripod, a scene with detail, the camera on NTSC, a card with space.
 
 ## B. Fn tiles, False Color, guides, red frame (steps 5–9) — movie mode, Open Gate OFF
 
-5. Press **Fn**: three tiles with their own icons (False Color, Guides, Grid).
+5. Press **Fn**: three tiles with their own icons (False Color, Guides, Grid). If one is missing, put Drive Mode,
+   Flash Mode and Wireless Flash in MENU → Camera Settings 2 → Function Menu Set.
 6. **False Color tile:** step Rec709 → S-Log3 → Atomos → Skin → Off. Each one shows quickly, with the legend bar.
 7. **Guides tile:** step through a few (1:1, 9:16, 16:9+9:16, 2.35:1). **Grid tile:** Thirds on, then Off.
 8. Guides Off. Record **5 s** (clip 1). While recording the red frame shows.
