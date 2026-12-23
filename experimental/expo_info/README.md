@@ -98,6 +98,23 @@ counter was hidden in step 11; and a photo of the top bar if you can.
 
 ## Earlier results
 
+### Camera test f (build `be16c298…`, 2026-12-23 20:56)
+
+Logs: `camera_logs/20261223_205608/`. Owner: the top bar showed `HD 24P`, `PP8` and the battery at 22 %, and the
+battery % is exact (Sony also showed 22 %).
+- `hud_exp_fp 003ffffe`: all 21 parts match 4.04. No `hud_exp_bbad`: the request list took the element every time.
+- **Battery:** `hud_exp_bat` 22 % → 21 % → 20 % over the session.
+- **Record setting** (`hud_exp_rec`, in the order logged): HD 24p 50M → HD 30p 50M → 4K 24p 100M → HD 60p 50M → 4K
+  24p 100M. 120p wasn't in this run (test e already showed its value, 4). Once, right after the screen came back
+  from the 4K → HD switch, one read gave frame rate 0xff (`00ffff0a`), so the label could show `HD --` for a moment.
+- **PP** followed the key through 9, 10, OFF, 1, OFF, 10, 8, 9, 10, 8, 7, 6.
+- **Recording:** the red frame (2 px) was cleaned up through Sony's "full redraws pending" count when recording
+  stopped (`hud_clr 00000002`, `hud_clr_n 00000001`): the first camera run of the hud_pendfix clean-up. Exposure
+  Info Off was cleaned up the same way (`hud_exp_clr 00000002`).
+- **Cost:** 391–399 rectangles per frame (test e: 286); the slowest strip draw per 10 s was 4–8 ms, except 26 ms
+  once in the 10 s after recording started (test e had one 16 ms spike without recording).
+- Fn Tiles, False Color and the loader logged no errors.
+
 ### Camera test e (build `80b82f81…`, 2026-12-23 20:30)
 
 Logs: `camera_logs/20261223_203034/`. Battery 24 % → 22 %.

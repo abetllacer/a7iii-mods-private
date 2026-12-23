@@ -316,3 +316,15 @@ Build `be16c298…` (25872 B), pack `experimental/expo_info` MLV2.TAR `bc7fe88a�
   record labels and change timing, fails closed for every bad POWER answer and every fingerprint, refused element
   (one leak, no more reads), battery cadence, Open Gate Top / Centred without the bar.
 - Open question for the camera: whether the bar hides Sony's recording counter while recording.
+
+## Camera test f (2026-12-23 20:56)
+
+Logs: `experimental/expo_info/camera_logs/20261223_205608/` (git-ignored). Owner: top bar showed `HD 24P`, `PP8`,
+battery 22 %, "battery now showing and its exact".
+- `hud_exp_fp 003ffffe`; no `hud_exp_bbad`. `hud_exp_bat` 0x16 → 0x15 → 0x14 (22 → 20 %).
+- `hud_exp_rec`: `0000030a` → `0000020a` → `0004030e` → (`hud_plane 0`, plane back) `00ffff0a` → `0000000a` →
+  `0004030e`. So 0x206 = 4 with 0x200 = 0x0e in 4K 24p, and 0x207 read 0xff once while the live view restarted after
+  the format change. Holding the last good label while 0x207 is out of range would hide that.
+- PP followed every key press. Red frame clean-up through Sony's pending count ran at the end of recording
+  (`hud_clr 00000002`, `hud_clr_n 00000001`); Exposure Info Off likewise (`hud_exp_clr 00000002`).
+- `hud_exp_cost` 0x187–0x18f rectangles, slowest 4–8 ms, one 26 ms window right after recording started.
