@@ -247,3 +247,38 @@ Pack `experimental/expo_info/` (MLV2.TAR `ff86aae9…`, CinemaHUD `80b82f81…`,
   recording), so each setting change is time-stamped.
 - Camera steps: Record Setting 24p → 30p → 60p → 120p → 24p and File Format 4K → HD from live view, 30 s apart,
   plus 3 min of live view for battery.
+
+## Camera test e (2026-12-23 20:30) and offline follow-up
+
+Logs: `experimental/expo_info/camera_logs/20261223_203034/` (git-ignored). The owner wasn't sure of the exact order
+of steps. Battery went 24 % → 22 %. The owner plugged in USB without switching Exposure Info off, so the last pass
+shows the movie groups empty and `hud_plane 0` (USB screen). That is expected.
+
+- **The fixed change check worked.** Only one group was muted (`C59`, id 0x298, values 0x1a–0x1f, probably a
+  temperature). There were 6 `gap` marks; 5 match `hud_busy` menu visits, and 1 is the PP key screen.
+- **Record setting: movie model group 0x0a** (`@M0C7`):
+
+  | id | seen | meaning (inferred) |
+  |---|---|---|
+  | 0x207 | 0 → 3 → 2 → 4 → 0, then 3 in 4K | frame rate: 0 = 60p, 2 = 30p, 3 = 24p, 4 = 120p (1 probably 60i) |
+  | 0x200 | 0xa; 0xe at 120p and in 4K | bitrate class: 0xa = 50M, 0xe = 100M |
+  | 0x206 | 0; 4 in 4K | image size: 0 = HD, 4 = 4K |
+  | 0x258 | 1; 6 in 4K | file format (1 = XAVC S HD, 6 = XAVC S 4K?) |
+
+  Evidence for the frame-rate values:
+  - At 0x207 = 4, still group 0x35 id 0x1bd (slowest shutter) went 4 → 125, which is 120p's 1/125 limit.
+  - Sony's code at viewUnified2 0x5ec772 starts a timer when 0x206 == 4 or 0x207 == 4 (4K or 120p).
+  - Sony's code at 0x4a4e84 tests 0x206 == 4 && 0x207 == 2 (4K 30p, the A7 III's cropped 4K).
+  - 3 = 24p fits the owner's stored 4K 24p setting.
+  - The visual check is still to do: show the decoded label and compare it with Sony's own.
+- **Battery: found in Sony's battery icon** (`ACT_IconBattery`, viewUnified2 0x5037d4). It reads:
+  - `"@M007"` group 5 id 0x110 (power state; already scanned);
+  - `"@M084"` group 1 id 0x101;
+  - `"model/POWER"` group 0 (no request list): 0x100 (must be 2), 0x102 / 0x104 (bytes, non-zero), 0x105 (battery
+    index), 0x103 (count/state, compared with 2 or 3);
+  - then `"model/POWER"` group 1 **with a request list** {0x107 = battery index}, ids 0x108 (== 1), 0x10b (== 2),
+    0x10c → its percent/label routine 0x503738.
+
+  The scan never saw these, because they go through the wrapper at 0x2db19c (stack argument), which the scan's slot
+  finder didn't include. Reading battery % needs Sony's request-list form: a new parameter element made by Sony's
+  own helper, `ParamList::add`, then the query.
