@@ -236,6 +236,10 @@ if "--final4" in sys.argv[1:]:
     BASE_TAR_SHA = "524ea5ca7373170d3fa5e074ad3bdb13fdb3f57bca9dcb9d4c6befc376b0ff2d"
     NEW = ROOT / "src" / "opengate_7m3" / "build" / NAME
     NEW_SHA = "9ea6da28cada9e54d12bb0da3b207ab7f418304eb06c25adddcc0193905719a0"  # a7mods-a15b public
+    # Cinema HUD red-frame clean-up (ad1b887d, camera-verified) + the HD Open Gate check for the guide geometry
+    EXTRA = [("CinemaHUD.mod", ROOT / "src" / "cinema_hud" / "build" / "CinemaHUD.mod",
+              "2eda7b20a772aee3442808fbbedeac6db0a537d4ce0b4c4273b584f443245769",
+              "ad1b887d881fdf772ae47a16f77c6e9e6affd7455c61d20b5361a13943c16bbf")]
     SHIPPED_SHA = "7004a53785fa0560e9702711ccc468b87d8d855786dd26fd03cf3e55495f42d2"  # a14w in hud_redframe
     KEEP = KEEP + ["opengate_hdfront", "opengate_hd60", "opengate_hd", "final_update_v3", "opengate_hd120",
                    "opengate_hd120b", "opengate_hd120c", "opengate_hd120d", "hud_redframe", "hud_blink",
@@ -253,6 +257,9 @@ if "--final4" in sys.argv[1:]:
             "a15b: while Playback stays open (Record Setting changed from MENU in Playback) the check also runs about once"
             " a second, so the switch happens before movie mode. A Record Setting changed in movie mode runs the new drive"
             " on the old mode's values until Playback (camera 2026-12-23: 60p -> 120p half-screen glitch, AIF errors).",
+            "Cinema HUD 2eda7b20 = ad1b887d (red-frame clean-up, camera-verified) + Guide Area Auto also detects HD Open"
+            " Gate (FHD / FHD120 front-end words, read-only): camera 2026-12-23 the grid used the 16:9 geometry in HD"
+            " Open Gate (hud_og 01620c60). The parked render-paced blink is compiled out (HUD_BLINK_RENDERS=0).",
             "not seen on camera with this exact module: the auto switch, the combined table (HD and 120p in one build; every mode now"
             " also checks the other's sites as stock before it writes), the 120p 3:2 file tag and the 120p power-on"
             " repair."]
@@ -270,6 +277,9 @@ elif "--final" in sys.argv[1:]:
             " 2026-12-23 (test pack experimental/opengate_hd, same MLV2.TAR bytes); 4K 24p R726 and HD 24p via 6K"
             " unchanged.",
             "not seen on camera: the power-on repair (Playback after power OFF/ON) with the HD table."]
+
+
+EXTRA = globals().get("EXTRA", [])
 
 
 def sha(b):
@@ -312,6 +322,14 @@ def main():
     if sha(raw) != NEW_SHA:
         raise SystemExit(f"{NAME} {sha(raw)} is not the pinned test build {NEW_SHA}")
     entries[idx[0]] = (NAME, raw, entries[idx[0]][2])
+    for xname, xpath, xnew, xshipped in EXTRA:
+        xi = [i for i, e in enumerate(entries) if e[0] == xname]
+        if len(xi) != 1 or sha(entries[xi[0]][1]) != xshipped:
+            raise SystemExit(f"the base pack's {xname} is missing or not the expected build")
+        xraw = xpath.read_bytes()
+        if sha(xraw) != xnew:
+            raise SystemExit(f"{xname} {sha(xraw)} is not the pinned build {xnew}")
+        entries[xi[0]] = (xname, xraw, entries[xi[0]][2])
 
     infos, spans = [], []
     tmp = OUT / ".verify"

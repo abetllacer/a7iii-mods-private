@@ -62,6 +62,10 @@ DSQ_CTX_ON = bytes.fromhex("4368012b05d006d3022b0ed1")
 TOP_VA, TOP_PA = 0x55200000, 0x03a6e000       # a19: page holding Open Gate a9's top site (read-only)
 TOP_CTX_STOCK = bytes.fromhex("012b3bd1408a122171f706f3")    # at +0x928; +0x92A..D = 3bd1 408a / 12d0 3ae0 (top)
 TOP_CTX_ON = bytes.fromhex("012b12d03ae0122171f706f3")
+HD_VA, HD_PA = 0x55300000, 0x03e15000         # HD Open Gate's fhd_dfe_drv words at +0x7d0 / +0x810 (read-only)
+HD_STOCK = (0x00080470, 0x00060470)
+HD_FHD = (0x00080540, 0x00060540)              # HD 24p / 30p / 60p (+208 rows)
+HD_F120 = (0x00080524, 0x00060524)             # HD 120p (+180 rows)
 OG_STOCK = (0x0d620c60, 0x0d400c60)
 OG_R726 = (0x0fd20c60, 0x0fb00c60)
 
@@ -156,6 +160,7 @@ class Cam:
         uc.mem_map(AVCAM_VA, 0x1000, UC_PROT_READ)   # av-cam page: READ-ONLY, any write is a test failure
         uc.mem_map(DSQ_VA, 0x1000, UC_PROT_READ)     # a13: desqueeze branch page, READ-ONLY as well
         uc.mem_map(TOP_VA, 0x1000, UC_PROT_READ)     # a19: top site page, READ-ONLY as well
+        uc.mem_map(HD_VA, 0x1000, UC_PROT_READ)      # HD Open Gate words page, READ-ONLY as well
         uc.mem_map(GFXENG_VA, 0x1000, UC_PROT_ALL)
         uc.mem_map(CANVAS_VA, 0x1000, UC_PROT_ALL)
         uc.mem_map(LIVE_VU + 0x2ed000, 0x2000, UC_PROT_READ | UC_PROT_EXEC)
@@ -195,6 +200,8 @@ class Cam:
         self.set_dsq(DSQ_CTX_STOCK)
         self.set_top(TOP_CTX_STOCK)
         self.top_maps = []
+        self.hd_maps = []
+        self.set_hd(HD_STOCK)
 
         uc.hook_add(UC_HOOK_INTR, self._svc)
         uc.hook_add(UC_HOOK_CODE, self._isrec, begin=ISREC, end=ISREC + 1)
@@ -227,6 +234,12 @@ class Cam:
         self.uc.mem_write(AVCAM_VA + 0x798, struct.pack("<I", words[0]))
         self.uc.mem_write(AVCAM_VA + 0x7a0, struct.pack("<I", words[1]))
         self.uc.mem_protect(AVCAM_VA, 0x1000, UC_PROT_READ)
+
+    def set_hd(self, words):
+        self.uc.mem_protect(HD_VA, 0x1000, UC_PROT_ALL)
+        self.uc.mem_write(HD_VA + 0x7d0, struct.pack("<I", words[0]))
+        self.uc.mem_write(HD_VA + 0x810, struct.pack("<I", words[1]))
+        self.uc.mem_protect(HD_VA, 0x1000, UC_PROT_READ)
 
     def set_top(self, ctx):
         self.uc.mem_protect(TOP_VA, 0x1000, UC_PROT_ALL)
@@ -323,6 +336,9 @@ class Cam:
             length, prot, flags, fd, pgoff = r[1], r[2], r[3], r[4], r[5]
             if flags & 0x20:  # MAP_ANONYMOUS
                 ret = ANON_BASE
+            elif (pgoff << 12) == HD_PA:
+                self.hd_maps.append((self.files[fd][3], prot, length))
+                ret = HD_VA
             elif (pgoff << 12) == TOP_PA:
                 self.top_maps.append((self.files[fd][3], prot, length))
                 ret = TOP_VA
@@ -949,6 +965,7 @@ class TestCinemaHudGpu(unittest.TestCase):
         self.assertEqual(c.redraws, 4)
         self.assertFalse(any(x.startswith("hud_clr") for x in c.log), "blink phases are not logged")
 
+    @unittest.skip("render-paced blink parked (HUD_BLINK_RENDERS=0): camera hud_blink blinked 3 times, then stayed")
     def test_27_blink_follows_sony_renders(self):
         """Camera 2026-12-23: Sony renders about once a second while recording; a 500/500 ms wall-clock blink landed
         in the same phase every time and the frame stayed. The phase now flips at each render >= 450 ms later."""
@@ -993,6 +1010,59 @@ class TestCinemaHudGpu(unittest.TestCase):
         for _ in range(5):
             c.post_render()
         self.assertEqual(c.redraws, 0)
+
+    def test_28_hd_open_gate_detected(self):
+        """Camera 2026-12-23: with HD Open Gate (FHD / FHD120) the R726 rows stay stock (hud_og 01620c60), so the grid
+        used the 16:9 geometry. Auto now also reads the HD drive's two front-end words: FHD and FHD120 give the
+        Open Gate geometry, desqueeze Top / Centred / Off included; stock or foreign words keep 16:9 video."""
+        for words, cls in ((HD_FHD, 5), (HD_F120, 6)):
+            c = Cam(cfg=[0, 0, 0, 0], in_scene=0)
+            c.set_hd(words)
+            c.set_dsq(DSQ_CTX_ON)
+            c.set_top(TOP_CTX_ON)
+            c.call("hud_life", 1)
+            self.assertTrue(any(f"hud_og {cls:02x}{words[0] & 0xffffff:06x}" in x for x in c.log), c.log)
+            self.assertTrue(any("hud_area 00000003" in x for x in c.log), c.log)
+            self.assertTrue(c.hd_maps and all(m == (0x80000, 1, 4096) for m in c.hd_maps), "O_RDONLY, PROT_READ, 1 page")
+            self.assertIn((HD_VA, 4096), c.munmaps)
+            c.now_ms += 100
+            c.call("hud_step", c.now_ms)
+            c.call("hud_grid_set", 1)
+            c.call("hud_tile_set", 4)
+            c.gfx_events.clear()
+            c.post_render()
+            self.assertEqual([e for e in c.gfx_events if e[0] == "rect"],
+                             thirds(3) + outline(COL_CYAN, crop_rect(16, 9, 3)) + outline(COL_YELLOW, crop_rect(9, 16, 3)))
+            c.set_top(TOP_CTX_STOCK)                  # Centred
+            c.now_ms += 1100
+            c.call("hud_step", c.now_ms)
+            self.assertTrue(any("hud_area 00000002" in x for x in c.log), c.log)
+            c.set_dsq(DSQ_CTX_STOCK)                  # LV Desqueeze Off: squeezed in 16:9
+            c.now_ms += 1100
+            c.call("hud_step", c.now_ms)
+            self.assertTrue(any("hud_area 00000001" in x for x in c.log), c.log)
+            c.set_hd(HD_STOCK)                        # Open Gate OFF: back to 16:9 video
+            c.now_ms += 1100
+            c.call("hud_step", c.now_ms)
+            self.assertTrue(any("hud_area 00000000" in x for x in c.log), c.log)
+            c.gfx_events.clear()
+            c.post_render()
+            self.assertEqual([e for e in c.gfx_events if e[0] == "rect"][:4], thirds(0))
+        # mixed or foreign words: not Open Gate
+        for words in ((0x00080540, 0x00060524), (0x00080600, 0x00060600), (0x00080540, 0x00060470)):
+            c = Cam(cfg=[0, 0, 0, 0], in_scene=0)
+            c.set_hd(words)
+            c.set_dsq(DSQ_CTX_ON)
+            c.call("hud_life", 1)
+            self.assertFalse(any(x.startswith("hud_area") and not x.endswith("00000000") for x in c.log), (words, c.log))
+            self.assertEqual(c.dsq_maps, [], "not Open Gate: the desqueeze branch is not read")
+        # 4K R726 held: the HD page is never read
+        c = Cam(cfg=[0, 0, 0, 0], in_scene=0)
+        c.set_og(OG_R726)
+        c.set_hd(HD_FHD)
+        c.call("hud_life", 1)
+        self.assertEqual(c.hd_maps, [])
+        self.assertTrue(any("hud_og 02d20c60" in x for x in c.log), c.log)
 
     def test_23_grid_hidden_under_sony_menu(self):
         """The thirds follow the guides' gate: nothing while Sony paints a menu, nothing outside movie mode, and the

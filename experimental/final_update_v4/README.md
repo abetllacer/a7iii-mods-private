@@ -7,16 +7,18 @@ settings. A **Full Cold Reset** (see below) always brings the camera back to sto
 
 | File | SHA-256 |
 |---|---|
-| `MLV2.TAR` (409,600 B) | `00d7ae6cf42decf0d71a859d211ab128363dd76fb546c3e79437435a5fd66d52` |
-| `libJit.so` (17,116 B) | `a110f2cb5fa2b5b5ecb950fafe24a40b0dda5b45a0b9356e295ea6c3aa5de269` |
+| `MLV2.TAR` (409,600 B) | `70f151954565a4cea4d361b83860a9c349d8d4719ec9fb7da4c40f8e4d7de870` |
+| `libJit.so` (17,116 B) | `5681f24492880fd82869bc33d35f4631a8652bf6838c581dbd6c6ea9bf78357f` |
 
 Built by `tools/cinema/build_ogrowtest_pack.py --final4` from `experimental/hud_redframe/` (unchanged). Compared with
 the 2026-12-23 final build (v3), two mods changed:
 - **Open Gate 3:2 a13u → a15b** (`9ea6da28…`): adds **XAVC S HD 120p** and **switches mode by itself** when you
   change the Record Setting from Playback. The 4K and HD 24p / 30p / 60p tables are unit for unit the same
   as v3.
-- **Cinema HUD → the red-frame clean-up** (`ad1b887d…`, source at commit `662a6df`): the same bytes that ran on the
-  camera in the 120p tests.
+- **Cinema HUD → red-frame clean-up + HD Open Gate guides** (`2eda7b20…`): the camera-verified red-frame clean-up
+  (`ad1b887d…`, commit `662a6df`, rebuilt byte for byte from today's source) plus one change: Guide Area **Auto**
+  now also recognises **HD Open Gate** (24p / 30p / 60p / 120p), so guides and the grid follow LV Desqueeze Top /
+  Centred / Off there too. Before, it only recognised 4K Open Gate and drew HD Open Gate as normal 16:9 video.
 
 Every other mod is byte for byte the same as v3.
 
@@ -53,6 +55,8 @@ Every other mod is byte for byte the same as v3.
   - Small crop left: about 2.6 % of the height at the bottom and about 1 % at each side.
 - **Cinema HUD red frame clears after recording.** When recording stops, the red frame is now wiped from the screen
   (before, its lines could stay on the LCD).
+- **Guides and grid follow HD Open Gate.** In HD 24p / 30p / 60p / 120p Open Gate the guides and the rule-of-thirds
+  grid now sit on the desqueezed picture (Top or Centred), like in 4K Open Gate.
 - **Open Gate follows the Record Setting.** Change the Record Setting (for example 120p → 60p, or HD → 4K 24p),
   6K or Face Track 120p **from Playback** (Playback → MENU): within about a second Open Gate puts the old mode back
   and turns on the matching one, with the same checks as turning it OFF and ON by hand. No more Playback → OFF →
@@ -144,6 +148,8 @@ Open Gate turns ON or OFF **only from Playback or a photo mode**, never in movie
 new mode at once while memory still holds the old mode's Open Gate values, so the live view glitches (half the screen
 broken; camera 2026-12-23, 60p → 120p, with Sony's "AIF busy" errors in its log) until the next Playback press. If
 it happens: press **Playback once** (Open Gate switches), then go back to movie mode. Never record in that state.
+(Why it can't simply hold values that suit every rate: the front end has one picture height for all HD drives, and
+60p needs +208 rows while 120p needs +180, so each rate needs its own values in memory.)
 HD 24p, 30p and 60p use the same Open Gate tables, so moving between those changes nothing in memory.
 On an unsupported setting Open Gate puts everything back to stock and waits (MENU still shows ON).
 
@@ -219,7 +225,10 @@ the height by 1.185:
 | Cinema HUD red frame clears after recording | camera-verified 2026-12-23 (`hud_redframe`, same Cinema HUD bytes as this pack) |
 | This exact Open Gate module (HD + 120p in one table, auto switch at Playback) | **not yet run on the camera**: run the first-use check below |
 | Open Gate auto switch at a Playback press (60p → 120p) | camera 2026-12-23 (a15): switched, `final_rb=ok`, 291 units, same values as the clean LV +180 test |
-| Open Gate auto switch while Playback stays open (a15b), unsupported settings, failed switch stops | tested in the emulator only (10 tests) |
+| Open Gate auto switch while Playback stays open (a15b) | camera 2026-12-23: 120p → 24p changed from MENU in Playback, switched with the menu still open, recorded fine |
+| Open Gate auto switch at a Playback press after a movie-mode change (60p/24p → 120p) | camera 2026-12-23: glitch until Playback (expected), then switched (`final_rb=ok`) and recorded fine |
+| Unsupported settings (idle), failed switch stops | tested in the emulator only |
+| Guides / grid in HD Open Gate (Top / Centred / Off) | tested in the emulator only (Cinema HUD 2eda7b20) |
 | Open Gate 120p 3:2 file tag, 120p power-on repair (photo-mode route) | tested in the emulator only |
 | Photo-mode live view while 120p Open Gate is ON | not yet checked |
 | Open Gate R726 4K, HD 24p / 30p / 60p | camera-verified (same tables as v3) |

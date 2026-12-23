@@ -16,7 +16,7 @@ You need: tripod, a scene with detail, the camera on NTSC, a card with space.
    ```bash
    sudo ../../../mods_menu_custom/.venv/bin/python run_a7m3_ram_test.py --run --pmca-dir ~/Movies/Sony-A7III-10bit-Research/mods_menu_custom
    ```
-   Type `YES`. The bundle line must show `MLV2.TAR: 409600 B  sha256=00d7ae6c…`.
+   Type `YES`. The bundle line must show `MLV2.TAR: 409600 B  sha256=70f15195…`.
 3. Unplug USB. **Press MENU once, then close it.**
 4. MENU → MODS tab: all 12 mods are listed.
 
@@ -43,6 +43,9 @@ You need: tripod, a scene with detail, the camera on NTSC, a card with space.
     glitch) → record **5 s** (clip 6).
 16. Still on 120p Open Gate: MODS → Open Gate → **LV Desqueeze Centred**, then **Off**, then back to **Top**. Each
     shows on the LCD (at once if picked from Playback, otherwise at the next Playback press).
+    With the **Grid tile on (Thirds)** and Guides **16:9+9:16**: the lines must sit on the 3:2 picture each time
+    (Top: from the top edge; Centred: inside the centred picture; Off: on the squeezed 16:9 view). Then Grid and
+    Guides Off.
 17. Still on 120p Open Gate: Fn → False Color **Rec709** → it shows on the 120p picture. Then False Color Off.
 18. **Power-on repair, 120p (photo-mode route):** still on 120p Open Gate, turn the dial to **P** (photo). The photo
     live view must look normal. Power switch **OFF**, wait 5 s, **ON** (the camera starts in P). Press **Playback

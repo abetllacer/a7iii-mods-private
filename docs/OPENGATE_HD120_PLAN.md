@@ -430,3 +430,21 @@ a15b: while Playback stays open the tick also runs the Record Setting check ever
 change made from MENU in Playback switches before movie mode whether or not leaving MENU counts as a Playback entry;
 the repair stays at entries only. Module `9ea6da28…` (70,428 B), public tests 113 OK, test builds 13/11/10 OK.
 v4 rebuilt: MLV2 `00d7ae6c…`. The guide now says: change the Record Setting only from Playback.
+
+## 3n. Camera result of a15b + Cinema HUD HD detection (2026-12-23)
+
+Logs `final_update_v4/camera_logs/20261223_130345` (a7mods-a15b, MLV2 00d7ae6c). Owner steps and log lines:
+ON at HD 60p (FHD) → movie-mode MENU → 120p: glitch → Playback: `OG_AUTO ... was=80000001 held=FHD switch->FHD120`
+(final_rb ok) → in Playback MENU → 24p: `OG_AUTO fps=03 ... switch->FHD` with `stills_views=3` (menu still open,
+the a15b once-a-second check) → recorded → movie-mode MENU 24p → 60p (same FHD tables, nothing to switch, recorded)
+→ movie-mode MENU → 120p: glitch → Playback: `was=80000301 held=FHD switch->FHD120` (final_rb ok) → recorded.
+Sony's log copy (n=2, at that Playback entry) again shows the AIF / "Last frame is not started" errors from the
+movie-mode window. FHD and FHD120 cannot share one table: 34 shared front-end words take different values (DFE
+heights 0x540 = +208 rows for the 60p/24p drives vs 0x524 = +180 for 120p) and FHD's 58 fe_rec12 units are not in
+FHD120, so a movie-mode rate change between HD 24/30/60p and 120p always runs one drive on the other's values until
+Playback.
+Grid: `hud_og 01620c60` (class 1, R726 rows stock) for the whole session: Cinema HUD's Guide Area Auto only knew the
+4K rows, so HD Open Gate got the 16:9 video geometry. Cinema HUD 2eda7b20 (from ad1b887d's source, the parked
+render-paced blink compiled out with HUD_BLINK_RENDERS=0, which rebuilds ad1b887d byte for byte) also reads two
+fhd_dfe_drv words (0x03E157D0 / 0x03E15810, FHD 0x80540 / 0x60540, FHD120 0x80524 / 0x60524, written by no other
+mod) when the R726 rows are stock. HUD tests 28 + 1 skipped OK. v4 rebuilt: MLV2 70f15195….

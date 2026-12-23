@@ -41,6 +41,11 @@
  */
 #include <stdint.h>
 #include "../cinema_common/cinema_sys.h"
+/* The render-paced blink (above) is parked: camera 2026-12-23 (hud_blink) it blinked 3 times, then stayed. 0 builds
+ * the camera-verified red-frame clean-up blink (500 ms wall clock), the one in the final packs. */
+#ifndef HUD_BLINK_RENDERS
+#define HUD_BLINK_RENDERS 0
+#endif
 #include "../cinema_common/cinema_geom.h"
 #include "../cinema_common/cinema_draw.h"
 #include "../cinema_common/cinema_pr_hub.h"
@@ -115,8 +120,10 @@ struct hud_state {
     uint32_t grid;          /* Grid tile (FnTiles: Wireless Flash tile in movie mode): 0 Off, 1 rule of thirds */
     uint32_t frame_shown;   /* 1 = the red frame was drawn in an earlier render */
     uint32_t clr_left;      /* renders left that ask Sony for a whole-screen repaint after the frame went off */
+#if HUD_BLINK_RENDERS
     uint32_t blink_vis;     /* blink phase while recording: 1 = frame shown */
     uint32_t blink_ms;      /* when the blink phase last flipped (0 = not recording) */
+#endif
 };
 _Static_assert(sizeof(struct hud_state) + STATE_OFF <= 16 + 256, "hud_state must fit the BSS");
 #define S ((volatile struct hud_state *)(__smod_bss + STATE_OFF))
@@ -170,6 +177,39 @@ static uint32_t og_read_cls(uint32_t *w0, uint32_t *w1)
     return 3u;
 }
 
+/* HD Open Gate (Open Gate a12u+: HD 24p / 30p / 60p FHD, a14z+: HD 120p FHD120) leaves the fe_rec_0a rows above stock
+ * (camera 2026-12-23: hud_og 01620c60 all session, so the grid used the 16:9 video geometry). Two words of the HD
+ * drive's front-end record fhd_dfe_drv (og_avcam_sites.h, class 0, any TV system), written by FHD and FHD120 only
+ * (no other mod, not R726): heights 0x470 stock, 0x540 FHD (+208 rows), 0x524 FHD120 (+180 rows). Same read-only
+ * route; read only when the R726 rows are stock. */
+#define OG_HD_PAGE    0x03e15000u
+#define OG_HD_W0      0x7d0u
+#define OG_HD_W1      0x810u
+#define OG_HD_STOCK0  0x00080470u
+#define OG_HD_STOCK1  0x00060470u
+#define OG_HD_FHD0    0x00080540u
+#define OG_HD_FHD1    0x00060540u
+#define OG_HD_F120_0  0x00080524u
+#define OG_HD_F120_1  0x00060524u
+_Static_assert(OG_HD_PAGE >= 0x02e68000u && OG_HD_PAGE + 0x1000u <= 0x048c6000u, "inside the av-cam memrsv");
+
+/* 1 stock, 5 FHD, 6 FHD120, 3 other values, 4 map failed. */
+static uint32_t og_read_hd(uint32_t *w0, uint32_t *w1)
+{
+    long fd = cs_sc3(CS_NR_OPEN, (long)"/dev/mem", CS_O_RDONLY_CLOEXEC, 0);
+    if (fd < 0) return 4u;
+    long m = cs_sc6(CS_NR_MMAP2, 0, 4096, 1 /* PROT_READ */, 1 /* MAP_SHARED */, fd, (long)(OG_HD_PAGE >> 12));
+    cs_sc3(CS_NR_CLOSE, fd, 0, 0);
+    if (cs_is_err(m) || !m) return 4u;
+    *w0 = *(const volatile uint32_t *)(uintptr_t)((uint32_t)m + OG_HD_W0);
+    *w1 = *(const volatile uint32_t *)(uintptr_t)((uint32_t)m + OG_HD_W1);
+    cs_sc3(CS_NR_MUNMAP, m, 4096, 0);
+    if (*w0 == OG_HD_STOCK0 && *w1 == OG_HD_STOCK1) return 1u;
+    if (*w0 == OG_HD_FHD0 && *w1 == OG_HD_FHD1) return 5u;
+    if (*w0 == OG_HD_F120_0 && *w1 == OG_HD_F120_1) return 6u;
+    return 3u;
+}
+
 /* a13/a17: Open Gate's LV Desqueeze branch in av-cam. a17 (Open Gate a8): the LCD's bar chooser, 0x63D7B22E: 03d0
  * stock, 05d0 = the 16:9 picture is shown in Sony's 3:2 window (the a13 site 0x63D7B33C was the HDMI path).
  * a19 (Open Gate a9): the top site 0x63A6E92A (3bd1 408a -> 12d0 3ae0) moves that window to the top, like photo mode
@@ -205,7 +245,8 @@ static uint32_t dsq_read(void)
     return page_has(TOP_PAGE, TOP_OFF, TOP_CTX) ? 2u : 1u;
 }
 
-/* Update s->og from the Guide Area option (Auto reads av-cam): 0 16:9 video, 1 Open Gate (squeezed in 16:9),
+/* Update s->og from the Guide Area option (Auto reads av-cam, 4K R726 rows then the HD words): 0 16:9 video, 1 Open
+ * Gate (squeezed in 16:9),
  * 2 Open Gate with LV Desqueeze (3:2 window centred, rows 26..453), 3 desqueezed at the top (rows 0..427, a19).
  * Returns 1 when the geometry changed. */
 static int og_update(volatile struct hud_state *s, uint32_t now)
@@ -215,12 +256,16 @@ static int og_update(volatile struct hud_state *s, uint32_t now)
         og = 1u;
     } else if (area == 0u) {
         uint32_t w0 = 0u, w1 = 0u, cls = og_read_cls(&w0, &w1);
+        if (cls == 1u) {                                /* 4K rows stock: HD Open Gate? */
+            uint32_t h0 = 0u, h1 = 0u, hd = og_read_hd(&h0, &h1);
+            if (hd == 5u || hd == 6u) { cls = hd; w0 = h0; w1 = h1; }
+        }
         if (cls != s->og_cls) {
             s->og_cls = cls;
             cs_log(HUD_LOG, "hud_og", (cls << 24) | (w0 & 0xffffffu));
             if (cls == 3u) cs_log(HUD_LOG, "hud_og_w1", w1);
         }
-        og = cls == 2u ? 1u : 0u;
+        og = cls == 2u || cls == 5u || cls == 6u ? 1u : 0u;
     }
     if (og) og += dsq_read();
     s->last_og_ms = now ? now : 1u;
@@ -266,8 +311,10 @@ static void gpu_outline(void *canvas, int x, int y, int w, int h, int t, const h
 /* Renders that ask Sony for a whole-screen repaint once the red frame goes off (Sony renders about 1-3 times a second
  * in movie standby; its dirty ring holds a few entries). */
 #define HUD_CLR_RENDERS 4u
+#if HUD_BLINK_RENDERS
 /* Shortest blink phase: a phase flips at the first render this long after the last flip. */
 #define HUD_BLINK_MS 450u
+#endif
 
 /* Forward declaration: driven synchronously from hud_post_render_cb() on Sony's UI thread. */
 __attribute__((used)) void hud_step(uint32_t now);
@@ -455,6 +502,7 @@ __attribute__((used)) void hud_step(uint32_t now)
 
     /* 4. Wanted picture (picked up atomically by hud_post_render_cb on every Sony GPU frame). */
     uint8_t ft = 0u;
+#if HUD_BLINK_RENDERS
     if (s->rec && s->on) {
         if (!s->blink_ms) {                              /* recording started: frame shown first */
             s->blink_vis = 1u;
@@ -467,6 +515,12 @@ __attribute__((used)) void hud_step(uint32_t now)
     } else {
         s->blink_ms = 0u;
     }
+#else
+    if (s->rec && s->on) {
+        int blink_off = CFG(CFG_BLINK) && ((now / 500u) & 1u);
+        if (!blink_off) ft = (uint8_t)frame_px(CFG(CFG_FRAME));
+    }
+#endif
     s->want.frame_t = ft;
     s->want.social = 1u;    /* guides allowed (plane shown, no Sony menu); which one is read at draw time */
 }
@@ -569,7 +623,10 @@ __attribute__((used)) void hud_life(int on)
     s->guide = s->social_seen = CFG(CFG_SOCIAL) <= 3u ? CFG(CFG_SOCIAL) : 0u;
     s->og = 0u; s->og_cls = 0u; s->last_og_ms = 0u;
     s->grid = 0u;
-    s->frame_shown = s->clr_left = s->blink_vis = s->blink_ms = 0u;
+    s->frame_shown = s->clr_left = 0u;
+#if HUD_BLINK_RENDERS
+    s->blink_vis = s->blink_ms = 0u;
+#endif
     og_update(s, cs_now_ms());
     if (!s->redraw_ok) {
         s->redraw_ok = fp_match_n(hud_obj_api[7], REDRAW_FP, 32);
