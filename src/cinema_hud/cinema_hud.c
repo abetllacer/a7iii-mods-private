@@ -38,13 +38,23 @@
  *     recording Sony renders in groups once a second (timecode), the same rhythm as the old 500 ms on / 500 ms off
  *     wall-clock blink, so every render could land in the same phase. Now the blink flips at a render once
  *     HUD_BLINK_MS have passed since the last flip, so each group of renders shows the next phase.
+ *   - Clean-up through Sony's "full redraws pending" count (2026-12-23, after camera hud_blink: the frame blinked 3
+ *     times, then stayed; method from the private repo's issue #12): a full-redraw request made INSIDE a render is
+ *     wiped when Sony advances its dirty ring after present, so the blink-off phases were never cleaned (only Sony's
+ *     own repaints around REC start/stop did it). GraphicsEngine::render (+0x5e84a0) instead checks a one-byte count
+ *     at libObj +0x12f3430 at the START of every render (table +0x10 = reader +0x614ca8): not 0 = mark the whole screen
+ *     dirty, then count it down (+0x614cc0); Sony sets it itself (+0x6156d0 = 1, +0x614fee += 2). When the frame goes
+ *     off, the render callback sets that count to 1 if it is 0 (same UI thread as render, no race), so the next render
+ *     repaints everything. Used only if the reader, the count-down and render's use of them hold the 4.04 bytes;
+ *     otherwise the old 4-render request runs.
  */
 #include <stdint.h>
 #include "../cinema_common/cinema_sys.h"
-/* The render-paced blink (above) is parked: camera 2026-12-23 (hud_blink) it blinked 3 times, then stayed. 0 builds
- * the camera-verified red-frame clean-up blink (500 ms wall clock), the one in the final packs. */
+/* Render-paced blink (above), back on with the "full redraws pending" clean-up: Sony draws only 1.6-4.5 times a second
+ * while recording (camera hud_pr_rec), so a 500 ms wall-clock phase can land on the same phase at every draw. 0 builds
+ * the 500 ms wall-clock blink of final packs v4/v5. */
 #ifndef HUD_BLINK_RENDERS
-#define HUD_BLINK_RENDERS 0
+#define HUD_BLINK_RENDERS 1
 #endif
 #include "../cinema_common/cinema_geom.h"
 #include "../cinema_common/cinema_draw.h"
@@ -69,11 +79,26 @@ extern long hud_spawn_thread(void (*entry)(void), uint32_t stack_top) __attribut
 extern const uint32_t hud_vu_api[] __attribute__((visibility("hidden")));
 /* libObj.so API table (RLC1): [0] sys_getInstance, [1] postRender (fp only), [2] ux_get_canvas,
  * [3] ux_set_scissor, [4] ux_begin_scene, [5] ux_end_scene, [6] GraphicsContext3DOGL::fillRect,
- * [7] GraphicsEngine full-redraw request (+0x5e1320, no symbol; 32-byte fingerprint below) */
+ * [7] GraphicsEngine full-redraw request (+0x5e1320, no symbol; 32-byte fingerprint below)
+ * [8] "full redraws pending" reader (+0x614ca8, no symbol; render's table +0x10; fingerprints below) */
 extern const uint32_t hud_obj_api[] __attribute__((visibility("hidden")));
 static const uint8_t REDRAW_FP[32] = {
     0x98, 0xb5, 0x00, 0xaf, 0x1e, 0xf7, 0x2c, 0xe5, 0x04, 0x46, 0x40, 0xb1, 0x00, 0xf1, 0x74, 0x00,
     0x24, 0xf2, 0x76, 0xfa, 0x48, 0xf2, 0x09, 0xfc, 0x01, 0x23, 0x84, 0xf8, 0x24, 0x32, 0x98, 0xbd };
+/* libObj 4.04 +0x614ca8..+0x614cd8: the reader (ldr r3,=pending-pc; add r3,pc; ldrb r0,[r3]; r0 = r0 != 0) and the
+ * count-down (ldrb r2,[r3]; cbz; subs r2,#1; strb r2,[r3]), each with its literal: both resolve to +0x12f3430 (.bss). */
+static const uint8_t PEND_FP[48] = {
+    0x04, 0x4b, 0x80, 0xb5, 0x7b, 0x44, 0x00, 0xaf, 0x18, 0x78, 0x00, 0x38, 0x18, 0xbf, 0x01, 0x20,
+    0x80, 0xbd, 0x00, 0xbf, 0x80, 0xe7, 0xcd, 0x00, 0x04, 0x4b, 0x80, 0xb5, 0x7b, 0x44, 0x00, 0xaf,
+    0x1a, 0x78, 0x0a, 0xb1, 0x01, 0x3a, 0x1a, 0x70, 0x80, 0xbd, 0x00, 0xbf, 0x68, 0xe7, 0xcd, 0x00 };
+/* GraphicsEngine::render +0x5e84a0..+0x5e84c4: ldrb.w r3,[r4,#0x232]; cbnz; bl table+0x10 (reader); cbz; add.w r0,r4,
+ * #0x74; bl; bl (whole screen dirty); bl table+0x14 (count-down); b; mov r0,r4; bl. */
+static const uint8_t RENDER_FP[36] = {
+    0x94, 0xf8, 0x32, 0x32, 0x73, 0xb9, 0x25, 0xf0, 0xe5, 0xfc, 0x40, 0xb1, 0x04, 0xf1, 0x74, 0x00,
+    0x1d, 0xf2, 0xb6, 0xf9, 0x41, 0xf2, 0x49, 0xfb, 0x25, 0xf0, 0xe8, 0xfc, 0x02, 0xe0, 0x20, 0x46,
+    0xf8, 0xf7, 0x47, 0xff };
+#define PEND_RENDER_BACK 0x2c808u   /* +0x614ca8 - +0x5e84a0 */
+#define PEND_BYTE_FWD    0xcde788u  /* +0x12f3430 - +0x614ca8 */
 
 typedef struct {
     uint8_t frame_t;        /* 0 = none, else border px */
@@ -120,6 +145,8 @@ struct hud_state {
     uint32_t grid;          /* Grid tile (FnTiles: Wireless Flash tile in movie mode): 0 Off, 1 rule of thirds */
     uint32_t frame_shown;   /* 1 = the red frame was drawn in an earlier render */
     uint32_t clr_left;      /* renders left that ask Sony for a whole-screen repaint after the frame went off */
+    uint32_t pend;          /* address of Sony's "full redraws pending" count (0 = fingerprints did not match) */
+    uint32_t clr_n;         /* clean-ups through the count since the last log line */
 #if HUD_BLINK_RENDERS
     uint32_t blink_vis;     /* blink phase while recording: 1 = frame shown */
     uint32_t blink_ms;      /* when the blink phase last flipped (0 = not recording) */
@@ -335,8 +362,18 @@ void hud_post_render_cb(void)
     /* Red frame clean-up: Sony repaints only what changed, so lines we stop drawing would stay on the LCD. */
     if (s->frame_shown && !s->want.frame_t) {
         s->frame_shown = 0u;
-        s->clr_left = HUD_CLR_RENDERS;
-        if (!s->rec) cs_log(HUD_LOG, "hud_clr", s->redraw_ok);   /* recording ended (blink-off phases not logged) */
+        if (s->pend) {
+            volatile uint8_t *pend = (volatile uint8_t *)(uintptr_t)s->pend;
+            if (*pend == 0u) *pend = 1u;   /* the next render repaints the whole screen (Sony's own count) */
+            s->clr_n++;
+        } else {
+            s->clr_left = HUD_CLR_RENDERS;
+        }
+        if (!s->rec) cs_log(HUD_LOG, "hud_clr", s->pend ? 2u : s->redraw_ok);  /* recording ended (blink-off: counted) */
+    }
+    if (s->clr_n && !s->rec) {             /* once after each recording: clean-ups through Sony's count */
+        cs_log(HUD_LOG, "hud_clr_n", s->clr_n);
+        s->clr_n = 0u;
     }
     if (s->clr_left) {
         s->clr_left--;
@@ -632,6 +669,13 @@ __attribute__((used)) void hud_life(int on)
         s->redraw_ok = fp_match_n(hud_obj_api[7], REDRAW_FP, 32);
         if (!s->redraw_ok) cs_log(HUD_LOG, "hud_redraw_fp", 0u);   /* no redraw request; guides still switch */
     }
+    if (!s->pend) {
+        uint32_t rd = hud_obj_api[8] & ~1u;
+        if (fp_match_n(rd, PEND_FP, 48) && fp_match_n(rd - PEND_RENDER_BACK, RENDER_FP, 36))
+            s->pend = rd + PEND_BYTE_FWD;
+        cs_log(HUD_LOG, "hud_pendfp", s->pend ? 1u : 0u);         /* 0: the old 4-render request cleans up */
+    }
+    s->clr_n = 0u;
     s->on = 1u;
     __sync_synchronize();
     pr_register(s);

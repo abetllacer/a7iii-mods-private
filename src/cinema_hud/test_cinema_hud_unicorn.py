@@ -13,7 +13,7 @@ import unittest
 
 from unicorn import (
     Uc, UC_ARCH_ARM, UC_MODE_THUMB, UC_HOOK_INTR, UC_HOOK_CODE,
-    UC_HOOK_MEM_WRITE_PROT, UC_PROT_READ, UC_PROT_EXEC, UC_PROT_ALL,
+    UC_HOOK_MEM_WRITE_PROT, UC_HOOK_MEM_WRITE, UC_PROT_READ, UC_PROT_WRITE, UC_PROT_EXEC, UC_PROT_ALL,
 )
 from unicorn.arm_const import (
     UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3, UC_ARM_REG_R4,
@@ -47,6 +47,13 @@ OBJ_FILL_RECT  = LIVE_OBJ + 0x812344
 POSTRENDER_FP = bytes.fromhex("90f83132b0b5054600af9bb1d0f82c32")
 OBJ_REDRAW = LIVE_OBJ + 0x5e1320   # GraphicsEngine full-redraw request (32-byte fingerprint)
 REDRAW_FP = bytes.fromhex("98b500af1ef72ce5044640b100f1740024f276fa48f209fc012384f8243298bd")
+# Sony's "full redraws pending" count (issue #12 method): reader + count-down, render's use of them, the .bss byte
+OBJ_PEND_RD = LIVE_OBJ + 0x614ca8
+PEND_FP = bytes.fromhex("044b80b57b4400af1878003818bf012080bd00bf80e7cd00"
+                        "044b80b57b4400af1a780ab1013a1a7080bd00bf68e7cd00")
+OBJ_RENDER = LIVE_OBJ + 0x5e84a0
+RENDER_FP = bytes.fromhex("94f8323273b925f0e5fc40b104f174001df2b6f941f249fb25f0e8fc02e02046f8f747ff")
+PEND_BYTE = LIVE_OBJ + 0x12f3430
 
 LR_SENT = 0x500ff000
 PLANE_PA, PLANE2_PA = 0xfe33a000, 0xfe3d0000
@@ -115,7 +122,8 @@ def outline(col, r):
 
 
 class Cam:
-    def __init__(self, cfg=None, isrec_fp=True, postrender_fp=True, existing_cb=0, in_scene=0, redraw_fp=True):
+    def __init__(self, cfg=None, isrec_fp=True, postrender_fp=True, existing_cb=0, in_scene=0, redraw_fp=True,
+                 pend_fp=True, render_fp=True):
         raw = MOD.read_bytes()
         (self.magic, ver, self.flags, name, csz, fnv, self.bss_size, self.on_off, self.off_off,
          self.nh) = struct.unpack_from("<III32sIIIIII", raw, 0)
@@ -164,14 +172,20 @@ class Cam:
         uc.mem_map(GFXENG_VA, 0x1000, UC_PROT_ALL)
         uc.mem_map(CANVAS_VA, 0x1000, UC_PROT_ALL)
         uc.mem_map(LIVE_VU + 0x2ed000, 0x2000, UC_PROT_READ | UC_PROT_EXEC)
-        for pg in (0x5e1000, 0x60d000, 0x611000, 0x612000, 0x812000):
+        for pg in (0x5e1000, 0x5e8000, 0x60d000, 0x611000, 0x612000, 0x614000, 0x812000):
             uc.mem_map(LIVE_OBJ + pg, 0x1000, UC_PROT_READ | UC_PROT_EXEC)
+        uc.mem_map(PEND_BYTE & ~0xfff, 0x1000, UC_PROT_READ | UC_PROT_WRITE)   # libObj .bss page of the count
 
         uc.mem_write(MOD_BASE, bytes(code))
         uc.mem_write(ISREC, ISREC_FP if isrec_fp else b"\x70\x47" * 8)
         uc.mem_write(OBJ_POSTRENDER, POSTRENDER_FP if postrender_fp else b"\x70\x47" * 8)
         uc.mem_write(OBJ_REDRAW, REDRAW_FP if redraw_fp else b"\x70\x47" * 16)
         self.redraws = 0
+        uc.mem_write(OBJ_PEND_RD, PEND_FP if pend_fp else b"\x70\x47" * 24)
+        uc.mem_write(OBJ_RENDER, RENDER_FP if render_fp else RENDER_FP[:-2] + b"\x00\xbf")
+        self.pend_writes = []     # (addr, value) of every write to the count's page
+        self.full_repaints = 0    # renders that Sony's count turned into a whole-screen repaint
+        self.frame_on_lcd = False # screen model: red pixels stay until a whole-screen repaint
         uc.mem_write(GFXENG_VA + 0x22c, struct.pack("<I", existing_cb))
         uc.mem_write(CANVAS_VA + 0x404, bytes([in_scene]))
         uc.mem_write(LR_SENT & ~0xfff, b"\0")
@@ -209,6 +223,13 @@ class Cam:
             uc.hook_add(UC_HOOK_CODE, self._obj_api, begin=fn_addr, end=fn_addr + 1)
         uc.hook_add(UC_HOOK_MEM_WRITE_PROT, self._wr_prot)
         uc.hook_add(UC_HOOK_CODE, self._redraw, begin=OBJ_REDRAW, end=OBJ_REDRAW + 1)
+        uc.hook_add(UC_HOOK_MEM_WRITE, self._pend_wr, begin=PEND_BYTE & ~0xfff, end=(PEND_BYTE | 0xfff))
+
+    def _pend_wr(self, uc, access, addr, size, value, ud):
+        self.pend_writes.append((addr, value, size))
+
+    def pend(self):
+        return self.uc.mem_read(PEND_BYTE, 1)[0]
 
     def _redraw(self, uc, addr, size, ud):
         self.redraws += 1
@@ -387,11 +408,20 @@ class Cam:
         if not en or not cb:
             return False
         uc = self.uc
+        # GraphicsEngine::render start (+0x5e84a0): count not 0 = whole screen dirty, count down (+0x614cc0)
+        n = self.pend()
+        if n:
+            self.full_repaints += 1
+            self.frame_on_lcd = False
+            uc.mem_write(PEND_BYTE, bytes([n - 1]))
+        first = len(self.gfx_events)
         uc.reg_write(UC_ARM_REG_SP, STACK_TOP - 64)
         uc.reg_write(UC_ARM_REG_LR, LR_SENT | 1)
         uc.emu_start(cb | 1, LR_SENT, count=200000)
         assert not self.bad_writes, f"bad writes: {[hex(x) for x in self.bad_writes]}"
         assert self.osd_writes == 0, f"unexpected /dev/mem OSD write! count={self.osd_writes}"
+        if any(e[0] == "rect" and e[1] == COL_RED for e in self.gfx_events[first:]):
+            self.frame_on_lcd = True
         return True
 
     def ge_slot(self):
@@ -406,11 +436,12 @@ class TestCinemaHudGpu(unittest.TestCase):
         self.assertEqual(c.name, "Cinema HUD")
         self.assertEqual(c.nh, 0)  # zero .text hooks!
         self.assertTrue(c.flags & 8, "auto-on: the loader switches it ON when the pack loads")
-        self.assertEqual(len(c.relocs), 9)
+        self.assertEqual(len(c.relocs), 10)
         libs = [lib for _, lib, _ in c.relocs]
         self.assertEqual(libs.count("viewUnified2.so"), 1)
-        self.assertEqual(libs.count("libObj.so"), 8)
+        self.assertEqual(libs.count("libObj.so"), 9)
         self.assertIn(0x068a1321, [old for _, _, old in c.relocs], "full-redraw request")
+        self.assertIn(0x068d4ca9, [old for _, _, old in c.relocs], "full redraws pending reader")
         m, cfg_off, cfg_call, items = c.submenu()
         self.assertEqual(m, 0x554e4d53)
         self.assertEqual(cfg_off, 0)
@@ -919,37 +950,52 @@ class TestCinemaHudGpu(unittest.TestCase):
 
     def test_24_red_frame_cleaned_after_recording(self):
         """Camera 2026-12-23: the red frame stayed on the LCD after a recording (Sony repaints only what changed).
-        When the frame goes off, the next 4 renders ask Sony to repaint the whole screen; never before, never more."""
+        When the frame goes off, the render callback sets Sony's "full redraws pending" count to 1, and the next
+        render repaints the whole screen. Only that byte is written, only once per clean-up."""
         c = Cam(cfg=[2, 0, 0], in_scene=0)
         c.call("hud_life", 1)
+        self.assertIn("hud_pendfp 00000001", c.log)
         c.rec = 1
         c.now_ms = 100
         c.call("hud_step", c.now_ms)
         for _ in range(3):
             c.post_render()
-        self.assertEqual(c.redraws, 0, "no repaint request while the frame is drawn")
+        self.assertTrue(c.frame_on_lcd)
+        self.assertEqual((c.pend_writes, c.redraws), ([], 0), "nothing asked while the frame is drawn")
         c.rec = 0
         c.now_ms = 400
         c.call("hud_step", c.now_ms)
-        self.assertEqual(c.redraws, 0, "the step itself never asks (it can run inside a render)")
-        for i in range(6):
+        self.assertEqual(c.pend_writes, [], "the step itself never asks")
+        c.gfx_events.clear()
+        c.post_render()                      # frame goes off here: count set for the next render
+        self.assertEqual(c.gfx_events, [])
+        self.assertEqual(c.pend_writes, [(PEND_BYTE, 1, 1)])
+        self.assertEqual(c.pend(), 1)
+        self.assertTrue(c.frame_on_lcd, "still on the LCD until Sony repaints")
+        for _ in range(4):
             c.gfx_events.clear()
             c.post_render()
             self.assertEqual(c.gfx_events, [], "nothing drawn after the recording")
-            self.assertEqual(c.redraws, min(i + 1, 4))
-        self.assertTrue(any(x.startswith("hud_clr") for x in c.log), c.log)
+        self.assertEqual(c.full_repaints, 1)
+        self.assertFalse(c.frame_on_lcd, "the whole-screen repaint removed the frame")
+        self.assertEqual(c.pend_writes, [(PEND_BYTE, 1, 1)], "one request only")
+        self.assertEqual(c.redraws, 0, "the old in-render request is not used")
+        i = c.log.index("hud_clr 00000002")
+        self.assertEqual(c.log[i + 1], "hud_clr_n 00000001", c.log)
         # a new recording draws again, and its end asks again
         c.rec = 1
         c.now_ms = 800
         c.call("hud_step", c.now_ms)
         c.post_render()
-        self.assertEqual(c.redraws, 4)
+        self.assertTrue(c.frame_on_lcd)
         c.rec = 0
         c.now_ms = 1200
         c.call("hud_step", c.now_ms)
         for _ in range(5):
             c.post_render()
-        self.assertEqual(c.redraws, 8)
+        self.assertEqual(c.full_repaints, 2)
+        self.assertFalse(c.frame_on_lcd)
+        self.assertEqual(len(c.pend_writes), 2)
 
     def test_25_blink_off_phase_also_cleaned(self):
         c = Cam(cfg=[3, 1, 0], in_scene=0)  # Thick, Blink ON
@@ -958,28 +1004,40 @@ class TestCinemaHudGpu(unittest.TestCase):
         c.now_ms = 100
         c.call("hud_step", c.now_ms)        # visible
         c.post_render()
+        self.assertTrue(c.frame_on_lcd)
         c.now_ms = 600
         c.call("hud_step", c.now_ms)        # blink off
-        for _ in range(5):
+        for _ in range(3):
             c.post_render()
-        self.assertEqual(c.redraws, 4)
-        self.assertFalse(any(x.startswith("hud_clr") for x in c.log), "blink phases are not logged")
+        self.assertEqual(c.full_repaints, 1)
+        self.assertFalse(c.frame_on_lcd, "blink-off phase cleaned at the next render")
+        self.assertEqual(c.redraws, 0)
+        self.assertFalse([x for x in c.log if x.startswith("hud_clr")], "blink phases are not logged")
+        c.rec = 0
+        c.now_ms = 1200
+        c.call("hud_step", c.now_ms)
+        c.post_render()
+        self.assertIn("hud_clr_n 00000001", c.log, "the blink-off clean-up was counted (REC stop: frame already off)")
 
-    @unittest.skip("render-paced blink parked (HUD_BLINK_RENDERS=0): camera hud_blink blinked 3 times, then stayed")
     def test_27_blink_follows_sony_renders(self):
-        """Camera 2026-12-23: Sony renders about once a second while recording; a 500/500 ms wall-clock blink landed
-        in the same phase every time and the frame stayed. The phase now flips at each render >= 450 ms later."""
+        """Camera 2026-12-23: Sony draws 1.6-4.5 times a second while recording; a 500/500 ms wall-clock blink can land
+        in the same phase every time. The phase flips at each render >= 450 ms later, and every off phase is cleaned."""
         c = Cam(cfg=[2, 1, 0], in_scene=0)  # Medium, Blink ON
         c.call("hud_life", 1)
         c.rec = 1
-        seen = []
+        seen, lcd = [], []
         for k in range(8):
             c.now_ms = 100 + 1000 * k        # one render a second, the old blink's phase 0 every time
             c.call("hud_step", c.now_ms)
             c.gfx_events.clear()
             c.post_render()
             seen.append(bool([e for e in c.gfx_events if e[0] == "rect"]))
+            c.now_ms += 60                   # Sony's next tick: the count's whole-screen repaint, if one was asked
+            c.post_render()
+            lcd.append(c.frame_on_lcd)
         self.assertEqual(seen, [True, False] * 4)
+        self.assertEqual(lcd, [True, False] * 4, "the LCD follows the blink, never stuck on")
+        self.assertEqual(c.full_repaints, 4)
         # renders closer than 450 ms keep the phase
         c.now_ms += 200
         c.call("hud_step", c.now_ms)
@@ -997,19 +1055,46 @@ class TestCinemaHudGpu(unittest.TestCase):
         c.post_render()
         self.assertTrue([e for e in c.gfx_events if e[0] == "rect"])
 
-    def test_26_clean_up_needs_the_redraw_fingerprint(self):
-        c = Cam(cfg=[2, 0, 0], in_scene=0, redraw_fp=False)
+    def test_26_clean_up_falls_back_without_the_count(self):
+        """Count fingerprints (reader/count-down or render) not matching: never write the byte; the old 4-render
+        request cleans up instead, and with no redraw fingerprint either, nothing is asked at all."""
+        for kw, want_redraws in (({"pend_fp": False}, 4), ({"render_fp": False}, 4),
+                                 ({"pend_fp": False, "redraw_fp": False}, 0)):
+            c = Cam(cfg=[2, 0, 0], in_scene=0, **kw)
+            c.call("hud_life", 1)
+            self.assertIn("hud_pendfp 00000000", c.log, kw)
+            c.rec = 1
+            c.now_ms = 100
+            c.call("hud_step", c.now_ms)
+            c.post_render()
+            c.rec = 0
+            c.now_ms = 400
+            c.call("hud_step", c.now_ms)
+            for _ in range(5):
+                c.post_render()
+            self.assertEqual(c.pend_writes, [], kw)
+            self.assertEqual(c.redraws, want_redraws, kw)
+            self.assertIn("hud_clr %08x" % (1 if want_redraws else 0), c.log, kw)
+
+    def test_29_sony_count_already_set_is_left_alone(self):
+        """Sony sets the count itself (OSD gain change = 1, another path += 2): if it is not 0, the mod does not write."""
+        c = Cam(cfg=[2, 0, 0], in_scene=0)
         c.call("hud_life", 1)
         c.rec = 1
         c.now_ms = 100
         c.call("hud_step", c.now_ms)
         c.post_render()
+        c.uc.mem_write(PEND_BYTE, b"\x02")
+        c.pend_writes.clear()
         c.rec = 0
         c.now_ms = 400
         c.call("hud_step", c.now_ms)
-        for _ in range(5):
-            c.post_render()
-        self.assertEqual(c.redraws, 0)
+        c.post_render()                      # Sony repaints (2 -> 1); the frame goes off in this render's callback
+        self.assertEqual(c.pend_writes, [], "count already 1: no write")
+        c.post_render()                      # Sony repaints again (1 -> 0)
+        self.assertEqual(c.full_repaints, 2)
+        self.assertFalse(c.frame_on_lcd)
+        self.assertEqual(c.pend(), 0)
 
     def test_28_hd_open_gate_detected(self):
         """Camera 2026-12-23: with HD Open Gate (FHD / FHD120) the R726 rows stay stock (hud_og 01620c60), so the grid

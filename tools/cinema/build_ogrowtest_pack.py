@@ -39,6 +39,9 @@ earlier pack protected.
 With --final5: the final build 2026-12-23c (v5) into experimental/final_update_v5/ = experimental/final_update_v4 with
 OpenGate7M3.mod a15b -> a15c (the experimental/opengate_f120 module, camera-verified by the owner: Face Track 120p
 with Open Gate 120p). Every earlier pack protected.
+With --hudpend: the Cinema HUD clean-up test pack into experimental/hud_pendfix/ = experimental/final_update_v5 with
+CinemaHUD.mod -> Sony's "full redraws pending" count clean-up + render-paced blink (private repo issue #12 method),
+and the launcher's receipt read fixed (3-byte GET_FILE2, issue #7). v5 and every earlier pack protected.
 (Earlier packs built by this script: a12r row test at commit d1a435f, a12s bisect at commit 6ff87c6, a12t margin
 test at commit 991028d.)
 """
@@ -54,6 +57,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 import build_custom_pack as bcp  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from launcher_receipt_fix import fix_receipt_read  # noqa: E402
 
 OUT = ROOT / "experimental" / "opengate_hdfront"
 VERSION = "opengate-hd24-frontend-a12u"
@@ -322,8 +327,35 @@ elif "--final" in sys.argv[1:]:
             " unchanged.",
             "not seen on camera: the power-on repair (Playback after power OFF/ON) with the HD table."]
 
+if "--hudpend" in sys.argv[1:]:
+    # Owner 2026-12-23: "do both but must stay in private in our private build only" (private repo issues #12, #7)
+    OUT = ROOT / "experimental" / "hud_pendfix"
+    VERSION = "hud-pendfix-on-v5"
+    BASE = ROOT / "experimental" / "final_update_v5"
+    BASE_TAR_SHA = "03abe2cbae3dd8e9b42f07ebbee8a16cd2c7261ccb65d3e59472d71e2d5a956b"
+    NAME = "CinemaHUD.mod"
+    NEW = ROOT / "src" / "cinema_hud" / "build" / NAME
+    NEW_SHA = "3a4a16dbc1b7de34d138e5270a4d946853975301ff712ecc8191e26d2fb1547c"     # pending-count clean-up
+    SHIPPED_SHA = "2eda7b20a772aee3442808fbbedeac6db0a537d4ce0b4c4273b584f443245769"  # Cinema HUD in v4/v5
+    KEEP = KEEP + ["opengate_hdfront", "opengate_hd60", "opengate_hd", "final_update_v3", "opengate_hd120",
+                   "opengate_hd120b", "opengate_hd120c", "opengate_hd120d", "hud_redframe", "hud_blink",
+                   "opengate_hd120e", "opengate_hd120f", "final_update_v4", "opengate_f120", "final_update_v5"]
+    RECEIPT_FIX = True
+    INFO = ["Cinema HUD clean-up TEST pack = final build 2026-12-23c (v5, owner-verified) with CinemaHUD.mod -> the"
+            " 'full redraws pending' clean-up build, and the launcher's receipt read fixed. NOT camera-tested.",
+            "Cinema HUD: when the red frame goes off (recording ends, or a blink-off phase), the render callback sets"
+            " Sony's one-byte 'full redraws pending' count (libObj +0x12f3430) to 1 if it is 0, and Sony's next render"
+            " repaints the whole screen (method from the private repo's issue #12). Used only if Sony's reader,"
+            " count-down and render code hold the 4.04 bytes; otherwise the v5 clean-up runs. Blink: the render-paced"
+            " phase (flips at a render >= 450 ms after the last flip) instead of v5's 500 ms clock.",
+            "Launcher: the receipt read after the upload used a 1-byte GET_FILE2 body that the camera always rejects"
+            " (0x10000201), so --run never showed the camera's result; it now uses the 3-byte body of --fetch-logs,"
+            " reads up to 3 times until the receipt has a final line, and reports a refusal (issue #7;"
+            " tools/cinema/launcher_receipt_fix.py).",
+            "Every other entry is v5's own bytes."]
 
 EXTRA = globals().get("EXTRA", [])
+RECEIPT_FIX = globals().get("RECEIPT_FIX", False)
 
 
 def sha(b):
@@ -418,6 +450,8 @@ def main():
     assert runner.count(anchor) == 1
     if '"/tmp_bt/mods/og_camlog.txt"' not in runner:          # a11b/a12: the camera-log copy (diagnostic)
         runner = runner.replace(anchor, anchor + '    "/tmp_bt/mods/og_camlog.txt",\n')
+    if RECEIPT_FIX:
+        runner = fix_receipt_read(runner)
     (OUT / "run_a7m3_ram_test.py").write_text(runner)
     lines = INFO + [
              f"base: experimental/{BASE.name}/MLV2.TAR {BASE_TAR_SHA}",
