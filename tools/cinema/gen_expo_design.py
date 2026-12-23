@@ -51,6 +51,17 @@ G = {
     'T': (6, [[(0, 0), (6, 0)], [(3, 0), (3, 10)]]),
     'U': (6, [[(0.5, 0), (0.5, 7)] + arc(3, 7, 2.5, 180, 0, 16) + [(5.5, 0)]]),
     'V': (6, [[(0, 0), (3, 10), (6, 0)]]),
+    'K': (6, [[(0.5, 0), (0.5, 10)], [(5.6, 0), (0.5, 6)], [(2.3, 4.1), (5.7, 10)]]),
+    'M': (6.6, [[(0.5, 10), (0.5, 0), (3.3, 6.5), (6.1, 0), (6.1, 10)]]),
+    'P': (6, [[(0.5, 10), (0.5, 0), (3.4, 0)] + arc(3.4, 2.6, 2.6, 270, 450, 16) + [(0.5, 5.2)]]),
+    'B': (6, [[(0.5, 0), (0.5, 10)], [(0.5, 0), (3.3, 0)] + arc(3.3, 2.4, 2.4, 270, 450, 14) + [(0.5, 4.8)],
+              [(0.5, 4.8), (3.2, 4.8)] + arc(3.2, 7.4, 2.6, 270, 450, 14) + [(0.5, 10)]]),
+    'W': (7, [[(0, 0), (1.7, 10), (3.5, 3.4), (5.3, 10), (7, 0)]]),
+    'C': (6, [arc(3, 5, 3, -40, -320, 32, ry=5)]),
+    'D': (6, [[(0.5, 0), (0.5, 10)], [(0.5, 0), (2.4, 0)] + arc(2.4, 5, 3.2, 270, 450, 20, ry=5) + [(0.5, 10)]]),
+    'X': (6, [[(0, 0), (6, 10)], [(6, 0), (0, 10)]]),
+    '%': (6.4, [[(5.4, 0), (1.0, 10)], arc(1.5, 1.8, 1.3, 0, 360, 16), arc(4.9, 8.2, 1.3, 0, 360, 16)]),
+    ':': (2.6, [[(1.3, 2.9), (1.3, 3.0)], [(1.3, 9.45), (1.3, 9.55)]]),
 }
 GAP = 1.9                                   # units between glyphs
 
@@ -203,6 +214,89 @@ def design_f(px, strip_y=STRIP_Y):
         x += w + gap
 
 
+# ---- original status layouts for the normal 16:9 movie screen (picture rows 60..419) ----
+TOP_Y, BOT_Y = 0, 420
+
+
+def battery(px, x, y, level, col=GREY):
+    """Battery outline 22 x 11 with its nub, filled to level (0..1)."""
+    fill(px, x, y, 22, 1, col); fill(px, x, y + 10, 22, 1, col)
+    fill(px, x, y, 1, 11, col); fill(px, x + 21, y, 1, 11, col)
+    fill(px, x + 22, y + 3, 2, 5, col)
+    fill(px, x + 2, y + 2, max(1, round(18 * level)), 7, col)
+
+
+def line_parts(px, parts, x, y, cap, sw, col, sepcol, sep="  ·  "):
+    for i, p in enumerate(parts):
+        x = draw_text(px, p, round(x), y, cap, sw, col)
+        if i < len(parts) - 1:
+            x = draw_text(px, sep, round(x), y, cap, sw, sepcol)
+    return x
+
+
+def parts_width(parts, cap, sep="  ·  "):
+    return text_width(sep.join(parts), cap)
+
+
+def design_g(px):
+    """Twin line: the micro line twice. Top: recording format in grey, battery right. Bottom: exposure in white."""
+    fill(px, 0, TOP_Y, W, 60, BLACK); fill(px, 0, BOT_Y, W, 60, BLACK)
+    top = ["4K 24P", "200M 4:2:2 10BIT", "PP8 S-LOG3"]
+    line_parts(px, top, W / 2 - parts_width(top, 12) / 2, 26, 12, 2.2, GREY, DIM)
+    draw_text(px, "1H 24M", 16, 26, 12, 2.2, GREY)
+    battery(px, W - 16 - 24 - 6 - round(text_width("72%", 12)), 26, 0.72)
+    draw_text(px, "72%", W - 16 - round(text_width("72%", 12)), 26, 12, 2.2, GREY)
+    bot = ["1/50", "F2.8", "ISO 800", "+0.3", "5600K"]
+    line_parts(px, bot, W / 2 - parts_width(bot, 14) / 2, BOT_Y + 23, 14, 2.4, WHITE, GREY)
+
+
+def design_h(px):
+    """EV scale: shutter + iris left, ISO + WB right, a -3..+3 exposure scale between them (amber marker)."""
+    fill(px, 0, TOP_Y, W, 60, BLACK); fill(px, 0, BOT_Y, W, 60, BLACK)
+    line_parts(px, ["4K 24P", "200M 4:2:2 10BIT"], 16, 26, 12, 2.2, GREY, DIM)
+    r = "PP8 S-LOG3"
+    xb = W - 16 - 24 - 6 - round(text_width("72%", 12))
+    draw_text(px, r, round(xb - 22 - text_width(r, 12)), 26, 12, 2.2, GREY)
+    battery(px, xb, 26, 0.72)
+    draw_text(px, "72%", W - 16 - round(text_width("72%", 12)), 26, 12, 2.2, GREY)
+    y = BOT_Y + 24
+    x = draw_text(px, "1/50", 18, y, 16, 2.6, WHITE)
+    draw_text(px, "F2.8", round(x + 20), y, 16, 2.6, WHITE)
+    wb = "5600K"; iso = "ISO 800"
+    xw = W - 18 - text_width(wb, 16)
+    draw_text(px, wb, round(xw), y, 16, 2.6, WHITE)
+    draw_text(px, iso, round(xw - 20 - text_width(iso, 16)), y, 16, 2.6, WHITE)
+    cx, half, ly = 320, 90, BOT_Y + 34                     # scale: 30 px per EV, ticks every 1/3 EV
+    fill(px, cx - half, ly, 2 * half + 1, 1, GREY)
+    for k in range(-9, 10):
+        tx = cx + round(k * 10)
+        if k % 3 == 0:
+            fill(px, tx, ly - 5, 1, 11, WHITE if k == 0 else GREY)
+        else:
+            fill(px, tx, ly - 2, 1, 5, DIM)
+    ev = 1                                                 # +0.3 EV
+    mx = cx + ev * 10
+    for i in range(5):                                     # small amber triangle under the scale, pointing up
+        fill(px, mx - i, ly + 8 + i, 2 * i + 1, 1, AMBER)
+    t = "+0.3"
+    draw_text(px, t, round(mx - text_width(t, 11) / 2), BOT_Y + 9, 11, 2.0, AMBER)
+    draw_text(px, "-", cx - half - 14, ly - 5, 11, 2.0, GREY)
+    draw_text(px, "+", cx + half + 6, ly - 5, 11, 2.0, GREY)
+
+
+def design_i(px):
+    """Two tiers, bottom only (Sony's top icons stay): big shutter / iris / ISO, small context underneath."""
+    fill(px, 0, BOT_Y, W, 60, BLACK)
+    y1, y2 = BOT_Y + 9, BOT_Y + 40
+    x = draw_text(px, "1/50", 18, y1, 22, 3.0, WHITE)
+    draw_text(px, "F2.8", round(x + 24), y1, 22, 3.0, WHITE)
+    line_parts(px, ["4K 24P", "S-LOG3"], 18, y2, 11, 2.0, GREY, DIM)
+    iso = "ISO 800"
+    draw_text(px, iso, round(W - 18 - text_width(iso, 22)), y1, 22, 3.0, WHITE)
+    sub = ["+0.3 EV", "5600K"]
+    line_parts(px, sub, W - 18 - parts_width(sub, 11), y2, 11, 2.0, GREY, DIM)
+
+
 def render(bg, px, sixteen_nine=False):
     img = bytearray(W * H * 3)                      # black screen
     if sixteen_nine:                                # normal 16:9 movie: picture on rows 60..419
@@ -228,7 +322,8 @@ def main():
     jobs = [("A_cine_bar", design_a, False), ("B_clean_line", design_b, False),
             ("C_inline_angle", design_c, False), ("A_cine_bar_16x9", design_a, True),
             ("D_micro_line", design_d, False), ("E_split_corners", design_e, False),
-            ("F_tiny_units", design_f, False), ("D_micro_line_16x9", design_d, True)]
+            ("F_tiny_units", design_f, False), ("D_micro_line_16x9", design_d, True),
+            ("G_twin_line", design_g, True), ("H_ev_scale", design_h, True), ("I_two_tier", design_i, True)]
     only = sys.argv[3:] or None
     jobs = [j for j in jobs if not only or j[0] in only]
     for name, fn, sn in jobs:
