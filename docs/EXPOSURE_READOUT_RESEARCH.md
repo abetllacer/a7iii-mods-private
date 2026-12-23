@@ -367,3 +367,52 @@ Centred Sony's exposure line half visible above our 26-row band. Owner asked to 
   that return constants: INFO_OFF_LR returns 0x0203a024 (slots 9, 10) and 0xa8b46ab1 (slot 3). The children come
   from `/usr/share/app/viewmovierecpatch.uxc` (41716 B, "uxc" header, hashed names), not from code.
 - Next: see what Sony's own No Disp. Info. leaves on the LCD (owner test, no patch), then target what is left.
+
+## Sony's DISP modes on the LCD (owner photos, 2026-12-23, stock, Exposure Info off)
+
+- **No Disp. Info.** still shows: movie-mode icon (M), card icon (slot 2, `----`), battery %, `STBY`/`REC` and the
+  time (`0:00`), the exposure line `1/50  F2.8  ±0.0  ◎Tv  ISO AUTO`, the AF frame.
+- **Level:** the same plus CH1/CH2 audio meters and the level gauge. **Histogram:** card, audio meters, STBY/time,
+  exposure line and the histogram (no M, no battery). **Display All Info:** everything.
+- So no Sony mode is clean: the owner wants the items our readout replaces hidden.
+
+## How Sony hides a live-view item (offline, 2026-12-23)
+
+- Each item is its own widget class (`ACT_*`, a `LayoutableWidgetBaseCustom` subclass; `ACT_X::cast(w)` compares
+  `w->vfunc[0x190]()` with the class's type word). The display mode is a byte at widget `+0x21`;
+  **mode 3 = hidden**: `ux::wgtsys::Widget::setMode(WidgetMode)` (libObj `+0x5e255c`) stores it and calls
+  `gfxeng::Element::setVisible(node +0x30, mode != 3)`.
+- Every mode change for these classes goes through that one function: the PLT `Widget::setMode` (Widget::WidgetMode
+  overload, libObj `+0x5e29b8`) calls vtable `+0x18`, which in every class below is `+0x5e255c`. Sony's own update
+  `LayoutableWidgetBaseCustom` `+0x144` (viewUnified2 `0x2daece`): mode = `vfunc[0x194]()` (display check) ?
+  `getDefWidgetMode()` (`+0x180`) : 3, then `setMode`.
+- First 12 bytes of `+0x5e255c` (reference `0x068a255c`): `b0b5c9b290f8213000af0446` (push / uxtb / ldrb / add r7 /
+  mov: no PC-relative code). No other mod hooks it (Fn Tiles `0x063cdcc4`, `0x06ad5a7c`; Menu Touch `0x068a6dd8`,
+  `0x068a6ee4`; Open Gate `0x06562da4`).
+- Widget ID: `WidgetBase::getID()` = `this + 0x24`, one 32-bit word (`ID::operator==` compares one word).
+  Parent: `Widget::getParent()` (libObj `+0x5e2809`).
+- Movie layouts (`LG_viewmovierecpatch`) return a name-hash word from vtable slot 3 (e.g. `ST_MOVR_INFO_OFF_LR`
+  0xa8b46ab1, `INFO_ON_LR` 0xc6aa2239, `HISTOGRAM_LR` 0xd1603563, `LEVEL_LR` 0x8b8467ec, `GRAPH_LR` 0xa763ef64;
+  EVF ones differ: `ST_MOVR_EVF_INFO_OFF_LR` 0xea795de7 …) and a resource ID 0x0203a0xx from slots 9/10. Whether a
+  layout's root widget carries the slot-3 word as its ID is not known yet (camera log needed).
+- Item classes and vtables (viewUnified2, address point), found through each `cast`'s type word and checked against
+  the RTTI result for `ACT_IconShutterSpeed`:
+
+| On screen | Class | vtable |
+|---|---|---|
+| 1/50 | `ACT_IconShutterSpeed` | 0x8c75d8 |
+| F2.8 | `ACT_IconIris` | 0x8bb120 |
+| ±0.0 | `ACT_IconExposureCompensation` / `ACT_MeterEvDisplay` | 0x8b7bf0 / 0x8bd830 |
+| ISO AUTO | `ACT_ISOSensitivity` | 0x8c7970 |
+| ◎Tv | `ACT_IconJogDialGuide` / `ACT_IconTriDialGuide` | 0x8b2fa0 / 0x8aea70 |
+| STBY / REC | `ACT_IconRecControl` | 0x8c5d18 |
+| 0:00 | `ACT_LabelMovieRecTime` / `…WithTCUB` | 0x8c12a8 / 0x8c7410 |
+| M | `ACT_IconExpModeMovie` | 0x8babd0 |
+| battery | `ACT_IconBattery` / `_Rec` / `Level_C` | 0x8c3ef0 / 0x8b9308 / 0x8c6420 |
+| card | `ACT_IconMediaMovieRec` / `RecordMedia` / `MediaDoubleSlot` / `MemCard` / `NoCard` / `RemainMediaWritingAnimation` | 0x8c6978 / 0x8b3168 / 0x8b0de8 / 0x8ada78 / 0x8b54e0 / 0x8bcbb8 |
+| CH1/CH2 | `ACT_AudioLevelMeter` / `…5Ch` | 0x8cb238 / 0x8beb98 |
+
+- Plan (not built): one loader hook on `Widget::setMode`. While Exposure Info and a new "Sony info: Hide" option are
+  on, a mode change for one of these classes becomes mode 3, only for LCD movie live view (never in the viewfinder
+  or photo mode); everything else runs Sony's code untouched. Widgets get their mode when Sony builds a layout, so
+  the change shows after the next layout build (closing MENU, DISP); this needs the camera to confirm.
