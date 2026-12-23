@@ -64,7 +64,8 @@ Every other mod is byte for byte the same as v3.
   - On a setting Open Gate doesn't support (4K 30p, for example) it puts everything back to stock and waits. Pick a
     supported setting again and press Playback once.
   - If a switch ever fails, Open Gate stops switching until you turn it OFF and ON yourself (in Playback).
-- Open Gate refuses with a clear message if 6K or Face Track 120p is ON when you pick HD 120p.
+- Open Gate refuses with a clear message if Face Track 120p is ON (any mode in this build), or if 6K is ON when you pick
+  HD 120p. (Face Track 120p together with Open Gate is in the test pack `experimental/opengate_f120`.)
 
 ### Since the 2026-12-22 final build (v2)
 - **Open Gate 3:2 in Full HD: XAVC S HD 24p, 30p and 60p**, on Sony's own HD recording modes (1920 × 1080 files
@@ -120,10 +121,10 @@ sudo ../../../mods_menu_custom/.venv/bin/python run_a7m3_ram_test.py --fetch-log
 ### Which recording settings work
 | File Format / Record Setting | 6K 24p/30p | Face Track 120p | Open Gate |
 |---|---|---|---|
-| XAVC S 4K 24p | OFF | any | 4K 3:2 (3840 × 2160 file, tagged 3840 × 2560) |
-| XAVC S HD 24p, 30p, 60p | OFF | any | HD 3:2 (1920 × 1080 file, tagged 1920 × 1280) |
+| XAVC S 4K 24p | OFF | OFF | 4K 3:2 (3840 × 2160 file, tagged 3840 × 2560) |
+| XAVC S HD 24p, 30p, 60p | OFF | OFF | HD 3:2 (1920 × 1080 file, tagged 1920 × 1280) |
 | **XAVC S HD 120p** | OFF | **OFF** | **HD 120p 3:2** (1920 × 1080 file, tagged 1920 × 1280) |
-| XAVC S HD 24p | ON | any | HD 3:2 through the 6K path |
+| XAVC S HD 24p | ON | OFF | HD 3:2 through the 6K path |
 | anything else (4K 30p, PAL…) | – | – | refused, nothing changed |
 
 Open Gate picks the mode from the Record Setting when you turn it ON, and again **every time you press Playback**
@@ -208,7 +209,7 @@ the height by 1.185:
 
 - **Cinema HUD Blink:** with Blink on, the red frame blinks a few times, then stays on. Parked for a later fix.
 - **120p crop:** about 2.6 % of the height (bottom) and about 1 % each side are not recorded.
-- **120p needs 6K and Face Track 120p OFF.** Pro 422 Advanced at 120p together with Open Gate is not tested.
+- **Open Gate needs Face Track 120p OFF (every mode), and 120p needs 6K OFF.** Pro 422 Advanced at 120p together with Open Gate is not tested.
 - **Desqueeze is LCD only.** In the viewfinder and on HDMI the Open Gate picture stays squeezed.
 - **Strip under the picture with LV Desqueeze Top:** the picture is 3:2 and the rear screen is 4:3, so 52 rows are
   left over (photo mode has the same strip).
