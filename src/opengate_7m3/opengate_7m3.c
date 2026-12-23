@@ -209,7 +209,14 @@
 #elif OG_ROWTEST
 #define OG_A7MODS_BUILD "a7mods-a12u"
 #else
-#define OG_A7MODS_BUILD "a7mods-a13u"
+#define OG_A7MODS_BUILD "a7mods-a14z"
+#endif
+/* a14z: the public header also holds the HD 120p table (mode FHD2, bit 0x400 = a14y's camera-verified "LV +180":
+ * Sony's live-view sensor readout at 420 x 1430, +180 rows, 3:2). XAVC S HD 120p at ON picks it. */
+#if !OG_ROWTEST && defined(OG_FHD2_BIT)
+#define OG_PUB120 1
+#else
+#define OG_PUB120 0
 #endif
 
 #define OG_MAGIC 0x4f473733u /* "OG73" */
@@ -410,7 +417,11 @@ static void lb_mode(lbuf_t *l, int m) {
     _Static_assert(sizeof names == 7 * (OG_MODE_FHD + 1), "lb_mode row stride");
 #ifdef OG_FHD2_LBL
     if (m == OG_MODE_FHD || m == OG_MODE_FHD2 || m == OG_MODE_FHD3) {   /* test builds: generator labels */
+#ifdef OG_FHD3_LBL
         lb_str(l, m == OG_MODE_FHD ? OG_FHD_LBL : m == OG_MODE_FHD2 ? OG_FHD2_LBL : OG_FHD3_LBL);
+#else
+        lb_str(l, m == OG_MODE_FHD2 ? OG_FHD2_LBL : OG_FHD_LBL);   /* a14z public: FHD / FHD120 */
+#endif
         return;
     }
 #endif
@@ -438,7 +449,10 @@ static uint16_t mode_bit(int m) {
            m == OG_MODE_R739 ? 0x2000u : m == OG_MODE_R731 ? 0x4000u :     /* v26 bits 13-15 (v27: 6, 10, 12 free) */
            m == OG_MODE_R726 ? 0x8000u : m == OG_MODE_FHD ? 0x40u :      /* a11: FHD24 bit 6 (OG_FHD_BIT) */
 #ifdef OG_FHD2_BIT
-           m == OG_MODE_FHD2 ? (uint16_t)OG_FHD2_BIT : m == OG_MODE_FHD3 ? (uint16_t)OG_FHD3_BIT :   /* a12r */
+           m == OG_MODE_FHD2 ? (uint16_t)OG_FHD2_BIT :                     /* a12r test variant; a14z public HD 120p */
+#endif
+#ifdef OG_FHD3_BIT
+           m == OG_MODE_FHD3 ? (uint16_t)OG_FHD3_BIT :                     /* a12r test variant */
 #endif
            0;
 }
@@ -870,7 +884,7 @@ static int og_lockouts(long fd, int probe, uint32_t *maps, int want6k) {
 #if OG_ROWTEST
         lb_str(&l, pre); lb_str(&l, "refused_6k_on (4K needs 6K OFF; with 6K ON use HD 24p)");
 #else
-        lb_str(&l, pre); lb_str(&l, "refused_6k_on (4K and HD 30p / 60p need 6K OFF; with 6K ON use HD 24p)");
+        lb_str(&l, pre); lb_str(&l, "refused_6k_on (4K and HD 30p / 60p / 120p need 6K OFF; with 6K ON use HD 24p)");
 #endif
         rc = -1;
     }
@@ -1343,6 +1357,7 @@ static int og_apply(int m, uintptr_t mpr_base, int mpr_ident) {
         /* a11: the boot-built T14 slot 19 (H2, V2) that FHD24 changes; stock is a copy of ROM row 19 (910, 1154) and is
          * checked with its segment below, like every other unit. Logged for the camera test. */
 #ifdef OG_HD120_TABLES
+        if (OG_HD120 || m == OG_MODE_FHD2) {   /* a14z: the public build logs row 20 for its HD 120p mode only */
         /* a14t: timing row 20 (HD 120p, drive 0x46), read only. T14: drive, +0x04, H, V (SGC0 source), H2, V2 (the
          * timing variants' segments check H, V, H2, V2 = 455, 1320 before any store). rt_t10: +0x12 (from H at boot),
          * +0x18 V multiplier, +0x24 derived byte. rt_t18 / rt_t40: +0x04, +0x10, +0x18, +0x24. Never written. */
@@ -1376,12 +1391,14 @@ static int og_apply(int m, uintptr_t mpr_base, int mpr_ident) {
                  lb_ch(&l, ','); lb_dec(&l, t[4 + 19]); lb_ch(&l, ','); lb_hex(&l, ld_w(t + 0x18, 4)); }
         else lb_str(&l, "map_err");
         pg_drop(&g);
-#else
+        } else
+#endif
+        {
         const volatile uint8_t *r19 = pg_at(&g, OG_T14_ROW19_PA);
         lb_str(&l, " fhd row19=");
         if (r19) { lb_dec(&l, ld_w(r19, 4)); lb_ch(&l, ','); lb_dec(&l, ld_w(r19 + 4, 4)); } else lb_str(&l, "map_err");
         pg_drop(&g);
-#endif
+        }
 #ifdef OG_HD60_TABLES
         /* a13t: row 18 (HD 60p / 30p) twin and the two derived bytes the pace variants change (read only; their
          * segments check the same stock values before any store) */
@@ -2003,8 +2020,8 @@ static int og_rec_setting(uint32_t *fmt, uint32_t *fps) {
 #if !OG_ROWTEST
     if (*fps == 2u && *fmt == 1u) return 4;       /* a13u: XAVC S HD 30p (drive 0x05, the same tables as 60p) */
 #endif
-#if OG_HD120
-    if (*fps == 4u && *fmt == 1u) return 5;       /* a14t-y: XAVC S HD 120p (drive 0x46; HD 120p test build only) */
+#if OG_HD120 || OG_PUB120
+    if (*fps == 4u && *fmt == 1u) return 5;       /* a14t-y: XAVC S HD 120p (drive 0x46); a14z: public FHD2 */
 #endif
     return *fps != 3u ? 0 : *fmt == 6u ? 1 : *fmt == 1u ? 2 : 0;
 }
@@ -2027,6 +2044,15 @@ static int og_rec_setting(uint32_t *fmt, uint32_t *fps) {
 #define OG_FHD_OK(s) ((s) == 2 || (s) == 3 || (s) == 4)
 #define OG_FHD_REFUSE " st=refused_record_setting (HD: set XAVC S HD 24p, 30p or 60p) nothing_written"
 #endif
+#define OG_FHD120_REFUSE " st=refused_record_setting (HD 120p: set XAVC S HD 120p) nothing_written"
+/* The Record Setting a held or picked FHD mode needs (a14z: FHD2 = HD 120p only in the public build). */
+static int og_fhd_ok(int m, int s) {
+#if OG_PUB120
+    if (m == OG_MODE_FHD2) return s == 5;
+#endif
+    (void)m;
+    return OG_FHD_OK(s);
+}
 
 /* a12: the public "Open Gate" entry always applies R726. XAVC S HD 24p at ON = the 6K path (6K 24p/30p ON: HD 24p
  * reads through the 4K 24p drive 0x1f that R726 changes); the lockout then requires 6K ON. FHD24 (a11, own HD
@@ -2044,6 +2070,7 @@ static int og_pick_format(void) {
 }
 #else
 /* a13u public: XAVC S HD 30p / 60p, and HD 24p with 6K OFF = FHD (Sony's HD drives, the a13t "Full P800" table);
+ * a14z: XAVC S HD 120p = FHD2 (a14y's LV +180 table: live-view sensor readout, 420 x 1430, 3:2);
  * XAVC S HD 24p with 6K ON = R726 through the 6K path (a12, camera-tested); anything else = R726 (4K 24p, or the
  * gate refuses). 6K is read here only to choose; og_lockouts reads it again before any store. */
 static int og_six_on(void) {
@@ -2065,6 +2092,9 @@ static int og_six_on(void) {
 static int og_pick_format(void) {
     uint32_t fmt, fps;
     int s = og_rec_setting(&fmt, &fps);
+#if OG_PUB120
+    if (s == 5) return OG_MODE_FHD2;              /* a14z: XAVC S HD 120p = the LV +180 table */
+#endif
     if (s == 3 || s == 4) return OG_MODE_FHD;
     if (s == 2) return og_six_on() ? OG_MODE_R726 : OG_MODE_FHD;
     return OG_MODE_R726;
@@ -2080,12 +2110,12 @@ static int og_gate_setting(int m) {
     l.n = 0;
     uint32_t fmt, fps;
     int s = og_rec_setting(&fmt, &fps);
-    int ok = og_is_fhd(m) ? OG_FHD_OK(s) : s == 1 || (s == 2 && ST->want6k);
+    int ok = og_is_fhd(m) ? og_fhd_ok(m, s) : s == 1 || (s == 2 && ST->want6k);
     lb_str(&l, " gate setting fmt="); lb_hex2(&l, fmt); lb_str(&l, " fps="); lb_hex2(&l, fps);
     int rc = -1;
     if (s < 0) lb_str(&l, " st=refused_setting_unreadable nothing_written");
     else if (!ok)
-        lb_str(&l, og_is_fhd(m) ? OG_FHD_REFUSE
+        lb_str(&l, OG_PUB120 && m == OG_MODE_FHD2 ? OG_FHD120_REFUSE : og_is_fhd(m) ? OG_FHD_REFUSE
                                     : " st=refused_record_setting (set XAVC S 4K 24p, or XAVC S HD 24p with 6K 24p/30p"
                                       " ON) nothing_written");
 #if OG_HD60 || !OG_ROWTEST
@@ -2094,7 +2124,7 @@ static int og_gate_setting(int m) {
 #if !OG_ROWTEST
     else if (s == 4) { lb_str(&l, " setting=hd30"); rc = 0; }
 #endif
-#if OG_HD120
+#if OG_HD120 || OG_PUB120
     else if (s == 5) { lb_str(&l, " setting=hd120"); rc = 0; }
 #endif
     else { lb_str(&l, s == 2 ? (og_is_fhd(m) ? " setting=hd24" : " setting=hd24 via=6k") : " setting=4k24"); rc = 0; }
@@ -2145,6 +2175,10 @@ static uint8_t og_read_s4k24(void) {
 #elif !OG_ROWTEST
     if (og_is_fhd(ST->applied)) {                                   /* a13u: HD 24p / 30p / 60p */
         uint32_t f = cset_read_u8(b, CSET_ID_FPS);
+#if OG_PUB120
+        if (ST->applied == OG_MODE_FHD2)                            /* a14z: HD 120p (LV +180 is 3:2) */
+            return cset_read_u8(b, CSET_ID_FORMAT) == 1u && f == 4u ? 1u : 0u;
+#endif
         return cset_read_u8(b, CSET_ID_FORMAT) == 1u && (f == 0u || f == 2u || f == 3u) ? 1u : 0u;
     }
     uint32_t fps = 3u;
@@ -2710,6 +2744,11 @@ static void og_run_body(int on, int reason) {
             log1(" NEXT: movie mode in XAVC S HD 60p only. HD 24p / 30p share these tables: before changing "
                  "the Record Setting, Playback, then Open Gate OFF", "");
 #elif !OG_ROWTEST
+#if OG_PUB120
+        else if (mode == OG_MODE_FHD2)
+            log1(" NEXT: movie mode in XAVC S HD 120p only (6K and Face Track 120p OFF). Before changing the Record "
+                 "Setting: Playback, then Open Gate OFF", "");
+#endif
         else if (og_is_fhd(mode))
             log1(" NEXT: movie mode in XAVC S HD 24p, 30p or 60p (Sony's HD drives, 6K OFF). Before changing the "
                  "Record Setting or 6K: Playback, then Open Gate OFF", "");

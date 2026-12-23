@@ -1,0 +1,205 @@
+# A7 III MODS — Final build 2026-12-23b (v4)
+
+Sony **ILCE-7M3 (A7 III), firmware 4.04 only**. Everything runs in RAM: nothing is written to the camera's flash or
+settings. A **Full Cold Reset** (see below) always brings the camera back to stock.
+
+**Private build: keep it local. Do not upload or push it anywhere.**
+
+| File | SHA-256 |
+|---|---|
+| `MLV2.TAR` (409,600 B) | `5f8d5b7cb71c95d3b26a08ff2e85dfa26d84e1668814e519dc00fbe1e5c2bcc5` |
+| `libJit.so` (17,116 B) | `887605b96c82d4ca82b7d5c045bbc1bcfdba95d2cedef64fd73ad01697182273` |
+
+Built by `tools/cinema/build_ogrowtest_pack.py --final4` from `experimental/hud_redframe/` (unchanged). Compared with
+the 2026-12-23 final build (v3), two mods changed:
+- **Open Gate 3:2 a13u → a14z** (`f54662da…`): adds **XAVC S HD 120p**. The 4K and HD 24p / 30p / 60p tables are
+  unit for unit the same as v3.
+- **Cinema HUD → the red-frame clean-up** (`ad1b887d…`, source at commit `662a6df`): the same bytes that ran on the
+  camera in the 120p tests.
+
+Every other mod is byte for byte the same as v3.
+
+---
+
+## 1. What's in the pack (12 mods)
+
+| # | MODS menu name | What it does |
+|---|---|---|
+| 1 | **Pro 422 Advanced** | H.264 High 4:2:2 10-bit recording, selectable frame rates and bitrates |
+| 2 | **Cinema HUD** | Red frame while recording, social / cinema guides, rule-of-thirds grid. **On at load** |
+| 3 | **Face Track 120p** | Face tracking in 120p |
+| 4 | **Film Sims 3D** | Film simulation looks |
+| 5 | **Recipe Lab** | Picture recipes |
+| 6 | **Arri Curves** | Tone curves: ARRI Classic or **S-Cinetone** |
+| 7 | **Full Touch Menu** | Touch control in the menus |
+| 8 | **6K 24p/30p** | 6K oversampled Full HD (XAVC S HD only, never with 4K or Pro 422) |
+| 9 | **Mods Tab Look** | Look of the MODS tab |
+| 10 | **Open Gate 3:2** | Full-sensor 3:2 recording in XAVC S 4K 24p and **XAVC S HD 24p / 30p / 60p / 120p**, desqueezed live view, 3:2 file tag |
+| 11 | **False Color** | Exposure false colour on the LCD, five palettes and a legend. Display only. **On at load** |
+| 12 | **Fn Tiles** | Three shortcut tiles in the Fn menu in movie mode: False Color, Guides, Grid. **On at load** |
+
+---
+
+## 2. What's new
+
+### Since the 2026-12-23 final build (v3)
+- **Open Gate 3:2 in XAVC S HD 120p.** Set XAVC S HD 120p, then turn Open Gate ON from Playback. Measured against a
+  3:2 photo from the same tripod spot: the clip covers **97.8 % of the width and 97.7 % of the height**, picture
+  1.50:1, squeeze 1.183 (the same as HD 60p). No repeated frames, clean edges, normal colour.
+  - It runs 120p on Sony's live-view sensor readout (the one photo-mode live view uses), which can read the full
+    3:2 height at 120 fps. Sony's 120p readout can't.
+  - The 120p file is tagged 1920 × 1280 (3:2) like the other HD rates, and the LCD shows it desqueezed.
+  - Small crop left: about 2.6 % of the height at the bottom and about 1 % at each side.
+- **Cinema HUD red frame clears after recording.** When recording stops, the red frame is now wiped from the screen
+  (before, its lines could stay on the LCD).
+- Open Gate refuses with a clear message if 6K or Face Track 120p is ON when you pick HD 120p.
+
+### Since the 2026-12-22 final build (v2)
+- **Open Gate 3:2 in Full HD: XAVC S HD 24p, 30p and 60p**, on Sony's own HD recording modes (1920 × 1080 files
+  tagged 1920 × 1280).
+- **No 6K needed for HD 24p.** With 6K 24p/30p OFF, HD 24p uses the HD mode. With 6K ON, HD 24p still goes through the
+  6K path.
+
+### Since the 2026-12-20 final build
+- **Fn Tiles (new mod):** in movie mode, Drive Mode → **False Color**, Flash Mode → **Guides**, Wireless Flash →
+  **Grid**, with their own icons. No trip to the MODS menu needed.
+- **14 guides** (1:1, 4:5, 9:16, 16:9 combos, 4:3 to 2.35:1) and a **rule-of-thirds grid** that works with any guide.
+- **Open Gate live view desqueeze on the LCD:** LV Desqueeze **Top** (default) / **Centred** / **Off**.
+- **Open Gate power-cycle repair:** after a power switch OFF/ON, opening Playback once fixes the black bottom bar
+  (section 4).
+- **S-Cinetone curve rebuilt** from Sony's published S-Cinetone graphs.
+- Guides follow the Open Gate picture; solid thirds grid; quick False Color switching from the Fn tile.
+- **Remove NTSC/PAL Banner removed** (its slot went to Fn Tiles; the loader holds at most 12 mods).
+
+---
+
+## 3. Install
+
+### Prepare the camera (every time you load the pack)
+1. **Full Cold Reset** if you come from an older pack or ever saw `ERR 25`: power OFF, remove the battery, flip the
+   power switch **ON for 5 seconds**, flip **OFF**, wait **10 seconds**, put the battery back, power ON.
+2. **Setup → USB Connection → Mass Storage**, Bluetooth Off. Use a USB data cable.
+
+### macOS
+From this folder (`mods_menu_custom_opengate/experimental/final_update_v4`):
+```bash
+sudo ../../../mods_menu_custom/.venv/bin/python run_a7m3_ram_test.py --run --pmca-dir ~/Movies/Sony-A7III-10bit-Research/mods_menu_custom
+```
+Type `YES` when asked.
+
+### After loading
+1. Unplug USB. **Press MENU once, then close it.** The mods start at the first MENU opening; until then the Fn menu
+   shows Sony's own tiles.
+2. One-time Fn setup: **MENU → Camera Settings 2 → Function Menu Set**: make sure **Drive Mode**, **Flash Mode** and
+   **Wireless Flash** each sit in a slot.
+3. Movie mode → **Fn**: False Color, Guides and Grid tiles. Press the centre button on a tile to step through its
+   choices.
+
+### Logs (if something goes wrong)
+Reconnect USB (Mass Storage), then:
+```bash
+sudo ../../../mods_menu_custom/.venv/bin/python run_a7m3_ram_test.py --fetch-logs --pmca-dir ~/Movies/Sony-A7III-10bit-Research/mods_menu_custom
+```
+
+---
+
+## 4. Open Gate 3:2
+
+### Which recording settings work
+| File Format / Record Setting | 6K 24p/30p | Face Track 120p | Open Gate |
+|---|---|---|---|
+| XAVC S 4K 24p | OFF | any | 4K 3:2 (3840 × 2160 file, tagged 3840 × 2560) |
+| XAVC S HD 24p, 30p, 60p | OFF | any | HD 3:2 (1920 × 1080 file, tagged 1920 × 1280) |
+| **XAVC S HD 120p** | OFF | **OFF** | **HD 120p 3:2** (1920 × 1080 file, tagged 1920 × 1280) |
+| XAVC S HD 24p | ON | any | HD 3:2 through the 6K path |
+| anything else (4K 30p, PAL…) | – | – | refused, nothing changed |
+
+Open Gate picks the mode from the Record Setting **at the moment you turn it ON**. To change the Record Setting
+(for example 60p → 120p), 6K or Face Track 120p later: **Playback → Open Gate OFF**, change it, then **Open Gate ON**
+again in Playback.
+
+### Turn it on
+1. **MENU → File Format** and **Record Setting** from the table (e.g. XAVC S HD 120p 100M).
+2. For 120p: **6K 24p/30p OFF** and **Face Track 120p OFF**.
+3. Press **Playback** (or turn the dial to a photo mode).
+4. **MENU → MODS → Open Gate 3:2 → ON**. Options: LV Desqueeze (Top / Centred / Off), 3/2 File Tag (On / Off).
+5. Half-press the shutter to leave Playback (or turn the dial back to Movie). Record.
+
+Open Gate turns ON or OFF **only from Playback or a photo mode**, never in movie mode or while recording.
+
+### Turn it off
+Press **Playback** → **MENU → MODS → Open Gate 3:2 → OFF** → leave Playback.
+
+### Fix the black bar at the bottom after power OFF/ON
+**Why it happens:** the power switch OFF/ON is only standby, so the mods stay in RAM. But the camera puts a few sensor
+values back to stock at power-on while the rest of Open Gate stays, so the picture gets a **black strip at the
+bottom**, sometimes with banding, and **it is recorded into the clip**. This applies to every Open Gate mode, 120p
+included.
+
+**Fix (every time after you switch the camera OFF and ON with Open Gate ON):**
+1. Switch the camera ON.
+2. **Press Playback once.** Open Gate checks its values when Playback opens and writes back only the ones the
+   power-on reset.
+3. **Half-press the shutter** to go back to shooting. The black strip is gone. Then record.
+
+**If the strip is still there:**
+1. Press **Playback** → **MENU → MODS → Open Gate 3:2 → OFF**.
+2. Still in Playback: **Open Gate 3:2 → ON**.
+3. Half-press the shutter to go back. Record a short test clip.
+
+**If it is still there after that:** do a **Full Cold Reset** (section 3), load the pack again and turn Open Gate on
+from Playback.
+
+Tip: do the Playback step before every recording after a power OFF/ON. A battery pull removes all mods instead (the
+camera is stock until you load the pack again).
+
+### In your editor
+The file holds **the full 3:2 sensor picture squeezed into 16:9**, tagged as 3:2: **3840 × 2160 → 3840 × 2560** (4K)
+or **1920 × 1080 → 1920 × 1280** (HD, 120p included). Apps that read the tag show the right shape. Otherwise stretch
+the height by 1.185:
+- **Premiere Pro, 4K:** 3840 × 2560 sequence (square pixels, 23.976), clip **Scale Height 118.52**, Width 100
+  (Uniform Scale off).
+- **Premiere Pro, HD:** 1920 × 1280 sequence (square pixels, the clip's frame rate: 23.976, 29.97, 59.94 or 119.88),
+  clip **Scale Height 118.52**, Width 100 (Uniform Scale off).
+- **Premiere frame errors** ("Error retrieving frame"): Settings → Media → untick **Enable hardware accelerated
+  decoding**, then restart Premiere.
+
+---
+
+## 5. Known limits
+
+- **Cinema HUD Blink:** with Blink on, the red frame blinks a few times, then stays on. Parked for a later fix.
+- **120p crop:** about 2.6 % of the height (bottom) and about 1 % each side are not recorded.
+- **120p needs 6K and Face Track 120p OFF.** Pro 422 Advanced at 120p together with Open Gate is not tested.
+- **Desqueeze is LCD only.** In the viewfinder and on HDMI the Open Gate picture stays squeezed.
+- **Strip under the picture with LV Desqueeze Top:** the picture is 3:2 and the rear screen is 4:3, so 52 rows are
+  left over (photo mode has the same strip).
+- **False Color is LCD only.** The viewfinder and the recording stay normal.
+- **Mods start at the first MENU opening** after loading.
+- **6K 24p/30p** never with XAVC S 4K or Pro 422. With Open Gate, 6K is allowed only for HD 24p.
+- **In-camera playback** of Pro 422 (4:2:2 10-bit) clips glitches; the files are fine on a computer.
+
+## 6. Camera test status
+
+| Feature | Status |
+|---|---|
+| Open Gate HD 120p 3:2 (LV +180) | camera-verified 2026-12-23 in test pack `opengate_hd120f` (a14y module, tripod: 97.8 % × 97.7 %, squeeze 1.183); the same 291 units are in this build |
+| Cinema HUD red frame clears after recording | camera-verified 2026-12-23 (`hud_redframe`, same Cinema HUD bytes as this pack) |
+| This exact Open Gate module (HD + 120p in one table) | **not yet run on the camera**: run the first-use check below |
+| Open Gate 120p 3:2 file tag, 120p power-on repair | tested in the emulator only |
+| Open Gate R726 4K, HD 24p / 30p / 60p | camera-verified (same tables as v3) |
+| Fn Tiles, False Color, 14 guides + grid, LV Desqueeze, S-Cinetone | camera-verified, unchanged bytes from v3 |
+
+## 7. First-use check for this build (once, about 5 minutes)
+
+New in this module: before writing, each Open Gate mode also checks the other modes' memory (now including 120p's)
+for stock values. If a value differs, Open Gate refuses with `refused_not_stock` and changes nothing. The checks below
+confirm every mode still turns on:
+
+1. Load the pack, press MENU once and close it.
+2. **XAVC S 4K 24p**, 6K OFF → Playback → Open Gate **ON** → record ~5 s → Playback → Open Gate **OFF**.
+3. **XAVC S HD 60p** → Playback → Open Gate **ON** → record ~5 s → Playback → Open Gate **OFF**.
+4. **XAVC S HD 120p**, Face Track 120p OFF → Playback → Open Gate **ON** → record ~5 s → Playback → Open Gate
+   **OFF**.
+5. Plug USB and fetch the logs (section 3). If any step showed a squashed or broken picture, or Open Gate stayed OFF,
+   stop there and fetch the logs.

@@ -120,7 +120,7 @@ class TestRowTestBuild(unittest.TestCase):
         # everything else in the table is the public one
         pub = [u for u in t.SITES if not u["modes"] & 0x40]
         mine = [dict(u, modes=u["modes"] & ~FHD_ALL) for u in SITES if u["modes"] & ~FHD_ALL]
-        self.assertEqual(sorted((u["pa"], u["target"], u["modes"] & ~0x40) for u in t.SITES if u["modes"] & ~0x40),
+        self.assertEqual(sorted((u["pa"], u["target"], u["modes"] & ~0x440) for u in t.SITES if u["modes"] & ~0x440),   # a14z: public FHD + FHD120
                          sorted((u["pa"], u["target"], u["modes"]) for u in mine))
         self.assertTrue(pub)
 

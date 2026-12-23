@@ -561,6 +561,7 @@ class TbbOnly:
 
 
 variants_plans = []
+PUBLIC = False   # a14z: the public header (FHD 0x40 + HD 120p 0x400), set by main
 
 
 def build(fw, units, segs, variants):
@@ -578,7 +579,7 @@ def build(fw, units, segs, variants):
     assert len(tbb159) == 1 and not tbb159[0]["modes"] & (0x40 | 0x400 | 0x1000)
     all_bits = 0
     new_units, p = [], None
-    test = len(variants) > 1
+    test = len(variants) > 1 and not PUBLIC
     for bit, spec, label in variants:
         assert bit in (0x40, 0x400, 0x1000) and not bit & all_bits, hex(bit)   # v27 frees bits 6, 10, 12 only
         all_bits |= bit
@@ -587,8 +588,8 @@ def build(fw, units, segs, variants):
         if spec == "tbb":
             assert test
             pv = TbbOnly()
-        elif m120:                                         # a14t: HD 120p test variant (test builds only)
-            assert test
+        elif m120:                                         # a14t: HD 120p variant (a14z: also the public 0x400)
+            assert test or (PUBLIC and bit == 0x400)
             pv = plan_hd120(fw, base_units, int(m120.group(1)),
                             (int(m120.group(5)), int(m120.group(6))) if m120.group(5) else None,
                             stripe_full=bool(m120.group(2)), lv=bool(m120.group(4)))
@@ -603,7 +604,7 @@ def build(fw, units, segs, variants):
                           fe_mode={"": "r726", "f": "fix", "s": "stock"}[m.group(3)],
                           period=int(m.group(5)) if m.group(5) else None)
         p = p if p and p.x >= pv.x else pv
-        tag = "fhd_" if not test else f"fhd{bit:x}_"
+        tag = "fhd_" if not test and bit == 0x40 else f"fhd{bit:x}_"
         mine = []
         for va, (st, tg, wd, cls, sys_, name) in sorted(pv.words.items()):
             if st == tg:
@@ -631,9 +632,12 @@ def build(fw, units, segs, variants):
             if u["modes"] & all_bits and s["pa"] <= u["pa"] < s["pa"] + s["len"]:
                 s["modes"] |= u["modes"] & all_bits
     hd120 = any(getattr(v, "hd120", False) for v in variants_plans)
-    if hd120:                                                     # a14t HD 120p test builds: 120p sites only
-        assert all(getattr(v, "hd120", False) for v in variants_plans), "a 120p test build holds 120p variants only"
-        blocks = [(rec, 0x540, f"fhd_fe_{rn}", 0) for rec, rn in FE_120] + [(DRV_HD, DRV_LEN, "fhd_dfe_drv", 0)]
+    hdx = any(not getattr(v, "hd120", False) for v in variants_plans)
+    if hd120 and hdx:                                             # a14z: only the public header mixes them
+        assert PUBLIC, "a 120p test build holds 120p variants only"
+    blocks = []
+    if hd120:                                                     # a14t HD 120p sites
+        blocks += [(rec, 0x540, f"fhd_fe_{rn}", 0) for rec, rn in FE_120] + [(DRV_HD, DRV_LEN, "fhd_dfe_drv", 0)]
         for k4, (khd, name) in LISTS.items():
             if khd is not None and name != "trs":
                 blocks.append((khd, 8 * len(fw.entries(khd)), f"fhd_dfe_{name}", 0))
@@ -648,8 +652,8 @@ def build(fw, units, segs, variants):
             blocks.append((base + 0x10, 2, f"fhd_timing_{nm}_20 vm1 (boot-built)", NTSC, struct.pack("<H", 659)))
             blocks.append((base + 0x18, 4, f"fhd_timing_{nm}_20 vpair (boot-built)", NTSC,
                            struct.pack("<HH", 660, 660)))
-    else:
-        blocks = [(FE_HD, 0x540, "fhd_fe_rec12", 0), (DRV_HD, DRV_LEN, "fhd_dfe_drv", 0)]
+    if hdx:                                                       # Sony's HD 24p / 30p / 60p sites
+        blocks += [(FE_HD, 0x540, "fhd_fe_rec12", 0), (DRV_HD, DRV_LEN, "fhd_dfe_drv", 0)]
         for k4, (khd, name) in LISTS.items():
             if khd is not None:
                 blocks.append((khd, 8 * len(fw.entries(khd)), f"fhd_dfe_{name}", NTSC if name == "trs" else 0))
@@ -665,6 +669,16 @@ def build(fw, units, segs, variants):
         for r in (18, 19):
             blocks.append((DERIVED[r], 1, f"fhd_timing_derived{r} (boot-built)", NTSC,
                            bytes([round(24 * P_HD / HMAX_HD)])))
+    uniq = []                                                     # a14z: blocks both site sets share (drive, lists)
+    for b in blocks:
+        same = [c for c in uniq if c[0] == b[0]]
+        if same:
+            assert same[0][1] == b[1] and same[0][3] == b[3] and same[0][4:] == b[4:], b[2]
+            continue
+        for c in uniq:
+            assert not (b[0] < c[0] + c[1] and c[0] < b[0] + b[1]), (b[2], c[2])
+        uniq.append(b)
+    blocks = uniq
     for va, ln, name, sys_, *boot in blocks:
         pa = va - PA_DELTA
         while ln:
@@ -703,7 +717,15 @@ def render(base_text, units, segs, new_units, p, x, out_name="og_avcam_sites.h")
     head = re.sub(r'#define OG_AV_TABLE_SHA "[0-9a-f]+"', f'#define OG_AV_TABLE_SHA "{sha}"', head)
     head = re.sub(r"#define OG_AV_N_UNITS \d+u", f"#define OG_AV_N_UNITS {len(units)}u", head)
     head = re.sub(r"#define OG_AV_N_SEGS \d+u", f"#define OG_AV_N_SEGS {len(segs)}u", head)
-    if len(variants_plans) == 1:
+    if PUBLIC:
+        banner = ("/* og_avcam_sites.h: generated by tools/opengate/gen_og_fhd.py from og_avcam_sites_up.h (upstream\n"
+                  " * planner output, unchanged) + mode FHD (bit 6 = 0x40, XAVC S HD 24p / 30p / 60p 3:2 on Sony's HD\n"
+                  " * drives 0x07 / 0x05; test a13t \"Full P800\", owner-verified 2026-12-23) + mode FHD120 (bit 10 =\n"
+                  " * 0x400, XAVC S HD 120p 3:2 on Sony's live-view sensor readout, 420 x 1430, +180 rows; test a14y\n"
+                  " * \"LV +180\", camera-verified 2026-12-23). 59.94 Hz only, EXPERIMENTAL: "
+                  + "; ".join(f"bit {v.bit:#x} {v.label} {v.n} units ({v.notes[0]})" for v in variants_plans)
+                  + ".\n * Do not edit by hand: change the generator and run it. */\n")
+    elif len(variants_plans) == 1:
         banner = ("/* og_avcam_sites.h: generated by tools/opengate/gen_og_fhd.py from og_avcam_sites_up.h (upstream\n"
                   " * planner output, unchanged) + mode FHD (bit 6 = 0x40, XAVC S HD 24p / 30p / 60p 3:2 on Sony's HD\n"
                   " * drives 0x07 / 0x05, 59.94 Hz only, EXPERIMENTAL; this table = test a13t \"Full P800\", camera-tested\n"
@@ -726,7 +748,7 @@ def render(base_text, units, segs, new_units, p, x, out_name="og_avcam_sites.h")
     for v, k in ((v, k) for k, b in (("2", 0x400), ("3", 0x1000)) for v in variants_plans if v.bit == b):
         extra += f"#define OG_FHD{k}_BIT {v.bit:#x}u\n#define OG_FHD{k}_ROWS {v.x}u\n#define OG_FHD{k}_N_UNITS {v.n}u\n"
     if any(getattr(v, "hd60", False) for v in variants_plans):
-        assert all(v.hd60 for v in variants_plans), "a 60p test build holds 60p variants only"
+        assert PUBLIC or all(v.hd60 for v in variants_plans), "a 60p test build holds 60p variants only"
         extra += (f"#define OG_HD60_TABLES 1\n#define OG_T14_ROW18_PA {T14_18 - PA_DELTA:#010x}u\n"
                   f"#define OG_DERIVED18_PA {DERIVED[18] - PA_DELTA:#010x}u\n")
         assert DERIVED[19] - DERIVED[18] == 0x30 and DERIVED[18] >> 12 == DERIVED[19] >> 12   # one page (mod log)
@@ -735,7 +757,7 @@ def render(base_text, units, segs, new_units, p, x, out_name="og_avcam_sites.h")
                   f"#define OG_RT10_ROW20_PA {RT10_20 - PA_DELTA:#010x}u\n#define OG_RT18_ROW20_PA {RT18_20 - PA_DELTA:#010x}u\n"
                   f"#define OG_RT40_ROW20_PA {RT40_20 - PA_DELTA:#010x}u\n")
         assert RT18_20 >> 12 == RT40_20 >> 12 and (T14_20 + 0x6C) >> 12 == T14_20 >> 12 and (RT10_20 + 0x24) >> 12 == RT10_20 >> 12
-    if len(variants_plans) > 1:                  # test builds: log names (lb_mode), at most 6 characters
+    if len(variants_plans) > 1:                  # test builds + a14z public: log names (lb_mode), at most 6 characters
         for v, k in ((v, {0x40: "", 0x400: "2", 0x1000: "3"}[v.bit]) for v in variants_plans):
             assert v.label and len(v.label) <= 6 and v.label.isascii(), v.label
             extra += f'#define OG_FHD{k}_LBL "{v.label}"\n'
@@ -764,9 +786,13 @@ def main():
     ap.add_argument("--variants", help="test builds: BIT:SPEC:LABEL,... (bits 0x40, 0x400, 0x1000; 0x40 required;"
                     " SPEC N rows, Nd rows with D14 kept, NdvM also M spare core lines, Nf / Ns FE before-scaler fields only /"
                     " FE stock, tbb = CalcRC byte only, ...pP = HD 60p test with transfer pace P, 910 = stock pace)")
+    ap.add_argument("--spec120", default="180qslh420v1430", help="public HD 120p table (bit 0x400; a14z: a14y's"
+                    " camera-verified LV +180 = live-view sensor readout at 420 x 1430, CalcRC 3:2 byte)")
     ap.add_argument("--out", help="output header (default og_avcam_sites.h)")
     a = ap.parse_args()
-    variants = [(BIT, f"{a.rows}{a.spec}", None)]
+    global PUBLIC
+    PUBLIC = not a.variants
+    variants = [(BIT, f"{a.rows}{a.spec}", "FHD"), (0x400, a.spec120, "FHD120")]
     if a.variants:
         variants = [(int(b, 0), sp, lb) for b, sp, lb in (v.split(":") for v in a.variants.split(","))]
         assert any(b == BIT for b, _, _ in variants), "the 0x40 variant is required (OG_FHD_BIT)"

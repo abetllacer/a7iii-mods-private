@@ -23,10 +23,15 @@ With --hudfix: the Cinema HUD red-frame clean-up test pack into experimental/hud
 (experimental/opengate_hd120d) with CinemaHUD.mod -> the red-frame clean-up build (every earlier pack protected).
 With --hudblink: the same with the blink fix too, into experimental/hud_blink/ (hud_redframe protected).
 With --hd120e: the HD 120p test pack 5 (a14x) into experimental/opengate_hd120e/ = experimental/hud_redframe (a14w +
-the camera-verified Cinema HUD red-frame clean-up) with OpenGate7M3.mod a14w -> a14x (every earlier pack protected).
+the camera-verified Cinema HUD red-frame clean-up) with OpenGate7M3.mod a14w -> a14x (every earlier pack protected;
+built at commit 240bbc2, its pinned module no longer rebuilds from this tree).
 With --hd120f: the HD 120p test pack 6 (a14y, live-view readout) into experimental/opengate_hd120f/ =
-experimental/hud_redframe with OpenGate7M3.mod a14w -> a14y (every earlier pack protected).
+experimental/hud_redframe with OpenGate7M3.mod a14w -> a14y (every earlier pack protected; built at commit 6a1c91b,
+its pinned module no longer rebuilds from this tree).
 With --final: the same bytes as the new final build 2026-12-23 into experimental/final_update_v3/ (all packs protected).
+With --final4: the final build 2026-12-23b (v4) into experimental/final_update_v4/ = experimental/hud_redframe (final
+v3's mods + the camera-verified Cinema HUD red-frame clean-up) with OpenGate7M3.mod a14w -> a14z (public build: 4K
+24p R726, HD 24p / 30p / 60p FHD, HD 120p FHD120 = a14y's LV +180). Every earlier pack protected.
 (Earlier packs built by this script: a12r row test at commit d1a435f, a12s bisect at commit 6ff87c6, a12t margin
 test at commit 991028d.)
 """
@@ -222,7 +227,29 @@ if "--hd120f" in sys.argv[1:]:
             " 462 +32 = HD readout on a longer line (timing-write check). No 3:2 file tag. 4K 24p = R726.",
             "a14x (opengate_hd120e): the HD readout can't run a shorter line (CamCore Start Error 0x820a); W72 is"
             " the 120p keeper (in hud_redframe)."]
-if "--final" in sys.argv[1:]:
+if "--final4" in sys.argv[1:]:
+    # Final pack 2026-12-23b (v4): Open Gate HD 120p 3:2 (owner: "make new final pack with 120p and red frame fix")
+    OUT = ROOT / "experimental" / "final_update_v4"
+    VERSION = "final-update-20261223b"
+    BASE = ROOT / "experimental" / "hud_redframe"
+    BASE_TAR_SHA = "524ea5ca7373170d3fa5e074ad3bdb13fdb3f57bca9dcb9d4c6befc376b0ff2d"
+    NEW = ROOT / "src" / "opengate_7m3" / "build" / NAME
+    NEW_SHA = "f54662daa4859cc6855c42c5e5875aa04862c3987a83ab900636b34e35cec3fb"  # a7mods-a14z public
+    SHIPPED_SHA = "7004a53785fa0560e9702711ccc468b87d8d855786dd26fd03cf3e55495f42d2"  # a14w in hud_redframe
+    KEEP = KEEP + ["opengate_hdfront", "opengate_hd60", "opengate_hd", "final_update_v3", "opengate_hd120",
+                   "opengate_hd120b", "opengate_hd120c", "opengate_hd120d", "hud_redframe", "hud_blink",
+                   "opengate_hd120e", "opengate_hd120f"]
+    INFO = ["Final build 2026-12-23b (12 mods) = final build 2026-12-23 (v3) with Cinema HUD -> the red-frame clean-up"
+            " (camera-verified 2026-12-23, experimental/hud_redframe) and OpenGate7M3.mod a13u -> a7mods-a14z. See"
+            " README.md.",
+            "new: Open Gate 3:2 in XAVC S HD 120p (mode FHD120 = test a14y LV +180: Sony's live-view sensor readout at"
+            " 420 x 1430, +180 rows; camera-verified 2026-12-23 in experimental/opengate_hd120f: 97.8 % x 97.7 % of a"
+            " 3:2 photo, squeeze 1.183), now with the 3:2 file tag. 4K 24p R726 and HD 24p / 30p / 60p: the same"
+            " tables as v3 (unit for unit).",
+            "not seen on camera with this exact module: the combined table (HD and 120p in one build; every mode now"
+            " also checks the other's sites as stock before it writes), the 120p 3:2 file tag and the 120p power-on"
+            " repair."]
+elif "--final" in sys.argv[1:]:
     # Final pack 2026-12-23 (v3): the a13u test pack's exact bytes (owner: "i tested it and its all working"),
     # written as the new final build; every earlier pack is protected.
     OUT = ROOT / "experimental" / "final_update_v3"

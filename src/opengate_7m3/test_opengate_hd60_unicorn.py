@@ -171,7 +171,7 @@ class TestHd60Build(unittest.TestCase):
             self.assertEqual(mine[TRS_PA] & 0xFFFF, a12u[TRS_PA] & 0xFFFF)
         # everything else in the table is the public one
         mine = [dict(u, modes=u["modes"] & ~FHD_ALL) for u in SITES if u["modes"] & ~FHD_ALL]
-        self.assertEqual(sorted((u["pa"], u["target"], u["modes"] & ~0x40) for u in t.SITES if u["modes"] & ~0x40),
+        self.assertEqual(sorted((u["pa"], u["target"], u["modes"] & ~0x440) for u in t.SITES if u["modes"] & ~0x440),   # a14z: public FHD + FHD120
                          sorted((u["pa"], u["target"], u["modes"]) for u in mine))
 
     def test_each_variant_apply_restore_exact(self):

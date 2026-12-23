@@ -386,3 +386,18 @@ The a14u rule (readout end ≤ Sony's) had the sign backwards; a14x's "HD family
 two tests broke this rule). At 420 the receiver needs ≥ 1332 lines (≥ +103 rows); +180 leaves 21 blank lines.
 Keeper for 120p: **LV180** (W72 superseded). Possible later tweak: move the window start down by half the cut to
 centre the picture (start units unknown).
+
+## 3k. a14z: 120p in the public Open Gate build, final pack v4 (2026-12-23)
+
+`gen_og_fhd.py` with no `--variants` now writes the public `og_avcam_sites.h` with two modes: FHD (bit 0x40, the a13u
+"Full P800" table, 93 units, unit for unit v3's) and FHD120 (bit 0x400, `--spec120 180qslh420v1430` = a14y's LV +180,
+291 units, unit for unit the camera-verified a14y ones). The new blocks are the union of both site sets (shared drive /
+list blocks once; no overlaps): 78 segments. Every segment is checked stock by every mode before a write ("xsegs"), so
+the 4K / HD 24-60p applies now also check timing row 20 and its side tables (boot-built, the values every 120p log
+showed) and the 120p apply checks rows 18 / 19: a different value refuses with nothing written.
+Mod a7mods-a14z (`f54662da…`): XAVC S HD 120p at ON picks FHD120 (gate `setting=hd120`, 6K and Face Track 120p
+lockouts), 3:2 file tag at HD 120p (1920 x 1280), LCD desqueeze and power-on repair as the other 3:2 modes.
+`gen_og_coord.py` treats 0x400 as selectable (same 36 coordinated Pro 422 bytes). `og_footprints.py`: FHD120 has no
+write/write with any mod, no forbidden address. Tests: public 103 OK (7 new FHD120), hd120 13, hd60 11, rowtest 10.
+Pack `experimental/final_update_v4` (`--final4`): hud_redframe (v3 mods + Cinema HUD red-frame clean-up) with Open Gate
+a14w -> a14z, MLV2 `5f8d5b7c…`. Not yet run on the camera as a combined module: README section 7 first-use check.
