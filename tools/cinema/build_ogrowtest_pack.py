@@ -360,12 +360,12 @@ if "--hudpend" in sys.argv[1:]:
 if "--expo" in sys.argv[1:]:
     # Owner 2026-12-23: design D ("micro line") picked for our own shutter / ISO / aperture readout. Private.
     OUT = ROOT / "experimental" / "expo_info"
-    VERSION = "expo-info-e-on-v5"
+    VERSION = "expo-info-f-on-v5"
     BASE = ROOT / "experimental" / "final_update_v5"
     BASE_TAR_SHA = "03abe2cbae3dd8e9b42f07ebbee8a16cd2c7261ccb65d3e59472d71e2d5a956b"
     NAME = "CinemaHUD.mod"
     NEW = ROOT / "src" / "cinema_hud" / "build" / NAME
-    NEW_SHA = "80b82f81a99e49a76b5ca60586b6550f1387d806ca93490dd80ebde9f68190da"     # hud_pendfix + Exposure Info H e
+    NEW_SHA = "be16c29829850e672a4c4342d188e4e1a1c24307e79f79b9a2de9bebb9e959ba"     # hud_pendfix + Exposure Info H f
     SCAN_LOGS = True
     SHIPPED_SHA = "2eda7b20a772aee3442808fbbedeac6db0a537d4ce0b4c4273b584f443245769"  # Cinema HUD in v4/v5
     KEEP = KEEP + ["opengate_hdfront", "opengate_hd60", "opengate_hd", "final_update_v3", "opengate_hd120",
@@ -409,6 +409,15 @@ if "--expo" in sys.argv[1:]:
             " hud_exp_pp). The scan's change check skips address values (types 2, 3, 6) and reads type 5 by its low"
             " byte; a group is muted after 5 changed passes in a row instead of 3; a 'gap <ms>' line marks each return"
             " from a menu, Playback or recording (4 s or more without a scan step).",
+            "Test f (after camera test e, 12-23: record setting found at movie model group 0x0a ids 0x206 / 0x207 /"
+            " 0x200; battery % at 'model/POWER' group 1 id 0x10c, Sony's battery icon's own query): design H's top bar"
+            " over the 60 rows above the 16:9 picture, 12 px grey: 'HD 24P' / '4K 30P' / 'HD 120P' left; 'PP8', a battery"
+            " outline filled to the level and '72%' right. Drawn only while the battery % reads (then it covers Sony's top"
+            " icons); not in Open Gate LV Desqueeze (no rows above the picture). Record setting read with WB every third"
+            " read (hud_exp_rec = size << 16 | rate << 8 | bitrate class), battery every sixth (hud_exp_bat = index << 16"
+            " | %). The battery query builds its one request element the way Sony's icon does (its clone helper +"
+            " ParamList::add; the list's destructor deletes it); 3 more fingerprints (hud_exp_fp 003ffffe = all 21 parts)."
+            " If the list does not take the element: hud_exp_bbad and no more battery reads this ON.",
             "Cinema HUD also has hud_pendfix's clean-up through Sony's 'full redraws pending' count and the"
             " render-paced blink (same code; not camera-tested yet).",
             "Every other entry is v5's own bytes."]

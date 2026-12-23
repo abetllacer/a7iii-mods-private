@@ -52,7 +52,10 @@
 #define EX_SCALE_H   52                /* strip rows needed for layout H */
 #define EX_EV_MAX    6                 /* scale ends: +-6 thirds = +-2.0 EV, the movie-mode limit */
 #define EX_EV_PX     15                /* px per 1/3 EV: 6 x 15 = 90, half the 181 px scale line */
-#define EX_WB_N      3u                /* white balance every 3rd read (about 0.3 s) */
+#define EX_WB_N      3u                /* white balance, picture profile, record setting every 3rd read */
+#define EX_BAT_N     6u                /* battery every 6th read (Sony redraws ~1.7 times/s in standby: ~3.5 s) */
+#define EX_TOP_MIN   44                /* top bar only above a picture that starts this low (16:9 video: row 60) */
+#define BAT_NEED     (MR_NEED | (1u << 14) | (1u << 19) | (1u << 20) | (1u << 21))
 #define MR_NEED      ((1u << 8) | (1u << 16) | (1u << 17) | (1u << 18))   /* getModelInfo + ParamList ctor/dtor/get */
 #define MR_MAX       96u               /* list elements walked at most */
 #define EX_SC_PER_READ 16u             /* scan: groups per read (test c: 6 per read took 2-5 ms; Sony redraws only */
@@ -136,6 +139,18 @@ static const uint8_t MR_FP_CTOR[32] = {
 static const uint8_t MR_FP_DTOR[32] = {
     0x42, 0x68, 0xb0, 0xb5, 0x04, 0x46, 0x13, 0x68, 0x00, 0xaf, 0x01, 0x3b, 0x13, 0x60, 0xab, 0xb9, 0xff, 0xf7, 0x49,
     0xff, 0x25, 0x68, 0x2d, 0xb1, 0x28, 0x46, 0xff, 0xf7, 0xba, 0xff, 0x28, 0x46 };
+/* Battery request element (test f), the calls Sony's battery icon (ACT_IconBattery, viewUnified2 +0x5037d4) makes:
+ * libObj ParamList::add, viewUnified2 +0x1617f4 parameter clone (new 0x14 bytes, then +0x1617cc with (*src)+0x10). */
+static const uint8_t MR_FP_ADD[48] = {
+    0xf0, 0xb5, 0x83, 0xb0, 0x00, 0xaf, 0x04, 0x46, 0x0d, 0x46, 0x7a, 0x60, 0x16, 0x46, 0xca, 0xb1, 0x10, 0x46, 0xff,
+    0xf7, 0x07, 0xf8, 0xa8, 0xb9, 0xa3, 0x68, 0x29, 0x46, 0x07, 0xf1, 0x08, 0x05, 0x18, 0x70, 0x30, 0x46, 0xfe, 0xf7,
+    0xd4, 0xff, 0xe3, 0x68, 0x55, 0xf8, 0x04, 0x0d, 0x19, 0x68 };
+static const uint8_t MR_FP_CLONE[24] = {
+    0xb0, 0xb5, 0x05, 0x46, 0x00, 0xaf, 0x14, 0x20, 0xf6, 0xf7, 0x3e, 0xef, 0x29, 0x69, 0x04, 0x46, 0xff, 0xf7, 0xe2,
+    0xff, 0x20, 0x46, 0xb0, 0xbd };
+static const uint8_t MR_FP_PINT[32] = {
+    0xf8, 0xb5, 0x0e, 0x46, 0x00, 0xaf, 0x01, 0x21, 0x05, 0x4c, 0x05, 0x46, 0xfc, 0xf7, 0x5e, 0xeb, 0x04, 0x4b, 0x7c,
+    0x44, 0x28, 0x46, 0xe3, 0x58, 0x2e, 0x61, 0x08, 0x33, 0x2b, 0x60, 0xf8, 0xbd };
 static const uint8_t MR_FP_GET[48] = {
     0x2d, 0xe9, 0xf0, 0x43, 0x89, 0xb0, 0xdf, 0xf8, 0x0c, 0x81, 0x00, 0xaf, 0x04, 0x46, 0x03, 0x69, 0xf8, 0x44, 0x0e,
     0x46, 0x15, 0x46, 0x1b, 0x78, 0x00, 0x2b, 0x50, 0xd0, 0x83, 0x68, 0x1b, 0x78, 0x00, 0x2b, 0x43, 0xd0, 0x00, 0x21,
@@ -171,6 +186,9 @@ static uint32_t ex_check_fp(void)
     if (fp_match_n(hud_obj_api[9], MR_FP_CTOR, (int)sizeof(MR_FP_CTOR)))    b |= 1u << 16;
     if (fp_match_n(hud_obj_api[10], MR_FP_DTOR, (int)sizeof(MR_FP_DTOR)))   b |= 1u << 17;
     if (fp_match_n(hud_obj_api[11], MR_FP_GET, (int)sizeof(MR_FP_GET)))     b |= 1u << 18;
+    if (fp_match_n(hud_obj_api[12], MR_FP_ADD, (int)sizeof(MR_FP_ADD)))     b |= 1u << 19;
+    if (fp_match_n(hud_vu_api[16], MR_FP_CLONE, (int)sizeof(MR_FP_CLONE)))  b |= 1u << 20;
+    if (fp_match_n(hud_vu_api[17], MR_FP_PINT, (int)sizeof(MR_FP_PINT)))    b |= 1u << 21;
     return b;
 }
 
@@ -181,6 +199,8 @@ typedef const uint32_t *(*mr_find_t)(const void *list, uint32_t id, uint32_t typ
 typedef uint32_t (*mr_gmi_t)(const char *model, int32_t group, void *list, const void *request);
 typedef void *(*mr_inst_t)(void);
 typedef const char *(*mr_name_t)(void *inst);
+typedef void (*mr_add_t)(void *list, uint32_t id, void *param);
+typedef void *(*mr_clone_t)(const void *src);
 
 struct mr_list { uint32_t w[8]; };     /* ParamList is 0x14 bytes (libObj 4.04 ctor); Sony's getters give it 0x18 */
 
@@ -218,6 +238,8 @@ static uint32_t mr_open(struct mr_list *pl, const char *model, uint32_t group)
 static void mr_close(struct mr_list *pl) { ((mr_dtor_t)hud_obj_api[10])(pl); }
 
 static const uint32_t *mr_find(struct mr_list *pl, uint32_t id) { return ((mr_find_t)hud_obj_api[11])(pl, id, 1u); }
+
+static const uint32_t *mr_find_t5(struct mr_list *pl, uint32_t id) { return ((mr_find_t)hud_obj_api[11])(pl, id, 5u); }
 
 /* The list's element array (ParamList +0 -> {begin, end}), -1 when it does not look like one. */
 static int mr_elems(struct mr_list *pl, const uint32_t **beg)
@@ -269,6 +291,64 @@ static void ex_wb_read(volatile struct hud_state *s, int first)
     if (pp < -1 || pp > 0x7fff) pp = 0x7fff;
     ex_log1(s, first || pp != s->ex_pp, "hud_exp_pp", (uint32_t)pp);
     s->ex_pp = (int16_t)pp;
+    /* Record setting: movie model group 0x0a (camera test e, 12-23): id 0x206 image size (0 HD, 4 4K), id 0x207 frame
+     * rate (0 60p, 2 30p, 3 24p, 4 120p; Sony's own code tests 0x206 == 4 || 0x207 == 4 and 0x206 == 4 && 0x207 == 2),
+     * id 0x200 bitrate class (0x0a 50M, 0x0e 100M; logged only). */
+    const char *mm = mr_model(s, 1u);
+    uint32_t rec = 0xffffffffu;
+    if (mm && mr_open(&pl, mm, 0x0au)) {
+        const uint32_t *a = mr_find(&pl, 0x206u), *f = mr_find(&pl, 0x207u), *q = mr_find(&pl, 0x200u);
+        if (a && f) rec = ((a[4] & 0xffu) << 16) | ((f[4] & 0xffu) << 8) | (q ? (q[4] & 0xffu) : 0xffu);
+    }
+    if (mm) mr_close(&pl);
+    ex_log1(s, first || rec != s->ex_rec, "hud_exp_rec", rec);
+    s->ex_rec = rec;
+}
+
+/* Battery % the way Sony's battery icon reads it (ACT_IconBattery, viewUnified2 +0x5037d4..0x503a80):
+ *   "model/POWER" group 0, no request list: id 0x100 == 2, ids 0x102 / 0x104 (bytes) non-zero, id 0x105 = battery
+ *   index; then group 1 with a request list {0x107 = index}: id 0x108 == 1, id 0x10b == 2, id 0x10c = percent (its
+ *   icon routine +0x503738 steps at 20 / 40-50 / 60-80 %). The request element is made the way Sony makes it (its
+ *   clone helper allocates it, ParamList::add hands it to the list, the list's destructor deletes it). If the list
+ *   does not take it, it is not ours to free: no more battery reads this ON, so at most one 20-byte element leaks. */
+static void ex_bat_read(volatile struct hud_state *s, int first)
+{
+    if ((s->ex_fp & BAT_NEED) != BAT_NEED || s->ex_bat_bad) return;
+    const char *pw = (const char *)(uintptr_t)hud_vu_api[14];
+    struct mr_list l0, req, out;
+    int32_t idx = -1, pct = -1;
+    if (mr_open(&l0, pw, 0u)) {
+        const uint32_t *src = mr_find(&l0, 0x100u), *b2 = mr_find_t5(&l0, 0x102u), *b4 = mr_find_t5(&l0, 0x104u);
+        const uint32_t *ix = mr_find(&l0, 0x105u);
+        if (src && src[4] == 2u && b2 && (b2[4] & 0xffu) && b4 && (b4[4] & 0xffu) && ix && ix[4] >= 1u && ix[4] <= 4u)
+            idx = (int32_t)ix[4];
+    }
+    mr_close(&l0);
+    if (idx > 0) {
+        for (volatile int i = 0; i < 8; i++) req.w[i] = 0u;
+        ((mr_ctor_t)hud_obj_api[9])(&req, 0u);
+        uint32_t tmpl[5] = { 0u, 0u, 0u, 0u, (uint32_t)idx };   /* the clone reads only +0x10 */
+        void *el = ((mr_clone_t)hud_vu_api[16])(tmpl);
+        if (el) {
+            ((mr_add_t)hud_obj_api[12])(&req, 0x107u, el);
+            if (mr_find(&req, 0x107u) != (const uint32_t *)el) {
+                s->ex_bat_bad = 1u;
+                cs_log(HUD_LOG, "hud_exp_bbad", (uint32_t)idx);
+            } else {
+                for (volatile int i = 0; i < 8; i++) out.w[i] = 0u;
+                ((mr_ctor_t)hud_obj_api[9])(&out, 0u);
+                if (((mr_gmi_t)hud_vu_api[8])(pw, 1, &out, &req) & 0xffu) {
+                    const uint32_t *v = mr_find(&out, 0x108u), *k = mr_find(&out, 0x10bu), *p = mr_find(&out, 0x10cu);
+                    if (v && v[4] == 1u && k && k[4] == 2u && p && p[4] <= 100u) pct = (int32_t)p[4];
+                }
+                mr_close(&out);
+            }
+        }
+        mr_close(&req);
+    }
+    uint32_t lv = ((uint32_t)(idx < 0 ? 0xffff : idx) << 16) | ((uint32_t)pct & 0xffffu);
+    ex_log1(s, first || pct != s->ex_bat, "hud_exp_bat", lv);
+    s->ex_bat = (int16_t)pct;
 }
 
 /* ---- settings scan (diagnostic) ---- */
@@ -491,6 +571,7 @@ static void ex_read(volatile struct hud_state *s)
     s->ex_ap[0] = v[4]; s->ex_ap[1] = v[5]; s->ex_ap[2] = v[6];
     s->ex_ev = v[7]; s->ex_ev_step = v[8];
     if (n % EX_WB_N == 0u) ex_wb_read(s, first);
+    if (n % EX_BAT_N == 0u) ex_bat_read(s, first);
     ex_scan_step(s);
 }
 
@@ -580,6 +661,26 @@ static char *ex_fmt_wb(char *p, int32_t mode, uint32_t t)
     return ex_put(p, "WB--");
 }
 
+/* "PP OFF", "PP1".."PP10", "PP--" for any other value. */
+static char *ex_fmt_pp(char *p, int32_t pp)
+{
+    if (pp == 0) return ex_put(p, "PP OFF");
+    if (pp < 1 || pp > 10) return ex_put(p, "PP--");
+    p = ex_put(p, "PP");
+    return ex_num(p, (uint32_t)pp);
+}
+
+/* "HD 24P", "4K 30P", "HD 120P" from ex_rec; "--" for a value not seen on the camera. */
+static char *ex_fmt_rec(char *p, uint32_t rec)
+{
+    static const char FR[5][5] = { "60P", "60I", "30P", "24P", "120P" };   /* chars, not pointers: no relocation */
+    uint32_t a = (rec >> 16) & 0xffu, f = (rec >> 8) & 0xffu;
+    *p++ = a == 0u ? 'H' : a == 4u ? '4' : '-';
+    *p++ = a == 0u ? 'D' : a == 4u ? 'K' : '-';
+    *p++ = ' ';
+    return ex_put(p, f < 5u ? FR[f] : "--");
+}
+
 static int ex_wb_on(volatile const struct hud_state *s)
 {
     return (s->ex_fp & MR_NEED) == MR_NEED && (s->ex_fp & (1u << 12)) && s->ex_wb_mode >= 0;
@@ -609,10 +710,10 @@ static int ex_idx(char c)
     return -1;
 }
 
-/* Font: big = 0 -> 14 px (EXF14_*), 1 -> 16 px (EXF16_*). */
+/* Font: big = 0 -> 14 px (EXF14_*), 1 -> 16 px (EXF16_*), 2 -> 12 px (EXF12_*, the top bar). */
 static int ex_text_w(const char *t, int big)
 {
-    const uint8_t *adv = big ? EXF16_ADV : EXF14_ADV;
+    const uint8_t *adv = big == 2 ? EXF12_ADV : big ? EXF16_ADV : EXF14_ADV;
     int w = 0, last = 0;
     for (; *t; t++) { int i = ex_idx(*t); if (i >= 0) { last = adv[i]; w += last; } }
     return last && w > 3 ? w - 3 : w;                       /* the last glyph's trailing gap is about 3 px */
@@ -622,9 +723,9 @@ static int ex_text_w(const char *t, int big)
 static int ex_draw_text(void *canvas, int x, int y, const char *t, int big,
                         const hud_gpu_color_t *fg, const hud_gpu_color_t *dot)
 {
-    const uint8_t *adv = big ? EXF16_ADV : EXF14_ADV;
-    const uint16_t *off = big ? EXF16_OFF : EXF14_OFF;
-    const int8_t *rect = big ? EXF16_RECT : EXF14_RECT;
+    const uint8_t *adv = big == 2 ? EXF12_ADV : big ? EXF16_ADV : EXF14_ADV;
+    const uint16_t *off = big == 2 ? EXF12_OFF : big ? EXF16_OFF : EXF14_OFF;
+    const int8_t *rect = big == 2 ? EXF12_RECT : big ? EXF16_RECT : EXF14_RECT;
     int n = 0;
     for (; *t; t++) {
         int i = ex_idx(*t);
@@ -696,6 +797,39 @@ static int ex_draw_scale(void *canvas, volatile const struct hud_state *s, int y
     return n;
 }
 
+/* Design H top bar over the rows above the picture (16:9 video: rows 0..59), 12 px grey: "HD 24P" left; "PP8", a
+ * battery outline filled to the level and "72%" right. Drawn only while the battery % reads (ex_bat >= 0): the bar
+ * covers Sony's own top icons, its battery icon included. */
+static int ex_top_on(volatile const struct hud_state *s)
+{
+    return s->ex_bat >= 0 && cg_pic_y((int)s->og) >= EX_TOP_MIN;
+}
+
+static int ex_draw_top(void *canvas, volatile const struct hud_state *s)
+{
+    char l[16], r[12], q[8];
+    int py = cg_pic_y((int)s->og), y = (py - 12) / 2 + 2, n = 1;
+    gpu_fill_rect(canvas, 0, 0, CD_W, py, &EX_BLACK);
+    *ex_fmt_rec(l, s->ex_rec) = 0;
+    n += ex_draw_text(canvas, 16, y, l, 2, &EX_GREY, &EX_DIM);
+    *ex_put(ex_num(q, (uint32_t)s->ex_bat), "%") = 0;
+    int xq = CD_W - 16 - ex_text_w(q, 2), xb = xq - 6 - 24;
+    n += ex_draw_text(canvas, xq, y, q, 2, &EX_GREY, &EX_DIM);
+    gpu_fill_rect(canvas, xb, y, 22, 1, &EX_GREY);              /* battery outline 22 x 11 with its nub */
+    gpu_fill_rect(canvas, xb, y + 10, 22, 1, &EX_GREY);
+    gpu_fill_rect(canvas, xb, y, 1, 11, &EX_GREY);
+    gpu_fill_rect(canvas, xb + 21, y, 1, 11, &EX_GREY);
+    gpu_fill_rect(canvas, xb + 22, y + 3, 2, 5, &EX_GREY);
+    int lv = (18 * (int)s->ex_bat + 50) / 100;
+    gpu_fill_rect(canvas, xb + 2, y + 2, lv < 1 ? 1 : lv, 7, &EX_GREY);
+    n += 6;
+    if (s->ex_pp >= 0) {
+        *ex_fmt_pp(r, s->ex_pp) = 0;
+        n += ex_draw_text(canvas, xb - 22 - ex_text_w(r, 2), y, r, 2, &EX_GREY, &EX_DIM);
+    }
+    return n;
+}
+
 static void ex_draw(void *canvas, volatile struct hud_state *s)
 {
     uint32_t t0 = cs_now_ms();
@@ -708,6 +842,7 @@ static void ex_draw(void *canvas, volatile struct hud_state *s)
         ex_build(s, line);
         n += ex_draw_text(canvas, CD_W / 2 - ex_text_w(line, 0) / 2, y0 + (h - 14) / 2, line, 0, &EX_WHITE, &EX_GREY);
     }
+    if (ex_top_on(s)) n += ex_draw_top(canvas, s);
     uint32_t ms = cs_now_ms() - t0;
     s->ex_rects = (uint16_t)n;
     if (ms > s->ex_max_ms) s->ex_max_ms = (uint16_t)(ms > 0xffffu ? 0xffffu : ms);

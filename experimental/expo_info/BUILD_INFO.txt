@@ -6,14 +6,15 @@ White balance drawn: right of ISO in layout H, at the end of the micro line ('AW
 Settings scan (logged only): 217 groups of 6 models that Sony's own code reads (fixed list, src/cinema_hud/expo_scan_slots.h), 6 groups per read when not recording, a pass every ~4 s; a group is written when first seen and when it changes (at most 12 times per group per ON; a group that changes on 3 passes in a row is muted after one 'zz' line) to /tmp_bt/mods/cinema_sc0..15.log (~15 kB each). Runs only if Sony's get() returns an element of the list's own array (hud_sc_walk 0001xxxx). Purpose: find which values follow Picture Profile, Record Setting and battery for the top bar (test d).
 Test d (after camera test c, 12-23: WB labels confirmed, PP found at 'model/CAMERA' 0x4a id 0x275): picture profile drawn at the strip's top-left in layout H ('PP10', 'PP OFF'; 14 px) and after WB on the micro line, read with WB every third read (hud_exp_pp). Scan 16 groups per read (6 ms budget) instead of 6: Sony redraws only ~1.7 times/s in movie standby, so test c's pass took ~22 s; now ~9 s. Pass lines carry the movie model name and time.
 Test e (after camera test d, 12-23: PP read right, but design H puts it in the top bar; the scan muted the record-quality group 0x6f because of heap addresses): PP no longer drawn (still read and logged, hud_exp_pp). The scan's change check skips address values (types 2, 3, 6) and reads type 5 by its low byte; a group is muted after 5 changed passes in a row instead of 3; a 'gap <ms>' line marks each return from a menu, Playback or recording (4 s or more without a scan step).
+Test f (after camera test e, 12-23: record setting found at movie model group 0x0a ids 0x206 / 0x207 / 0x200; battery % at 'model/POWER' group 1 id 0x10c, Sony's battery icon's own query): design H's top bar over the 60 rows above the 16:9 picture, 12 px grey: 'HD 24P' / '4K 30P' / 'HD 120P' left; 'PP8', a battery outline filled to the level and '72%' right. Drawn only while the battery % reads (then it covers Sony's top icons); not in Open Gate LV Desqueeze (no rows above the picture). Record setting read with WB every third read (hud_exp_rec = size << 16 | rate << 8 | bitrate class), battery every sixth (hud_exp_bat = index << 16 | %). The battery query builds its one request element the way Sony's icon does (its clone helper + ParamList::add; the list's destructor deletes it); 3 more fingerprints (hud_exp_fp 003ffffe = all 21 parts). If the list does not take the element: hud_exp_bbad and no more battery reads this ON.
 Cinema HUD also has hud_pendfix's clean-up through Sony's 'full redraws pending' count and the render-paced blink (same code; not camera-tested yet).
 Every other entry is v5's own bytes.
 base: experimental/final_update_v5/MLV2.TAR 03abe2cbae3dd8e9b42f07ebbee8a16cd2c7261ccb65d3e59472d71e2d5a956b
-MLV2.TAR  419840 B  ff86aae906a73412f771c2744124ecdb3b0efb801a3b104d843de011ea285e1e
-libJit.so 17116 B  84f48ffa22b74ee980c4f6c747ae9b1bd1867d3da955ef916bc56259dde2ce08
+MLV2.TAR  419840 B  bc7fe88a64db0983bd53db3c1e488095a81bae61d14e42da464e35197366cc2f
+libJit.so 17116 B  0a3e58aa367f997b7784a3ae64568dfb6d0913a9de401b14829f5cc73b05bea6
 mods: 12
   Pro422Advanced.mod     Pro 422 Advanced          6220 B  39aac775fcbbf110  hooks []
-  CinemaHUD.mod          Cinema HUD               22260 B  80b82f81a99e49a7  hooks []
+  CinemaHUD.mod          Cinema HUD               25872 B  be16c29829850e67  hooks []
   Face120p.mod           Face Track 120p           2848 B  9af3f91dc91a818c  hooks []
   FilmSims3D.mod         Film Sims 3D            158844 B  f7e604d12a7a22e1  hooks ['0x06b23f9c']
   RecipeLab.mod          Recipe Lab               10348 B  9896e093e3cd3047  hooks ['0x06b23f88']

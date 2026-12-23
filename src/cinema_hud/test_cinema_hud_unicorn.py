@@ -90,6 +90,9 @@ EX_FN = {
     9: (LIVE_VU + 0x3de0d0, "b0b500af0c4d0d4c7d447c442b6813f0010f0ed128467bf56eee50b1284681f5"),
     10: (LIVE_VU + 0x3de2c8, "b0b5054600af074c16f786fb28467c44fff7e2ff10b104487844b0bd034be058b0bd"),
     11: (LIVE_VU + 0x3de328, "90b583b000af0446381d7cf532e97ff5c2ea78b1381d002111f7b0f910b32046fff7d6fff0b92046fff7a6ff40b10f4c"),
+    # battery request element (test f): parameter clone (new + ctor from (*src)+0x10) and the integer ctor
+    20: (LIVE_VU + 0x1617f4, "b0b5054600af1420f6f73eef29690446fff7e2ff2046b0bd"),
+    21: (LIVE_VU + 0x1617cc, "f8b50e4600af0121054c0546fcf75eeb044b7c442846e3582e6108332b60f8bd"),
 }
 # model names in viewUnified2 .rodata (data words, no Thumb bit) and libObj ParamList ctor / dtor / get
 EX_STR = {12: (LIVE_VU + 0x63fc55, b"@M00B\0"), 13: (LIVE_VU + 0x641a1d, b"@M007\0"),
@@ -98,6 +101,7 @@ MR_OBJ = {
     16: (LIVE_OBJ + 0x863aaa, "2de9f041044600af0c200e469cf4cee74ff000080546fff76cf9256004209cf4"),
     17: (LIVE_OBJ + 0x862e4c, "4268b0b50446136800af013b1360abb9fff749ff25682db12846fff7baff2846"),
     18: (LIVE_OBJ + 0x863894, "2de9f04389b0dff80c8100af04460369f8440e4615461b78002b50d083681b78002b43d000213846a5f4c0f138463146"),
+    19: (LIVE_OBJ + 0x863c02, "f0b583b000af04460d467a601646cab11046fff707f8a8b9a368294607f1080518703046fef7d4ffe36855f8040d1968"),
 }
 HEAP_VA, INST_VA, NAME_VA = 0x56000000, 0x56ff0000, 0x56ff1000   # Sony heap stand-in, model-tree instance, names
 SLOT_KINDS = "BMS7PC"
@@ -109,7 +113,7 @@ def _load_expo_fonts():
     t = (HERE / "expo_font.h").read_text()
     chars = re.search(r'EXF_CHARS\[EXF_N \+ 1\] = "((?:[^"\\]|\\.)*)"', t).group(1).replace('\\"', '"')
     fonts = {}
-    for cap in (14, 16):
+    for cap in (12, 14, 16):
         adv = [int(x) for x in re.search(rf"EXF{cap}_ADV\[EXF_N\] = \{{([^}}]*)\}}", t).group(1).split(",")]
         off = [int(x) for x in re.search(rf"EXF{cap}_OFF\[EXF_N \+ 1\] = \{{([^}}]*)\}}", t).group(1).split(",")]
         body = re.sub(r"/\*.*?\*/", "", re.search(rf"EXF{cap}_RECT\[\] = \{{(.*?)\}};", t, re.S).group(1), flags=re.S)
@@ -149,17 +153,17 @@ def ex_text(x, y, t, cap, col, dot=EX_GREY):
     return out
 
 
-def expo_rects(line, y0, ev=None, wb=None):
+def expo_rects(line, y0, ev=None, wb=None, top=None, py=60):
     """The strip exactly as cinema_expo.inc.h draws it. line = the micro line ("A  *  B  *  C[  *  D]"); a strip of 52+
     rows gets layout H (EV scale) from the same values, a shorter one the micro line itself. ev = EV steps for the
     marker (default: from the line's last value). wb = white balance label (right of ISO / end of the micro line).
-    Picture profile is read but not drawn (test e: it belongs in design H's top bar)."""
+    top = (record label, PP label or None, battery %): design H's top bar over rows 0..py-1, drawn last (test f)."""
     h = 480 - y0
     out = [("rect", EX_BLACK, (0, y0, 640, h))]
     if h < 52:
         if wb:
             line = line + "  *  " + wb
-        return out + ex_text(320 - ex_w(line, 14) // 2, y0 + (h - 14) // 2, line, 14, EX_WHITE)
+        return expo_top(out + ex_text(320 - ex_w(line, 14) // 2, y0 + (h - 14) // 2, line, 14, EX_WHITE), top, py)
     parts = line.split("  *  ")
     sh, ir, iso = parts[:3]
     lbl = parts[3] if len(parts) > 3 else None
@@ -186,6 +190,23 @@ def expo_rects(line, y0, ev=None, wb=None):
         mx = cx + 15 * max(-6, min(6, e))
         out += [("rect", EX_AMBER, (mx - i, ly + 8 + i, 2 * i + 1, 1)) for i in range(5)]
         out += ex_text(mx - ex_w(lbl, 14) // 2, y0 + b + 4, lbl, 14, EX_AMBER, EX_AMBER)
+    return expo_top(out, top, py)
+
+
+def expo_top(out, top, py):
+    if not top:
+        return out
+    left, pp, pct = top
+    y = (py - 12) // 2 + 2
+    out = out + [("rect", EX_BLACK, (0, 0, 640, py))] + ex_text(16, y, left, 12, EX_GREY, EX_DIM)
+    q = f"{pct}%"
+    xq = 640 - 16 - ex_w(q, 12)
+    xb = xq - 30
+    out += ex_text(xq, y, q, 12, EX_GREY, EX_DIM)
+    out += [("rect", EX_GREY, r) for r in ((xb, y, 22, 1), (xb, y + 10, 22, 1), (xb, y, 1, 11), (xb + 21, y, 1, 11),
+                                           (xb + 22, y + 3, 2, 5), (xb + 2, y + 2, max(1, (18 * pct + 50) // 100), 7))]
+    if pp:
+        out += ex_text(xb - 22 - ex_w(pp, 12), y, pp, 12, EX_GREY, EX_DIM)
     return out
 
 
@@ -293,7 +314,7 @@ class Cam:
         uc.mem_map(PEND_BYTE & ~0xfff, 0x1000, UC_PROT_READ | UC_PROT_WRITE)   # libObj .bss page of the count
         for pg, sz in ((0x2cc000, 0x2000), (0x2dc000, 0x1000), (0x2e6000, 0x1000), (0x456000, 0x1000),
                        (0x2db000, 0x1000), (0x3de000, 0x1000), (0x63f000, 0x1000), (0x641000, 0x1000),
-                       (0x652000, 0x1000)):
+                       (0x652000, 0x1000), (0x161000, 0x1000)):
             uc.mem_map(LIVE_VU + pg, sz, UC_PROT_READ | UC_PROT_EXEC)   # Exposure Info getters
 
         uc.mem_map(HEAP_VA, 0x1000000, UC_PROT_READ | UC_PROT_WRITE)   # Sony's heap: lists, elements, names
@@ -311,6 +332,11 @@ class Cam:
         self.ex = {"ss": 1, "ssd": 50, "iso_code": 0x2e, "ap": (280, 180, 2200), "ap_ok": 1, "ev": 1, "evs": 3}
         # Sony's settings model: (model name, group) -> [(id, type, value)]; absent = getModelInfo returns false
         self.model = {}
+        self.model_req = {}       # (model, group, request value of id 0x107) -> entries: Sony's battery query
+        self.el_live = set()      # request elements made by the clone helper and not yet deleted by a list
+        self.el_owner = {}        # element -> the list that took it
+        self.add_calls = []       # (id, element) of every ParamList::add
+        self.add_refuse = False   # ParamList::add keeps the element out of the list
         self.movie_name, self.still_name = "@M0D4", "@M00F"
         self.gmi_calls = []       # (model, group) of every getModelInfo call
         self.pl_live = []         # lists constructed and not yet destructed
@@ -392,10 +418,17 @@ class Cam:
         elif i == 8:     # CmnViewModelIfWrapper::getModelInfo(model, group, ParamList *, request)
             name = self._cstr(r0)
             grp, pl, req = (uc.reg_read(x) for x in (UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3))
-            assert req == 0, "always without a request list, as the Sony call sites it copies"
             assert pl in self.pl_live, "only on a list the mod constructed"
+            if req:              # only Sony's battery query: "model/POWER" 1 with {0x107 = battery index}
+                assert (name, grp) == ("model/POWER", 1), (name, grp)
+                assert req in self.pl_live and req != pl
+                cont = self._rd32(req)
+                els = [self._rd32(q) for q in range(self._rd32(cont), self._rd32(cont + 4), 4)]
+                assert len(els) == 1 and self._rd32(els[0] + 8) == 0x107 and self._rd32(els[0] + 4) == 1, els
+                ents = self.model_req.get((name, grp, self._rd32(els[0] + 0x10)))
+            else:
+                ents = self.model.get((name, grp))
             self.gmi_calls.append((name, grp))
-            ents = self.model.get((name, grp))
             ret = 0
             if ents is not None:
                 arr = self._alloc(4 * max(1, len(ents)))
@@ -409,6 +442,14 @@ class Cam:
                 self._wr32(cont + 4, arr + 4 * len(ents))
                 self._wr32(cont + 8, arr + 4 * len(ents))
                 ret = 1
+        elif i == 20:    # parameter clone: a new integer element from (*src)+0x10
+            val = self._rd32(r0 + 0x10)
+            ret = self._alloc(0x14)
+            for off, v in ((0, 0x0bad0002), (4, 1), (8, 0), (0x10, val)):
+                self._wr32(ret + off, v)
+            self.el_live.add(ret)
+        elif i == 21:
+            raise AssertionError("the integer ctor is fingerprinted only, never called by the mod")
         elif i == 9: ret = INST_VA
         elif i in (10, 11):
             assert r0 == INST_VA, "a member call on getInstance()'s object"
@@ -444,10 +485,29 @@ class Cam:
                 self._wr32(r0 + 4 * k, self._alloc(4))
             self.pl_live.append(r0)
             ret = r0
-        elif i == 17:    # ParamList::~ParamList()
+        elif i == 17:    # ParamList::~ParamList(): deletes the elements it took
             assert r0 in self.pl_live, "destructs only what it constructed"
             self.pl_live.remove(r0)
+            for el, owner in list(self.el_owner.items()):
+                if owner == r0:
+                    self.el_live.discard(el)
+                    del self.el_owner[el]
             ret = r0
+        elif i == 19:    # ParamList::add(id, ParamBase *)
+            assert r0 in self.pl_live and r2 in self.el_live and r2 not in self.el_owner
+            self.add_calls.append((r1, r2))
+            ret = 0
+            if not self.add_refuse:
+                self._wr32(r2 + 8, r1)
+                cont = self._rd32(r0)
+                old = [self._rd32(q) for q in range(self._rd32(cont), self._rd32(cont + 4), 4)]
+                arr = self._alloc(4 * (len(old) + 1))
+                for k, el in enumerate(old + [r2]):
+                    self._wr32(arr + 4 * k, el)
+                self._wr32(cont, arr)
+                self._wr32(cont + 4, arr + 4 * (len(old) + 1))
+                self._wr32(cont + 8, arr + 4 * (len(old) + 1))
+                self.el_owner[r2] = r0
         else:            # ParamList::get(id, type) const: the last element with that id and type
             assert r0 in self.pl_live
             cont = self._rd32(r0)
@@ -686,15 +746,15 @@ class TestCinemaHudGpu(unittest.TestCase):
         self.assertEqual(c.name, "Cinema HUD")
         self.assertEqual(c.nh, 0)  # zero .text hooks!
         self.assertTrue(c.flags & 8, "auto-on: the loader switches it ON when the pack loads")
-        self.assertEqual(len(c.relocs), 28)
+        self.assertEqual(len(c.relocs), 31)
         libs = [lib for _, lib, _ in c.relocs]
-        self.assertEqual(libs.count("viewUnified2.so"), 16)
+        self.assertEqual(libs.count("viewUnified2.so"), 18)
         olds = [old for _, _, old in c.relocs]
         for a, _ in EX_FN.values():
             self.assertIn((a - LIVE_VU + REF_VU) | 1, olds, f"getter {a - LIVE_VU:#x}")
         for a, _ in EX_STR.values():
             self.assertIn(a - LIVE_VU + REF_VU, olds, f"model name {a - LIVE_VU:#x} (data: no Thumb bit)")
-        self.assertEqual(libs.count("libObj.so"), 12)
+        self.assertEqual(libs.count("libObj.so"), 13)
         for a, _ in MR_OBJ.values():
             self.assertIn((a - LIVE_OBJ + REF_OBJ) | 1, olds, f"ParamList {a - LIVE_OBJ:#x}")
         self.assertIn(0x068a1321, [old for _, _, old in c.relocs], "full-redraw request")
@@ -1452,7 +1512,7 @@ class TestExposureInfo(unittest.TestCase):
 
     def test_30_default_off_reads_nothing(self):
         c = self.on(cfg=(0, 0, 0, 0))
-        self.assertTrue(any("hud_exp_fp 0007fffe" in x for x in c.log), c.log)
+        self.assertTrue(any("hud_exp_fp 003ffffe" in x for x in c.log), c.log)
         self.assertEqual(self.draw(c), [])
         self.assertEqual(sum(c.ex_calls.values()), 0, "Exposure Info off: Sony's getters are never called")
 
@@ -1463,9 +1523,11 @@ class TestExposureInfo(unittest.TestCase):
         self.assertEqual(c.gfx_events[1], ("begin", 0))
         self.assertEqual(c.gfx_events[-1], ("end",))
         self.assertTrue(all(c.ex_calls[i] == 1 for i in range(1, 8)), c.ex_calls)
-        self.assertEqual((c.ex_calls[8], c.ex_calls[16], c.ex_calls[17]), (2, 2, 2), "WB + PP queries, lists freed")
-        self.assertEqual((c.ex_calls[9], c.ex_calls[10], c.ex_calls[11]), (0, 0, 0), "no scan: layout not checked")
-        self.assertEqual(c.gmi_calls, [("@M00B", 0x13), ("model/CAMERA", 0x4a)])
+        self.assertEqual((c.ex_calls[8], c.ex_calls[16], c.ex_calls[17]), (4, 4, 4),
+                         "WB, PP, record setting, battery queries; lists freed")
+        self.assertEqual((c.ex_calls[9], c.ex_calls[10], c.ex_calls[11]), (1, 1, 0),
+                         "record setting: movie model name only (no scan, still model not asked)")
+        self.assertEqual(c.gmi_calls, [("@M00B", 0x13), ("model/CAMERA", 0x4a), ("@M0D4", 0x0a), ("model/POWER", 0)])
         self.assertIn("hud_exp_pp ffffffff", c.log, "group absent: PP not read")
         self.assertEqual(c.pl_live, [])
         for tag, val in (("hud_exp_ss", 0x00010032), ("hud_exp_iso", 0x002e0320), ("hud_exp_ap", 0x011800b4),
@@ -1503,14 +1565,14 @@ class TestExposureInfo(unittest.TestCase):
 
     def test_33_fingerprints_fail_closed(self):
         c = self.on(ex_bad=(1,))
-        self.assertTrue(any("hud_exp_fp 0007fffc" in x for x in c.log), c.log)
+        self.assertTrue(any("hud_exp_fp 003ffffc" in x for x in c.log), c.log)
         self.assertEqual(self.draw(c), [], "shutter getter not 4.04: no strip at all")
         self.assertEqual(sum(c.ex_calls.values()), 0)
         c = self.on(ex_bad=(5, 6))
         self.assertEqual(self.draw(c), expo_rects("1/50  *  F--  *  ISO 800", 420), "no aperture, no EV marker")
         self.assertEqual((c.ex_calls[5], c.ex_calls[6], c.ex_calls[7]), (0, 0, 1))
         c = self.on(ex_bad=(8, 10, 14))
-        self.assertTrue(any("hud_exp_fp 0007bafe" in x for x in c.log), c.log)
+        self.assertTrue(any("hud_exp_fp 003fbafe" in x for x in c.log), c.log)
         c.model[("@M00B", 0x13)] = [(0x138, 1, 1), (0x141, 1, 52)]
         self.assertEqual(self.draw(c), expo_rects(self.LINE, 420), "no model reader: the strip without WB")
         self.assertEqual((c.ex_calls[8], c.ex_calls[16]), (0, 0), "getModelInfo / ParamList never called")
@@ -1580,15 +1642,16 @@ class TestExposureInfo(unittest.TestCase):
         self.assertIn("hud_exp_ss 00010064", c.log)
         self.assertEqual(sum(1 for x in c.log if x.startswith(("hud_exp_iso", "hud_exp_ev"))), 2,
                          "a shutter change logs only the shutter")
-        tags = ("hud_exp_ss ", "hud_exp_iso ", "hud_exp_ap ", "hud_exp_ap3 ", "hud_exp_ev ", "hud_exp_wb ", "hud_exp_pp ")
+        tags = ("hud_exp_ss ", "hud_exp_iso ", "hud_exp_ap ", "hud_exp_ap3 ", "hud_exp_ev ", "hud_exp_wb ", "hud_exp_pp ",
+                "hud_exp_rec ", "hud_exp_bat ")
         before = sum(1 for x in c.log if x.startswith(tags))
-        self.assertEqual(before, 8, "first read: 5 values + WB + PP, then 1 line for the shutter change")
+        self.assertEqual(before, 10, "first read: 5 values + WB + PP + record + battery, then 1 line for the shutter")
         for k in range(450):                      # the value log stops at 400 lines per ON
             c.ex["ssd"] = 200 + k
             self.draw(c, dt=120)
-        self.assertEqual(sum(1 for x in c.log if x.startswith(tags)), 400, "values + WB + PP share 400 lines")
-        self.assertIn("hud_exp_ss 0001024f", c.log, "392 more shutter changes fit (1/200 .. 1/591)")
-        self.assertNotIn("hud_exp_ss 00010250", c.log)
+        self.assertEqual(sum(1 for x in c.log if x.startswith(tags)), 400, "all value lines share 400")
+        self.assertIn("hud_exp_ss 0001024d", c.log, "390 more shutter changes fit (1/200 .. 1/589)")
+        self.assertNotIn("hud_exp_ss 0001024e", c.log)
 
     def test_38_red_frame_stays_on_top(self):
         c = self.on(cfg=(2, 0, 0, 0, 1))
@@ -1680,13 +1743,13 @@ class TestExposureInfo(unittest.TestCase):
             got = self.draw(c, dt=110)
         self.assertEqual(got, expo_rects(self.LINE, 420))
         self.assertIn("hud_exp_pp 00000008", c.log)
-        self.assertEqual(set(c.gmi_calls), {("model/CAMERA", 0x4a)})
+        self.assertEqual(set(c.gmi_calls), {("model/CAMERA", 0x4a), ("@M0D4", 0x0a), ("model/POWER", 0)})
         self.assertEqual(c.fs.get("/tmp_bt/mods/cinema_sc0.log"), None, "no scan: the layout check needs WB")
         c = self.on(ex_bad=(10, 13))                       # movie name getter / "@M007" not 4.04: those groups skipped
         c.model[("@M00B", 0x13)] = self.WB
         for _ in range(40):
             self.draw(c, dt=110)
-        self.assertIn("== on fp 0007dbfe movie - still @M00F", c.scan_text())
+        self.assertIn("== on fp 003fdbfe movie - still @M00F", c.scan_text())
         self.assertEqual(c.ex_calls[10], 0)
         self.assertFalse([m for m, g in c.gmi_calls if m in ("@M0D4", "@M007")])
         self.assertTrue([m for m, g in c.gmi_calls if m == "@M00F"])
@@ -1707,7 +1770,7 @@ class TestExposureInfo(unittest.TestCase):
             self.draw(c, dt=110)
         self.assertIn("hud_sc_walk 00010002", c.log, "Sony's get() returned an element of the walked array")
         lines = c.scan_text().splitlines()
-        self.assertEqual(lines[0], "== on fp 0007fffe movie @M0D4 still @M00F")
+        self.assertEqual(lines[0], "== on fp 003ffffe movie @M0D4 still @M00F")
         hdr = [x for x in lines if " ok" in x]
         self.assertEqual(len(hdr), 217, "every group written once")
         kinds = {"B": "@M00B", "M": "@M0D4", "S": "@M00F", "7": "@M007", "P": "model/POWER", "C": "model/CAMERA"}
@@ -1723,7 +1786,7 @@ class TestExposureInfo(unittest.TestCase):
         self.assertTrue(any(x.startswith("pass 0000 ms 0000 dumped 00d9 movie @M0D4 t") for x in lines), lines[-3:])
         order = [SLOT_KINDS[e >> 8] for e in SCAN_SLOTS]
         self.assertEqual("".join(dict.fromkeys(order)), "MS7PBC", "movie, still, power models first")
-        allowed = {(kinds[SLOT_KINDS[e >> 8]], e & 0xff) for e in SCAN_SLOTS}
+        allowed = {(kinds[SLOT_KINDS[e >> 8]], e & 0xff) for e in SCAN_SLOTS} | {("model/POWER", 0), ("model/POWER", 1)}
         self.assertTrue(set(c.gmi_calls) <= allowed, set(c.gmi_calls) - allowed)
         self.assertEqual(c.pl_live, [], "every list destructed")
         self.assertEqual(c.ex_calls[16], c.ex_calls[17])
@@ -1803,7 +1866,7 @@ class TestExposureInfo(unittest.TestCase):
         self.assertIn("hud_sc_walk 00020002", c.log)
         self.assertEqual(c.scan_text(), "")
         self.assertEqual(got, expo_rects(self.LINE, 420, wb="AWB"), "WB itself still reads through get()")
-        self.assertEqual(set(c.gmi_calls), {("@M00B", 0x13), ("model/CAMERA", 0x4a)})
+        self.assertEqual(set(c.gmi_calls), {("@M00B", 0x13), ("model/CAMERA", 0x4a), ("@M0D4", 0x0a), ("model/POWER", 0)})
 
 
     def test_47_picture_profile_read_not_drawn(self):
@@ -1881,6 +1944,149 @@ class TestExposureInfo(unittest.TestCase):
         for _ in range(5):
             self.draw(c, dt=110)
         self.assertEqual(len([x for x in c.scan_text().splitlines() if x.startswith("gap ")]), 1)
+
+    # ---- test f: design H top bar (record setting, picture profile, battery) ----
+    POWER0 = [(0x100, 1, 2), (0x102, 5, 1), (0x103, 1, 2), (0x104, 5, 1), (0x105, 1, 1)]
+
+    def power(self, c, pct=72, idx=1, p0=None):
+        c.model[("model/POWER", 0)] = list(p0 if p0 is not None else self.POWER0)
+        c.model_req[("model/POWER", 1, idx)] = [(0x108, 1, 1), (0x10b, 1, 2), (0x10c, 1, pct)]
+
+    def full(self, c, a=0, f=3, pp=8, pct=72):
+        c.model[("@M00B", 0x13)] = self.WB
+        c.model[("model/CAMERA", 0x4a)] = [(0x275, 1, pp)]
+        c.model[("@M0D4", 0x0a)] = [(0x200, 1, 0x0a), (0x206, 1, a), (0x207, 1, f)]
+        self.power(c, pct)
+
+    def test_49_top_bar_record_pp_battery(self):
+        c = self.on()
+        self.full(c)
+        ev = self.draw(c)
+        self.assertEqual(ev, expo_rects(self.LINE, 420, wb="AWB", top=("HD 24P", "PP8", 72)))
+        top = ev[len(expo_rects(self.LINE, 420, wb="AWB")):]
+        self.assertEqual(top[0], ("rect", EX_BLACK, (0, 0, 640, 60)), "the bar covers rows 0..59 (Sony's top icons)")
+        self.assertTrue(all(r[2][1] + r[2][3] <= 60 for r in top), "nothing of the bar reaches the picture")
+        self.assertIn("hud_exp_rec 0000030a", c.log)
+        self.assertIn("hud_exp_bat 00010048", c.log)
+        pw = [x for x in c.gmi_calls if x[0] == "model/POWER"]
+        self.assertEqual(pw, [("model/POWER", 0), ("model/POWER", 1)])
+        self.assertEqual(len(c.add_calls), 1)
+        self.assertEqual(c.add_calls[0][0], 0x107)
+        self.assertEqual((c.pl_live, c.el_live), ([], set()), "lists destructed; the request list deleted its element")
+        self.assertLess(len(ev), 520, f"strip + top bar: {len(ev)} rectangles")
+        for pct, pp, lab in ((100, 0, "PP OFF"), (5, 10, "PP10"), (0, 11, "PP--")):
+            with self.subTest(pct=pct, pp=pp):
+                c = self.on()
+                self.full(c, pp=pp, pct=pct)
+                self.assertEqual(self.draw(c), expo_rects(self.LINE, 420, wb="AWB", top=("HD 24P", lab, pct)))
+        c = self.on()                                      # picture profile group absent: no PP label, bar still drawn
+        self.full(c)
+        del c.model[("model/CAMERA", 0x4a)]
+        self.assertEqual(self.draw(c), expo_rects(self.LINE, 420, wb="AWB", top=("HD 24P", None, 72)))
+
+    def test_50_top_bar_record_labels(self):
+        for a, f, lab, logv in ((0, 0, "HD 60P", 0x0000000a), (0, 1, "HD 60I", 0x0000010a), (0, 2, "HD 30P", 0x0000020a),
+                                (0, 4, "HD 120P", 0x0000040a), (4, 3, "4K 24P", 0x0004030a), (4, 2, "4K 30P", 0x0004020a),
+                                (7, 9, "-- --", 0x0007090a)):
+            with self.subTest(lab=lab):
+                c = self.on()
+                self.full(c, a=a, f=f)
+                self.assertEqual(self.draw(c), expo_rects(self.LINE, 420, wb="AWB", top=(lab, "PP8", 72)))
+                self.assertIn(f"hud_exp_rec {logv:08x}", c.log)
+        c = self.on()                                      # record group absent: "-- --", logged as not read
+        self.full(c)
+        del c.model[("@M0D4", 0x0a)]
+        self.assertEqual(self.draw(c), expo_rects(self.LINE, 420, wb="AWB", top=("-- --", "PP8", 72)))
+        self.assertIn("hud_exp_rec ffffffff", c.log)
+        c = self.on()                                      # a change shows at the next WB read (every 3rd)
+        self.full(c, f=0)
+        self.draw(c, dt=110)
+        c.model[("@M0D4", 0x0a)] = [(0x200, 1, 0x0e), (0x206, 1, 0), (0x207, 1, 4)]
+        for _ in range(3):
+            got = self.draw(c, dt=110)
+        self.assertEqual(got, expo_rects(self.LINE, 420, wb="AWB", top=("HD 120P", "PP8", 72)))
+        self.assertEqual([x for x in c.log if x.startswith("hud_exp_rec")], ["hud_exp_rec 0000000a", "hud_exp_rec 0000040e"])
+
+    def test_51_battery_fails_closed(self):
+        bad0 = [("no POWER group", None), ("source not 2", [(0x100, 1, 1)] + self.POWER0[1:]),
+                ("byte 0x102 zero", [self.POWER0[0], (0x102, 5, 0)] + self.POWER0[2:]),
+                ("0x102 wrong type", [self.POWER0[0], (0x102, 1, 1)] + self.POWER0[2:]),
+                ("index 0", self.POWER0[:-1] + [(0x105, 1, 0)])]
+        for name, p0 in bad0:
+            with self.subTest(name):
+                c = self.on()
+                self.full(c)
+                if p0 is None:
+                    del c.model[("model/POWER", 0)]
+                else:
+                    c.model[("model/POWER", 0)] = p0
+                self.assertEqual(self.draw(c), expo_rects(self.LINE, 420, wb="AWB"), "no bar: Sony's icons stay")
+                self.assertEqual(c.add_calls, [])
+                self.assertNotIn(("model/POWER", 1), c.gmi_calls)
+                self.assertEqual((c.pl_live, c.el_live), ([], set()))
+        for name, req in (("no answer", None), ("0x108 not 1", [(0x108, 1, 0), (0x10b, 1, 2), (0x10c, 1, 50)]),
+                          ("0x10b not 2", [(0x108, 1, 1), (0x10b, 1, 3), (0x10c, 1, 50)]),
+                          ("percent > 100", [(0x108, 1, 1), (0x10b, 1, 2), (0x10c, 1, 101)])):
+            with self.subTest(name):
+                c = self.on()
+                self.full(c)
+                if req is None:
+                    del c.model_req[("model/POWER", 1, 1)]
+                else:
+                    c.model_req[("model/POWER", 1, 1)] = req
+                self.assertEqual(self.draw(c), expo_rects(self.LINE, 420, wb="AWB"))
+                self.assertIn("hud_exp_bat 0001ffff", c.log)
+                self.assertEqual((c.pl_live, c.el_live), ([], set()), "element deleted with the request list")
+        for bad in (19, 20, 21, 8, 14, 16, 17, 18):          # any part of the query not 4.04: never asked
+            with self.subTest(fp=bad):
+                c = self.on(ex_bad=(bad,))
+                self.full(c)
+                got = self.draw(c)
+                self.assertNotIn(("model/POWER", 0), c.gmi_calls)
+                self.assertEqual(c.add_calls, [])
+                self.assertEqual(c.el_live, set())
+                self.assertFalse(any(e == ("rect", EX_BLACK, (0, 0, 640, 60)) for e in got))
+
+    def test_52_battery_list_refuses_element(self):
+        c = self.on()
+        self.full(c)
+        c.add_refuse = True
+        self.assertEqual(self.draw(c), expo_rects(self.LINE, 420, wb="AWB"))
+        self.assertIn("hud_exp_bbad 00000001", c.log)
+        for _ in range(20):
+            self.draw(c, dt=110)
+        self.assertEqual(len(c.add_calls), 1, "no more battery reads this ON")
+        self.assertEqual(len(c.el_live), 1, "the one element the list did not take is not freed by us: bounded leak")
+        self.assertEqual(c.pl_live, [])
+        self.assertEqual(sum(1 for x in c.gmi_calls if x == ("model/POWER", 0)), 1)
+
+    def test_53_battery_cadence_and_layouts(self):
+        c = self.on()
+        self.full(c, pct=72)
+        self.draw(c, dt=110)
+        c.model_req[("model/POWER", 1, 1)] = [(0x108, 1, 1), (0x10b, 1, 2), (0x10c, 1, 71)]
+        for k in range(5):
+            got = self.draw(c, dt=110)
+            self.assertEqual(got, expo_rects(self.LINE, 420, wb="AWB", top=("HD 24P", "PP8", 72)), k)
+        got = self.draw(c, dt=110)                          # read 6: battery again
+        self.assertEqual(got, expo_rects(self.LINE, 420, wb="AWB", top=("HD 24P", "PP8", 71)))
+        self.assertEqual(sum(1 for x in c.gmi_calls if x == ("model/POWER", 1)), 2)
+        self.assertEqual([x for x in c.log if x.startswith("hud_exp_bat")], ["hud_exp_bat 00010048", "hud_exp_bat 00010047"])
+        self.assertEqual((c.pl_live, c.el_live), ([], set()))
+        for name, dsq, top in (("centred", DSQ_CTX_ON, None), ("LV Top", DSQ_CTX_ON, TOP_CTX_ON)):
+            with self.subTest(name):                       # Open Gate LV Desqueeze: the picture starts above row 44
+                c = Cam(cfg=[0, 0, 0, 0, 1], in_scene=0)
+                c.set_og(OG_R726)
+                if dsq:
+                    c.set_dsq(dsq)
+                if top:
+                    c.set_top(top)
+                c.call("hud_life", 1)
+                c.call("hud_step", 100)
+                self.full(c)
+                got = self.draw(c)
+                self.assertFalse(any(e == ("rect", EX_BLACK, (0, 0, 640, 60)) for e in got), name)
+                self.assertFalse(any(e[2][1] < 26 and e[2][3] < 20 for e in got if e[1] == EX_GREY), name)
 
 
 if __name__ == "__main__":

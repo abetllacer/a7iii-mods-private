@@ -27,6 +27,9 @@ hud_vu_api:
     .word 0x149ada1d   /* [13] +0x641a1d "@M007" (data) */
     .word 0x149beb94   /* [14] +0x652b94 "model/POWER" (data) */
     .word 0x149abcaa   /* [15] +0x63fcaa "model/CAMERA" (data) */
+    /* Exposure Info battery (test f): the request element Sony's battery icon (ACT_IconBattery, +0x5037d4) builds */
+    .word 0x144cd7f5   /* [16] +0x1617f5 parameter clone: new(0x14) + [17] from (*src)+0x10 (no symbol) */
+    .word 0x144cd7cd   /* [17] +0x1617cd integer parameter ctor (fingerprint only, never called directly) */
 
 /* libObj.so (ILCE-7M3 4.04, ref base 0x062c0000) GPU / GraphicsEngine API table, relocated by RLC1.
  *   [0] +0x5e1079 Thumb  ux::gfxeng::GraphicsEngine::sys_getInstance()
@@ -40,7 +43,8 @@ hud_vu_api:
  *   [8] +0x614ca9 Thumb  "full redraws pending" reader (no symbol; fingerprint only, never called)
  *   [9] +0x863aab Thumb  ParamList::ParamList(unsigned)          (Exposure Info model reader)
  *  [10] +0x862e4d Thumb  ParamList::~ParamList()
- *  [11] +0x863895 Thumb  ParamList::get(unsigned long id, unsigned long type) const */
+ *  [11] +0x863895 Thumb  ParamList::get(unsigned long id, unsigned long type) const
+ *  [12] +0x863c03 Thumb  ParamList::add(unsigned long id, ParamBase *)  (battery request list, test f) */
 .balign 4
 .global hud_obj_api
 .hidden hud_obj_api
@@ -57,6 +61,7 @@ hud_obj_api:
     .word 0x06b23aab
     .word 0x06b22e4d
     .word 0x06b23895
+    .word 0x06b23c03
 
 .balign 4
 .global hud_trampoline_end

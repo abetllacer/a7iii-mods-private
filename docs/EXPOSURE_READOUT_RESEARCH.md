@@ -282,3 +282,37 @@ shows the movie groups empty and `hud_plane 0` (USB screen). That is expected.
   The scan never saw these, because they go through the wrapper at 0x2db19c (stack argument), which the scan's slot
   finder didn't include. Reading battery % needs Sony's request-list form: a new parameter element made by Sony's
   own helper, `ParamList::add`, then the query.
+
+## Test f: design H top bar (2026-12-23, not camera-tested)
+
+Build `be16c298…` (25872 B), pack `experimental/expo_info` MLV2.TAR `bc7fe88a…`. 54 emulator tests.
+
+- **Top bar** over rows 0..pic_y-1, only when the picture starts at row 44 or lower (16:9 video and Open Gate with LV
+  Desqueeze Off: row 60; not Open Gate Top (0) or Centred (26)), and only while the battery % reads. Black fill, 12 px
+  grey stroke font (new `EXF12_*` size in `expo_font.h`, `gen_expo_font.py` size (12, 2.2), plus `%`):
+  - left at x 16: `HD`/`4K` + `60P`/`60I`/`30P`/`24P`/`120P` from movie group 0x0a ids 0x206 / 0x207 (`-- --`
+    otherwise);
+  - right: `72%` at the right edge, a 22 × 11 battery outline with a 2 × 5 nub and a fill of round(18 · % / 100)
+    px (at least 1), and `PP8` / `PP OFF` / `PP--` 22 px left of the battery (no PP label if the PP group is absent).
+- **Record setting** read with WB (every third read): `hud_exp_rec` = 0x206 << 16 | 0x207 << 8 | 0x200 (0xff when
+  0x200 is missing; ffffffff when the group or 0x206 / 0x207 is missing).
+- **Battery** every sixth read (first read included), as `ACT_IconBattery` does it:
+  - `"model/POWER"` group 0 without a request: 0x100 == 2, 0x102 and 0x104 (type 5, low byte) non-zero, 0x105 =
+    index 1..4;
+  - request list: `ParamList` ctor, then viewUnified2 +0x1617f4 (`new(0x14)` + +0x1617cc integer ctor with the
+    word at src+0x10; the mod passes a 5-word template holding only the index), then libObj
+    `ParamList::add(0x107, element)` at +0x863c03;
+  - check that `get(0x107)` on the request list returns that same element. If not, `hud_exp_bbad` and no more
+    battery reads this ON: the element isn't the mod's to free, so at most one 20-byte element leaks;
+  - `getModelInfo("model/POWER", 1, &out, &req)`: 0x108 == 1, 0x10b == 2, 0x10c = % (≤ 100);
+  - both lists destructed; the request list's destructor deletes its elements (libObj 0x862e4c → 0x862cf2 calls each
+    element's deleting destructor at vtable+8 when the reference count reaches 0).
+  - `hud_exp_bat` = index << 16 | % (ffff for not read).
+- **Fingerprints:** three more (bits 19 `ParamList::add` 48 bytes, 20 clone 24 bytes, 21 integer ctor 32 bytes;
+  the ctor is never called directly). `hud_exp_fp 003ffffe` = all 21 parts. Relocated words 31 (18 viewUnified2 +
+  13 libObj).
+- **Emulator:** clone and add stubs (add appends to the list's array and records ownership; the dtor deletes owned
+  elements), request-list `getModelInfo` stub for `("model/POWER", 1, index)`. New tests 49–53: top bar contents,
+  record labels and change timing, fails closed for every bad POWER answer and every fingerprint, refused element
+  (one leak, no more reads), battery cadence, Open Gate Top / Centred without the bar.
+- Open question for the camera: whether the bar hides Sony's recording counter while recording.

@@ -1,31 +1,41 @@
-# Exposure Info test pack (2026-12-23): layout H "EV scale", test e. Private
+# Exposure Info test pack (2026-12-23): layout H "EV scale", test f (top bar). Private
 
 This is final pack v5 (`experimental/final_update_v5`, owner-verified) with one mod replaced:
 
-- `CinemaHUD.mod` `2eda7b20…` → `80b82f81…` (test e). It is the hud_pendfix build (`experimental/hud_pendfix`) plus
+- `CinemaHUD.mod` `2eda7b20…` → `be16c298…` (test f). It is the hud_pendfix build (`experimental/hud_pendfix`) plus
   the **Exposure Info** option.
 - `run_a7m3_ram_test.py` has the hud_pendfix receipt fix (`--run` shows the camera's receipt), and `--fetch-logs` also
   fetches the scan files `cinema_sc0.log` … `cinema_sc15.log`.
 
-Pack hashes: MLV2.TAR `ff86aae906a73412f771c2744124ecdb3b0efb801a3b104d843de011ea285e1e`, libJit: see `SHA256SUMS`.
+Pack hashes: MLV2.TAR `bc7fe88a64db0983bd53db3c1e488095a81bae61d14e42da464e35197366cc2f`, libJit: see `SHA256SUMS`.
 See also `BUILD_INFO.txt`. Built by `tools/cinema/build_ogrowtest_pack.py --expo`. The other 11 mods are v5's bytes.
 This is a private build only and nothing in it is pushed.
 
-## What test e changes
+## What test f changes
 
-1. **PP is no longer drawn on the strip.** The strip looks like the design H bottom bar again: shutter and aperture
-   left, the EV scale in the middle, ISO and WB right. PP is still read and logged (`hud_exp_pp`). It comes back in
-   the top bar, next to the recording format and battery, once those are found.
-2. **The scan's change check is fixed.** It no longer counts memory addresses as changes (value types 2, 3 and 6), and
-   reads single-byte values (type 5) by that byte only. The dumps still write every raw value.
-3. **Muting is slower:** a group is muted after 5 changed passes in a row instead of 3.
-4. **Menu marks:** each time the camera comes back to live view after 4 s or more away (menu, Playback, recording),
-   the scan writes a `gap <ms> t<time>` line, so each of your setting changes has a time stamp in the files.
+**The design H top bar.** In the black band above the 16:9 picture (rows 0–59), in small grey letters:
 
-## Camera steps (test e)
+```
+HD 24P                                                   PP8   [battery]  72%
+```
 
-Do every step in **movie mode**, with **Open Gate OFF** (if it's on: Playback → MENU → MODS → Open Gate 3:2 → Off),
-and **don't record** during the test. Change every setting from **live view with MENU, not from Playback**.
+- **Left:** file format + frame rate from Record Setting: `HD 24P`, `HD 30P`, `HD 60P`, `HD 120P`, `4K 24P`, `4K 30P`
+  (`-- --` if the camera reports something else). No bitrate: Pro 422 changes the real one.
+- **Right:** picture profile (`PP1`…`PP10`, `PP OFF`), a battery outline filled to the level, and the battery %.
+- The bar is drawn **only while the battery % reads**. It is opaque, so **it covers Sony's own top icons**
+  (battery, card, remaining time and so on). If the battery can't be read, there is no bar and Sony's icons stay.
+- **Not drawn with Open Gate LV Desqueeze Top or Centred:** the picture starts at the top of the screen there, so
+  there is no band above it. With Open Gate and LV Desqueeze Off (16:9 window) the bar is drawn.
+- Hidden under Sony menus, like the bottom strip.
+- How it's read: the record setting comes from the same settings model the scan found in test e (read with WB, about
+  3 times a second). The battery % is read the way Sony's own battery icon reads it, every sixth read (about every
+  3–4 s in live view). Three more Sony functions are checked against the 4.04 bytes first (`hud_exp_fp 003ffffe` =
+  all 21 parts match).
+
+## Camera steps (test f)
+
+Do every step in **movie mode**. Change every setting from **live view with MENU, not from Playback**, unless a step
+says Playback.
 
 1. **Full Cold Reset:** power OFF → battery out → power switch ON 5 s → OFF → wait 10 s → battery in.
 2. Power ON. Set **MENU → Setup → USB Connection → Mass Storage**. Plug in USB.
@@ -36,44 +46,69 @@ and **don't record** during the test. Change every setting from **live view with
    ```bash
    sudo ../../../mods_menu_custom/.venv/bin/python run_a7m3_ram_test.py --run --pmca-dir ~/Movies/Sony-A7III-10bit-Research/mods_menu_custom
    ```
-   The first lines should say `MLV2.TAR: 419840 B sha256=ff86aae9…`. At the end it should print
+   The first lines should say `MLV2.TAR: 419840 B sha256=bc7fe88a…`. At the end it should print
    `--- Camera receipt ---`. If it says `CAMERA REFUSED`, stop and send me the output.
 4. Unplug USB. Mode dial to **Movie**. Press **MENU** once, then close it (the mods start after the first MENU).
-5. **MENU → MODS → Cinema HUD → Exposure Info: On.** Press MENU until you are back in live view.
-   - **Check:** no PP text on the strip any more; WB is on the right, after ISO.
-6. **Note your battery %.** Leave the camera in live view **30 s without touching anything**.
-7. **Record Setting (the main part).** For each value below: **MENU → Camera Settings2 (red camera tab 2) → Record
-   Setting**, pick it, press MENU until you are back in live view, then **wait 30 s without touching anything**.
-   File Format must be **XAVC S HD** (check at the top of the same page). Go:
-   1. **24p 50M**
-   2. **30p 50M**
-   3. **60p 50M**
-   4. **120p 100M**
-   5. **24p 50M**
-8. **File Format.** **MENU → Camera Settings2 → File Format → XAVC S 4K**, back to live view, **wait 30 s**. Then
-   **File Format → XAVC S HD**, back to live view, **wait 30 s**.
-9. Leave the camera in live view **3 more minutes** (battery), then **note your battery %** again.
-10. **MENU → MODS → Cinema HUD → Exposure Info: Off.** Back in live view, the strip should disappear at once.
-11. Plug in USB and fetch the logs:
+   **Open Gate must be OFF** for steps 5–14: if **MENU → MODS → Open Gate 3:2** shows ON, set it there through
+   Playback (Playback → MENU → MODS → Open Gate 3:2 → OFF → press Playback again).
+5. **Set File Format to XAVC S HD and Record Setting to 24p 50M:** **MENU → Camera Settings2 (red camera tab 2) →
+   File Format → XAVC S HD**, then **Record Setting → 24p 50M**. Press MENU until you are back in live view.
+6. **Look at Sony's battery % at the top right and note it.**
+7. **MENU → MODS → Cinema HUD → Exposure Info: On.** Press MENU until you are back in live view.
+   - **Check:** within about 4 s the top bar appears: `HD 24P` at the top left; your PP, a battery and a % at the
+     top right. The % should be the one you noted in step 6 (±1).
+   - The bottom strip is as in test e (shutter, aperture, EV scale, ISO, WB).
+8. **Record Setting.** For each value: **MENU → Camera Settings2 → Record Setting**, pick it, press MENU until you
+   are back in live view, then **check the top-left label** (it should change within about a second):
+   1. **30p 50M** → `HD 30P`
+   2. **60p 50M** → `HD 60P`
+   3. **120p 100M** → `HD 120P`
+   4. **24p 50M** → `HD 24P`
+9. **File Format.** **MENU → Camera Settings2 → File Format → XAVC S 4K**, back to live view → the label should say
+   `4K 24P` or `4K 30P` (whatever Record Setting shows). Then **File Format → XAVC S HD** and **Record Setting →
+   24p 50M** again, back to live view → `HD 24P`.
+10. **Picture profile.** Change PP **with your PP custom key** (or MENU → Camera Settings2 → Picture Profile) to
+    **PP OFF**, then **PP8**, then **PP10**, going back to live view each time → the label should follow (`PP OFF`,
+    `PP8`, `PP10`).
+11. **Record 10 s** (press the red MOVIE button, wait 10 s, press it again).
+    - **Check:** while recording, can you still see Sony's recording counter / REC sign anywhere? Note whether the top
+      bar covered it.
+12. Leave the camera in live view **3 minutes** without touching anything. **Note the % on the top bar.**
+13. **MENU → MODS → Cinema HUD → Exposure Info: Off.** Back in live view: the bar and the strip disappear and Sony's
+    top icons are back. **Note Sony's battery %** (it should match the top bar's last % ±1).
+14. Plug in USB and fetch the logs:
     ```bash
     sudo ../../../mods_menu_custom/.venv/bin/python run_a7m3_ram_test.py --fetch-logs --pmca-dir ~/Movies/Sony-A7III-10bit-Research/mods_menu_custom
     ```
     The scan files that were never written show as "not read"; that's normal.
 
-Send me: the order you used in steps 7–8 (if it differs from the list) and the two battery %.
+**Optional (Open Gate):** Playback → MENU → MODS → Open Gate 3:2 → ON → press Playback to go back to movie (LV
+Desqueeze is Top by default) → Exposure Info On → **no top bar** (the picture starts at the top). Then MODS → Open
+Gate 3:2 → LV Desqueeze **Off** → back to live view → the top bar is back above the squeezed 16:9 view.
+
+Send me: the battery % from steps 6, 7, 12 and 13; whether every label in steps 8–10 matched; whether Sony's REC
+counter was hidden in step 11; and a photo of the top bar if you can.
 
 ### What I'll look for
 
-- `cinema_sc*.log`:
-  - Seven `gap` lines, one per setting change in steps 7–8, give each change's time.
-  - The groups that change right after each `gap` are the record setting (five times, in a known order) and the
-    file format (twice).
-  - Fewer `zz` (muted) lines than in test d; group 0x6f (`scS6f`) not muted.
-  - A slow drop of one value over the test, if any, is battery.
-- `cinema_hud.log`: `hud_exp_fp 0007fffe` (all 18 parts match), `hud_sc_walk 0001…` (the scan ran), `hud_exp_wb`,
-  `hud_exp_pp`, `hud_exp_cost` every 10 s, `hud_exp_clr 00000002` at Off.
+- `cinema_hud.log`: `hud_exp_fp 003ffffe` (all 21 parts match); `hud_exp_rec` lines in the order of steps 8–9
+  (`0000030a` = HD 24p 50M, `0000020a` 30p, `0000000a` 60p, `0000040e` 120p 100M, then 4K: `0004…`); `hud_exp_bat`
+  `0001xxxx` with the % in hex (`00010048` = 72 %); no `hud_exp_bbad`; `hud_exp_pp` following step 10;
+  `hud_exp_cost` every 10 s (rectangles per frame, slowest draw in ms).
 
 ## Earlier results
+
+### Camera test e (build `80b82f81…`, 2026-12-23 20:30)
+
+Logs: `camera_logs/20261223_203034/`. Battery 24 % → 22 %.
+- **Record setting found:** movie model group 0x0a. Id 0x207 is the frame rate (0 = 60p, 2 = 30p, 3 = 24p,
+  4 = 120p), id 0x206 the image size (0 = HD, 4 = 4K), id 0x200 the bitrate class (0x0a = 50M, 0x0e = 100M). At
+  120p the slowest shutter value went from 4 to 125 at the same moment (1/125 is 120p's limit). Sony's own code tests
+  exactly these ids (a 4K-or-120p timer and the 4K 30p crop check).
+- **Battery found by reading Sony's battery icon code:** it asks the `model/POWER` model with a request for the
+  battery index and gets the % back as id 0x10c (its icon steps at 20 / 40 / 60 / 80 %). No scanned value followed
+  the battery because the % is only given out on request.
+- Only one group was muted (probably the temperature) instead of six; the change check fix worked.
 
 ### Camera test d (build `55c871f1…`, 2026-12-23 20:17)
 
