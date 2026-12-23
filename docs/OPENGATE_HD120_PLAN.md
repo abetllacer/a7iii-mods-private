@@ -448,3 +448,13 @@ Grid: `hud_og 01620c60` (class 1, R726 rows stock) for the whole session: Cinema
 render-paced blink compiled out with HUD_BLINK_RENDERS=0, which rebuilds ad1b887d byte for byte) also reads two
 fhd_dfe_drv words (0x03E157D0 / 0x03E15810, FHD 0x80540 / 0x60540, FHD120 0x80524 / 0x60524, written by no other
 mod) when the R726 rows are stock. HUD tests 28 + 1 skipped OK. v4 rebuilt: MLV2 70f15195….
+
+## 3o. v4 (MLV2 70f15195) camera check, 2026-12-23 14:41 (owner: "all working")
+
+Logs `final_update_v4/camera_logs/20261223_144115`, bundle 70f15195 confirmed. ON at HD 60p (FHD, final_rb ok) →
+30p: `OG_AUTO ... st=same_tables (nothing to rewrite)` → 120p: `switch->FHD120`, FHD restored 93/93, FHD120 291
+units final_rb ok → LV Desqueeze Centred picked in movie mode: `OG_CFG ... refused_not_stills nothing_written`, then
+at the next Playback `OG_FIX playback_check=2 ... repair stored=0 dsq=written(centred) final_rb=ok`. Cinema HUD
+2eda7b20: `hud_og 01620c60` (stock) → `05080540` (FHD) → `hud_area 3` (Top) → `06080524` (FHD120) → `hud_area 2`
+(Centred): guides and grid follow HD Open Gate. Not in this log: 4K 24p, 6K path, Pro 422, power-on repairs,
+unsupported setting.

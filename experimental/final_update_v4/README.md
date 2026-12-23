@@ -228,7 +228,8 @@ the height by 1.185:
 | Open Gate auto switch while Playback stays open (a15b) | camera 2026-12-23: 120p → 24p changed from MENU in Playback, switched with the menu still open, recorded fine |
 | Open Gate auto switch at a Playback press after a movie-mode change (60p/24p → 120p) | camera 2026-12-23: glitch until Playback (expected), then switched (`final_rb=ok`) and recorded fine |
 | Unsupported settings (idle), failed switch stops | tested in the emulator only |
-| Guides / grid in HD Open Gate (Top / Centred / Off) | tested in the emulator only (Cinema HUD 2eda7b20) |
+| Guides / grid in HD Open Gate (Top / Centred / Off) | camera-verified 2026-12-23 with this pack (owner: "all working"; HUD log: FHD detected → Top, FHD120 detected → Centred) |
+| HD 24/30/60p rate change, LV Desqueeze changed in movie mode | camera 2026-12-23 with this pack: 60p → 30p `same_tables` (nothing rewritten); Centred picked in movie mode applied at the next Playback press |
 | Open Gate 120p 3:2 file tag, 120p power-on repair (photo-mode route) | tested in the emulator only |
 | Photo-mode live view while 120p Open Gate is ON | not yet checked |
 | Open Gate R726 4K, HD 24p / 30p / 60p | camera-verified (same tables as v3) |
