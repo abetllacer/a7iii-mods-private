@@ -15,18 +15,18 @@ overlay** and **face detection with the tracking box**. Private research; nothin
 
 So stock: 4K + HDMI = no face detection at all, and no info overlay with a 4K sink.
 
-## Stock baseline test (owner, 2026-12-24): all three already work
+## The goal, from another user's patched camera (owner, 2026-12-24)
 
-Stock camera (battery pull, no pack), FEELWORLD monitor (bezel "4K | High-Bright") on HDMI, recording internally:
-the monitor shows Sony's full overlay (`XAVC S 4K 24p`, `REC 0:18`, 1/50, F2.0, ISO 1000, audio meters, battery,
-DRO, WB, PP OFF) **and a face detection box** (around a skeleton's skull), with the Face/Eye AF `AF ON` icon. So
-internal 4K + full HDMI info + face box over HDMI is stock behaviour with this monitor and these settings; Sony's
-"Face/Eye Prty in AF not available with 4K + HDMI" note did not apply here.
+The photo the owner sent is **another user's patched camera**, not the owner's stock A7 III (my first reading was
+wrong). It shows on a FEELWORLD monitor over HDMI (1080p signal): XAVC S 4K 24p recording (`REC 0:18`), Sony's full
+icon set laid over a **full-frame 16:9 picture**, and a white face box with Face/Eye `AF ON`.
 
-Owner: the monitor received **1080p**. So stock already gives internal 4K + 1080p HDMI with the full overlay and
-face box. The only stock gap left is the overlay at a 2160p HDMI feed (a 4K sink forces HDMI Info. Display Off).
-Not pursued: on a 1080p-panel monitor a 2160p feed shows nothing more, an external 4K recording should stay clean,
-and the 2160p limit may be in the display hardware (no unknown register writes). Reopen only if the owner asks.
+Owner: on a stock A7 III the HDMI view with icons is usually **3:2 or 4:3** (the picture in a smaller box with the
+icons around it, like the camera's 4:3 LCD layout); the goal is the 16:9 full-frame picture with the icons over it,
+plus face detection in 4K 24p with HDMI connected (stock greys Face/Eye Prty in AF out with 4K + HDMI).
+
+Not known yet: what the owner's own A7 III sends today (photos of the stock HDMI view in movie 4K 24p and HD), and
+which camera model the other user patched (a model with a 16:9 rear screen would have a 16:9 HDMI layout natively).
 
 ## Firmware leads (libObj.so 4.04, offline)
 
