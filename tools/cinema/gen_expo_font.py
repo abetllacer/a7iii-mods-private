@@ -19,7 +19,7 @@ gd = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gd)
 
 SIZES = ((14, 2.4), (16, 2.6), (12, 2.2))
-CHARS = "0123456789/.+-\"FISOAUT *WBDYHECLNGKP%"   # '*' = middle dot; W..K: WB labels (test c); '%': top bar
+CHARS = "0123456789/.+-\"FISOAUT *WBDYHECLNGKP%:"   # '*' = middle dot; W..K: WB labels (test c); '%': top bar; ':': rec timer (h7)
 ORG = 8                                       # rasterise away from the 640x480 edges
 
 

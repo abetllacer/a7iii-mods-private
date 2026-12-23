@@ -579,7 +579,8 @@ __attribute__((used)) void hud_step(uint32_t now)
         uint32_t r = is_rec(0u, 0u) ? 1u : 0u;
         if (r != s->rec) {
             s->rec = r;
-            if (r) { s->win_left = 12u; s->win_ms = 0u; }
+            if (r) { s->win_left = 12u; s->win_ms = 0u; tm_start(now); }
+            else tm_stop(now);                                  /* h7: our rec timer */
             cs_log(HUD_LOG, "hud_rec", r);
         }
     }
@@ -704,6 +705,7 @@ __attribute__((used)) void hud_life(int on)
         s->on = 0u;
         s->want.frame_t = 0u;
         s->want.social = 0u;
+        tm_stop(cs_now_ms());
         s->rec = 0u;
         __sync_synchronize();
         if (s->gfxeng) pr_hub_unregister((uint8_t *)(uintptr_t)s->gfxeng, PR_HUB_SLOT_HUD);
@@ -746,6 +748,7 @@ __attribute__((used)) void hud_life(int on)
     s->ex_bat = -1;
     s->ex_bat_bad = 0u;
     ex_scan_on();
+    tm_reset();
     si_on();
     s->si_ok = si_check_fp();
     cs_log(HUD_LOG, "hud_si_fp", s->si_ok);    /* 7 = Sony Info can hide (bit 0), log ancestors (bit 1), walk (bit 2) */

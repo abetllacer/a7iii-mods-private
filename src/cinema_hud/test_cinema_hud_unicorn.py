@@ -238,17 +238,41 @@ def expo_rects(line, y0, ev=None, wb=None, top=None, py=60):
     return expo_top(out, top, py, y0)
 
 
+EX_RED = (0xe8, 0x2c, 0x2c, 255)
+
+
+def ex_hms(sec):
+    return f"{min(9, sec // 3600)}:{sec // 60 % 60:02d}:{sec % 60:02d}"
+
+
+def expo_timer(x, y, rec_sec=None):
+    """h7 rec timer: "STBY 0:00:00" grey (rec_sec None), else an 8 x 8 red dot and the time white. x None = centred."""
+    t = "STBY " + ex_hms(0) if rec_sec is None else ex_hms(rec_sec)
+    w = ex_w(t, 12) + (0 if rec_sec is None else 13)
+    if x is None:
+        x = 320 - w // 2
+    out = []
+    if rec_sec is not None:
+        out += [("rect", EX_RED, r) for r in ((x + 2, y + 2, 4, 1), (x + 1, y + 3, 6, 1), (x, y + 4, 8, 4),
+                                               (x + 1, y + 8, 6, 1), (x + 2, y + 9, 4, 1))]
+        x += 13
+    return out + ex_text(x, y, t, 12, EX_GREY if rec_sec is None else EX_WHITE, EX_DIM)
+
+
 def expo_top(out, top, py, y0):
-    """py >= 26: black band above the picture; py 0 (Open Gate Top): a row inside the strip at y0 + 4 ("Top A")."""
+    """py >= 26: black band above the picture; py 0 (Open Gate Top): a row inside the strip at y0 + 4 ("Top A").
+    top = (record label, PP label or None, battery %[, seconds recording or None = standby])."""
     if not top:
         return out
-    left, pp, pct = top
+    left, pp, pct = top[:3]
+    rec_sec = top[3] if len(top) > 3 else None
     if py >= 26:
         y, xl, xr = (py - 12) // 2 + 2, 16, 640 - 16
         out = out + [("rect", EX_BLACK, (0, 0, 640, py))]
     else:
         y, xl, xr = y0 + 4, 20, 640 - 18
     out = out + ex_text(xl, y, left, 12, EX_GREY, EX_DIM)
+    out += expo_timer(None if py >= 26 else xl + ex_w(left, 12) + 16, y, rec_sec)
     q = f"{pct}%"
     xq = xr - ex_w(q, 12)
     xb = xq - 30
@@ -2278,6 +2302,68 @@ class TestExposureInfo(unittest.TestCase):
 
 
 
+    def test_80_rec_timer_and_repaint_request(self):
+        """h7: "STBY 0:00:00" in standby; recording: a red dot and our own count, centred in the bar (16:9) or right after
+        the record label (Open Gate Top); with Hide on, Sony's setMode asks for a repaint once the second is stale."""
+        c = self.on(cfg=(0, 0, 0, 0, 1, 1))
+        self.full(c)
+        self.assertEqual(self.draw(c), expo_rects(self.LINE, 420, wb="AWB", top=("HD 24P", "PP8", 72)))
+        w = c.widget(0x123456, 0x42)                        # any widget Sony calls setMode on
+        c.clock_tick = 1                                    # standby: the hook reads no clock
+        t = c.now_ms
+        c.set_mode(w, 1)
+        self.assertEqual((c.now_ms, c.redraws), (t, 0), "standby: nothing from the hook")
+        c.clock_tick = 0
+        c.rec = 1
+        ev = self.draw(c, 300)                              # the step sees the recording: our count starts here
+        t0 = c.now_ms
+        self.assertEqual(ev, expo_rects(self.LINE, 420, wb="AWB", top=("HD 24P", "PP8", 72, 0)))
+        ev = self.draw(c, 12345)
+        self.assertEqual(ev, expo_rects(self.LINE, 420, wb="AWB", top=("HD 24P", "PP8", 72, 12)))
+        dot = [e for e in ev if e[1] == EX_RED]
+        self.assertEqual(len(dot), 5)
+        self.assertTrue(all(e[2][1] + e[2][3] <= 60 for e in dot), "in the bar above the picture")
+        r = c.redraws
+        for dt, want in ((12500, 0), (13100, 1), (13300, 1), (13600, 2)):
+            c.now_ms = t0 + dt
+            c.set_mode(w, 1)
+            self.assertEqual(c.redraws - r, want, f"{dt} ms: repaint requests")
+        self.draw(c, 100)                                   # 0:00:13 drawn
+        c.now_ms = t0 + 13800
+        c.set_mode(w, 1)
+        self.assertEqual(c.redraws - r, 2, "the second on screen is right: no request")
+        self.assertEqual(c.set_mode(w, 2), 2, "Sony's setMode passes through unchanged")
+        c.rec = 0
+        self.draw(c, 300)
+        self.assertEqual([x for x in c.log if x.startswith("hud_tm")],
+                         ["hud_tm 00020006", f"hud_tm_d 0003{12345:04x}", "hud_tm_s 0000000e"])
+        self.assertEqual(self.draw(c), expo_rects(self.LINE, 420, wb="AWB", top=("HD 24P", "PP8", 72)), "STBY again")
+        c = self.on(cfg=(0, 0, 0, 0, 1, 0))                 # Sony Info Show: Sony renders often enough, no request
+        self.full(c)
+        c.rec = 1
+        self.draw(c, 300)
+        c.now_ms += 5000
+        c.set_mode(w, 1)
+        self.assertEqual(c.redraws, 0)
+        c = Cam(cfg=[0, 0, 0, 0, 1, 1], in_scene=0)         # Open Gate LV Top: right after the record label
+        c.set_og(OG_R726)
+        c.set_dsq(DSQ_CTX_ON)
+        c.set_top(TOP_CTX_ON)
+        c.call("hud_life", 1)
+        c.call("hud_step", 100)
+        self.full(c, f=4)
+        c.rec = 1
+        for _ in range(4):                                  # until the step sees the recording (plane check first)
+            if "hud_rec 00000001" in c.log:
+                break
+            self.draw(c, 300)
+        ev = self.draw(c, 65000)
+        self.assertEqual(ev, expo_rects(self.LINE, 428, wb="AWB", top=("HD 120P", "PP8", 72, 65), py=0))
+        tx = [e for e in ev if e[1] in (EX_RED, EX_WHITE) and e[2][1] < 432 + 12 and e[2][1] >= 432]
+        self.assertLess(max(e[2][0] + e[2][2] for e in tx if e[2][0] < 320), 320 - 90 - 18,
+                        "the timer ends left of the EV label at -2.0")
+
+
 class TestSonyInfo(unittest.TestCase):
     """Sony Info: Hide (test h2/h3): Widget::setMode only records the 48 live-view classes; hud_step hides them later with
     Sony's own setMode(3); hud_cfg / hud_life / hud_step show them again; Widget::~Widget forgets destroyed ones."""
@@ -2871,6 +2957,80 @@ class TestSonyInfo(unittest.TestCase):
         log = c.log
         self.assertLess(max(i for i, x in enumerate(log) if x.startswith(("hud_st ", "hud_stx"))),
                         log.index(sv[0]), "after the census lines")
+
+    def test_81_leftover_0_00_hidden_by_its_place(self):
+        """h7: the 0:00 (camera h6: the only item still drawn, a PAS_LabelFixedFont right on a libObj LayoutMaster under a
+        WidgetNode) is hidden once it has stayed 2 walks and 250 ms with no Sony menu on the plane; Sony's setMode
+        keeps it hidden; Show gives it back. A busy plane, two such labels, or another parent: never."""
+        def scene(c, n_lab=1, base=0x7000):
+            evf = self.w(c, self.SHUTTER, wid=base + 0x100)
+            wn = c.widget(0, base)
+            c._wr32(wn, LIVE_OBJ + 0x121d200)
+            lms, labs = [], []
+            for i in range(n_lab):
+                lm = c.widget(0, base + 0x10 + i)
+                c._wr32(lm, LIVE_OBJ + 0x1248268)
+                ico = c.widget(0x8d68d0, base + 0x20 + i)          # a sibling on the same layout
+                lab = c.widget(0x8d0eb0, base + 0x30 + i)          # the 0:00
+                c.tree(lm, [ico, lab])
+                lms.append(lm)
+                labs.append(lab)
+            grp = c.widget(0x8dc570, base + 0x40)                  # PAS_ManageChild
+            other = c.widget(0x8d0eb0, base + 0x50)                # same label kind, another parent
+            c.tree(grp, [other])
+            c.tree(wn, lms)
+            c.tree(0, [evf, wn, grp])
+            c.set_mode(evf, 2)
+            return labs, other
+
+        c = self.on()
+        (lab,), other = scene(c)
+        self.step(c, 3)
+        self.assertEqual(c.wmode(lab), 1, "not yet: 2 walks and 250 ms first")
+        self.step(c, 3)
+        self.assertEqual((c.wmode(lab), c.wvis(lab)), (3, 0), "hidden with Sony's own setMode(3)")
+        self.assertEqual(c.wmode(other), 1, "the same kind under another parent: untouched")
+        sl = [x for x in c.log if x.startswith("hud_si_l")]
+        self.assertTrue(sl[0].startswith("hud_si_l ") and sl[0].endswith("7030"), sl)
+        self.assertEqual(sl[1:], [f"hud_si_lp {0x8d68d0:08x}", f"hud_si_lq {0x8d0eb0:08x}"])
+        self.assertEqual(c.set_mode(lab, 1), 3, "Sony shows it again: it stays hidden")
+        self.assertEqual(c.set_mode(other, 2), 2, "an untracked label: Sony's mode passes through")
+        c.set_cfg([0, 0, 0, 0, 1, 0])
+        c.call("hud_cfg", 0)
+        self.assertEqual((c.wmode(lab), c.wvis(lab)), (1, 1), "Show: Sony's mode back")
+        c.set_cfg([0, 0, 0, 0, 1, 1])
+        c.call("hud_cfg", 0)
+        self.assertEqual(c.wmode(lab), 3, "Hide again: the tracked label hides at once")
+        c.call("hud_life", 0)
+        self.assertEqual(c.wmode(lab), 1, "HUD OFF: back")
+
+        c = self.on()                                              # a Sony menu on the plane: never
+        (lab,), _ = scene(c)
+        c.set_osd_opaque(True)
+        self.step(c, 10)
+        self.assertEqual(c.wmode(lab), 1)
+        c.set_osd_opaque(False)
+        self.step(c, 2)
+        self.assertEqual(c.wmode(lab), 1, "the wait starts again after the menu")
+        self.step(c, 5)
+        self.assertEqual(c.wmode(lab), 3)
+
+        c = self.on()                                              # two such labels: neither, logged once
+        labs, _ = scene(c, n_lab=2)
+        self.step(c, 10)
+        self.assertEqual([c.wmode(x) for x in labs], [1, 1])
+        self.assertEqual([x for x in c.log if x.startswith("hud_si_l")], ["hud_si_l2 00000002"])
+
+        c = self.on()                                              # destroyed and rebuilt (DISP): the new one hides too
+        (lab,), _ = scene(c)
+        self.step(c, 6)
+        self.assertEqual(c.wmode(lab), 3)
+        c.destroy(lab)
+        (lab2,), _ = scene(c, base=0x8000)
+        self.step(c, 6)
+        self.assertEqual(c.wmode(lab2), 3)
+        self.assertEqual(sum(1 for x in c.log if x.startswith("hud_si_l ")), 2)
+        self.assertEqual(sum(1 for x in c.log if x.startswith("hud_si_lp")), 1, "parent's children: first one only")
 
 
 if __name__ == "__main__":

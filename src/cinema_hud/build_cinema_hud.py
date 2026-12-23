@@ -23,8 +23,8 @@ BIONZ_ROOT = pathlib.Path(
 MOD_LD = BIONZ_ROOT / "tools/native_camera/mlv2/mod_v2.ld"
 REF_LAYOUT = BIONZ_ROOT / "tools/native_camera/mlv2/reference_layout_ilce7m3.txt"
 BAD_RELOCS = {2, 24, 25, 26, 27, 21, 22, 38, 96}   # 96 R_ARM_GOT_PREL: an address through an unrelocated GOT word
-BSS = 16 + 256 + 1120 + 2304 + 3264  # 8 option bytes (+pad), struct hud_state, Exposure Info scan state (EX_SC_BYTES),
-                               # Sony Info event log (SI_BYTES), h4 tree walk state (ST_BYTES)
+BSS = 16 + 256 + 1120 + 2304 + 3264 + 64  # 8 option bytes (+pad), struct hud_state, Exposure Info scan state (EX_SC_BYTES),
+                               # Sony Info event log (SI_BYTES), h4 tree walk state (ST_BYTES), h7 rec timer (TM_BYTES)
 
 SUBMENU = [
     "Red Frame:2:Off|Thin|Medium|Thick",
@@ -32,7 +32,7 @@ SUBMENU = [
     "Social Guide:0:Off|1:1|4:5|9:16",          # the loader allows 6 options: combos are on the Fn tile only
     "Guide Area:0:Auto|16:9 video|Open Gate 3:2",
     "Exposure Info:0:Off|On",
-    "Sony Info:0:Show|Hide",                     # test h6: hide Sony's own movie live-view items (cinema_sonyinfo.inc.h)
+    "Sony Info:0:Show|Hide",                     # test h7: hide Sony's own movie live-view items (cinema_sonyinfo.inc.h)
 ]
 # ux::wgtsys::Widget::setMode(WidgetMode), libObj.so 4.04 +0x5e255c (ref base 0x062c0000): the loader checks these 12
 # stock bytes (push {r4,r5,r7,lr}; uxtb r1,r1; ldrb.w r3,[r0,#0x21]; add r7,sp,#0; mov r4,r0) before it writes the jump.

@@ -78,6 +78,14 @@
 
 #define SI_N1       48u                           /* classes in hud_si_vt */
 #define SI_N        70u                           /* ... and in hud_si_vt2 (h5) */
+#define SI_LBL      SI_N                          /* h7: kind index of the leftover 0:00 label (see si_walk) */
+#define SI_NT       (SI_N + 1u)                   /* kinds tracked: the SI_N classes and SI_LBL */
+#define SI_LBL_MS   250u                          /* a 0:00 candidate must stay this long (ms) ... */
+#define SI_LBL_WALKS 2u                           /* ... and this many walks, with no Sony menu on the plane */
+#define SI_LBL_LOGP 8u                            /* children of its parent logged with the first one */
+#define VU_LBL_VT   0x8d0eb0u                     /* PAS_LabelFixedFont vtable, viewUnified2 4.04 offset (h6 census) */
+#define OB_LM_VT    0x1248268u                    /* libObj 4.04 vtables: LayoutMaster ... */
+#define OB_WN_VT    0x121d200u                    /* ... and WidgetNode */
 #define SI_EV_MAX   16u
 #define SI_ANC      4u
 #define SI_TRK_MAX  128u
@@ -194,7 +202,7 @@ struct si_state {
     struct si_trk trk[SI_TRK_MAX];
 };
 _Static_assert(sizeof(struct si_state) <= SI_BYTES, "Sony Info state must fit its BSS part");
-_Static_assert(SI_N <= 96u && SI_N < 256u, "class index: one byte, three mask words");
+_Static_assert(SI_NT <= 96u && SI_NT < 256u, "kind index: one byte, three mask words");
 #define SI ((volatile struct si_state *)(__smod_bss + SI_OFF))
 
 struct si_tree {
@@ -210,6 +218,10 @@ struct si_tree {
     uint32_t last_dt, dump_ms;    /* the last walk's time (ms); when the last census dump started */
     uint32_t nsv, sv_i;           /* items in sv; next sv entry to log + 1 (0 = none pending) */
     uint32_t sv[ST_SV][5];        /* own vtable, widget ID, parent vtable, parent widget ID, grandparent vtable */
+    uint32_t lvt;                 /* h7: PAS_LabelFixedFont's vtable this boot (0 before si_on) */
+    uint32_t lbl_w, lbl_ms;       /* the 0:00 candidate: widget (0 = none), when first seen */
+    uint32_t lbl_walks;           /* walks it has been seen in, in a row */
+    uint32_t lbl_n, lbl_multi;    /* 0:00 labels tracked this ON; candidates in one walk when more than one (logged once) */
     uint32_t vlo, vhi;            /* lowest / highest of the SI_N class vtables (cheap first test) */
     uint32_t cvt[ST_CH];          /* class hash: SI_N vtables (0 = free slot) ... */
     uint8_t  cix[ST_CH];          /* ... and their class index */
@@ -220,6 +232,7 @@ _Static_assert(sizeof(struct si_tree) <= ST_BYTES, "tree walk state must fit its
 _Static_assert(SI_N < ST_CH && ST_VT_MAX < ST_HASH && !(ST_CH & (ST_CH - 1u)) && !(ST_HASH & (ST_HASH - 1u)),
                "hash tables never full, sizes powers of two");
 #define ST ((volatile struct si_tree *)(__smod_bss + ST_OFF))
+_Static_assert(ST_OFF + ST_BYTES == TM_OFF, "rec timer state right after the tree walk state");
 
 /* bit 0: movie-view and playback getters hold the 4.04 bytes (tracking and hiding allowed); bit 1: getParent (log). */
 static uint32_t si_check_fp(void)
@@ -251,6 +264,7 @@ static void si_on(void)
     }
     st->vlo = lo;
     st->vhi = hi;
+    st->lvt = si_vt(0) - 0x8c75d8u + VU_LBL_VT;                 /* viewUnified2's place + the label's vtable */
 }
 
 /* The class index of a vtable, or SI_N (not one of ours). Before si_on (vlo = vhi = 0): SI_N for every vtable. */
@@ -270,7 +284,8 @@ static uint32_t si_vis(uint32_t w)            /* gfxeng::Element::isVisible(w + 
 
 static int si_alive(volatile struct si_trk *t)  /* still the object we recorded (C++ destruction rewrites the vptr) */
 {
-    return t->cls < SI_N && *(const volatile uint32_t *)(uintptr_t)t->w == si_vt(t->cls) &&
+    uint32_t v = t->cls < SI_N ? si_vt(t->cls) : t->cls == SI_LBL ? ST->lvt : 0u;
+    return v && *(const volatile uint32_t *)(uintptr_t)t->w == v &&
            *(const volatile uint32_t *)(uintptr_t)(t->w + 0x24u) == t->wid;
 }
 
@@ -289,9 +304,15 @@ __attribute__((used)) uint32_t hud_setmode(uint32_t w, uint32_t mode)
     if (!w) return mode;
     volatile struct hud_state *s = S;
     if (s->magic != HUD_MAGIC || !s->on || !(s->si_ok & 1u)) return mode;
+    tm_kick(s);                                                  /* h7: our rec timer (cinema_expo.inc.h) */
     volatile struct si_state *si = SI;
-    uint32_t ci = si_class(*(const volatile uint32_t *)(uintptr_t)w);
-    if (ci >= SI_N) return mode;
+    uint32_t vp = *(const volatile uint32_t *)(uintptr_t)w;
+    uint32_t ci = si_class(vp), lbl = 0u;
+    if (ci >= SI_N) {                                            /* h7: a 0:00 label the walk tracks stays hidden */
+        if (!ST->lvt || vp != ST->lvt) return mode;
+        ci = SI_LBL;
+        lbl = 1u;
+    }
     uint32_t wid = *(const volatile uint32_t *)(uintptr_t)(w + 0x24u);
     volatile struct si_trk *free_t = 0;
     for (uint32_t i = 0; i < SI_TRK_MAX; i++) {
@@ -303,7 +324,7 @@ __attribute__((used)) uint32_t hud_setmode(uint32_t w, uint32_t mode)
         if (t->st == SI_HIDDEN && mode != 3u) return 3u;         /* Sony updates an item we hid: it stays hidden */
         return mode;
     }
-    if (mode == 3u) return mode;                                 /* Sony hides it itself: nothing to track */
+    if (mode == 3u || lbl) return mode;                          /* Sony hides it itself / labels: the walk adds them */
     if (!free_t) { si->full++; return mode; }
     free_t->w = w;
     free_t->wid = wid;
@@ -374,27 +395,23 @@ static void st_count(volatile struct si_tree *st, uint32_t vp, uint32_t vis)
     if (vis && st->vis[i] < 0xffffu) st->vis[i]++;
 }
 
-/* One item met by the walk: counted, and tracked if it is one of the SI_N classes, not tracked yet and not hidden. */
-static void st_visit(volatile struct si_state *si, volatile struct si_tree *st, uint32_t w, uint32_t vp, uint32_t eff,
-                     int census)
+/* Track item w as kind ci unless it is tracked already or Sony hides it itself. Returns 1 = newly tracked. */
+static int st_track(volatile struct si_state *si, volatile struct si_tree *st, uint32_t w, uint32_t ci)
 {
-    if (census) st_count(st, vp, eff);
-    uint32_t ci = si_class(vp);
-    if (ci >= SI_N) return;
     uint32_t mode = *(const volatile uint8_t *)(uintptr_t)(w + 0x21u);
-    if (mode == 3u) return;
+    if (mode == 3u) return 0;
     uint32_t wid = *(const volatile uint32_t *)(uintptr_t)(w + 0x24u);
     volatile struct si_trk *free_t = 0;
     for (uint32_t i = 0; i < SI_TRK_MAX; i++) {
         volatile struct si_trk *t = &si->trk[i];
         if (!t->st) { if (!free_t) free_t = t; continue; }
         if (t->w != w) continue;
-        if (t->wid == wid && t->cls == ci) return;               /* already tracked */
+        if (t->wid == wid && t->cls == ci) return 0;             /* already tracked */
         si_drop(si, t);                                          /* reused memory */
         if (!free_t) free_t = t;
         break;
     }
-    if (!free_t) { si->full++; return; }
+    if (!free_t) { si->full++; return 0; }
     free_t->w = w;
     free_t->wid = wid;
     free_t->cls = (uint8_t)ci;
@@ -404,6 +421,16 @@ static void st_visit(volatile struct si_state *si, volatile struct si_tree *st, 
     si->trk_n++;
     si->seen[ci >> 5] |= 1u << (ci & 31u);
     st->added++;
+    return 1;
+}
+
+/* One item met by the walk: counted, and tracked if it is one of the SI_N classes, not tracked yet and not hidden. */
+static void st_visit(volatile struct si_state *si, volatile struct si_tree *st, uint32_t w, uint32_t vp, uint32_t eff,
+                     int census)
+{
+    if (census) st_count(st, vp, eff);
+    uint32_t ci = si_class(vp);
+    if (ci < SI_N) st_track(si, st, w, ci);
 }
 
 /* A vtable as logged: its viewUnified2 offset, or as it is (another library). */
@@ -420,6 +447,35 @@ static int st_container(uint32_t vp, uint32_t vu, uint32_t ob)
     if (o == 0x8b7310u || o == 0x8dc570u || o == 0x8dd2b0u) return 1;
     o = vp - ob;
     return o == 0x1248268u || o == 0x1248178u || o == 0x121d200u || o == 0x12230d0u;
+}
+
+/* h7: the 0:00 Sony leaves in standby (h6 census: the one item still drawn, a PAS_LabelFixedFont whose parent is a
+ * libObj LayoutMaster and grandparent a WidgetNode). The Fn menu uses the same label kind, so it is tracked only when
+ * it is the only such label on screen, has stayed SI_LBL_WALKS walks and SI_LBL_MS, and no Sony menu was on the plane
+ * meanwhile (overlay_busy). Then si_apply hides it like the others and gives it back on Show / OFF. */
+static void st_label(volatile struct hud_state *s, volatile struct si_state *si, volatile struct si_tree *st,
+                     uint32_t lw, uint32_t ln, uint32_t now)
+{
+    if (s->busy || ln != 1u) {
+        st->lbl_w = 0u;
+        if (ln > 1u && !st->lbl_multi) { st->lbl_multi = ln; cs_log(HUD_LOG, "hud_si_l2", ln); }
+        return;
+    }
+    if (st->lbl_w != lw) { st->lbl_w = lw; st->lbl_ms = now ? now : 1u; st->lbl_walks = 1u; return; }
+    uint32_t k = st->lbl_walks + 1u;
+    st->lbl_walks = k;
+    if (k < SI_LBL_WALKS || now - st->lbl_ms < SI_LBL_MS) return;
+    st->lbl_w = 0u;
+    if (!st_track(si, st, lw, SI_LBL)) return;
+    st->lbl_n++;
+    cs_log(HUD_LOG, "hud_si_l", (k << 16) | (*(const volatile uint32_t *)(uintptr_t)(lw + 0x24u) & 0xffffu));
+    if (st->lbl_n != 1u) return;                                 /* the first one: its parent's children, for later */
+    uint32_t (*gp)(uint32_t) = (uint32_t (*)(uint32_t))hud_si_api[2];
+    uint32_t (*ns)(uint32_t) = (uint32_t (*)(uint32_t))hud_si_api[5];
+    uint32_t (*fc)(uint32_t) = (uint32_t (*)(uint32_t))hud_si_api[6];
+    uint32_t vu = si_vt(0) - 0x8c75d8u, p = gp(lw), c = p ? fc(p) : 0u;
+    for (uint32_t i = 0; c && i < SI_LBL_LOGP; i++, c = ns(c))
+        cs_log(HUD_LOG, c == lw ? "hud_si_lq" : "hud_si_lp", st_vtname(*(const volatile uint32_t *)(uintptr_t)c, vu));
 }
 
 static void si_walk(volatile struct hud_state *s, uint32_t now)
@@ -454,6 +510,7 @@ static void si_walk(volatile struct hud_state *s, uint32_t now)
     uint32_t vu = si_vt(0) - 0x8c75d8u, vu_rw = vu + VU_RW_LO;  /* viewUnified2's place / vtables this boot */
     uint32_t ob = hud_si_api[2] - 0x5e2809u;                     /* libObj's place (getParent is +0x5e2809) */
     uint32_t added0 = st->added;
+    uint32_t lvt = st->lvt, lm = ob + OB_LM_VT, wn = ob + OB_WN_VT, lw = 0u, ln = 0u;
     uint32_t nodes = 0u, pruned = 0u, t0 = cs_now_ms();
     for (uint32_t r = 0; r < nroot; r++) {
         uint32_t stack[ST_DEPTH], sp = 0u, n = root[r];
@@ -463,6 +520,12 @@ static void si_walk(volatile struct hud_state *s, uint32_t now)
             uint32_t vp = *(const volatile uint32_t *)(uintptr_t)n;
             uint32_t v = si_vis(n), e = v & (sp ? effs[sp - 1u] : 1u);
             st_visit(si, st, n, vp, e, census);
+            if (vp == lvt && e && sp >= 2u &&                    /* h7: the 0:00 = a label right on a layout */
+                *(const volatile uint32_t *)(uintptr_t)stack[sp - 1u] == lm &&
+                *(const volatile uint32_t *)(uintptr_t)stack[sp - 2u] == wn) {
+                if (!lw) lw = n;
+                ln++;
+            }
             if (census && e && sp && st->nsv < ST_SV && !st_container(vp, vu, ob)) {   /* on screen, not a container */
                 volatile uint32_t *q = st->sv[st->nsv++];
                 uint32_t p1 = stack[sp - 1u], p1v = *(const volatile uint32_t *)(uintptr_t)p1;
@@ -495,6 +558,7 @@ static void si_walk(volatile struct hud_state *s, uint32_t now)
     st->nodes = nodes;
     st->nroot = nroot;
     st->pruned = pruned;
+    st_label(s, si, st, lw, ln, now);
     if (!census || st->added != added0) return;                  /* not counted, or the screen is still changing */
     if (st->dump_ms && now - st->dump_ms < ST_DUMP_GAP) return;
     uint32_t sig = nodes * 0x9e3779b1u ^ st->nvt;

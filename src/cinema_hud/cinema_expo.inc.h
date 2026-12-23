@@ -89,6 +89,66 @@ struct ex_scan {
 _Static_assert(sizeof(struct ex_scan) <= EX_SC_BYTES, "scan state must fit its BSS part");
 #define SC ((volatile struct ex_scan *)(__smod_bss + EX_SC_OFF))
 
+/* h7: our own recording timer in the top bar ("STBY 0:00:00" grey, a red dot and the running time white while
+ * recording). Counted from when the HUD sees the recording start (the 4 Hz isMovieRecording query), so it can run up
+ * to about half a second behind Sony's count. With Sony Info: Hide on, Sony renders only about every 2 s while
+ * recording (h6 log: 5 renders in 10 s), and the HUD can draw only at Sony's renders, so while recording the setMode
+ * hook (Sony's UI thread, outside the render) asks for a whole-screen repaint once the second on screen is stale, at
+ * most every TM_KICK_MS. Its own BSS part after the tree walk state (build_cinema_hud.py BSS). */
+#define TM_OFF      (16u + 256u + EX_SC_BYTES + 2304u + 3264u)
+#define TM_BYTES    64u
+#define TM_KICK_MS  400u
+struct tm_state {
+    uint32_t t0;                       /* cs_now_ms when the HUD saw the recording start (0 = not recording) */
+    uint32_t drawn;                    /* the second on screen + 1 (0 = none drawn this recording) */
+    uint32_t kick_ms;                  /* the last repaint request */
+    uint32_t kicks, hooks;             /* repaint requests / setMode calls seen, this recording */
+    uint32_t draws, last_ms, gap_max;  /* timer draws this recording, the last one, longest gap between two (ms) */
+};
+_Static_assert(sizeof(struct tm_state) <= TM_BYTES, "timer state must fit its BSS part");
+#define TM ((volatile struct tm_state *)(__smod_bss + TM_OFF))
+
+static void tm_reset(void)
+{
+    volatile uint8_t *p = (volatile uint8_t *)TM;
+    for (uint32_t i = 0; i < sizeof(struct tm_state); i++) p[i] = 0u;
+}
+
+static void tm_start(uint32_t now)
+{
+    tm_reset();
+    TM->t0 = now ? now : 1u;
+}
+
+/* Recording over (or HUD OFF): what the timer saw, for the log. */
+static void tm_stop(uint32_t now)
+{
+    volatile struct tm_state *tm = TM;
+    if (!tm->t0) return;
+    uint32_t h = tm->hooks > 0xffffu ? 0xffffu : tm->hooks, g = tm->gap_max > 0xffffu ? 0xffffu : tm->gap_max;
+    uint32_t d = tm->draws > 0xffffu ? 0xffffu : tm->draws;
+    cs_log(HUD_LOG, "hud_tm", (tm->kicks << 16) | h);          /* repaint requests << 16 | setMode calls */
+    cs_log(HUD_LOG, "hud_tm_d", (d << 16) | g);                 /* timer draws << 16 | longest gap (ms) */
+    cs_log(HUD_LOG, "hud_tm_s", (now - tm->t0) / 1000u);        /* seconds by our count */
+    tm->t0 = 0u;
+}
+
+/* From the setMode hook (Sony's UI thread, never inside our render): while recording with Exposure Info and Hide on, ask for
+ * a whole-screen repaint (hud_obj_api[7], 4.04 bytes checked) when the second on screen is no longer the current one. */
+static void tm_kick(volatile struct hud_state *s)
+{
+    volatile struct tm_state *tm = TM;
+    if (!tm->t0) return;
+    tm->hooks++;
+    if (!s->redraw_ok || CFG(CFG_EXPO) != 1u || CFG(CFG_SONY) != 1u || !tm->drawn) return;   /* Hide: few renders */
+    uint32_t now = cs_now_ms();
+    if (tm->drawn == (now - tm->t0) / 1000u + 1u) return;      /* the second on screen is still right */
+    if (tm->kick_ms && now - tm->kick_ms < TM_KICK_MS) return;
+    tm->kick_ms = now ? now : 1u;
+    tm->kicks++;
+    ((void (*)(void))hud_obj_api[7])();
+}
+
 static const uint8_t EX_FP_SS[38] = {
     0x90, 0xb5, 0x87, 0xb0, 0x00, 0xaf, 0x00, 0x21, 0x38, 0x1d, 0x77, 0xf6, 0xf4, 0xe8, 0x0f, 0x48, 0x35, 0x21, 0x3a,
     0x1d, 0x78, 0x44, 0x00, 0x23, 0x77, 0xf6, 0xcc, 0xef, 0x40, 0xb1, 0x38, 0x1d, 0x4f, 0xf4, 0xdc, 0x71, 0x7b, 0xf6 };
@@ -802,6 +862,49 @@ static int ex_draw_scale(void *canvas, volatile const struct hud_state *s, int y
  * only while the battery % reads (ex_bat >= 0).
  *  - band above the picture (16:9 video rows 0..59, Open Gate Centred rows 0..25): black, covers Sony's top icons;
  *  - Open Gate Top (picture from row 0): a row inside the 52-row strip, above the values (owner's pick "Top A"). */
+/* "0:00:00" (hours capped at 9). */
+static char *ex_fmt_hms(char *p, uint32_t sec)
+{
+    uint32_t h = sec / 3600u, m = sec / 60u % 60u, x = sec % 60u;
+    *p++ = (char)('0' + (h > 9u ? 9u : h));
+    *p++ = ':';
+    *p++ = (char)('0' + m / 10u);
+    *p++ = (char)('0' + m % 10u);
+    *p++ = ':';
+    *p++ = (char)('0' + x / 10u);
+    *p++ = (char)('0' + x % 10u);
+    return p;
+}
+
+static const hud_gpu_color_t EX_RED = { 0xe8u, 0x2cu, 0x2cu, 0xffu };
+
+/* The timer, 12 px, at x (x < 0: centred on the screen); text top at y. Returns the number of rectangles. */
+static int ex_draw_timer(void *canvas, int x, int y)
+{
+    volatile struct tm_state *tm = TM;
+    char t[16], *p = t;
+    uint32_t now = cs_now_ms(), rec = tm->t0 != 0u;
+    uint32_t sec = rec ? (now - tm->t0) / 1000u : 0u;
+    if (!rec) p = ex_put(p, "STBY ");
+    *ex_fmt_hms(p, sec) = 0;
+    int w = ex_text_w(t, 2) + (rec ? 8 + 5 : 0), n = 0;
+    if (x < 0) x = CD_W / 2 - w / 2;
+    if (rec) {
+        gpu_fill_rect(canvas, x + 2, y + 2, 4, 1, &EX_RED);     /* an 8 x 8 dot */
+        gpu_fill_rect(canvas, x + 1, y + 3, 6, 1, &EX_RED);
+        gpu_fill_rect(canvas, x, y + 4, 8, 4, &EX_RED);
+        gpu_fill_rect(canvas, x + 1, y + 8, 6, 1, &EX_RED);
+        gpu_fill_rect(canvas, x + 2, y + 9, 4, 1, &EX_RED);
+        n = 5;
+        x += 8 + 5;
+        if (tm->last_ms && now - tm->last_ms > tm->gap_max) tm->gap_max = now - tm->last_ms;
+        tm->last_ms = now ? now : 1u;
+        tm->draws++;
+        tm->drawn = sec + 1u;
+    }
+    return n + ex_draw_text(canvas, x, y, t, 2, rec ? &EX_WHITE : &EX_GREY, &EX_DIM);
+}
+
 static int ex_top_on(volatile const struct hud_state *s)
 {
     if (s->ex_bat < 0) return 0;
@@ -826,6 +929,7 @@ static int ex_draw_top(void *canvas, volatile const struct hud_state *s)
     }
     *ex_fmt_rec(l, s->ex_rec) = 0;
     n += ex_draw_text(canvas, xl, y, l, 2, &EX_GREY, &EX_DIM);
+    n += ex_draw_timer(canvas, py >= EX_TOP_MIN ? -1 : xl + ex_text_w(l, 2) + 16, y);   /* band: centred; strip: after */
     *ex_put(ex_num(q, (uint32_t)s->ex_bat), "%") = 0;
     int xq = xr - ex_text_w(q, 2), xb = xq - 6 - 24;
     n += ex_draw_text(canvas, xq, y, q, 2, &EX_GREY, &EX_DIM);

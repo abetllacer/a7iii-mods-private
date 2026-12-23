@@ -574,3 +574,32 @@ the mode or the visible bit back afterwards.
   second. **h6:** a walk at every hud_step (200 ms back-off only after a walk of ≥ 4 ms), 64 hides per step, walks
   keep hiding while a census is logged (counting paused), census only for settled walks (6 max, 500 ms apart), then
   up to 16 effectively visible non-container items with widget ID and parent chain (`hud_sv*`). 74 emulator tests.
+
+## Camera test h6 result and test h7 (2026-12-24)
+
+Camera h6 (log `experimental/expo_info/camera_logs/20261224_011625/cinema_hud.log`, fresh): walks at every step took
+at most 1 ms; DISP now hides almost at once. All six settled censuses list one PAS_LabelFixedFont (viewUnified2 vtable
+0x8d0eb0) still drawn, its parent a libObj LayoutMaster (+0x1248268) and grandparent a WidgetNode (+0x121d200); the
+owner saw only a 0:00, bottom left in Open Gate Top and Centred, gone while recording. Its widget ID changes with each
+screen rebuild. While recording with everything hidden, Sony rendered 5 times in 10 s (`hud_pr_rec 00050005`, both
+recordings), against 26–127 renders in 10 s in earlier logs with Sony's items shown.
+
+h7 (Cinema HUD `2304fe79…`, pack MLV2.TAR `a2d2aaa9…`, not camera-tested):
+
+- **0:00 by place** (`st_label`, kind index SI_LBL = 70): during the walk, a PAS_LabelFixedFont drawn with a
+  LayoutMaster parent and WidgetNode grandparent is a candidate. PAS_LabelFixedFont is also used 4 times in
+  viewFnMenu.uxc, so it is tracked only when it is the only candidate in the walk, has stayed 2 walks and 250 ms,
+  and `overlay_busy` stayed 0 meanwhile; then si_apply hides it with Sony's setMode(3) and Show / OFF give it back.
+  The setMode hook keeps a tracked label hidden but never adds labels. PAS_LabelFixedFont's vtable has the same
+  Widget::setMode (+0x18), reset (+0x48) and getDefWidgetMode (+0x10c) slots as the 70 kinds (relocations checked).
+- **Rec timer** (owner's picks: top bar centre; grey `STBY 0:00:00` in standby): red 8 x 8 dot + H:MM:SS white
+  while recording, from the step that sees isMovieRecording go 1 (4 Hz query, so up to ~0.25–0.5 s late). Band
+  layouts: centred; Open Gate Top: 16 px after the record label (ends left of the EV label even at -2.0 EV with
+  `HD 120P`). ':' added to the stroke font.
+- **Repaint while recording:** the HUD draws only at Sony's renders, so with Hide on the setMode hook (Sony's UI
+  thread, outside our render) calls the full-redraw request (libObj +0x5e1320) when the second on screen is stale,
+  at most every 400 ms. Offline, no setMode call site in viewUnified2 sits in the rec-time label's per-second code
+  (ACT_LabelMovieRecTime +0x140 → 0x4fc7ca only builds ParamLists), so this may not fire every second; `hud_tm`
+  (requests, setMode calls while recording), `hud_tm_d` (draws, longest gap) and `hud_tm_s` measure it.
+- BSS +64 bytes (TM_BYTES, after the tree walk state); the hook reads the clock only while recording with
+  Exposure Info and Hide on. Emulator: 76 tests (new test_80 timer and repaint requests, test_81 the 0:00 rule).
