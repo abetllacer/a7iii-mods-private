@@ -62,6 +62,7 @@ sys.path.insert(0, str(ROOT))
 import build_custom_pack as bcp  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from launcher_receipt_fix import fix_receipt_read  # noqa: E402
+from launcher_stale_check import add_stale_check  # noqa: E402
 
 OUT = ROOT / "experimental" / "opengate_hdfront"
 VERSION = "opengate-hd24-frontend-a12u"
@@ -361,6 +362,7 @@ if "--expo" in sys.argv[1:]:
     # Owner 2026-12-23: design D ("micro line") picked for our own shutter / ISO / aperture readout. Private.
     OUT = ROOT / "experimental" / "expo_info"
     VERSION = "expo-info-h8-on-v5"
+    STALE_CHECK = True        # --run stops if the camera still runs an earlier pack (no battery pull)
     BASE = ROOT / "experimental" / "final_update_v5"
     BASE_TAR_SHA = "03abe2cbae3dd8e9b42f07ebbee8a16cd2c7261ccb65d3e59472d71e2d5a956b"
     NAME = "CinemaHUD.mod"
@@ -505,6 +507,9 @@ if "--expo" in sys.argv[1:]:
             " rules, own log lines hud_si_m / _mx / _ms / _mt / _mp / _mq / _m2. Each hidden label and each item still"
             " on screen is logged with its place (x << 16 | y) and size words (hud_si_lx / _ls / _lt, hud_svx / _svs /"
             " _svt); 13 such items per census.",
+            "Launcher: --run first reads the camera's receipt once, before uploading anything; if it is there, a pack"
+            " is still running since the last battery pull (the 02:26 h8 run and the 22:52 h2 run never took), so it"
+            " uploads nothing and says to do the Full Cold Reset (exit code 3). tools/cinema/launcher_stale_check.py.",
             "Cinema HUD also has hud_pendfix's clean-up through Sony's 'full redraws pending' count and the"
             " render-paced blink (same code; not camera-tested yet).",
             "Every other entry is v5's own bytes."]
@@ -612,6 +617,8 @@ def main():
             runner = runner.replace(hud, hud + "".join(f'    "/tmp_bt/mods/cinema_sc{i}.log",\n' for i in range(16)))
     if RECEIPT_FIX:
         runner = fix_receipt_read(runner)
+    if globals().get("STALE_CHECK"):
+        runner = add_stale_check(runner)
     (OUT / "run_a7m3_ram_test.py").write_text(runner)
     lines = INFO + [
              f"base: experimental/{BASE.name}/MLV2.TAR {BASE_TAR_SHA}",

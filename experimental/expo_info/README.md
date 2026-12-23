@@ -6,6 +6,10 @@ This is final pack v5 (`experimental/final_update_v5`, owner-verified) with one 
   the **Exposure Info** option (layout H, tests a–g), the **Sony Info** option (tests h–h8) and our own **rec timer**.
 - `run_a7m3_ram_test.py` has the hud_pendfix receipt fix (`--run` shows the camera's receipt), and `--fetch-logs` also
   fetches the scan files `cinema_sc0.log` … `cinema_sc15.log`.
+- New (after the 02:26 run): `--run` first checks whether the camera still holds the receipt of an earlier load,
+  which happens only when the battery hasn't come out since. If it does, it uploads nothing and says
+  `STOPPED, nothing uploaded` with the Full Cold Reset steps (exit code 3). Read-only check, nothing else changes
+  (`tools/cinema/launcher_stale_check.py`, tests in `tools/cinema/test_launcher_stale_check.py`).
 
 Pack hashes: MLV2.TAR `4b068a6579f156b4c8d600659a8403e919f1861f6b9da35f579e7504b21d9ee3`, libJit: see `SHA256SUMS`.
 See also `BUILD_INFO.txt`. Built by `tools/cinema/build_ogrowtest_pack.py --expo`. The other 11 mods are v5's bytes.
@@ -65,6 +69,8 @@ own custom keys instead (for example for Picture Profile), that's fine, just tel
    ```
    The first lines should say `MLV2.TAR: 440320 B sha256=4b068a65…`. At the end it prints `--- Camera receipt ---`
    with two lines; that's normal. If it says `CAMERA REFUSED`, stop and send me the output.
+   **New:** if it says `STOPPED, nothing uploaded`, the camera is still running the old pack (the battery didn't
+   come out). Nothing was sent. Do step 1 again (battery out), check there's no MODS tab, then run it again.
 4. Unplug USB. Mode dial to **Movie**. Press **MENU** once, then close it (the mods start after the first MENU).
 5. In live view: **MENU → Camera Settings2 (red camera tab 2) → File Format → XAVC S HD**, then **Record Setting →
    24p 50M**. Check that **Open Gate 3:2 is OFF** and **6K 24p/30p is OFF** (MENU → MODS). Close the menu.

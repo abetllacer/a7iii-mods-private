@@ -247,6 +247,35 @@ def _leave_service_mode(stack, svc_dev, svc_auth, events: list[dict]) -> None:
         stack["usb_util"].dispose_resources(svc_dev)
 
 
+class OldPackRunning(RuntimeError):
+    """The camera still holds the receipt of an earlier load: a pack is running since the last battery pull."""
+
+    def __init__(self, receipt: str):
+        super().__init__("the camera is still running a pack loaded earlier")
+        self.receipt = receipt
+
+
+def probe_old_receipt(senser, events: list[dict]) -> str | None:
+    """Read-only, before any upload: the camera's /tmp_bt/mlv2/receipt (RAM, written only by a load). One read per
+    path form of --fetch-logs; text = a pack was loaded since the last battery pull, None = not there."""
+    errors = []
+    for via in FETCH_VIAS:
+        try:
+            jiritsu_cmd(senser, JIRITSU_SET_FILE_PATH,
+                        b"\x00" + (via + "/tmp_bt/mlv2/receipt").encode("ascii") + b"\x00", events)
+            text = jiritsu_cmd(senser, JIRITSU_GET_FILE2, GET_FILE2_ARGS, events).decode("utf-8", errors="replace")
+        except JiritsuStatus as exc:
+            errors.append(f"{via}: {exc.status:#010x}")
+            continue
+        if not text.strip():                                     # a load always writes lines: empty = not a receipt
+            errors.append(f"{via}: empty")
+            continue
+        events.append({"t": _utc_now(), "event": "old_receipt_found", "receipt": text})
+        return text
+    events.append({"t": _utc_now(), "event": "old_receipt_none: " + "; ".join(errors)})
+    return None
+
+
 def execute_ram_launch(
     stack,
     libjit_bytes: bytes,
@@ -264,6 +293,9 @@ def execute_ram_launch(
     try:
         jiritsu_cmd(senser, JIRITSU_MOUNT, b"\x00\x00", events)
         mounted = True
+        old_receipt = probe_old_receipt(senser, events)
+        if old_receipt is not None:
+            raise OldPackRunning(old_receipt)                    # nothing uploaded; the finally block cleans up
         uploaded_lib = True
         _upload_file(senser, LIBJIT_TARGET, libjit_bytes, events)
         events.append({"t": _utc_now(), "event": "libjit_set_file2_ok"})
@@ -523,6 +555,14 @@ def main(argv: list[str] | None = None) -> int:
                 print("NOTE: the camera's receipt was not read or not finished; check the MODS tab after MENU.")
             print("SUCCESS: MLV2.TAR staged to RAM and camera exited service mode.")
             print("Unplug USB, press MENU -> check Tab 7 (Mods). Pull battery anytime to return 100% to stock.")
+    except OldPackRunning as exc:
+        first = exc.receipt.strip().splitlines()[:1]
+        print("STOPPED, nothing uploaded: the camera is still running a pack loaded earlier"
+              + (f" (its receipt: {first[0]})" if first else "") + ".", file=sys.stderr)
+        print("The power switch alone keeps the old mods running, so a new pack would not take. Do the Full Cold "
+              "Reset: power OFF -> battery out -> power switch ON 5 s -> OFF -> wait 10 s -> battery in. Press MENU: "
+              "there must be no MODS tab. Then run this again.", file=sys.stderr)
+        exit_code = 3
     except Exception as exc:  # noqa: BLE001
         print(f"ERROR: {exc}", file=sys.stderr)
         exit_code = 1
