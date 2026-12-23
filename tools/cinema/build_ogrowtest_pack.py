@@ -21,6 +21,7 @@ commit aa68fc4, its pinned module no longer rebuilds from this tree).
 With --hd120d: the HD 120p test pack 4 (a14w) into experimental/opengate_hd120d/ (every earlier pack protected).
 With --hudfix: the Cinema HUD red-frame clean-up test pack into experimental/hud_redframe/ = the a14w pack
 (experimental/opengate_hd120d) with CinemaHUD.mod -> the red-frame clean-up build (every earlier pack protected).
+With --hudblink: the same with the blink fix too, into experimental/hud_blink/ (hud_redframe protected).
 With --final: the same bytes as the new final build 2026-12-23 into experimental/final_update_v3/ (all packs protected).
 (Earlier packs built by this script: a12r row test at commit d1a435f, a12s bisect at commit 6ff87c6, a12t margin
 test at commit 991028d.)
@@ -159,6 +160,25 @@ if "--hudfix" in sys.argv[1:]:
             " so the old red lines no longer stay on the LCD. Every other entry is the a14w pack's own bytes.",
             "Open Gate = a14w: HD120 Test +64 rows 15:9 (camera-verified 2026-12-23) | +72 rows 15:9 (untested) |"
             " +64 rows 3:2."]
+if "--hudblink" in sys.argv[1:]:
+    # Cinema HUD red-frame clean-up + blink that flips at Sony's renders (camera 2026-12-23: with Blink on the frame
+    # blinked a while, then stayed), on the a14w pack like --hudfix.
+    OUT = ROOT / "experimental" / "hud_blink"
+    VERSION = "hud-blink-on-a14w"
+    BASE = ROOT / "experimental" / "opengate_hd120d"
+    BASE_TAR_SHA = "bb54d95cec10199c91fba462ede929d7f2dc1631abef2d5a85783702f6630fbe"
+    NAME = "CinemaHUD.mod"
+    NEW = ROOT / "src" / "cinema_hud" / "build" / NAME
+    NEW_SHA = "244a225b20f1f92da45c1134fc77f1c839a5d6e4571ee7b962c77bc576cc2633"     # clean-up + render blink
+    SHIPPED_SHA = "e21eaffef816f8240c438773ad45e4eba7be1e77772610d7940c2812adf92074"  # Cinema HUD a19 in every pack
+    KEEP = KEEP + ["opengate_hdfront", "opengate_hd60", "opengate_hd", "final_update_v3", "opengate_hd120",
+                   "opengate_hd120b", "opengate_hd120c", "opengate_hd120d", "hud_redframe"]
+    INFO = ["Cinema HUD blink test pack = Open Gate HD 120p test pack 4 (a14w, experimental/opengate_hd120d) with"
+            " CinemaHUD.mod a19 -> red-frame clean-up + render-driven blink. NOT camera-tested.",
+            "Cinema HUD: the red-frame clean-up of experimental/hud_redframe (camera-verified 2026-12-23: the frame"
+            " goes away after a recording) plus Blink flipping at a Sony render once 450 ms have passed since the last"
+            " flip, instead of a 500/500 ms clock that matched Sony's once-a-second renders while recording.",
+            "Open Gate = a14w: HD120 Test +64 rows 15:9 | +72 rows 15:9 (both camera-verified 2026-12-23) | +64 rows 3:2."]
 if "--final" in sys.argv[1:]:
     # Final pack 2026-12-23 (v3): the a13u test pack's exact bytes (owner: "i tested it and its all working"),
     # written as the new final build; every earlier pack is protected.

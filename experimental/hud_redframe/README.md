@@ -56,3 +56,5 @@ the fingerprint does not match).
   photo (same tripod): **99.6% width × 89.6% height of the sensor**, picture 1.667:1 (15:9), desqueeze 1.066
   (stock C0017: 100.3% × 84.3%). See `docs/OPENGATE_HD120_PLAN.md` 3g.
 - C0011-C0013 are the red-frame test clips (a different scene, not measured).
+- Owner 2026-12-23: "yes its gone" (frame gone after each recording). With Blink on the frame blinked for a while,
+  then stayed for the rest of the recording, sometimes went away: fixed in `experimental/hud_blink`.

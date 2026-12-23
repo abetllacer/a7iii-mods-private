@@ -949,6 +949,37 @@ class TestCinemaHudGpu(unittest.TestCase):
         self.assertEqual(c.redraws, 4)
         self.assertFalse(any(x.startswith("hud_clr") for x in c.log), "blink phases are not logged")
 
+    def test_27_blink_follows_sony_renders(self):
+        """Camera 2026-12-23: Sony renders about once a second while recording; a 500/500 ms wall-clock blink landed
+        in the same phase every time and the frame stayed. The phase now flips at each render >= 450 ms later."""
+        c = Cam(cfg=[2, 1, 0], in_scene=0)  # Medium, Blink ON
+        c.call("hud_life", 1)
+        c.rec = 1
+        seen = []
+        for k in range(8):
+            c.now_ms = 100 + 1000 * k        # one render a second, the old blink's phase 0 every time
+            c.call("hud_step", c.now_ms)
+            c.gfx_events.clear()
+            c.post_render()
+            seen.append(bool([e for e in c.gfx_events if e[0] == "rect"]))
+        self.assertEqual(seen, [True, False] * 4)
+        # renders closer than 450 ms keep the phase
+        c.now_ms += 200
+        c.call("hud_step", c.now_ms)
+        c.gfx_events.clear()
+        c.post_render()
+        self.assertFalse([e for e in c.gfx_events if e[0] == "rect"])
+        # a new recording starts with the frame shown
+        c.rec = 0
+        c.now_ms += 300
+        c.call("hud_step", c.now_ms)
+        c.rec = 1
+        c.now_ms += 300
+        c.call("hud_step", c.now_ms)
+        c.gfx_events.clear()
+        c.post_render()
+        self.assertTrue([e for e in c.gfx_events if e[0] == "rect"])
+
     def test_26_clean_up_needs_the_redraw_fingerprint(self):
         c = Cam(cfg=[2, 0, 0], in_scene=0, redraw_fp=False)
         c.call("hud_life", 1)

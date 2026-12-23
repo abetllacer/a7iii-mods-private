@@ -1,0 +1,19 @@
+Cinema HUD blink test pack = Open Gate HD 120p test pack 4 (a14w, experimental/opengate_hd120d) with CinemaHUD.mod a19 -> red-frame clean-up + render-driven blink. NOT camera-tested.
+Cinema HUD: the red-frame clean-up of experimental/hud_redframe (camera-verified 2026-12-23: the frame goes away after a recording) plus Blink flipping at a Sony render once 450 ms have passed since the last flip, instead of a 500/500 ms clock that matched Sony's once-a-second renders while recording.
+Open Gate = a14w: HD120 Test +64 rows 15:9 | +72 rows 15:9 (both camera-verified 2026-12-23) | +64 rows 3:2.
+base: experimental/opengate_hd120d/MLV2.TAR bb54d95cec10199c91fba462ede929d7f2dc1631abef2d5a85783702f6630fbe
+MLV2.TAR  409600 B  aada346546a80e62c0502ccb53466cdcd0b9828049e96b7d939eea187ce9a543
+libJit.so 17116 B  eb109f68a919676e56b4f8fd79dc2d0e00049ae05f12143a6d45b222c6e09b3a
+mods: 12
+  Pro422Advanced.mod     Pro 422 Advanced          6220 B  39aac775fcbbf110  hooks []
+  CinemaHUD.mod          Cinema HUD                8576 B  244a225b20f1f92d  hooks []
+  Face120p.mod           Face Track 120p           2848 B  9af3f91dc91a818c  hooks []
+  FilmSims3D.mod         Film Sims 3D            158844 B  f7e604d12a7a22e1  hooks ['0x06b23f9c']
+  RecipeLab.mod          Recipe Lab               10348 B  9896e093e3cd3047  hooks ['0x06b23f88']
+  ArriCurves.mod         Arri Curves               1972 B  9996a4d1d4e4f00d  hooks []
+  MenuTouchFull.mod      Full Touch Menu           5104 B  24ec76dc39f1908a  hooks ['0x068a6dd8', '0x068a6ee4']
+  Sixk2430.mod           6K 24p/30p                2200 B  462a18e66b3aaadb  hooks []
+  ModsTabLook.mod        Mods Tab Look             1996 B  d3c6cf786da79235  hooks ['0x06ad59fe']
+  OpenGate7M3.mod        Open Gate 3:2            69252 B  7004a53785fa0560  hooks ['0x06562da4', '0x07e06914']
+  FalseColor.mod         False Color              13452 B  00bf3ad32ca0aa9f  hooks []
+  FnTiles.mod            Fn Tiles                 24296 B  3b665e15b9b68531  hooks ['0x063cdcc4', '0x06ad5a7c']

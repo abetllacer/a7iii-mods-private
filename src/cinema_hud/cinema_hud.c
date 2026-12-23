@@ -33,6 +33,11 @@
  *     renders ask Sony to repaint the whole screen (the same full-redraw request, libObj +0x5e1320: it only marks
  *     the current entry of gfxeng+0x94's dirty ring as the whole screen and sets gfxeng+0x224, plain stores, no
  *     lock). Sony repaints the union of its dirty ring (0x829d86) at its next renders, so every buffer is cleaned.
+ *   - Blink follows Sony's renders (2026-12-23, camera: with Blink on the frame blinked for a while, then stayed for
+ *     the rest of the recording, sometimes went away): the HUD can only change the LCD when Sony renders, and while
+ *     recording Sony renders in groups once a second (timecode), the same rhythm as the old 500 ms on / 500 ms off
+ *     wall-clock blink, so every render could land in the same phase. Now the blink flips at a render once
+ *     HUD_BLINK_MS have passed since the last flip, so each group of renders shows the next phase.
  */
 #include <stdint.h>
 #include "../cinema_common/cinema_sys.h"
@@ -110,6 +115,8 @@ struct hud_state {
     uint32_t grid;          /* Grid tile (FnTiles: Wireless Flash tile in movie mode): 0 Off, 1 rule of thirds */
     uint32_t frame_shown;   /* 1 = the red frame was drawn in an earlier render */
     uint32_t clr_left;      /* renders left that ask Sony for a whole-screen repaint after the frame went off */
+    uint32_t blink_vis;     /* blink phase while recording: 1 = frame shown */
+    uint32_t blink_ms;      /* when the blink phase last flipped (0 = not recording) */
 };
 _Static_assert(sizeof(struct hud_state) + STATE_OFF <= 16 + 256, "hud_state must fit the BSS");
 #define S ((volatile struct hud_state *)(__smod_bss + STATE_OFF))
@@ -259,6 +266,8 @@ static void gpu_outline(void *canvas, int x, int y, int w, int h, int t, const h
 /* Renders that ask Sony for a whole-screen repaint once the red frame goes off (Sony renders about 1-3 times a second
  * in movie standby; its dirty ring holds a few entries). */
 #define HUD_CLR_RENDERS 4u
+/* Shortest blink phase: a phase flips at the first render this long after the last flip. */
+#define HUD_BLINK_MS 450u
 
 /* Forward declaration: driven synchronously from hud_post_render_cb() on Sony's UI thread. */
 __attribute__((used)) void hud_step(uint32_t now);
@@ -447,8 +456,16 @@ __attribute__((used)) void hud_step(uint32_t now)
     /* 4. Wanted picture (picked up atomically by hud_post_render_cb on every Sony GPU frame). */
     uint8_t ft = 0u;
     if (s->rec && s->on) {
-        int blink_off = CFG(CFG_BLINK) && ((now / 500u) & 1u);
-        if (!blink_off) ft = (uint8_t)frame_px(CFG(CFG_FRAME));
+        if (!s->blink_ms) {                              /* recording started: frame shown first */
+            s->blink_vis = 1u;
+            s->blink_ms = now ? now : 1u;
+        } else if (now - s->blink_ms >= HUD_BLINK_MS) {  /* flips only at a render, never between two */
+            s->blink_vis ^= 1u;
+            s->blink_ms = now ? now : 1u;
+        }
+        if (!CFG(CFG_BLINK) || s->blink_vis) ft = (uint8_t)frame_px(CFG(CFG_FRAME));
+    } else {
+        s->blink_ms = 0u;
     }
     s->want.frame_t = ft;
     s->want.social = 1u;    /* guides allowed (plane shown, no Sony menu); which one is read at draw time */
@@ -552,7 +569,7 @@ __attribute__((used)) void hud_life(int on)
     s->guide = s->social_seen = CFG(CFG_SOCIAL) <= 3u ? CFG(CFG_SOCIAL) : 0u;
     s->og = 0u; s->og_cls = 0u; s->last_og_ms = 0u;
     s->grid = 0u;
-    s->frame_shown = s->clr_left = 0u;
+    s->frame_shown = s->clr_left = s->blink_vis = s->blink_ms = 0u;
     og_update(s, cs_now_ms());
     if (!s->redraw_ok) {
         s->redraw_ok = fp_match_n(hud_obj_api[7], REDRAW_FP, 32);
