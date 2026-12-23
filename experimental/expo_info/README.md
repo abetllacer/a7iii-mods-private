@@ -1,4 +1,4 @@
-# Exposure Info test pack (2026-12-24): test h9 (DISP: Sony's screen hidden before it is drawn). Private
+# Exposure Info test pack (2026-12-24): test h9, camera-tested 03:28: no DISP flash, Frame Blink works. Private
 
 This is final pack v5 (`experimental/final_update_v5`, owner-verified) with one mod replaced:
 
@@ -120,6 +120,21 @@ tell me at which step.
 - Timer and render hook as in h8 (`hud_tm_d` longest gap under a second, `hud_rh`).
 
 ## Earlier results
+
+### Camera test h9 (build `8ebde067…`, 2026-12-24 03:28, after a battery pull): no DISP flash, Frame Blink works
+
+- Owner: **no flash at all** when pressing DISP through the screens (step 8); **Frame Blink kept blinking the whole
+  recording** (step 14). Coming back from MENU / Fn / Playback / the mode dial (steps 9–12) was not watched.
+- Fresh load: `old_receipt_none` before the upload, MLV2.TAR `feb16a0f…`, one start-up.
+- Before-draw passes (`hud_rh_p`): 26 passes hid 195 items in all; 224 hides this session (`hud_si_n 00e00000`),
+  the rest mostly the first 30 when Hide was switched on (menu) and the 2 labels' first careful hide.
+- 0:00 labels: the careful rule ran once per kind (`hud_si_l`, `hud_si_m`), then 10 + 10 hidden at once at the same
+  place (`hud_si_lf 000a000a`). One moment with 2 / 4 candidates (`hud_si_l2` / `hud_si_m2`): none hidden then.
+- No re-hide needed (`hud_si_rh` and `hud_si_r` never logged). Longest walk 2 ms.
+- Timer: 4 recordings (18, 12, 11, 12 s): longest gaps 752 / 590 / 595 / 563 ms, one repaint per second.
+- Frame Blink (recordings 2–4): 12, 10, 10 frame-off clean-ups through Sony's count (`hud_clr_n`), about one per
+  second for the whole recording (blink step 450 ms).
+- Open Gate (FHD) applied during the test (`hud_og 05080540`). Draw cost mostly 5–7 ms, at most 22 ms.
 
 ### Camera test h8 (build `76967393…`, 2026-12-24 02:57, after a battery pull): Sony's UI all gone, timer runs
 

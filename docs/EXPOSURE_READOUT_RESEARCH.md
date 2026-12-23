@@ -692,3 +692,13 @@ Test h8 (`CinemaHUD.mod` `769673935fb29c9c…`, 40300 B, 3 hooks; pack MLV2.TAR 
   nothing when nothing is new, Show, no count reader) and test_85 (the 0:00 at its place at once; another place by
   the full rule, which then remembers it; never with a menu on the plane). test_71 / test_81 updated.
 - Build: `CinemaHUD.mod` `8ebde067d02e5892…` (41236 B, 3 hooks); pack MLV2.TAR `feb16a0f358111e3…`. Not camera-tested.
+
+## Camera test h9 result (2026-12-24 03:28)
+
+- Owner: no flash at all at DISP (all four screens, twice round); Frame Blink blinks for the whole recording. Returns
+  from MENU / Fn / Playback / mode dial not watched. Logs `experimental/expo_info/camera_logs/20261224_032851`.
+- `hud_rh_p`: 26 passes, 195 of the session's 224 hides done at the render entry (the rest: Hide switched on in the
+  menu, and the labels' first careful hide). `hud_si_lf 000a000a`: 10 + 10 labels hidden at once. No re-hide
+  (`hud_si_rh` absent). Longest walk 2 ms; draw cost at most 22 ms.
+- Frame Blink: `hud_clr_n` 12 / 10 / 10 in 12 / 11 / 12 s recordings, so the frame-off steps reached the LCD all the
+  way through (the h8 render hook's whole-screen repaints; camera h7 had "blinks 3 times, then stays").
