@@ -75,6 +75,9 @@ the picture; in normal 16:9 video they are inside the bottom black bar.
 | A cine bar | 4 labelled columns: SHUTTER / IRIS / ISO / EV | 775 |
 | B clean line | big values only; auto ISO in amber | 680 |
 | C inline | small labels before values; shutter as angle | 720 |
+| D micro line | small values centred, dot separators | 389 |
+| E split corners | shutter + iris left, ISO + EV right | 381 |
+| F tiny units | right-aligned values, small grey ISO/EV units, shutter as angle | 386 |
 
 Cost: the False Color legend's 137-161 rectangles per frame are the most tested on the camera. These smooth
 round letters need about 5x that, which is untested. A font made only of straight strokes would need about

@@ -34,6 +34,7 @@ G = {
     '-': (6, [[(0.8, 5), (5.2, 5)]]),
     '°': (4.2, [arc(2, 1.7, 1.55, 0, 360, 20)]),
     ' ': (4, []),
+    '·': (3.2, [[(1.6, 4.6), (1.6, 5.4)]]),
     'A': (6, [[(0, 10), (3, 0), (6, 10)], [(1.05, 6.5), (4.95, 6.5)]]),
     'E': (6, [[(5.5, 0), (0.5, 0), (0.5, 10), (5.5, 10)], [(0.5, 4.9), (4.6, 4.9)]]),
     'F': (6, [[(5.5, 0), (0.5, 0), (0.5, 10)], [(0.5, 4.9), (4.6, 4.9)]]),
@@ -88,7 +89,7 @@ def draw_text(px, s, x0, y0, cap, sw, col):
                             qx, qy = xx + (sx + 0.5) / 4, yy + (sy + 0.5) / 4
                             if any(seg_dist(qx, qy, *sg) <= r for sg in segs):
                                 hit += 1
-                    if hit >= 8:
+                    if hit >= (6 if cap < 18 else 8):   # small text: keep thin strokes whole
                         px[(xx, yy)] = col
         x += adv * (cap / 10.0) + GAP * (cap / 10.0)
     return x
@@ -162,6 +163,45 @@ def design_c(px, strip_y=STRIP_Y):
         draw_text(px, val, round(x + 5), strip_y + 15, 23, 3.2, WHITE)
 
 
+def design_d(px, strip_y=STRIP_Y):
+    """Micro line: small values, centred, dot separators."""
+    fill(px, 0, strip_y, W, 52, BLACK)
+    parts = ["1/50", "F2.8", "ISO 800", "+0.3"]
+    sep = "  ·  "
+    s = sep.join(parts)
+    x = round(W / 2 - text_width(s, 14) / 2)
+    for i, p in enumerate(parts):
+        x = draw_text(px, p, x, strip_y + 19, 14, 2.4, WHITE)
+        if i < len(parts) - 1:
+            x = draw_text(px, sep, round(x), strip_y + 19, 14, 2.4, GREY)
+
+
+def design_e(px, strip_y=STRIP_Y):
+    """Split corners: shutter + iris bottom left, ISO + EV bottom right."""
+    fill(px, 0, strip_y, W, 52, BLACK)
+    x = draw_text(px, "1/50", 16, strip_y + 19, 15, 2.5, WHITE)
+    draw_text(px, "F2.8", round(x + 18), strip_y + 19, 15, 2.5, WHITE)
+    r = "ISO 800"; e = "+0.3"
+    xe = W - 16 - text_width(e, 15)
+    draw_text(px, e, round(xe), strip_y + 19, 15, 2.5, WHITE)
+    draw_text(px, r, round(xe - 18 - text_width(r, 15)), strip_y + 19, 15, 2.5, WHITE)
+
+
+def design_f(px, strip_y=STRIP_Y):
+    """Values with tiny grey units, right-aligned group."""
+    fill(px, 0, strip_y, W, 52, BLACK)
+    items = [("180", "°", None), ("F", None, "2.8"), ("800", "ISO", None), ("+0.3", "EV", None)]
+    groups = [("180°", ""), ("F2.8", ""), ("800", "ISO"), ("+0.3", "EV")]
+    widths = [text_width(v, 15) + (4 + text_width(u, 10) if u else 0) for v, u in groups]
+    gap = 22
+    x = W - 16 - (sum(widths) + gap * (len(groups) - 1))
+    for (v, u), w in zip(groups, widths):
+        xe = draw_text(px, v, round(x), strip_y + 19, 15, 2.5, WHITE)
+        if u:
+            draw_text(px, u, round(xe + 4), strip_y + 24, 10, 1.7, GREY)
+        x += w + gap
+
+
 def render(bg, px, sixteen_nine=False):
     img = bytearray(W * H * 3)                      # black screen
     if sixteen_nine:                                # normal 16:9 movie: picture on rows 60..419
@@ -185,7 +225,11 @@ def write_png(path, rgb, w, h):
 def main():
     bg = open(sys.argv[1], 'rb').read(); out = sys.argv[2]
     jobs = [("A_cine_bar", design_a, False), ("B_clean_line", design_b, False),
-            ("C_inline_angle", design_c, False), ("A_cine_bar_16x9", design_a, True)]
+            ("C_inline_angle", design_c, False), ("A_cine_bar_16x9", design_a, True),
+            ("D_micro_line", design_d, False), ("E_split_corners", design_e, False),
+            ("F_tiny_units", design_f, False), ("D_micro_line_16x9", design_d, True)]
+    only = sys.argv[3:] or None
+    jobs = [j for j in jobs if not only or j[0] in only]
     for name, fn, sn in jobs:
         px = {}
         fn(px)
