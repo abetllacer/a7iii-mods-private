@@ -242,3 +242,8 @@ fields show the stripe path is laid out differently, while output size is decide
 **Keeper (owner, 2026-12-23): 455 +64 = the working 120p Open Gate.** Saved at local tag `og-hd120-455p64-works`
 (pack `experimental/opengate_hd120c`, spec `0x400:64qs:F455`). Next: tripod pair to measure the squeeze, then fold
 F455 into the one HD Open Gate mode next to 24/30/60p. a14w (more rows) only if the owner asks.
+
+**Tripod result (C0004 / C0005):** vertical 0.948 (height ×1.055, as designed) but **horizontal 1.122** (width
+×0.891, a side crop; 60p measured horizontal 1.000). Desqueeze 1.18, picture 1.50:1, area 94% of stock 120p. Next:
+find what narrows the horizontal input (suspects: the 26 newly raised stripe fields; 1.122 ≈ (1200/1136)²) before
+folding F455 into the HD mode.

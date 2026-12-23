@@ -1,7 +1,7 @@
 # Open Gate HD 120p test 3 — TEST pack (Open Gate a14v)
 
 **Working 120p setting: HD120 Test = 455 +64 rows** (owner-verified clean 2026-12-23: smooth, no repeated frames,
-1.684:1, squeeze 1.056 by design; tripod measurement pending). 420 +100 and 390 +204 fail. Keep this pack and its
+tripod-measured: 1.055× stock height but only 0.891× stock width, desqueeze 1.18 → 3:2 with a side crop). 420 +100 and 390 +204 fail. Keep this pack and its
 tables (`src/opengate_7m3/og_avcam_sites_hd120.h` at local tag `og-hd120-455p64-works`) as the reference for adding
 120p to the HD Open Gate mode.
 
@@ -127,3 +127,17 @@ Reading:
 - What's left fails on AIF5 only, in both choices that have a shorter line *and* more rows (+100 / +204, 1329 /
   1433 receiver lines). Every choice with a line shorter than 455 has failed in all three tests. These results
   can't yet tell "line shorter than 455" from "more than ~1300 lines".
+
+## Tripod pair (2026-12-23, C0004 stock / C0005 455 +64)
+
+- Both 1920×1080 at 119.88 fps; C0005 has 1260 frames with no repeated frame and normal bottom rows.
+- 2-D fit on edges (moving hand masked), checked with an overlay where every static object lines up:
+  **vertical scale 0.948** (the picture holds 1.055× the stock height, the +64 rows as designed) and **horizontal
+  scale 1.122** (the picture holds only 0.891× the stock width). The 60p tripod pair measured horizontal 1.000.
+- So 455 +64 records a picture that is **5.5% taller but 11% narrower** than stock 120p: about 5% lost on each
+  side, about 2.7% gained at top and bottom, 94% of the stock area.
+- Desqueeze factor 1.122 / 0.948 = **1.18** (same as 60p): in Premiere, Scale Height 118% with Width 100%, or
+  Pixel Aspect Ratio 0.846. The desqueezed picture is **1.50:1 (3:2)**.
+- Cause of the side crop not known yet. Something in the 120p path narrows the horizontal input when the stripes
+  get taller; 1.122 is close to (1200/1136)² = 1.116. Likely candidates are among the 26 stripe fields that a14v
+  newly raises (the a14t single-record +64 run stuttered and was never measured).
