@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build CinemaHUD.mod (SMOD v2 + RLC1 + SMNU submenu, 0 hooks) for Sony A7 III (ILCE-7M3 FW 4.04).
+"""Build CinemaHUD.mod (SMOD v2 + RLC1 + SMNU submenu, 1 hook: Sony Info on Widget::setMode) for Sony A7 III (ILCE-7M3 FW 4.04).
 
 EXPERIMENTAL (cinema-update). Output: build/CinemaHUD.mod + build/symbols.json (offsets for the Unicorn test).
 --install also copies it to components/experimental/ (never to components/ used by the production pack).
@@ -23,7 +23,8 @@ BIONZ_ROOT = pathlib.Path(
 MOD_LD = BIONZ_ROOT / "tools/native_camera/mlv2/mod_v2.ld"
 REF_LAYOUT = BIONZ_ROOT / "tools/native_camera/mlv2/reference_layout_ilce7m3.txt"
 BAD_RELOCS = {2, 24, 25, 26, 27, 21, 22, 38, 96}   # 96 R_ARM_GOT_PREL: an address through an unrelocated GOT word
-BSS = 16 + 256 + 1120   # 8 option bytes (+pad), struct hud_state, Exposure Info scan state (EX_SC_BYTES)
+BSS = 16 + 256 + 1120 + 1472   # 8 option bytes (+pad), struct hud_state, Exposure Info scan state (EX_SC_BYTES),
+                               # Sony Info event log (SI_BYTES)
 
 SUBMENU = [
     "Red Frame:2:Off|Thin|Medium|Thick",
@@ -31,8 +32,13 @@ SUBMENU = [
     "Social Guide:0:Off|1:1|4:5|9:16",          # the loader allows 6 options: combos are on the Fn tile only
     "Guide Area:0:Auto|16:9 video|Open Gate 3:2",
     "Exposure Info:0:Off|On",
+    "Sony Info:0:Show|Hide",                     # test h: hide Sony's own movie live-view items (cinema_sonyinfo.inc.h)
 ]
-EXPORTS = ["hud_life", "hud_cfg", "hud_tile_get", "hud_tile_set", "hud_grid_get", "hud_grid_set", "hud_step", "hud_post_render_cb", "hud_vu_api", "hud_obj_api", "__smod_bss"]
+# ux::wgtsys::Widget::setMode(WidgetMode), libObj.so 4.04 +0x5e255c (ref base 0x062c0000): the loader checks these 12
+# stock bytes (push {r4,r5,r7,lr}; uxtb r1,r1; ldrb.w r3,[r0,#0x21]; add r7,sp,#0; mov r4,r0) before it writes the jump.
+HOOKS = ["0x068a255c:b0b5c9b290f8213000af0446:hud_setmode_entry"]
+EXPORTS = ["hud_life", "hud_cfg", "hud_tile_get", "hud_tile_set", "hud_grid_get", "hud_grid_set", "hud_step", "hud_post_render_cb", "hud_vu_api", "hud_obj_api", "__smod_bss",
+           "hud_setmode", "hud_setmode_entry", "hud_setmode_orig", "hud_si_api", "hud_si_vt"]
 
 
 def run(cmd, cwd=None):
@@ -96,9 +102,13 @@ def main():
            "--reloc-layout", str(REF_LAYOUT), "--out", str(mod_out)]
     for item in SUBMENU:
         cmd += ["--submenu-item", item]
+    for h in HOOKS:
+        cmd += ["--hook", h]
     meta = json.loads(run(cmd, cwd=BIONZ_ROOT))
+    assert meta.get("hooks") == 1, meta
     relocs = meta.get("reloc_words", [])
-    assert len(relocs) == 31, f"expected 31 relocated words (18 viewUnified2 + 13 libObj), got {relocs}"
+    assert len(relocs) == 50, (f"expected 50 relocated words (34 viewUnified2: 18 + 2 Sony Info getters + 14 class "
+                               f"vtables; 16 libObj: 13 + getParent + its helper + setMode return), got {relocs}")
     syms = symbols(elf_out)
     missing = [e for e in EXPORTS if e not in syms]
     assert not missing, f"symbols missing: {missing}"

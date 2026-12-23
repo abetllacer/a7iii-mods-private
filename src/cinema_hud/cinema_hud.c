@@ -50,6 +50,10 @@
  *   - Exposure Info (2026-12-23, EXPERIMENTAL, not camera-tested; layout H "EV scale", micro line when the strip is
  *     short): our own exposure readout in a black strip below the picture, over Sony's exposure line. Values from Sony's own viewUnified2 getters, read on the UI
  *     thread inside the render at most every 100 ms; see cinema_expo.inc.h.
+ *   - Sony Info: Hide (2026-12-23, test h, EXPERIMENTAL, not camera-tested): with Exposure Info on, Sony's own movie
+ *     live-view items (shutter, F, EV, ISO, dial guide, STBY/REC, timer, M, battery, card, audio meter) are hidden
+ *     through Sony's own Widget::setMode (one loader hook; mode 3 = Sony's hidden), only while Sony's movie rec view is
+ *     open and no playback is; see cinema_sonyinfo.inc.h.
  */
 #include <stdint.h>
 #include "../cinema_common/cinema_sys.h"
@@ -68,8 +72,9 @@
 #define HUD_MAGIC  0x48554433u   /* "HUD3" (GPU postRender layout) */
 
 /* Submenu option bytes at __smod_bss + 0 (pack: --submenu-bss-off 0), in item order. */
-enum { CFG_FRAME, CFG_BLINK, CFG_SOCIAL, CFG_AREA, CFG_EXPO, CFG_N };   /* Guide Area: 0 Auto, 1 16:9 video, 2 Open Gate;
-                                                                       * Exposure Info: 0 Off, 1 On (micro line) */
+enum { CFG_FRAME, CFG_BLINK, CFG_SOCIAL, CFG_AREA, CFG_EXPO, CFG_SONY, CFG_N };   /* Guide Area: 0 Auto, 1 16:9 video, 2 Open Gate;
+                                                                       * Exposure Info: 0 Off, 1 On (micro line);
+                                                                       * Sony Info: 0 Show, 1 Hide */
 #define STATE_OFF 16u
 
 /* GraphicsEngine postRender callback slot offsets (verified in ILCE-7M3 FW 4.04 libObj.so +0x5e1426). */
@@ -172,6 +177,7 @@ struct hud_state {
     int32_t  ex_ss_num, ex_ss_den, ex_iso_code, ex_iso, ex_ap[3], ex_ev, ex_ev_step;
     uint16_t ex_rects, ex_max_ms;   /* rectangles in the last strip, slowest strip draw (ms) this log window */
     uint32_t ex_draws;
+    uint32_t si_ok;                 /* Sony Info: bit 0 = movie-view / playback getters 4.04, bit 1 = getParent 4.04 */
 };
 _Static_assert(sizeof(struct hud_state) + STATE_OFF <= 16 + 256, "hud_state must fit the BSS");
 #define S ((volatile struct hud_state *)(__smod_bss + STATE_OFF))
@@ -357,6 +363,7 @@ static void gpu_outline(void *canvas, int x, int y, int w, int h, int t, const h
 }
 
 #include "cinema_expo.inc.h"
+#include "cinema_sonyinfo.inc.h"
 
 /* Renders that ask Sony for a whole-screen repaint once the red frame goes off (Sony renders about 1-3 times a second
  * in movie standby; its dirty ring holds a few entries). */
@@ -572,6 +579,7 @@ __attribute__((used)) void hud_step(uint32_t now)
         }
     }
     pr_log(s, now);
+    si_flush(now);
     if (!fb) return;
 
     /* 2b. Guide geometry (Open Gate or not), once a second. A change comes with a mode switch or a MODS visit, which
@@ -720,6 +728,9 @@ __attribute__((used)) void hud_life(int on)
     s->ex_bat = -1;
     s->ex_bat_bad = 0u;
     ex_scan_on();
+    si_on();
+    s->si_ok = si_check_fp();
+    cs_log(HUD_LOG, "hud_si_fp", s->si_ok);    /* 3 = Sony Info can hide (bit 0) and log ancestors (bit 1) */
     cs_log(HUD_LOG, "hud_exp_fp", s->ex_fp);   /* 0x3ffffe = all 21 parts hold the 4.04 bytes (0xfe: the 7 getters) */
     og_update(s, cs_now_ms());
     if (!s->redraw_ok) {
@@ -742,7 +753,7 @@ __attribute__((used)) void hud_life(int on)
         fnt_publish((uint8_t *)(uintptr_t)s->gfxeng, FNT_TILE_GRID,
                     (uint32_t)(uintptr_t)&hud_grid_get, (uint32_t)(uintptr_t)&hud_grid_set);
     }
-    cs_log(HUD_LOG, "hud_on", ((uint32_t)CFG(CFG_EXPO) << 16) | ((uint32_t)CFG(CFG_AREA) << 12) | ((uint32_t)CFG(CFG_FRAME) << 8) |
+    cs_log(HUD_LOG, "hud_on", ((uint32_t)CFG(CFG_SONY) << 20) | ((uint32_t)CFG(CFG_EXPO) << 16) | ((uint32_t)CFG(CFG_AREA) << 12) | ((uint32_t)CFG(CFG_FRAME) << 8) |
                               ((uint32_t)CFG(CFG_BLINK) << 4) | CFG(CFG_SOCIAL));
 }
 
@@ -753,7 +764,7 @@ __attribute__((used)) void hud_cfg(int reason)
 {
     volatile struct hud_state *s = S;
     uint32_t c = CFG(CFG_SOCIAL) <= 3u ? CFG(CFG_SOCIAL) : 0u;
-    cs_log(HUD_LOG, "hud_cfg", ((uint32_t)CFG(CFG_EXPO) << 24) | ((uint32_t)reason << 16) | ((uint32_t)CFG(CFG_AREA) << 12) |
+    cs_log(HUD_LOG, "hud_cfg", ((uint32_t)CFG(CFG_SONY) << 28) | ((uint32_t)CFG(CFG_EXPO) << 24) | ((uint32_t)reason << 16) | ((uint32_t)CFG(CFG_AREA) << 12) |
                                ((uint32_t)CFG(CFG_FRAME) << 8) | ((uint32_t)CFG(CFG_BLINK) << 4) | c);
     if (s->magic != HUD_MAGIC || !s->on) return;
     int redraw = og_update(s, cs_now_ms()) && s->guide;   /* Guide Area may have changed */

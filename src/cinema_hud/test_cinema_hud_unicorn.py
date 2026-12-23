@@ -55,6 +55,20 @@ PEND_FP = bytes.fromhex("044b80b57b4400af1878003818bf012080bd00bf80e7cd00"
 OBJ_RENDER = LIVE_OBJ + 0x5e84a0
 RENDER_FP = bytes.fromhex("94f8323273b925f0e5fc40b104f174001df2b6f941f249fb25f0e8fc02e02046f8f747ff")
 PEND_BYTE = LIVE_OBJ + 0x12f3430
+# Sony Info (test h): Sony's view-status getters (viewUnified2), Widget::getParent + helper and setMode (libObj) 4.04
+SI_MOVST, SI_PBBASE = LIVE_VU + 0x2f37f4, LIVE_VU + 0x2f35a8
+SI_MOVST_FP = bytes.fromhex("044b054a7b4480b500af9b581868c0f3c02080bd38005f0054540000")
+SI_PBBASE_FP = bytes.fromhex("0e4b0f4a7b4480b500af9b58186810f0800f0bd110f0400f0ad110f0200f09d110f0100f08d100f0005080bd"
+                             "802080bd402080bd202080bd102080bd84025f0054540000")
+OBJ_SETMODE, OBJ_GETPARENT, OBJ_GPH = LIVE_OBJ + 0x5e255c, LIVE_OBJ + 0x5e2808, LIVE_OBJ + 0x5fb828
+SETMODE_FP = bytes.fromhex("b0b5c9b290f8213000af0446")       # the 12 bytes the loader checks and replaces
+SI_GP_FP = bytes.fromhex("80b500af19f01cf8")
+SI_GPH_FP = bytes.fromhex("98b5041d00af20462bf28dfb38b120462bf289fb2bf287fb003818bf012098bdb0b500af0446fff7ebff38b1"
+                          "201df7f79bf818b1bde8b040f7f788b8b0bd")
+# the 14 class vtables (viewUnified2 offsets), in the mod's class-index order
+SI_VT = [0x8c75d8, 0x8bb120, 0x8b7bf0, 0x8c7970, 0x8b2fa0, 0x8aea70, 0x8c5d18, 0x8c12a8, 0x8c7410, 0x8babd0,
+         0x8b9308, 0x8c6420, 0x8c6978, 0x8cb238]
+LIB_DIR = pathlib.Path("/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/emulator/a7m3_extracted_404/usr/lib")
 
 LR_SENT = 0x500ff000
 PLANE_PA, PLANE2_PA = 0xfe33a000, 0xfe3d0000
@@ -265,7 +279,7 @@ def outline(col, r):
 
 class Cam:
     def __init__(self, cfg=None, isrec_fp=True, postrender_fp=True, existing_cb=0, in_scene=0, redraw_fp=True,
-                 pend_fp=True, render_fp=True, ex_bad=()):
+                 pend_fp=True, render_fp=True, ex_bad=(), si_bad=()):
         raw = MOD.read_bytes()
         (self.magic, ver, self.flags, name, csz, fnv, self.bss_size, self.on_off, self.off_off,
          self.nh) = struct.unpack_from("<III32sIIIIII", raw, 0)
@@ -323,6 +337,23 @@ class Cam:
             uc.mem_map(LIVE_VU + pg, sz, UC_PROT_READ | UC_PROT_EXEC)   # Exposure Info getters
 
         uc.mem_map(HEAP_VA, 0x1000000, UC_PROT_READ | UC_PROT_WRITE)   # Sony's heap: lists, elements, names
+        # Sony Info: view-status getters, getParent (+ helper), and setMode with the loader's jump already written
+        uc.mem_map(LIVE_VU + 0x2f3000, 0x1000, UC_PROT_READ | UC_PROT_EXEC)
+        uc.mem_map(LIVE_OBJ + 0x5e2000, 0x1000, UC_PROT_READ | UC_PROT_EXEC)
+        uc.mem_map(LIVE_OBJ + 0x5fb000, 0x1000, UC_PROT_READ | UC_PROT_EXEC)
+        for key, a, fp in (("movst", SI_MOVST, SI_MOVST_FP), ("pbbase", SI_PBBASE, SI_PBBASE_FP),
+                           ("gp", OBJ_GETPARENT, SI_GP_FP), ("gph", OBJ_GPH, SI_GPH_FP)):
+            uc.mem_write(a, fp if key not in si_bad else b"\x70\x47" * (len(fp) // 2))
+        t, ln, fix, orig, tmpl = struct.unpack_from("<IBB2x16s16s", raw, 68) if self.nh else (0, 0, 0, b"", b"")
+        if self.nh:
+            jump = bytearray(tmpl[:ln])
+            struct.pack_into("<I", jump, fix, MOD_BASE + struct.unpack_from("<I", jump, fix)[0])
+            uc.mem_write(OBJ_SETMODE, bytes(jump))
+        uc.mem_write(OBJ_SETMODE + 12, b"\xb0\xbd")              # Sony's continuation, reduced to its pop {r4,r5,r7,pc}
+        self.movie_view, self.pb_base = 1, 0
+        self.parents = {}         # widget -> parent widget (Widget::getParent)
+        self.setmode_seen = []    # (r0, r1, r3, r4) when Sony's setMode continues at +0x5e2568
+        self.si_calls = {"movst": 0, "pbbase": 0, "gp": 0}
         uc.mem_write(MOD_BASE, bytes(code))
         uc.mem_write(ISREC, ISREC_FP if isrec_fp else b"\x70\x47" * 8)
         for i, (a, fp) in EX_FN.items():
@@ -395,6 +426,8 @@ class Cam:
         for i, (a, _) in MR_OBJ.items():
             uc.hook_add(UC_HOOK_CODE, self._mr_obj, begin=a, end=a + 1, user_data=i)
         uc.hook_add(UC_HOOK_CODE, self._isrec, begin=ISREC, end=ISREC + 1)
+        for a in (SI_MOVST, SI_PBBASE, OBJ_GETPARENT, OBJ_SETMODE + 12):
+            uc.hook_add(UC_HOOK_CODE, self._si_api, begin=a, end=a + 1)
         for fn_addr in (OBJ_GET_INST, OBJ_GET_CANVAS, OBJ_SET_SCISS, OBJ_BEGIN_SC, OBJ_END_SC, OBJ_FILL_RECT):
             uc.hook_add(UC_HOOK_CODE, self._obj_api, begin=fn_addr, end=fn_addr + 1)
         uc.hook_add(UC_HOOK_MEM_WRITE_PROT, self._wr_prot)
@@ -600,6 +633,52 @@ class Cam:
             self.bad_writes.append(addr)
         return False
 
+    def _si_api(self, uc, addr, size, ud):
+        r0 = uc.reg_read(UC_ARM_REG_R0)
+        if addr == OBJ_SETMODE + 12:      # Sony's own setMode carries on: record what it got, then its pop runs
+            self.setmode_seen.append((r0, uc.reg_read(UC_ARM_REG_R1), uc.reg_read(UC_ARM_REG_R3),
+                                      uc.reg_read(UC_ARM_REG_R4)))
+            return
+        if addr == SI_MOVST:
+            self.si_calls["movst"] += 1
+            ret = self.movie_view
+        elif addr == SI_PBBASE:
+            self.si_calls["pbbase"] += 1
+            ret = self.pb_base
+        else:
+            self.si_calls["gp"] += 1
+            ret = self.parents.get(r0, 0)
+        uc.reg_write(UC_ARM_REG_R0, ret)
+        uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
+
+    def widget(self, vt_off, wid, mode=1):
+        """A Sony widget: vptr (viewUnified2 vtable address point) at +0, mode at +0x21, ID at +0x24."""
+        w = self._alloc(0x40)
+        self._wr32(w, LIVE_VU + vt_off)
+        self.uc.mem_write(w + 0x21, bytes([mode]))
+        self._wr32(w + 0x24, wid)
+        return w
+
+    def set_mode(self, w, mode):
+        """Sony calls Widget::setMode(w, mode): through the loader's jump, our hook, then Sony's own code."""
+        uc = self.uc
+        n = len(self.setmode_seen)
+        sp0 = STACK_TOP - 64
+        uc.reg_write(UC_ARM_REG_SP, sp0)
+        uc.reg_write(UC_ARM_REG_R0, w)
+        uc.reg_write(UC_ARM_REG_R1, mode)
+        uc.reg_write(UC_ARM_REG_R4, 0x44444444)
+        uc.reg_write(UC_ARM_REG_LR, LR_SENT | 1)
+        uc.emu_start(OBJ_SETMODE | 1, LR_SENT, count=200000)
+        assert not self.bad_writes, f"bad writes: {[hex(x) for x in self.bad_writes]}"
+        assert uc.reg_read(UC_ARM_REG_SP) == sp0, "stack balanced"
+        assert uc.reg_read(UC_ARM_REG_R4) == 0x44444444, "r4 restored by Sony's pop"
+        assert len(self.setmode_seen) == n + 1, "Sony's setMode carried on exactly once"
+        r0, r1, r3, r4 = self.setmode_seen[-1]
+        assert r0 == w and r4 == w, "Sony's code gets the same widget"
+        assert r3 == self.uc.mem_read(w + 0x21, 1)[0], "ldrb.w r3, [r0, #0x21] ran"
+        return r1
+
     def _isrec(self, uc, addr, size, ud):
         self.isrec_calls += 1
         uc.reg_write(UC_ARM_REG_R0, self.rec)
@@ -749,17 +828,17 @@ class TestCinemaHudGpu(unittest.TestCase):
     def test_01_header_submenu_relocs(self):
         c = Cam()
         self.assertEqual(c.name, "Cinema HUD")
-        self.assertEqual(c.nh, 0)  # zero .text hooks!
+        self.assertEqual(c.nh, 1)  # one hook: Sony Info on Widget::setMode (test h)
         self.assertTrue(c.flags & 8, "auto-on: the loader switches it ON when the pack loads")
-        self.assertEqual(len(c.relocs), 31)
+        self.assertEqual(len(c.relocs), 50)
         libs = [lib for _, lib, _ in c.relocs]
-        self.assertEqual(libs.count("viewUnified2.so"), 18)
+        self.assertEqual(libs.count("viewUnified2.so"), 34)
         olds = [old for _, _, old in c.relocs]
         for a, _ in EX_FN.values():
             self.assertIn((a - LIVE_VU + REF_VU) | 1, olds, f"getter {a - LIVE_VU:#x}")
         for a, _ in EX_STR.values():
             self.assertIn(a - LIVE_VU + REF_VU, olds, f"model name {a - LIVE_VU:#x} (data: no Thumb bit)")
-        self.assertEqual(libs.count("libObj.so"), 13)
+        self.assertEqual(libs.count("libObj.so"), 16)
         for a, _ in MR_OBJ.values():
             self.assertIn((a - LIVE_OBJ + REF_OBJ) | 1, olds, f"ParamList {a - LIVE_OBJ:#x}")
         self.assertIn(0x068a1321, [old for _, _, old in c.relocs], "full-redraw request")
@@ -768,9 +847,10 @@ class TestCinemaHudGpu(unittest.TestCase):
         self.assertEqual(m, 0x554e4d53)
         self.assertEqual(cfg_off, 0)
         self.assertEqual([lbl for lbl, _, _ in items],
-                         ["Red Frame", "Frame Blink", "Social Guide", "Guide Area", "Exposure Info"])
+                         ["Red Frame", "Frame Blink", "Social Guide", "Guide Area", "Exposure Info", "Sony Info"])
         self.assertEqual(items[3], ("Guide Area", 0, ["Auto", "16:9 video", "Open Gate 3:2"]))
         self.assertEqual(items[4], ("Exposure Info", 0, ["Off", "On"]))
+        self.assertEqual(items[5], ("Sony Info", 0, ["Show", "Hide"]), "default Show: Sony's items stay")
 
     def test_02_register_and_unregister_postrender(self):
         c = Cam()
@@ -2099,6 +2179,190 @@ class TestExposureInfo(unittest.TestCase):
                 for _ in range(6):
                     got = self.draw(c, dt=110)
                 self.assertEqual(got, expo_rects(self.LINE, y0, wb="AWB"), name)
+
+
+
+class TestSonyInfo(unittest.TestCase):
+    """Sony Info: Hide (test h): one hook on libObj Widget::setMode, mode 3 for 14 movie-rec classes only."""
+    SHUTTER, IRIS, ISO, RECCTL, BATREC, AUDIO = 0, 1, 3, 6, 10, 13
+
+    def on(self, cfg=(0, 0, 0, 0, 1, 1), **kw):
+        c = Cam(cfg=list(cfg), in_scene=0, **kw)
+        c.call("hud_life", 1)
+        c.call("hud_step", 100)
+        return c
+
+    def w(self, c, ci, wid=0x1000, mode=1):
+        return c.widget(SI_VT[ci], wid + ci, mode)
+
+    def flush(self, c, steps=12):
+        for _ in range(steps):
+            c.now_ms += 60
+            c.call("hud_step", c.now_ms)
+
+    def si_lines(self, c):
+        return [x for x in c.log if x.startswith("hud_si")]
+
+    def test_60_hook_spec_matches_real_libobj(self):
+        obj = (LIB_DIR / "libObj.so").read_bytes()
+        vu = (LIB_DIR / "viewUnified2.so").read_bytes()
+        self.assertEqual(obj[0x5e255c:0x5e2568], SETMODE_FP, "the 12 bytes the loader checks are Sony's setMode")
+        self.assertEqual(obj[0x5e2568:0x5e256c], bytes.fromhex("8b4216d0"), "the stub returns to cmp r3, r1; beq")
+        self.assertEqual(obj[0x5e2808:0x5e2810], SI_GP_FP)
+        self.assertEqual(obj[0x5fb828:0x5fb866], SI_GPH_FP)
+        self.assertEqual(vu[0x2f37f4:0x2f3810], SI_MOVST_FP)
+        self.assertEqual(vu[0x2f35a8:0x2f35ec], SI_PBBASE_FP)
+        c = Cam()
+        t, ln, fix, orig, tmpl = struct.unpack_from("<IBB2x16s16s", c.raw, 68)
+        self.assertEqual((t, ln, orig[:ln]), (REF_OBJ + 0x5e255c, 12, SETMODE_FP))
+        self.assertEqual(tmpl[:8], bytes.fromhex("dff804f000bf00bf"), "ldr.w pc, [pc, #4]; nop; nop")
+        self.assertEqual(struct.unpack_from("<I", tmpl, fix)[0], SYMS["symbols"]["hud_setmode_entry"])
+        o = SYMS["symbols"]["hud_setmode_orig"] & ~1
+        stub = c.uc.mem_read(MOD_BASE + o, 20)
+        self.assertEqual(bytes(stub[:12]), SETMODE_FP, "the displaced bytes run unchanged")
+        self.assertEqual(bytes(stub[12:16]), bytes.fromhex("dff800f0"), "ldr.w pc, [pc, #0]")
+        self.assertEqual(struct.unpack_from("<I", stub, 16)[0], LIVE_OBJ + 0x5e2569, "back to setMode + 12 (Thumb)")
+        # the 14 vtables (data segment: file offset = vaddr - 0x8000): slot +0x18 of every one is the dynamic
+        # import of ux::wgtsys::Widget::setMode, i.e. the libObj function the loader hooks
+        olds = [old for _, _, old in c.relocs]
+        for off in SI_VT:
+            self.assertIn(REF_VU + off, olds)
+        from elftools.elf.elffile import ELFFile
+        with (LIB_DIR / "viewUnified2.so").open("rb") as f:
+            elf = ELFFile(f)
+            want = {off + 0x18 for off in SI_VT} | {off + 0x10c for off in SI_VT}
+            got = {}
+            for sec in elf.iter_sections():
+                if sec["sh_type"] == "SHT_REL":
+                    syms = elf.get_section(sec["sh_link"])
+                    for r in sec.iter_relocations():
+                        if r["r_offset"] in want and r["r_info_sym"]:
+                            got[r["r_offset"]] = syms.get_symbol(r["r_info_sym"]).name
+        for off in SI_VT:
+            self.assertEqual(got.get(off + 0x18), "_ZN2ux6wgtsys6Widget7setModeENS0_10WidgetModeE", hex(off))
+            self.assertEqual(got.get(off + 0x10c), "_ZN20LayoutableWidgetBase16getDefWidgetModeEv", hex(off))
+
+    def test_61_fingerprints_logged(self):
+        c = self.on()
+        self.assertIn("hud_si_fp 00000003", c.log)
+        for bad, want in ((("movst",), 2), (("pbbase",), 2), (("gp",), 1), (("gph",), 1), (("movst", "gp"), 0)):
+            c = self.on(si_bad=bad)
+            self.assertIn(f"hud_si_fp {want:08x}", c.log, bad)
+
+    def test_62_hides_the_14_classes_in_movie_view(self):
+        c = self.on()
+        for ci in range(14):
+            w = self.w(c, ci)
+            self.assertEqual(c.set_mode(w, 1), 3, f"class {ci} hidden")
+            self.assertEqual(c.set_mode(w, 3), 3, "mode 3 passes through")
+        self.assertEqual(c.si_calls["movst"], 14, "Sony's movie-view getter once per non-3 call of a listed class")
+        self.assertEqual(c.si_calls["pbbase"], 14)
+
+    def test_63_other_widgets_untouched(self):
+        c = self.on()
+        for vt in (0x8c75d0, 0x8c75dc, 0x123456, 0):        # near-miss vtables and an empty vptr
+            w = c.widget(vt, 0x777, 1)
+            for mode in (0, 1, 2, 4, 0x105):
+                self.assertEqual(c.set_mode(w, mode), mode & 0xff)
+        self.assertEqual(c.si_calls, {"movst": 0, "pbbase": 0, "gp": 0}, "Sony's getters only for the 14 classes")
+        self.assertEqual(c.call("hud_setmode", 0, 1), 1, "a null widget is passed straight back")
+
+    def test_64_kept_outside_movie_view_and_in_playback(self):
+        c = self.on()
+        w = self.w(c, self.SHUTTER)
+        c.movie_view = 0
+        self.assertEqual(c.set_mode(w, 1), 1, "photo mode: Sony's movie rec view not open")
+        self.assertEqual(c.si_calls["pbbase"], 0)
+        c.movie_view, c.pb_base = 1, 0x40
+        self.assertEqual(c.set_mode(w, 1), 1, "playback open")
+        c.pb_base = 0x20000000
+        self.assertEqual(c.set_mode(w, 2), 2)
+        c.pb_base = 0
+        self.assertEqual(c.set_mode(w, 1), 3)
+
+    def test_65_passthrough_when_off(self):
+        for cfg in ((0, 0, 0, 0, 1, 0), (0, 0, 0, 0, 0, 1), (0, 0, 0, 0, 0, 0)):
+            c = self.on(cfg=cfg)
+            w = self.w(c, self.ISO)
+            self.assertEqual(c.set_mode(w, 1), 1, cfg)
+            self.assertEqual(c.si_calls["movst"], 0, cfg)
+        c = self.on()
+        w = self.w(c, self.ISO)
+        c.call("hud_life", 0)
+        self.assertEqual(c.set_mode(w, 1), 1, "HUD off")
+        c = self.on(si_bad=("movst",))
+        self.assertEqual(c.set_mode(self.w(c, self.ISO), 1), 1, "getter bytes not 4.04: never hide")
+        self.assertEqual(c.si_calls["movst"], 0)
+        c = self.on(ex_bad=(1,))
+        w = self.w(c, self.ISO)
+        self.assertEqual(c.set_mode(w, 1), 1, "our strip cannot draw: Sony's items stay")
+        self.flush(c)
+        self.assertIn(f"hud_si {(self.ISO << 24) | (1 << 16) | (5 << 8):08x}", c.log)
+        # Option changed back to Show: the next setMode from Sony passes through again
+        c = self.on()
+        w = self.w(c, self.ISO)
+        self.assertEqual(c.set_mode(w, 1), 3)
+        c.set_cfg([0, 0, 0, 0, 1, 0])
+        self.assertEqual(c.set_mode(w, 1), 1)
+
+    def test_66_no_syscall_or_write_outside_bss_in_hook(self):
+        c = self.on()
+        c.parents = {}
+        ws = [self.w(c, ci) for ci in range(14)]
+        n_log, n_files = len(c.log), len(c.files)
+        for w in ws:
+            c.set_mode(w, 1)
+        self.assertEqual(len(c.log), n_log, "nothing logged from inside Sony's setMode")
+        self.assertEqual(len(c.files), n_files, "no file opened from inside Sony's setMode")
+        c.bad_writes.clear()
+
+    def test_67_event_log_and_ancestors(self):
+        c = self.on()
+        root, mid = c.widget(0x123456, 0xaaaa0001), c.widget(0x123456, 0xaaaa0002)
+        w = self.w(c, self.RECCTL, wid=0x5000)
+        c.parents = {w: mid, mid: root}
+        c.set_mode(w, 1)
+        c.set_mode(w, 2)                     # same widget, same decision: one event
+        c.movie_view = 0
+        c.set_mode(w, 1)                     # same widget, new decision: second event
+        self.flush(c)
+        si = self.si_lines(c)
+        self.assertIn(f"hud_si {(self.RECCTL << 24) | (1 << 16) | (1 << 8) | 2:08x}", si)
+        self.assertIn(f"hud_si_w {0x5000 + self.RECCTL:08x}", si)
+        self.assertEqual([x for x in si if x.startswith("hud_si_a")][:2], ["hud_si_a aaaa0002", "hud_si_a aaaa0001"])
+        self.assertIn(f"hud_si {(self.RECCTL << 24) | (1 << 16) | (2 << 8) | 2:08x}", si)
+        self.assertEqual(sum(x.startswith("hud_si ") for x in si), 2)
+        self.assertIn("hud_si_n 00020001", si, "2 hides, 1 kept")
+        self.assertEqual(c.si_calls["gp"], 2 * 3, "getParent until it returns 0, for each of the 2 events")
+
+    def test_68_event_log_bounded(self):
+        c = self.on()
+        loop = c.widget(0x123456, 0xbbbb0000)
+        c.parents = {loop: loop}             # a parent chain that never ends: at most SI_ANC (6) ancestors
+        for i in range(60):
+            w = self.w(c, i % 14, wid=0x10000 * (i + 1))
+            if i == 0:
+                c.parents[w] = loop
+            c.set_mode(w, 1)
+        self.flush(c, steps=40)
+        si = self.si_lines(c)
+        self.assertEqual(sum(x.startswith("hud_si ") for x in si), 40, "at most 40 events per ON")
+        self.assertEqual(sum(x.startswith("hud_si_a") for x in si), 6)
+        self.assertIn(f"hud_si_n {60 << 16:08x}", si)
+        # a new ON starts a fresh log
+        c.call("hud_life", 0)
+        c.call("hud_life", 1)
+        c.log.clear()
+        c.set_mode(self.w(c, self.AUDIO, wid=0x9000), 1)
+        self.flush(c)
+        self.assertIn(f"hud_si_w {0x9000 + self.AUDIO:08x}", self.si_lines(c))
+
+    def test_69_hud_still_draws_with_hide(self):
+        c = self.on()
+        c.now_ms += 200
+        c.gfx_events.clear()
+        c.post_render()
+        self.assertEqual(strip_events(c), expo_rects(TestExposureInfo.LINE, 420))
 
 
 if __name__ == "__main__":

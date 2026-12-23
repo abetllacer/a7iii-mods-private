@@ -416,3 +416,45 @@ Centred Sony's exposure line half visible above our 26-row band. Owner asked to 
   on, a mode change for one of these classes becomes mode 3, only for LCD movie live view (never in the viewfinder
   or photo mode); everything else runs Sony's code untouched. Widgets get their mode when Sony builds a layout, so
   the change shows after the next layout build (closing MENU, DISP); this needs the camera to confirm.
+
+## Test h: Sony Info: Hide (2026-12-23, not camera-tested)
+
+Built from the plan above, with these offline findings (viewUnified2 / libObj 4.04, extracted libraries):
+
+- **Layout classes are not widgets.** The `LG_*` classes (slot-3 name hash) are `ux::wgtlay::LayoutConverter`
+  subclasses (their vtable slots from `+0x2c` are `LayoutConverter::getSint8…`): layout descriptions, not nodes of
+  the widget tree. So a widget's ancestors never carry a layout vtable, and the slot-3 hash can't tell LCD from EVF.
+- **Widget IDs repeat across layouts.** In the UI resource files a widget record is `[class id u32][widget id u32]…`,
+  and the same widget ID appears in several layouts (e.g. the shutter item `0xe740fe2e` in `FOOTER_INFO_LL`,
+  `VERTICAL_CLASSICAL_AUTO_LR` and others). An item's own ID does not tell LCD from EVF either.
+- **Which classes are used where** (WidgetClassInfo registrations in viewUnified2, matched to the class IDs in the UI
+  resource files): `ACT_IconBattery` (0xa1977083), `ACT_IconMemCard`, `ACT_IconNoCard` and
+  `ACT_RemainMediaWritingAnimation` appear only in playback / browser / network / still screens; `ACT_IconRecordMedia`,
+  `ACT_IconMediaDoubleSlot`, `ACT_AudioLevelMeter5Ch` in none; `ACT_MeterEvDisplay` only in the tri-dial view. They
+  are left out, so Playback is safe by class alone. The movie screens use `ACT_IconBattery_Rec` (0xf3800161),
+  `ACT_IconBatteryLevel_C` (0xc9758b3f), `ACT_IconMediaMovieRec` (0x3c4d4703), `ACT_IconRecControl` (0x9b2bfae7, 12
+  uses in `viewmovierecpatch`), `ACT_LabelMovieRecTime` (0x27129e1a).
+- **The 14 classes** (vtable address points; in every one `+0x18` is the dynamic import of `Widget::setMode`, `+0x10c`
+  `LayoutableWidgetBase::getDefWidgetMode`, `+0x144` 0x2daecf, `+0x194` 0x2daffb): shutter 0x8c75d8, iris 0x8bb120,
+  exposure comp. 0x8b7bf0, ISO 0x8c7970, jog-dial guide 0x8b2fa0, tri-dial guide 0x8aea70, rec control 0x8c5d18,
+  rec time 0x8c12a8, rec time with TC/UB 0x8c7410, movie exposure mode 0x8babd0, battery rec 0x8b9308, battery level
+  0x8c6420, movie media 0x8c6978, audio meter 0x8cb238. They sit in the data segment (file offset = vaddr − 0x8000).
+- **"Movie live view open" without arguments:** `CmnForUseMultipleViewStatus::getMovieModeStatus()` (`+0x2f37f4`)
+  returns bit 11 of a view-status word (data 0xa85dd4 through GOT slot 0x8e8c88). Its unexported setter (`+0x2f3810`)
+  is called only by `ViewMovieRecPatch`: with 1 at the start of its view-open function (`+0x5fc9dc`, before the
+  layouts are built) and with 0 when it closes (`+0x603b00`). `getCurrentViewPbBase()` (`+0x2f35a8`) reads the same
+  word: non-zero while a playback view is open. Both only read; 28 and 68 bytes are fingerprinted (code + literal
+  pool).
+- **Rejected:** `WrapperSettingUtil::isMovieMode(p)` (calls `getExposureMode`, a long chain through a product pointer,
+  null-safety not shown); the mode dial (`getRecViewFromDial`, many sub-cases); `isEVFLineout` (`0x2d10d4`), which
+  reads the menu setting, not the eye sensor. **No live EVF/LCD getter was found**, so the viewfinder is a camera
+  question in test h.
+- `Widget::getParent()` (`+0x5e2808`) calls a helper at `+0x5fb848` that only reads tree nodes (`this + 4`) and turns a
+  node into its widget; 8 + 62 bytes fingerprinted. Used only to log up to 6 parent IDs per event.
+
+The hook (`src/cinema_hud/cinema_sonyinfo.inc.h`, `cinema_hud_trampoline.S`): the loader writes a 12-byte jump at
+`+0x5e255c`; `hud_setmode_entry` saves r0–r4/lr, calls `hud_setmode(widget, mode)`, puts the result in r1 and runs
+Sony's 12 displaced bytes, then jumps to `+0x5e2568`. `hud_setmode` returns the mode unchanged unless all of: Sony
+Info = Hide, Exposure Info = On, HUD ON, `hud_si_fp` bit 0, the vptr is one of the 14, our strip's getters are 4.04,
+`getMovieModeStatus() != 0`, `getCurrentViewPbBase() == 0`; then it returns 3. Option bytes are checked first, and
+Sony's getters run only for the 14 classes. No system call inside setMode.

@@ -360,12 +360,12 @@ if "--hudpend" in sys.argv[1:]:
 if "--expo" in sys.argv[1:]:
     # Owner 2026-12-23: design D ("micro line") picked for our own shutter / ISO / aperture readout. Private.
     OUT = ROOT / "experimental" / "expo_info"
-    VERSION = "expo-info-g-on-v5"
+    VERSION = "expo-info-h-on-v5"
     BASE = ROOT / "experimental" / "final_update_v5"
     BASE_TAR_SHA = "03abe2cbae3dd8e9b42f07ebbee8a16cd2c7261ccb65d3e59472d71e2d5a956b"
     NAME = "CinemaHUD.mod"
     NEW = ROOT / "src" / "cinema_hud" / "build" / NAME
-    NEW_SHA = "9f0933d879259ce7ed1faef2c13893de7fa8552c80d981ea6408fd19357076de"     # hud_pendfix + Exposure Info H g
+    NEW_SHA = "f7124027af652e1825cdb42e45d212ffc7f47c95bd9db27bf8c41c6bc6dc85ce"     # Exposure Info H g + Sony Info h
     SCAN_LOGS = True
     SHIPPED_SHA = "2eda7b20a772aee3442808fbbedeac6db0a537d4ce0b4c4273b584f443245769"  # Cinema HUD in v4/v5
     KEEP = KEEP + ["opengate_hdfront", "opengate_hd60", "opengate_hd", "final_update_v3", "opengate_hd120",
@@ -422,6 +422,16 @@ if "--expo" in sys.argv[1:]:
             " for Open Gate): the top info also shows with Open Gate LV Desqueeze Centred, in the 26-row black band above"
             " the picture, and with LV Desqueeze Top as a 12 px row inside the 52-row strip, above shutter / ISO (left at"
             " x 20, right ending at x 622). Nothing is drawn over the picture.",
+            "Test h (after camera test g, 12-23: owner wants Sony's own movie live-view items gone so only our readout"
+            " shows): Cinema HUD -> Sony Info (new 6th item, default Show). Hide (acts only while Exposure Info is On)"
+            " hides 14 Sony item classes in the movie live view: shutter, F, EV, ISO, the two dial guides, STBY/REC,"
+            " the two record-time labels, the movie exposure-mode icon, the rec battery icon and level, the movie card"
+            " icon and the audio meter. Done by Sony's own UI: one loader hook on libObj Widget::setMode (+0x5e255c,"
+            " the loader checks its 12 stock bytes) turns that item's mode into Sony's own 'hidden' mode 3, only while"
+            " Sony's movie rec view is open (getMovieModeStatus) and no playback is (getCurrentViewPbBase), both only"
+            " if their bytes match 4.04 (hud_si_fp 00000003). Items come back the next time Sony sets their mode with"
+            " Show (DISP, mode dial). Each hidden / kept item is logged once per ON with its Sony widget ID and up to 6"
+            " parent IDs (hud_si / hud_si_w / hud_si_a, totals hud_si_n), written outside setMode.",
             "Cinema HUD also has hud_pendfix's clean-up through Sony's 'full redraws pending' count and the"
             " render-paced blink (same code; not camera-tested yet).",
             "Every other entry is v5's own bytes."]

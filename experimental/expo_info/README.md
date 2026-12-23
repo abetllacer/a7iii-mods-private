@@ -1,33 +1,46 @@
-# Exposure Info test pack (2026-12-23): layout H "EV scale", test g (Open Gate placement). Private
+# Exposure Info test pack (2026-12-23): test h (Sony Info: Hide). Private
 
 This is final pack v5 (`experimental/final_update_v5`, owner-verified) with one mod replaced:
 
-- `CinemaHUD.mod` `2eda7b20…` → `9f0933d8…` (test g). It is the hud_pendfix build (`experimental/hud_pendfix`) plus
-  the **Exposure Info** option.
+- `CinemaHUD.mod` `2eda7b20…` → `f7124027…` (test h). It is the hud_pendfix build (`experimental/hud_pendfix`) plus
+  the **Exposure Info** option (layout H, tests a–g) and the new **Sony Info** option.
 - `run_a7m3_ram_test.py` has the hud_pendfix receipt fix (`--run` shows the camera's receipt), and `--fetch-logs` also
   fetches the scan files `cinema_sc0.log` … `cinema_sc15.log`.
 
-Pack hashes: MLV2.TAR `f261763860698c9f3379db7fa77d08f6395af12df0ce2d749b19f6d08c7c28d6`, libJit: see `SHA256SUMS`.
+Pack hashes: MLV2.TAR `2f17d55ef013174789e4db6d8783b798ff245e93d5ab407fc4f3a473ed44e485`, libJit: see `SHA256SUMS`.
 See also `BUILD_INFO.txt`. Built by `tools/cinema/build_ogrowtest_pack.py --expo`. The other 11 mods are v5's bytes.
 This is a private build only and nothing in it is pushed.
 
-## What test g changes
+## What test h changes
 
-Test f's top bar (format + frame rate, PP, battery) now also shows with **Open Gate**, in the places you picked:
+New 6th item: **MENU → MODS → Cinema HUD → Sony Info: Show / Hide** (default **Show** = nothing changes).
 
-- **LV Desqueeze Top ("Top A"):** the picture starts at the top of the screen, so the info is a small grey row
-  **inside the black strip under the picture**, above shutter / aperture (left) and ISO / WB (right).
-- **LV Desqueeze Centred ("Centred A"):** in the **thin black band above the picture**, like the top bar in normal
-  video. The one-line readout stays in the band below.
-- **LV Desqueeze Off** and normal video: unchanged from test f (top bar in the 60-row band above the picture).
-- Nothing is drawn over the picture in any of them. No battery reading = no top info, as before.
+**Hide** works only while **Exposure Info is On**. It hides Sony's own items in the **movie live view**, so only our
+readout shows:
 
-Nothing else changed from test f.
+- the exposure line: shutter (`1/50`), aperture (`F2.8`), exposure comp. (`+0.0`), ISO (`ISO AUTO`);
+- `STBY` / `REC` and the record timer (`0:00`);
+- the movie exposure-mode icon (`M`), the battery icon and bars, the card icon, the audio level meter;
+- the dial guides (the small wheel pictures next to the values).
 
-## Camera steps (test g)
+How it works: Sony's screen code itself hides them. Every Sony screen item gets a "display mode", and one of Sony's
+own modes is "hidden". For these 14 kinds of item only, and only while Sony's movie live view is open and Playback is
+not, the mod hands Sony "hidden" instead. Nothing else on screen is touched. Photo mode and Playback stay normal.
 
-Do every step in **movie mode**. While Open Gate is ON, change settings **only from Playback**: press Playback →
-MENU → change → close the menu → wait 2 s → press Playback again to leave.
+Things to know:
+
+- **No timer and no STBY/REC while hidden.** Our red frame is the only recording sign. (Our own timer can come later.)
+- Other Sony icons are **not** in the list yet (for example the format / frame-rate icon, picture profile, SteadyShot,
+  focus icons). Tell me which ones are still there and I'll look at them next.
+- When you switch Hide on or back to Show, Sony may only update the items the next time it redraws its layout. If
+  nothing changes when you close the menu, press **DISP** (top of the control wheel) once or twice.
+- The viewfinder uses the same movie screen code, so items there may hide too. That's one of the things to check.
+- If anything hangs or goes black: pull the battery. Everything goes back to stock (RAM only).
+
+## Camera steps (test h)
+
+Use the **buttons named here** (DISP = top of the control wheel, MENU, Playback, MOVIE). If you use one of your own
+custom keys instead, that's fine, just tell me which.
 
 1. **Full Cold Reset:** power OFF → battery out → power switch ON 5 s → OFF → wait 10 s → battery in.
 2. Power ON. Set **MENU → Setup → USB Connection → Mass Storage**. Plug in USB.
@@ -38,43 +51,55 @@ MENU → change → close the menu → wait 2 s → press Playback again to leav
    ```bash
    sudo ../../../mods_menu_custom/.venv/bin/python run_a7m3_ram_test.py --run --pmca-dir ~/Movies/Sony-A7III-10bit-Research/mods_menu_custom
    ```
-   The first lines should say `MLV2.TAR: 419840 B sha256=f2617638…`. At the end it prints `--- Camera receipt ---`
+   The first lines should say `MLV2.TAR: 430080 B sha256=2f17d55e…`. At the end it prints `--- Camera receipt ---`
    with two lines; that's normal. If it says `CAMERA REFUSED`, stop and send me the output.
 4. Unplug USB. Mode dial to **Movie**. Press **MENU** once, then close it (the mods start after the first MENU).
-5. In live view (Open Gate still off): **MENU → Camera Settings2 (red camera tab 2) → File Format → XAVC S HD**, then
-   **Record Setting → 24p 50M**, and check **6K 24p/30p is OFF** (MENU → MODS). Back to live view.
-6. **MENU → MODS → Cinema HUD → Exposure Info: On.** Back in live view.
-   - **Check:** the top bar as in test f (`HD 24P`, PP, battery, %).
-7. **Open Gate ON:** **Playback → MENU → MODS → Open Gate 3:2 → ON** → close the menu → wait 2 s → press Playback
-   to leave. LV Desqueeze is **Top** by default.
-   - **Check (Top A):** the picture fills the screen from the top edge; in the black strip under it, a small grey row:
-     `HD 24P` on the left, PP + battery + % on the right, above shutter / ISO. Nothing on the picture.
-   - Take a photo of the LCD if you can.
-8. **Centred:** **Playback → MENU → MODS → Open Gate 3:2 → LV Desqueeze → Centred** → close → wait 2 s → leave
-   Playback.
-   - **Check (Centred A):** the small grey row is in the thin black band **above** the picture; the one-line readout
-     (`1/50 · F2.8 · ISO … · AWB`) is in the band below. Photo if you can.
-9. **Off:** same path, **LV Desqueeze → Off** → leave Playback.
-   - **Check:** squeezed 16:9 view with the top bar above it, like normal video.
-10. Same path, **LV Desqueeze → Top** again → leave Playback. The info row is back inside the bottom strip.
-11. **120p:** **Playback → MENU → Camera Settings2 → Record Setting → 120p 100M** → close → wait 2 s → leave.
-    - **Check:** the label says `HD 120P`, the info sits in a black band or in the strip, never on the picture.
-12. **Record 5 s** (red MOVIE button, wait 5 s, press again). The red frame should clear when you stop.
-13. **Open Gate OFF:** **Playback → MENU → Camera Settings2 → Record Setting → 24p 50M**, then **MENU → MODS →
-    Open Gate 3:2 → OFF** → close → wait 2 s → leave Playback. Normal 16:9 view with the top bar.
-14. **MENU → MODS → Cinema HUD → Exposure Info: Off.** Back in live view: everything of ours disappears.
-15. Plug in USB and fetch the logs:
+5. In live view: **MENU → Camera Settings2 (red camera tab 2) → File Format → XAVC S HD**, then **Record Setting →
+   24p 50M**. Check that **Open Gate 3:2 is OFF** and **6K 24p/30p is OFF** (MENU → MODS). Close the menu.
+6. Press **DISP** until Sony shows **Display All Info.** (the busiest screen). Take a photo of the LCD: this is the
+   "before".
+7. **MENU → MODS → Cinema HUD → Exposure Info: On**, then **Sony Info: Hide**. Close the menu (MENU button).
+   - **Check:** do Sony's items disappear right away? If not, press **DISP** once and see if they go then.
+   - **Check:** our strip is there (shutter, F, ISO, EV scale, WB, and the top bar `HD 24P`, PP, battery, %).
+   - Photo of the LCD.
+8. Press **DISP** once at a time through all four screens (Display All Info., No Disp. Info., Histogram, Level).
+   - **Check on each:** which Sony items are still there? Photo of each if you can.
+9. **Record 5 s:** press **MOVIE**, wait 5 s, press **MOVIE** again.
+   - **Check:** our red frame shows while recording and clears when you stop. No Sony `REC` / timer (expected).
+10. **Viewfinder:** look through the EVF for a few seconds, then take your eye away.
+    - **Check:** in the EVF, do you see Sony's info, our strip, both, or neither? Back on the LCD, is it still hidden?
+11. **Photo mode:** turn the mode dial to **P**. Wait 2 s.
+    - **Check:** Sony's normal photo screen with all its info (shutter, F, ISO, battery…). Nothing hidden.
+    - Turn the dial back to **Movie**. Wait 2 s. **Check:** Sony's movie items hidden again (press **DISP** once if
+      not, and tell me).
+12. **Playback:** press **Playback**.
+    - **Check:** Playback looks normal, with the battery and card icons. Press **Playback** again to leave.
+13. **Open Gate:** **Playback → MENU → MODS → Open Gate 3:2 → ON** → close the menu → wait 2 s → press Playback to
+    leave (LV Desqueeze is **Top**).
+    - **Check:** picture at the top, our strip under it, Sony's items hidden. Photo.
+    - **Playback → MENU → MODS → Open Gate 3:2 → LV Desqueeze → Centred** → close → wait 2 s → leave Playback.
+      **Check** the same. Photo.
+    - **Playback → MENU → MODS → Open Gate 3:2 → LV Desqueeze → Top**, then **Open Gate 3:2 → OFF** → close → wait
+      2 s → leave Playback.
+14. **Show again:** **MENU → MODS → Cinema HUD → Sony Info: Show.** Close the menu.
+    - **Check:** do Sony's items come back right away, or only after a **DISP** press?
+15. **MENU → MODS → Cinema HUD → Exposure Info: Off.** Close the menu. Everything of ours is gone, Sony's items are
+    all there (press **DISP** once if any are missing).
+16. Plug in USB and fetch the logs:
     ```bash
     sudo ../../../mods_menu_custom/.venv/bin/python run_a7m3_ram_test.py --fetch-logs --pmca-dir ~/Movies/Sony-A7III-10bit-Research/mods_menu_custom
     ```
 
-Send me: the photos from steps 7 and 8, and anything that sat on the picture or looked wrong.
+Send me: the photos (steps 6, 7, 8, 13), what you saw in the EVF (step 10), whether DISP was needed in steps 7, 11
+and 14, and anything that looked wrong.
 
 ### What I'll look for
 
-- `cinema_hud.log`: `hud_area` following steps 7–10 (3 = Top, 2 = Centred, 1 = Off), `hud_exp_rec` ending in
-  `0000040e` at 120p, `hud_exp_bat` readings, no `hud_exp_bbad`, `hud_clr 00000002` after the recording.
-- `opengate_7m3.log`: the Open Gate switches (ON, 120p, OFF).
+- `cinema_hud.log`: `hud_si_fp 00000003` (both checks passed), `hud_cfg` with the Sony Info bit, `hud_si` lines
+  (class, mode, decision: 1 = hidden, 2 = kept because not the movie screen, 3 = kept because Playback, 5 = kept
+  because our strip can't draw) with `hud_si_w` / `hud_si_a` Sony widget IDs, and `hud_si_n` totals (hidden << 16 |
+  kept). The IDs tell me which screen (LCD or EVF) each item belongs to, for a later EVF fix if needed.
+- `opengate_7m3.log`: the Open Gate switches (ON, Centred, OFF).
 
 ## Earlier results
 
@@ -222,7 +247,19 @@ issues, in two sizes (14 and 16 px).
 **Turning it off.** At Off the strip is removed through the same clean-up the red frame uses (Sony's "full redraws
 pending" count).
 
-**Emulator.** `src/cinema_hud/test_cinema_hud_unicorn.py` has 49 tests, all OK. The 19 Exposure Info tests cover:
+**Sony Info: Show | Hide** (6th item, test h, default Show). With Hide and Exposure Info On, one loader hook on Sony's
+`Widget::setMode` (libObj 4.04 +0x5e255c; the loader checks its 12 stock bytes and restores them at OFF) hands Sony's
+own "hidden" mode to 14 movie-rec item classes, only while Sony's movie rec view is open (`getMovieModeStatus`) and
+no Playback is (`getCurrentViewPbBase`). Both getters are used only if their bytes match 4.04 (`hud_si_fp`); every
+other widget, mode 3, and every call with Show / Exposure Info Off / the HUD OFF goes to Sony unchanged. No system
+call runs inside setMode: events are stored in the BSS (40 per ON, 6 parent IDs each) and logged from `hud_step`.
+Details: `src/cinema_hud/cinema_sonyinfo.inc.h`, `docs/EXPOSURE_READOUT_RESEARCH.md`.
+
+**Emulator.** `src/cinema_hud/test_cinema_hud_unicorn.py` has 64 tests, all OK (test h: 10 Sony Info tests: the hook
+bytes, stub and all 14 vtables' setMode slot against the real 4.04 libraries; hides only the 14 classes in the movie
+view; kept in photo mode and Playback; passthrough with Show, Exposure Info Off, the HUD OFF, failed fingerprints;
+no system call inside setMode; the event log, parent IDs and its limits; the strip still draws).
+Earlier: 49 tests, all OK. The 19 Exposure Info tests cover:
 - off by default; the exact rectangles of the EV scale; 18 value formats
 - fingerprint mismatches stop drawing
 - the EV marker and its clamp; the Open Gate layouts; the clean-up at Off

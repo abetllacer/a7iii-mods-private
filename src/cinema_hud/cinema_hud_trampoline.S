@@ -63,6 +63,68 @@ hud_obj_api:
     .word 0x06b23895
     .word 0x06b23c03
 
+/* Sony Info: Hide (test h, cinema_sonyinfo.inc.h), relocated by RLC1.
+ *   [0] vu2 +0x2f37f5 Thumb  CmnForUseMultipleViewStatus::getMovieModeStatus()   (28-byte fingerprint)
+ *   [1] vu2 +0x2f35a9 Thumb  CmnForUseMultipleViewStatus::getCurrentViewPbBase() (68-byte fingerprint)
+ *   [2] obj +0x5e2809 Thumb  ux::wgtsys::Widget::getParent() const               (8-byte fingerprint, log only)
+ *   [3] obj +0x5fb828 data   its tree-node helpers (62-byte fingerprint only, never called directly) */
+.balign 4
+.global hud_si_api
+.hidden hud_si_api
+hud_si_api:
+    .word 0x1465f7f5
+    .word 0x1465f5a9
+    .word 0x068a2809
+    .word 0x068bb828
+
+/* The 14 movie-rec item classes Sony Info: Hide acts on: vtable address points in viewUnified2.so 4.04 (each one's
+ * +0x18 is Widget::setMode, +0x10c LayoutableWidgetBase::getDefWidgetMode). Order = class index in the log. */
+.balign 4
+.global hud_si_vt
+.hidden hud_si_vt
+hud_si_vt:
+    .word 0x14c335d8   /* [0]  +0x8c75d8 ACT_IconShutterSpeed */
+    .word 0x14c27120   /* [1]  +0x8bb120 ACT_IconIris */
+    .word 0x14c23bf0   /* [2]  +0x8b7bf0 ACT_IconExposureCompensation */
+    .word 0x14c33970   /* [3]  +0x8c7970 ACT_ISOSensitivity */
+    .word 0x14c1efa0   /* [4]  +0x8b2fa0 ACT_IconJogDialGuide */
+    .word 0x14c1aa70   /* [5]  +0x8aea70 ACT_IconTriDialGuide */
+    .word 0x14c31d18   /* [6]  +0x8c5d18 ACT_IconRecControl (STBY / REC) */
+    .word 0x14c2d2a8   /* [7]  +0x8c12a8 ACT_LabelMovieRecTime */
+    .word 0x14c33410   /* [8]  +0x8c7410 ACT_LabelMovieRecTimeWithTCUB */
+    .word 0x14c26bd0   /* [9]  +0x8babd0 ACT_IconExpModeMovie */
+    .word 0x14c25308   /* [10] +0x8b9308 ACT_IconBattery_Rec */
+    .word 0x14c32420   /* [11] +0x8c6420 ACT_IconBatteryLevel_C */
+    .word 0x14c32978   /* [12] +0x8c6978 ACT_IconMediaMovieRec */
+    .word 0x14c37238   /* [13] +0x8cb238 ACT_AudioLevelMeter */
+
+/* ux::wgtsys::Widget::setMode(WidgetMode) (libObj 4.04 +0x5e255c): the loader replaces its first 12 bytes with a jump
+ * to hud_setmode_entry (build_cinema_hud.py HOOKS). These are those 12 bytes, then back to +0x5e2568 (cmp r3, r1). */
+.balign 4
+.global hud_setmode_orig
+.hidden hud_setmode_orig
+.thumb_func
+hud_setmode_orig:
+    push {r4, r5, r7, lr}
+    uxtb r1, r1
+    ldrb.w r3, [r0, #0x21]
+    add r7, sp, #0
+    mov r4, r0
+    ldr.w pc, [pc, #0]
+    .word 0x068a2569
+
+/* Hook entry: r1 = hud_setmode(widget, mode), every other register as Sony passed it, then Sony's own setMode. */
+.balign 4
+.global hud_setmode_entry
+.hidden hud_setmode_entry
+.thumb_func
+hud_setmode_entry:
+    push {r0, r1, r2, r3, r4, lr}
+    bl hud_setmode
+    str r0, [sp, #4]
+    pop {r0, r1, r2, r3, r4, lr}
+    b hud_setmode_orig
+
 .balign 4
 .global hud_trampoline_end
 .hidden hud_trampoline_end
