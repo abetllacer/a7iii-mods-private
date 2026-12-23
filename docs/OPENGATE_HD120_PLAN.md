@@ -247,3 +247,29 @@ F455 into the one HD Open Gate mode next to 24/30/60p. a14w (more rows) only if 
 ×0.891, a side crop; 60p measured horizontal 1.000). Desqueeze 1.18, picture 1.50:1, area 94% of stock 120p. Next:
 find what narrows the horizontal input (suspects: the 26 newly raised stripe fields; 1.122 ≈ (1200/1136)²) before
 folding F455 into the HD mode.
+
+## 3f. Why 455 +64 loses width: the CalcRC 3:2 byte (offline, 2026-12-23)
+
+- Open Gate turns Sony's recording crop (CalcRC, av-cam `0x635D642E`: `tbb [pc, r3]`, r3 = `[cfg+0x80]`,
+  table `0x635D6432` = `14 1b 0e 24 2d 33 3c 00`) from the 16:9 case (index 0 → `0x635D645A`: 16:9, class 1) to the
+  **3:2 case** (`tbb[0] = 0x0E` → `0x635D644E`: 3:2, class 2). Other cases: `0x1b` 4:3, `0x24` 16:6, **`0x33` 15:9
+  (class 6, `0x635D6498`: `movs r7,#15; movs r1,#9`)**.
+- The crop is `ClampToSmaller(FitAspect(num:den, input rect), FitAspect(num:den, class rect))`
+  (upstream `static/rcgeom.md`), with the PAR from the front-end steps. With the 3:2 or 15:9 case the class rect is
+  taller than the input, so the input-derived rect wins: **the largest num:den window of the FE output, measured in
+  true scene shape**.
+- 120p 455 +64: the FE squeezes 1200 rows into 1136, so its output holds a true 1.683:1 scene
+  ((16/9)·1136/1200). FitAspect(3:2) keeps the full height and cuts the width to 1.5/1.683 = **0.8913**. The tripod
+  measured 0.891 (horizontal 1.122). **Exact match.**
+- 60p (+208 rows, 1.503:1 input): FitAspect(3:2) keeps 0.998 of the width, matching the measured horizontal 1.000.
+  So 3:2 is right for 60p, 24p, 30p and 4K, whose inputs are about 3:2. Only 120p, with its much smaller extra
+  height, gets cut.
+- **Fix (data only, no code bytes):** for 120p use the shared **15:9 case byte `0x33`** instead of `0x0E`. Upstream's
+  A3 modes use the same byte on the camera (data, like `0x0E`). FitAspect(15:9) on the 1.683 input keeps the full
+  height and 0.990 of the width (0.5% per side):
+  - 455 +64 → 1.056× stock height, 0.990× width, desqueeze 1.0667 (Premiere Scale Height 106.67%);
+  - 455 +72 (19 blank lines, untested) → 1.063× height, 0.997× width, same desqueeze.
+- An exact ratio (for example 69:41 for +64) would need the 15:9 case's two `movs` immediates (`0x635D649A/C`, the
+  class-6 units A3rL17 uses), which are RTOS code bytes. Not worth it for 0.5% per side.
+- Next kit (a14w, not built): F455 +64 and F455 +72, both with the 15:9 byte. Generator: a spec flag that puts the
+  variant's bit on the `0x33` class-5 unit instead of the `0x0E` one.
