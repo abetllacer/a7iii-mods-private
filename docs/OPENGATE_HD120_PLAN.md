@@ -222,3 +222,19 @@ fields show the stripe path is laid out differently, while output size is decide
 - Choices: +64 at Sony's 455 × 1320 (same as a14t A, which only stuttered), then two near-3:2 choices with shorter
   lines (420 × 1430 +100, 390 × 1540 +204) with the a14u side-table writes.
 - Drop the readout-end rule (refuted by a14u); keep blank lines ≥ 17.
+
+## 3e. Camera result of a14v (2026-12-23): the stripe fix works at Sony's line time
+
+- 455 +64 (R726 stripe set, Sony timing): clean, smooth, no repeated frames (C0003, 1020 frames at 119.88 fps).
+  First working 120p Open Gate: 1.684:1, squeeze 1.056 by construction (not yet measured on a tripod pair).
+- 420 +100 and 390 +204: fail. Sony's log: AIF5 only busy, `ParamSetError 0x2606` (0x2206 in a14t/a14u went with
+  AIF1, now gone), refresh every 66.7 ms, no `Lost CAMOUT_V`.
+- Every choice with H < 455 has failed in all three tests. Two explanations remain for AIF5:
+  1. the line time: family C (HD) never runs below 455 in Sony's tables, and something in the 120p path (sensor
+     readout or a front-end stage) needs it;
+  2. the line count: 1329 / 1433 receiver lines overflow a 120p limit that 1293 still fits (for example a raw
+     buffer or a stage sized for Sony's 1229 plus a margin).
+- Splitting test (a14w, not built): 429 +64 and 420 +64 (shorter line, same rows as the clean choice) and 455 +72
+  (the most rows Sony's timing allows with 19 blank lines; 1301 receiver lines). If the +64 short-line choices fail,
+  the line time is the limit and 455 +72 is the 120p ceiling on this route (1.673:1). If they pass, the rows are,
+  and the next step finds the line count where AIF5 starts to fail.

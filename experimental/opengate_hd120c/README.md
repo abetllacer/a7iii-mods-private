@@ -100,3 +100,25 @@ How it was built:
   - `test_opengate_hd60_unicorn.py` (11 tests);
   - `test_opengate_rowtest_unicorn.py` (10 tests);
   - `test_opengate_7m3_unicorn.py` (96 tests).
+
+## Camera result (2026-12-23, logs `camera_logs/20261223_095854`, clips C0002 stock / C0003 455 +64)
+
+**455 +64 rows: clean.** Owner: "455 +64 rows was clean". **420 +100 and 390 +204: not clean.**
+
+- Every ON was `final_rb=ok st=ok` (168 / 184 / 184 units) and every OFF `restored=… err=0`. 455 +64 was turned
+  ON twice; both times clean. LV Desqueeze was Top (`dsq=top`), not Off.
+- Sony's camera log holds one error burst, 2.5 s long, from the last failing choice (390 +204): 38 cycles every
+  66.7 ms of `S-Ele Refresh!` → **AIF5 only** `pbl_aif_set_func error[-3]` → `CamCore ParamSetError 0x2606`.
+  There is no AIF1 error and no `0x2206` (tests 1 and 2 had both), no `Lost CAMOUT_V`, and nothing at all after
+  the burst (the final 455 +64 run).
+- C0003 (455 +64): 1920×1080 at 119.88 fps, 1020 frames, no repeated or frozen frame, normal bottom rows (same as
+  the stock clip C0002).
+- Squeeze not measured: the framing moved between C0002 and C0003 (the right monitor's slope changed and the fan
+  oscillates). By construction it is 1.056 (V step 4096 → 4327).
+
+Reading:
+- **The stripe fix was right.** The AIF1 stage that broke tests 1 and 2 now runs clean, and +64 at Sony's line time
+  is smooth.
+- What's left fails on AIF5 only, in both choices that have a shorter line *and* more rows (+100 / +204, 1329 /
+  1433 receiver lines). Every choice with a line shorter than 455 has failed in all three tests. These results
+  can't yet tell "line shorter than 455" from "more than ~1300 lines".
