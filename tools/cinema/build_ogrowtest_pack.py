@@ -523,6 +523,35 @@ if "--expo" in sys.argv[1:]:
             " render-paced blink (same code; not camera-tested yet).",
             "Every other entry is v5's own bytes."]
 
+if "--final6" in sys.argv[1:]:
+    # Final pack 2026-12-24 (v6). Owner: "Build v6" (after camera test h9). Private: never pushed.
+    OUT = ROOT / "experimental" / "final_update_v6"
+    VERSION = "final-update-20261224"
+    STALE_CHECK = True
+    BASE = ROOT / "experimental" / "final_update_v5"
+    BASE_TAR_SHA = "03abe2cbae3dd8e9b42f07ebbee8a16cd2c7261ccb65d3e59472d71e2d5a956b"
+    NAME = "CinemaHUD.mod"
+    NEW = ROOT / "src" / "cinema_hud" / "build" / NAME
+    NEW_SHA = "8ebde067d02e5892533f8851b5e759df5d9d98a7f000336df315dafaf9b741f9"     # = camera test h9 (expo_info)
+    SCAN_LOGS = True
+    SHIPPED_SHA = "2eda7b20a772aee3442808fbbedeac6db0a537d4ce0b4c4273b584f443245769"  # Cinema HUD in v4/v5
+    KEEP = KEEP + ["opengate_hdfront", "opengate_hd60", "opengate_hd", "final_update_v3", "opengate_hd120",
+                   "opengate_hd120b", "opengate_hd120c", "opengate_hd120d", "hud_redframe", "hud_blink",
+                   "opengate_hd120e", "opengate_hd120f", "final_update_v4", "opengate_f120", "final_update_v5",
+                   "hud_pendfix", "expo_info"]
+    RECEIPT_FIX = True
+    INFO = ["Final build 2026-12-24 (v6, 12 mods) = final build 2026-12-23c (v5, owner-verified) with CinemaHUD.mod"
+            " 2eda7b20 -> 8ebde067 (Exposure Info + Sony Info + rec timer + clean-up through Sony's redraw count) and"
+            " the launcher's receipt read fixed + old-pack check. See README.md.",
+            "Cinema HUD 8ebde067 is byte for byte the module of camera test h9 (experimental/expo_info, 2026-12-24"
+            " 03:28): no Sony flash at DISP, Frame Blink blinks the whole recording; h8: Sony's items hidden, timer"
+            " counts every second; tests f/g: top bar, battery, Open Gate Top A / Centred A. Exposure Info and Sony"
+            " Info default Off / Show, so at load Cinema HUD behaves like v5 (red frame clean-up through Sony's count).",
+            "Settings scan (diagnostic) still in this module: with Exposure Info On, not while recording, Sony's own"
+            " setting groups are read and changes written to /tmp_bt/mods/cinema_sc0..15.log (RAM, about 15 kB each,"
+            " at most 16 files, then it stops).",
+            "Every other entry is v5's own bytes."]
+
 EXTRA = globals().get("EXTRA", [])
 RECEIPT_FIX = globals().get("RECEIPT_FIX", False)
 
