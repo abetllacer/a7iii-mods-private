@@ -218,6 +218,36 @@ hud_trampoline_end:
     bx lr
     .balign 4
 
+/* Sony Info test h5: 22 more classes, [48]..[69], left on the LCD after test h4 (its walk census) or the same kind of
+ * status item (network, location, copyright, S&Q, gamma assist, card writing). Same slots as the 48 (+0x18 setMode,
+ * +0x48 reset, +0x10c getDefWidgetMode). A second list, after code, so neither data run passes 256 bytes. */
+.balign 4
+.global hud_si_vt2
+.hidden hud_si_vt2
+hud_si_vt2:
+    .word 0x14c2b648   /* [48] +0x8bf648 ACT_PictureProfile */
+    .word 0x14c26850   /* [49] +0x8ba850 ACT_IconArtFilter */
+    .word 0x14c345d8   /* [50] +0x8c85d8 ACT_IconRemoteControl */
+    .word 0x14c1f4f8   /* [51] +0x8b34f8 ACT_IconMediaMovieDualRec */
+    .word 0x14c284b0   /* [52] +0x8bc4b0 ACT_LabelMovieRemainRelayRec */
+    .word 0x14c292e0   /* [53] +0x8bd2e0 ACT_IconAfPoint */
+    .word 0x14c2a0f8   /* [54] +0x8be0f8 ACT_IconSmileShutter */
+    .word 0x14c23698   /* [55] +0x8b7698 ACT_IconMovieFileFormat */
+    .word 0x14c26140   /* [56] +0x8ba140 ACT_IconCautionSteady */
+    .word 0x14c2d470   /* [57] +0x8c1470 ACT_IconBluetooth */
+    .word 0x14c2d0e0   /* [58] +0x8c10e0 ACT_IconNFCShooting */
+    .word 0x14c29660   /* [59] +0x8bd660 ACT_Airplane */
+    .word 0x14c22dc0   /* [60] +0x8b6dc0 ACT_IconLocationInfoDisp */
+    .word 0x14c2ed38   /* [61] +0x8c2d38 ACT_IconCopyrightInformation */
+    .word 0x14c1c178   /* [62] +0x8b0178 ACT_TransferStatusOfCameraShooting */
+    .word 0x14c1fc00   /* [63] +0x8b3c00 ACT_CtrlWithSmartphone */
+    .word 0x14c27f50   /* [64] +0x8bbf50 ACT_IconSLogDispAssist */
+    .word 0x14c1e4f0   /* [65] +0x8b24f0 ACT_IconSteadyShotBody */
+    .word 0x14c35eb8   /* [66] +0x8c9eb8 ACT_HfrRecFramerate */
+    .word 0x14c31b50   /* [67] +0x8c5b50 ACT_HfrRecTiming */
+    .word 0x14c2b810   /* [68] +0x8bf810 ACT_IconRelayRecMediaWritingAnimation */
+    .word 0x14c28bb8   /* [69] +0x8bcbb8 ACT_IconRemainMediaWritingAnimation */
+
 /* hud_spawn_thread(entry, stack_top): clone(CLONE_VM|FS|FILES|SIGHAND|THREAD|SYSVSEM) as in Recipe Lab. */
 .balign 4
 .global hud_spawn_thread

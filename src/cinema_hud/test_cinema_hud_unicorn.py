@@ -74,7 +74,15 @@ SI_VT = [0x8c75d8, 0x8bb120, 0x8b7bf0, 0x8c7970, 0x8b2fa0, 0x8aea70, 0x8c5d18, 0
          0x8b9308, 0x8c6420, 0x8c6978, 0x8cb238, 0x8b9f70, 0x8b0c18, 0x8bc9f0, 0x8c7248, 0x8c77a8, 0x8c27e8,
          0x8b4a48, 0x8c4600, 0x8ae358, 0x8b2dd8, 0x8c8408, 0x8ad8b0, 0x8c2298, 0x8c2450, 0x8bf480, 0x8ade08,
          0x8bcd88, 0x8be648, 0x8b2328, 0x8bfd50, 0x8c5ed0, 0x8c9b28, 0x8b56b0, 0x8b26b8, 0x8c3450, 0x8c5268,
-         0x8bd9e8, 0x8c4d18, 0x8b6bf0, 0x8b5a30, 0x8c4ee8, 0x8aefc0, 0x8c0d58, 0x8b06c8]
+         0x8bd9e8, 0x8c4d18, 0x8b6bf0, 0x8b5a30, 0x8c4ee8, 0x8aefc0, 0x8c0d58, 0x8b06c8,
+         # [48..69] test h5 (hud_si_vt2): PictureProfile, ArtFilter, RemoteControl, MediaMovieDualRec,
+         # LabelMovieRemainRelayRec, AfPoint, SmileShutter, MovieFileFormat, CautionSteady, Bluetooth, NFCShooting,
+         # Airplane, LocationInfoDisp, CopyrightInformation, TransferStatus, CtrlWithSmartphone, SLogDispAssist,
+         # SteadyShotBody, HfrRecFramerate, HfrRecTiming, RelayRecMediaWritingAnimation, RemainMediaWritingAnimation
+         0x8bf648, 0x8ba850, 0x8c85d8, 0x8b34f8, 0x8bc4b0, 0x8bd2e0, 0x8be0f8, 0x8b7698, 0x8ba140, 0x8c1470,
+         0x8c10e0, 0x8bd660, 0x8b6dc0, 0x8c2d38, 0x8b0178, 0x8b3c00, 0x8bbf50, 0x8b24f0, 0x8c9eb8, 0x8c5b50,
+         0x8bf810, 0x8bcbb8]
+assert len(SI_VT) == 70 and len(set(SI_VT)) == 70
 # test h4: Widget::getPrevSibling / getNextSibling / getFirstChild (entries) and the bytes the mod checks (libObj 4.04)
 OBJ_PREVSIB, OBJ_NEXTSIB, OBJ_FIRSTCH = LIVE_OBJ + 0x5e283e, LIVE_OBJ + 0x5e2848, LIVE_OBJ + 0x5e2878
 SI_TW_FP = {   # libObj offset -> bytes, in hud_si_api order [4], [7]..[11]
@@ -88,7 +96,7 @@ SI_TW_FP = {   # libObj offset -> bytes, in hud_si_api order [4], [7]..[11]
                             "fff7f4bf"),
     0x82f3c0: bytes.fromhex("80b500af0068bde88040fff7ffbd"),
 }
-ST_NODE_MAX, ST_DEPTH, ST_VT_MAX = 1024, 24, 96
+ST_NODE_MAX, ST_DEPTH, ST_VT_MAX = 2048, 32, 160
 SI_TRK = 128                 # SI_TRK_MAX
 SI_EV = 16                   # SI_EV_MAX
 LIB_DIR = pathlib.Path("/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/emulator/a7m3_extracted_404/usr/lib")
@@ -914,9 +922,9 @@ class TestCinemaHudGpu(unittest.TestCase):
         self.assertEqual(c.name, "Cinema HUD")
         self.assertEqual(c.nh, 2)  # Sony Info: Widget::setMode and Widget::~Widget (test h2)
         self.assertTrue(c.flags & 8, "auto-on: the loader switches it ON when the pack loads")
-        self.assertEqual(len(c.relocs), 94)
+        self.assertEqual(len(c.relocs), 116)
         libs = [lib for _, lib, _ in c.relocs]
-        self.assertEqual(libs.count("viewUnified2.so"), 68)
+        self.assertEqual(libs.count("viewUnified2.so"), 90)
         olds = [old for _, _, old in c.relocs]
         for a, _ in EX_FN.values():
             self.assertIn((a - LIVE_VU + REF_VU) | 1, olds, f"getter {a - LIVE_VU:#x}")
@@ -2513,8 +2521,9 @@ class TestSonyInfo(unittest.TestCase):
         self.assertEqual([c.wmode(w) for w in ws[:SI_TRK]], [3] * SI_TRK, "SI_TRK items tracked and hidden")
         self.assertEqual([c.wmode(w) for w in ws[SI_TRK:]], [2] * 6, "the rest left as Sony made them")
         self.assertIn(f"hud_si_t {(SI_TRK << 16) | 6:08x}", si)
-        for tag, v in (("cs", 0xffffffff), ("cs2", 0xffff), ("ch", 0xffffffff), ("ch2", 0xffff)):
-            self.assertIn(f"hud_si_{tag} {v:08x}", si, "all 48 classes seen and hidden")
+        for tag, v in (("cs", 0xffffffff), ("cs2", 0xffffffff), ("cs3", 0x3f), ("ch", 0xffffffff),
+                       ("ch2", 0xffffffff), ("ch3", 0x3f)):
+            self.assertIn(f"hud_si_{tag} {v:08x}", si, "all 70 classes seen and hidden")
         c.call("hud_life", 0)
         self.assertEqual([c.wmode(w) for w in ws], [2] * (SI_TRK + 6), "OFF shows them all again")
         c.call("hud_life", 1)                # a new ON starts fresh tables
@@ -2687,7 +2696,7 @@ class TestSonyInfo(unittest.TestCase):
     def test_75_walk_paced_gated_and_census_logged_a_few_times(self):
         c = self.on()
         evf = self.w(c, self.SHUTTER, wid=0x6100)
-        lcd_top, items, _, _ = self.lcd(c, [self.ISO])
+        lcd_top, items, other, _ = self.lcd(c, [self.ISO])
         c.tree(0, [evf, lcd_top])
         c.set_mode(evf, 2)
         self.step(c, 1)
@@ -2701,7 +2710,7 @@ class TestSonyInfo(unittest.TestCase):
         self.step(c, 18)
         self.assertEqual(sum(x.startswith("hud_st_w") for x in c.log), 2, "same census: not logged again")
         for k in range(6):                                  # the census changes every second: logged 4 times at most
-            c.tree(items[0], [c.widget(0x8d2000 + k, 0x7800 + k)])
+            c.tree(other, [c.widget(0x8d2000 + 8 * k, 0x7800 + k)])   # under an item on screen
             self.step(c, 18)
         self.assertEqual(sum(x.startswith("hud_st_w") for x in c.log), 4, "ST_DUMPS")
         c.movie_view = 0                                    # Hide doesn't apply (photo mode): no walk
@@ -2743,10 +2752,66 @@ class TestSonyInfo(unittest.TestCase):
         self.assertIn(f"hud_st_w {(1 << 16) | ST_NODE_MAX:08x}", st, "stopped at ST_NODE_MAX widgets")
         self.assertIn("hud_st_b 00000007", st, "cut short: widgets, depth, census full")
         self.assertEqual(c.wmode(hid), 1, "beyond ST_DEPTH: not reached, left in its mode")
-        self.step(c, 6)
+        self.step(c, 8)
         n = sum(x.startswith(("hud_st ", "hud_stx")) for x in c.log)
         self.assertEqual(n, ST_VT_MAX, "census: ST_VT_MAX classes logged, ST_DUMP_N per step")
         self.assertTrue(any(x.startswith("hud_st_ms") for x in c.log), "walk time logged")
+
+    # ---- test h5: 22 more classes, the walk skips what Sony doesn't draw ----
+
+    def test_77_h5_classes_hidden_masks_in_three_words(self):
+        """test h4 camera: PP, Picture Effect, remote / card / AF / SteadyShot icons stayed. Now classes 48..69."""
+        PP, ART, REMOTE, STEADY, LAST = 48, 49, 50, 56, 69
+        cis = [PP, ART, REMOTE, STEADY, LAST, 14]
+        c = self.on()
+        ws = self.built(c, cis=cis)
+        self.step(c, 3)
+        self.assertEqual([c.wmode(w) for w in ws], [3] * len(cis))
+        self.assertEqual([c.wvis(w) for w in ws], [0] * len(cis))
+        si = self.si_lines(c)
+        m = sum(1 << ci for ci in cis)
+        for k, tag in enumerate(("", "2", "3")):
+            word = (m >> (32 * k)) & 0xffffffff
+            if word:
+                self.assertIn(f"hud_si_cs{tag} {word:08x}", si)
+                self.assertIn(f"hud_si_ch{tag} {word:08x}", si)
+        self.assertTrue(any(x.startswith("hud_si_ob ") for x in c.log), "getParent's address logged at ON")
+        self.assertIn(f"hud_si_ob {OBJ_GETPARENT | 1:08x}", c.log)
+        c.set_cfg([0, 0, 0, 0, 1, 0])
+        c.call("hud_cfg", 0)
+        self.assertEqual([c.wmode(w) for w in ws], [2] * len(cis), "Show: back")
+
+    def test_78_walk_skips_what_sony_doesnt_draw(self):
+        """A viewUnified2 item whose visible bit is 0: its children are not drawn and not visited. An item of another
+        library is always entered. The census counts an item as visible only if everything above it is."""
+        c = self.on()
+        evf = self.w(c, self.SHUTTER, wid=0x6100)
+        shown = c.widget(0x8b7310, 0x7100)                 # ManageShootingInfo on screen
+        off = c.widget(0x8b7310, 0x7200, mode=3)           # ... another one Sony doesn't draw (other screen)
+        lib = c.widget(0, 0x7300)                          # an item of another library, flags 0
+        c._wr32(lib, 0x50ff0000)                           # vptr outside viewUnified2
+        c._wr32(lib + 0x38, 0)
+        a = self.w(c, 14, wid=0x8000, mode=2)              # WB, on screen
+        b = self.w(c, 15, wid=0x8000, mode=2)              # focus, under the item Sony doesn't draw
+        d = self.w(c, 16, wid=0x8000, mode=2)              # AF area, under the other library's item
+        c.tree(shown, [a])
+        c.tree(off, [b])
+        c.tree(lib, [d])
+        c.tree(0, [evf, shown, off, lib])
+        c.set_mode(evf, 2)
+        n0 = c.si_calls["tw"]
+        self.step(c, 4)
+        self.assertEqual(c.wmode(a), 3, "on screen: hidden")
+        self.assertEqual(c.wmode(b), 2, "below an item Sony doesn't draw: not visited, left alone")
+        self.assertEqual(c.wmode(d), 3, "below another library's item: visited and hidden")
+        st = [x for x in c.log if x.startswith("hud_st")]
+        self.assertIn("hud_st_p 00000001", st, "one subtree skipped")
+        self.assertIn(f"hud_st_w {(1 << 16) | 6:08x}", st, "6 items visited (not b)")
+        self.assertIn(f"hud_st {(0x8b7310 << 8) | 0x21:08x}", st, "2 containers, 1 drawn")
+        self.assertIn(f"hud_st {(SI_VT[16] << 8) | 0x10:08x}", st, "AF area: its visible bit is set, but the item "
+                                                                  "above it is not drawn")
+        self.assertIn("hud_stx 50ff0000", st)
+        self.assertIn(f"hud_stn {(1 << 16) | 0:08x}", st)
 
 
 if __name__ == "__main__":

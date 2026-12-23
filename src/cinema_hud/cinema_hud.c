@@ -749,6 +749,7 @@ __attribute__((used)) void hud_life(int on)
     si_on();
     s->si_ok = si_check_fp();
     cs_log(HUD_LOG, "hud_si_fp", s->si_ok);    /* 7 = Sony Info can hide (bit 0), log ancestors (bit 1), walk (bit 2) */
+    cs_log(HUD_LOG, "hud_si_ob", hud_si_api[2]);  /* Sony's getParent this boot: libObj's place (names its vtables) */
     cs_log(HUD_LOG, "hud_exp_fp", s->ex_fp);   /* 0x3ffffe = all 21 parts hold the 4.04 bytes (0xfe: the 7 getters) */
     og_update(s, cs_now_ms());
     if (!s->redraw_ok) {

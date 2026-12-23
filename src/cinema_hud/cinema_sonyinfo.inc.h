@@ -1,4 +1,4 @@
-/* Sony Info: Hide (test h4, 2026-12-23, EXPERIMENTAL, not camera-tested).
+/* Sony Info: Hide (test h5, 2026-12-24, EXPERIMENTAL, not camera-tested).
  *
  * With MODS -> Cinema HUD -> Sony Info = Hide and Exposure Info = On, Sony's own exposure / status items in the movie
  * live view are hidden, so only our Exposure Info readout shows. Sony's UI does the hiding itself, the way it hides an
@@ -29,8 +29,8 @@
  * shooting screen draws most of its status with classes that were not in the list (WB, focus, PP, DRO, card, format).
  * h3 hides 48 classes: the 14, plus 34 status classes of master_camera.uxc (cinema_hud_trampoline.S hud_si_vt). Every
  * one has the same setMode / reset / getDefWidgetMode slots. Warnings, focus frames, bars, histogram and guides stay
- * Sony's. The table holds SI_TRK_MAX items; hud_si_cs / hud_si_cs2 log the classes seen (bits 0..31 / 32..47), and
- * hud_si_ch / hud_si_ch2 the classes hidden, each time they change.
+ * Sony's. The table holds SI_TRK_MAX items; hud_si_cs / hud_si_cs2 / hud_si_cs3 log the classes seen (bits 0..31 /
+ * 32..63 / 64..69), and hud_si_ch / hud_si_ch2 / hud_si_ch3 the classes hidden, each time they change.
  *
  * Camera test h3 (12-23): the EVF had no Sony icons; on the LCD only the audio meters went, and Sony's shutter value
  * still followed the dial. The log: only 18-19 items tracked per screen, WB / focus / PP / DRO / card / format classes
@@ -44,6 +44,15 @@
  * first ST_DUMPS times it changes: hud_st_w (walk << 16 | items), hud_st_r (tops), then per class hud_st =
  * viewUnified2 vtable offset << 8 | min(items, 15) << 4 | min(visible, 15), or hud_stx (other vtable) + hud_stn
  * (items << 16 | visible); hud_st_a = items added by walks, hud_st_b = walks cut short (bit 0 nodes, bit 1 depth,
+ *
+ * Camera test h4 (12-23): the walk worked (hud_si_fp 7, 1-2 ms) and every item of the 48 classes it met went off
+ * screen (Sony's shutter, F, ISO, EV, WB, STBY...), but it stopped at 1024 items (Sony's tree is bigger: other
+ * screens' items too) and the LCD kept Picture Profile, Picture Effect, the remote / card / AF / SteadyShot icons and
+ * a 0:00. h5: 22 more classes (hud_si_vt2, [48]..[69]); the walk does not go below a viewUnified2 item Sony doesn't
+ * draw (its visible bit is 0: nor are its children; every viewUnified2 class in the tree is a Widget, element flags
+ * at +0x38), so it covers what is on screen; the census counts an item as visible only if every item above it is
+ * (hud_st_p = subtrees skipped); 2048 items, 32 levels; class lookup by a hash built at ON (hook and walk); masks in
+ * three words (hud_si_cs3 / hud_si_ch3); hud_si_ob = Sony's getParent address this boot (names libObj vtables).
  * bit 2 census full), hud_st_ms = that census's walk time in ms, hud_st_mx = the longest walk so far (when it grows).
  * All reads stay inside Sony's objects: every WidgetBase subclass in libObj 4.04 (Widget, 0x13c+ bytes, and one
  * larger class) is bigger than the +0x38 the walk reads, and the node's child-list virtual (+0xc) only returns
@@ -58,22 +67,25 @@
  * Sony's Widget::getParent, si_ok bit 1), totals hud_si_n (hidden << 16 | shown again), hud_si_t (items tracked
  * << 16 | table full) and hud_si_r. */
 
-#define SI_N        48u
+#define SI_N1       48u                           /* classes in hud_si_vt */
+#define SI_N        70u                           /* ... and in hud_si_vt2 (h5) */
 #define SI_EV_MAX   16u
 #define SI_ANC      4u
 #define SI_TRK_MAX  128u
 #define SI_STEP_MAX 16u                          /* hides per hud_step */
 #define SI_OFF      (16u + 256u + EX_SC_BYTES)   /* after the Exposure Info scan state (build_cinema_hud.py BSS) */
-#define SI_BYTES    2048u
+#define SI_BYTES    2304u
 #define SI_FLUSH_N  2u                            /* events written per hud_step (each = 2..6 short log lines) */
 #define SI_RV_LOG   8u                            /* visible-again items logged one by one */
 #define ST_OFF      (SI_OFF + SI_BYTES)          /* tree walk state, after the Sony Info state (build_cinema_hud.py BSS) */
-#define ST_BYTES    1472u
-#define ST_CH       64u                           /* class hash slots (SI_N vtables -> class index) */
-#define ST_HASH     128u                          /* census hash slots (vtable -> counts) */
-#define ST_VT_MAX   96u                           /* census: distinct item classes per walk (the rest: bit 2) */
-#define ST_NODE_MAX 1024u                         /* items visited per walk */
-#define ST_DEPTH    24u
+#define ST_BYTES    2816u
+#define ST_CH       128u                          /* class hash slots (SI_N vtables -> class index) */
+#define ST_HASH     256u                          /* census hash slots (vtable -> counts) */
+#define ST_VT_MAX   160u                          /* census: distinct item classes per walk (the rest: bit 2) */
+#define ST_NODE_MAX 2048u                         /* items visited per walk */
+#define ST_DEPTH    32u
+#define VU_RW_LO    0x851000u                     /* viewUnified2 4.04 rw segment (its vtables), offsets */
+#define VU_RW_LEN   0x211000u
 #define ST_ROOT_MAX 4u
 #define ST_DUMPS    4u                            /* census dumps logged per ON */
 #define ST_DUMP_N   24u                           /* census lines per hud_step */
@@ -85,6 +97,8 @@
  * hud_setmode_orig: Sony's own Widget::setMode without our hook (its first 12 bytes, then Sony's code). */
 extern const uint32_t hud_si_api[] __attribute__((visibility("hidden")));
 extern const uint32_t hud_si_vt[] __attribute__((visibility("hidden")));
+extern const uint32_t hud_si_vt2[] __attribute__((visibility("hidden")));
+static uint32_t si_vt(uint32_t i) { return i < SI_N1 ? hud_si_vt[i] : hud_si_vt2[i - SI_N1]; }
 extern void hud_setmode_orig(uint32_t w, uint32_t mode) __attribute__((visibility("hidden")));
 
 /* CmnForUseMultipleViewStatus::getMovieModeStatus(): ldr r3/r2 literals; add r3,pc; push; ldr r3,[r3,r2] (GOT);
@@ -162,13 +176,13 @@ struct si_state {
     uint32_t log_hides, log_shows, log_trk, log_full, log_re, log_ms;
     uint32_t rv_n, rv_logged;     /* visible-again items stored / logged */
     uint32_t rv[SI_RV_LOG];       /* class << 24 | mode << 16 | visible bit */
-    uint32_t seen[2], hid[2];     /* classes tracked / hidden this ON (bit = class index) */
-    uint32_t log_seen[2], log_hid[2];
+    uint32_t seen[3], hid[3];     /* classes tracked / hidden this ON (bit = class index) */
+    uint32_t log_seen[3], log_hid[3];
     struct si_ev ev[SI_EV_MAX];
     struct si_trk trk[SI_TRK_MAX];
 };
 _Static_assert(sizeof(struct si_state) <= SI_BYTES, "Sony Info state must fit its BSS part");
-_Static_assert(SI_N <= 64u && SI_N < 256u, "class index: one byte, two mask words");
+_Static_assert(SI_N <= 96u && SI_N < 256u, "class index: one byte, three mask words");
 #define SI ((volatile struct si_state *)(__smod_bss + SI_OFF))
 
 struct si_tree {
@@ -180,6 +194,7 @@ struct si_tree {
     uint32_t nodes, nroot;        /* items and tops of the last walk */
     uint32_t nvt;                 /* census entries of the last walk */
     uint32_t ms_max, log_ms;      /* longest walk (ms) / the value last logged */
+    uint32_t pruned;              /* subtrees skipped in the last walk (an item Sony doesn't draw) */
     uint32_t vlo, vhi;            /* lowest / highest of the SI_N class vtables (cheap first test) */
     uint32_t cvt[ST_CH];          /* class hash: SI_N vtables (0 = free slot) ... */
     uint8_t  cix[ST_CH];          /* ... and their class index */
@@ -209,6 +224,28 @@ static void si_on(void)
     for (uint32_t i = 0; i < sizeof(struct si_state); i++) p[i] = 0u;
     p = (volatile uint8_t *)ST;
     for (uint32_t i = 0; i < sizeof(struct si_tree); i++) p[i] = 0u;
+    volatile struct si_tree *st = ST;                            /* the class hash (hook and walk) */
+    uint32_t lo = 0xffffffffu, hi = 0u;
+    for (uint32_t i = 0; i < SI_N; i++) {
+        uint32_t v = si_vt(i), h = (v >> 3) & (ST_CH - 1u);
+        if (v < lo) lo = v;
+        if (v > hi) hi = v;
+        while (st->cvt[h]) h = (h + 1u) & (ST_CH - 1u);
+        st->cvt[h] = v;
+        st->cix[h] = (uint8_t)i;
+    }
+    st->vlo = lo;
+    st->vhi = hi;
+}
+
+/* The class index of a vtable, or SI_N (not one of ours). Before si_on (vlo = vhi = 0): SI_N for every vtable. */
+static uint32_t si_class(uint32_t vp)
+{
+    volatile struct si_tree *st = ST;
+    if (!vp || vp - st->vlo > st->vhi - st->vlo) return SI_N;
+    uint32_t h = (vp >> 3) & (ST_CH - 1u);
+    while (st->cvt[h] && st->cvt[h] != vp) h = (h + 1u) & (ST_CH - 1u);   /* never full: SI_N < ST_CH */
+    return st->cvt[h] == vp ? st->cix[h] : SI_N;
 }
 
 static uint32_t si_vis(uint32_t w)            /* gfxeng::Element::isVisible(w + 0x30): bit 1 of its node flags */
@@ -218,7 +255,7 @@ static uint32_t si_vis(uint32_t w)            /* gfxeng::Element::isVisible(w + 
 
 static int si_alive(volatile struct si_trk *t)  /* still the object we recorded (C++ destruction rewrites the vptr) */
 {
-    return t->cls < SI_N && *(const volatile uint32_t *)(uintptr_t)t->w == hud_si_vt[t->cls] &&
+    return t->cls < SI_N && *(const volatile uint32_t *)(uintptr_t)t->w == si_vt(t->cls) &&
            *(const volatile uint32_t *)(uintptr_t)(t->w + 0x24u) == t->wid;
 }
 
@@ -238,9 +275,7 @@ __attribute__((used)) uint32_t hud_setmode(uint32_t w, uint32_t mode)
     volatile struct hud_state *s = S;
     if (s->magic != HUD_MAGIC || !s->on || !(s->si_ok & 1u)) return mode;
     volatile struct si_state *si = SI;
-    uint32_t vp = *(const volatile uint32_t *)(uintptr_t)w;
-    uint32_t ci = 0u;
-    while (ci < SI_N && hud_si_vt[ci] != vp) ci++;
+    uint32_t ci = si_class(*(const volatile uint32_t *)(uintptr_t)w);
     if (ci >= SI_N) return mode;
     uint32_t wid = *(const volatile uint32_t *)(uintptr_t)(w + 0x24u);
     volatile struct si_trk *free_t = 0;
@@ -325,15 +360,11 @@ static void st_count(volatile struct si_tree *st, uint32_t vp, uint32_t vis)
 }
 
 /* One item met by the walk: counted, and tracked if it is one of the SI_N classes, not tracked yet and not hidden. */
-static void st_visit(volatile struct si_state *si, volatile struct si_tree *st, uint32_t w)
+static void st_visit(volatile struct si_state *si, volatile struct si_tree *st, uint32_t w, uint32_t vp, uint32_t eff)
 {
-    uint32_t vp = *(const volatile uint32_t *)(uintptr_t)w;
-    st_count(st, vp, si_vis(w));
-    if (vp - st->vlo > st->vhi - st->vlo) return;                /* not one of the SI_N classes */
-    uint32_t h = (vp >> 3) & (ST_CH - 1u);
-    while (st->cvt[h] && st->cvt[h] != vp) h = (h + 1u) & (ST_CH - 1u);   /* never full: SI_N < ST_CH */
-    if (st->cvt[h] != vp) return;
-    uint32_t ci = st->cix[h];
+    st_count(st, vp, eff);
+    uint32_t ci = si_class(vp);
+    if (ci >= SI_N) return;
     uint32_t mode = *(const volatile uint8_t *)(uintptr_t)(w + 0x21u);
     if (mode == 3u) return;
     uint32_t wid = *(const volatile uint32_t *)(uintptr_t)(w + 0x24u);
@@ -384,28 +415,22 @@ static void si_walk(volatile struct hud_state *s, uint32_t now)
     }
     st->nvt = 0u;
     for (uint32_t i = 0; i < ST_HASH; i++) st->vt[i] = 0u;
-    uint32_t lo = 0xffffffffu, hi = 0u;
-    for (uint32_t i = 0; i < ST_CH; i++) st->cvt[i] = 0u;
-    for (uint32_t i = 0; i < SI_N; i++) {
-        uint32_t v = hud_si_vt[i], h = (v >> 3) & (ST_CH - 1u);
-        if (v < lo) lo = v;
-        if (v > hi) hi = v;
-        while (st->cvt[h]) h = (h + 1u) & (ST_CH - 1u);
-        st->cvt[h] = v;
-        st->cix[h] = (uint8_t)i;
-    }
-    st->vlo = lo;
-    st->vhi = hi;
-    uint32_t nodes = 0u, t0 = cs_now_ms();
+    uint32_t vu_rw = si_vt(0) - 0x8c75d8u + VU_RW_LO;           /* viewUnified2's vtables this boot */
+    uint32_t nodes = 0u, pruned = 0u, t0 = cs_now_ms();
     for (uint32_t r = 0; r < nroot; r++) {
         uint32_t stack[ST_DEPTH], sp = 0u, n = root[r];
+        uint8_t effs[ST_DEPTH];                                  /* drawn: this level's item and all above it */
         while (n) {
             if (nodes >= ST_NODE_MAX) { st->bad |= 1u; break; }
-            st_visit(si, st, n);
+            uint32_t vp = *(const volatile uint32_t *)(uintptr_t)n;
+            uint32_t v = si_vis(n), e = v & (sp ? effs[sp - 1u] : 1u);
+            st_visit(si, st, n, vp, e);
             nodes++;
-            uint32_t c = fc(n);
+            uint32_t c = 0u;
+            if (!v && vp - vu_rw < VU_RW_LEN) pruned++;          /* a Widget Sony doesn't draw: nor its children */
+            else c = fc(n);
             if (c) {
-                if (sp < ST_DEPTH) { stack[sp++] = n; n = c; continue; }
+                if (sp < ST_DEPTH) { effs[sp] = (uint8_t)e; stack[sp++] = n; n = c; continue; }
                 st->bad |= 2u;                                   /* deeper than ST_DEPTH: that subtree skipped */
             }
             for (;;) {                                           /* next sibling, climbing back up as needed */
@@ -421,6 +446,7 @@ static void si_walk(volatile struct hud_state *s, uint32_t now)
     st->walks++;
     st->nodes = nodes;
     st->nroot = nroot;
+    st->pruned = pruned;
     uint32_t sig = nodes * 0x9e3779b1u ^ st->nvt;
     for (uint32_t i = 0; i < ST_HASH; i++)
         if (st->vt[i]) sig = (sig * 31u) ^ st->vt[i] ^ ((uint32_t)st->tot[i] << 8) ^ st->vis[i];
@@ -432,6 +458,7 @@ static void si_walk(volatile struct hud_state *s, uint32_t now)
         cs_log(HUD_LOG, "hud_st_w", (st->walks << 16) | (nodes & 0xffffu));
         cs_log(HUD_LOG, "hud_st_r", nroot);
         cs_log(HUD_LOG, "hud_st_ms", dt);
+        cs_log(HUD_LOG, "hud_st_p", pruned);
     }
 }
 
@@ -443,7 +470,7 @@ static void st_flush(void)
     if (st->bad != st->log_bad) { st->log_bad = st->bad; cs_log(HUD_LOG, "hud_st_b", st->bad); }
     if (st->ms_max != st->log_ms) { st->log_ms = st->ms_max; cs_log(HUD_LOG, "hud_st_mx", st->ms_max); }
     if (!st->dump_i) return;
-    uint32_t base = hud_si_vt[0] - 0x8c75d8u;                    /* viewUnified2's load address */
+    uint32_t base = si_vt(0) - 0x8c75d8u;                        /* viewUnified2's load address */
     for (uint32_t k = 0; k < ST_DUMP_N && st->dump_i; k++) {
         uint32_t i = st->dump_i - 1u;
         while (i < ST_HASH && !st->vt[i]) i++;                   /* the next used slot */
@@ -534,16 +561,16 @@ static void si_flush(uint32_t now)
         si->log_ms = now ? now : 1u;
         cs_log(HUD_LOG, "hud_si_t", (si->trk_n << 16) | (si->full & 0xffffu));
     }
-    for (uint32_t k2 = 0; k2 < 2u; k2++) {
+    for (uint32_t k2 = 0; k2 < 3u; k2++) {
         if (si->seen[k2] != si->log_seen[k2]) {
             si->log_seen[k2] = si->seen[k2];
             si->log_ms = now ? now : 1u;
-            cs_log(HUD_LOG, k2 ? "hud_si_cs2" : "hud_si_cs", si->seen[k2]);
+            cs_log(HUD_LOG, k2 == 0u ? "hud_si_cs" : k2 == 1u ? "hud_si_cs2" : "hud_si_cs3", si->seen[k2]);
         }
         if (si->hid[k2] != si->log_hid[k2]) {
             si->log_hid[k2] = si->hid[k2];
             si->log_ms = now ? now : 1u;
-            cs_log(HUD_LOG, k2 ? "hud_si_ch2" : "hud_si_ch", si->hid[k2]);
+            cs_log(HUD_LOG, k2 == 0u ? "hud_si_ch" : k2 == 1u ? "hud_si_ch2" : "hud_si_ch3", si->hid[k2]);
         }
     }
     if (si->remode + si->revis != si->log_re) {
