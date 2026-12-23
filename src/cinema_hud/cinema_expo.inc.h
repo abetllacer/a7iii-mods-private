@@ -104,9 +104,71 @@ struct tm_state {
     uint32_t kick_ms;                  /* the last repaint request */
     uint32_t kicks, hooks;             /* repaint requests / setMode calls seen, this recording */
     uint32_t draws, last_ms, gap_max;  /* timer draws this recording, the last one, longest gap between two (ms) */
+    uint32_t forced;                   /* h8: whole-screen repaints the render hook asked for the timer, this recording */
 };
 _Static_assert(sizeof(struct tm_state) <= TM_BYTES, "timer state must fit its BSS part");
 #define TM ((volatile struct tm_state *)(__smod_bss + TM_OFF))
+
+/* h8: Sony draws, and puts on the LCD, only what changed on its own screen: GraphicsEngine render (libObj +0x5e8490)
+ * repaints the union of its dirty ring and does nothing at all when that is empty and its "full redraws pending" count
+ * is 0. So what the HUD draws reaches the LCD only inside Sony's own changes or at a whole-screen repaint (camera h7:
+ * the timer was drawn 11 times in an 11 s recording but stayed "STBY 0:00:00", and with Hide on Sony rendered 5-7 times
+ * in 10 s, once 29 s apart). The render hook (loader hook on render's first 12 bytes, every UI frame tick, Sony's UI
+ * thread, before Sony reads its count) sets that count to 1, the red-frame clean-up's method, when:
+ *   bit 0: what the HUD drew at a render that was not a whole-screen repaint differs from what the last whole-screen
+ *          repaint showed (a signature of every rectangle, gpu_fill_rect): Sony may have shown only part of it;
+ *   bit 1: recording with the timer on screen, and its second is no longer the one drawn;
+ *   bit 2: Hide applies (movie view, no menu) and Sony has not rendered for RH_BEAT_MS (the HUD's step then runs:
+ *          recording start / stop, values, battery).
+ * At most one every RH_GAP_MS. No log, no file; the clock is read only when bit 1 or 2 can apply. */
+#define RH_OFF      (TM_OFF + TM_BYTES)
+#define RH_BYTES    64u
+#define RH_GAP_MS   150u
+#define RH_BEAT_MS  500u
+#define RH_SEED     2166136261u
+struct rh_state {
+    uint32_t calls, forced, why;       /* render hook calls / whole-screen repaints asked / their reasons, this log window */
+    uint32_t sig, sig_last;            /* signature of the rectangles drawn at this render / at the last whole-screen one */
+    uint32_t want;                     /* 1 = the drawing changed: repaint the whole screen at the next render */
+    uint32_t full_ms;                  /* when the last whole-screen repaint was asked (0 = none this ON) */
+    uint32_t tvis;                     /* 1 = the recording timer was drawn at the last render */
+    uint32_t live;                     /* 1 = Hide applies right now (hud_step): the heartbeat may run */
+    uint32_t total;                    /* render hook calls this ON */
+    uint32_t full_now;                 /* 1 = this render repaints the whole screen (Sony's count was not 0 after the hook) */
+};
+_Static_assert(sizeof(struct rh_state) <= RH_BYTES, "render hook state must fit its BSS part");
+#define RH ((volatile struct rh_state *)(__smod_bss + RH_OFF))
+
+static void rh_reset(void)
+{
+    volatile uint8_t *p = (volatile uint8_t *)RH;
+    for (uint32_t i = 0; i < sizeof(struct rh_state); i++) p[i] = 0u;
+}
+
+/* gpu_fill_rect: every rectangle the HUD draws goes into this render's signature (FNV-1a over x, y, w, h, colour). */
+static void rh_sig(int x, int y, int w, int h, const hud_gpu_color_t *col)
+{
+    volatile struct rh_state *rh = RH;
+    const uint8_t *c = (const uint8_t *)col;
+    uint32_t v = rh->sig;
+    v = (v ^ (((uint32_t)x & 0xffffu) | ((uint32_t)y << 16))) * 16777619u;
+    v = (v ^ (((uint32_t)w & 0xffffu) | ((uint32_t)h << 16))) * 16777619u;
+    v = (v ^ ((uint32_t)c[0] | ((uint32_t)c[1] << 8) | ((uint32_t)c[2] << 16) | ((uint32_t)c[3] << 24))) * 16777619u;
+    rh->sig = v;
+}
+
+/* The render callback drew (or drew nothing). At a whole-screen repaint all of it is on the LCD; at any other render
+ * Sony shows only its own dirty area, so a drawing that differs from the last whole-screen one asks for a repaint. */
+static void rh_done(void)
+{
+    volatile struct rh_state *rh = RH;
+    if (rh->full_now) {
+        rh->sig_last = rh->sig;
+        rh->want = 0u;
+    } else if (rh->sig != rh->sig_last) {
+        rh->want = 1u;
+    }
+}
 
 static void tm_reset(void)
 {
@@ -130,6 +192,7 @@ static void tm_stop(uint32_t now)
     cs_log(HUD_LOG, "hud_tm", (tm->kicks << 16) | h);          /* repaint requests << 16 | setMode calls */
     cs_log(HUD_LOG, "hud_tm_d", (d << 16) | g);                 /* timer draws << 16 | longest gap (ms) */
     cs_log(HUD_LOG, "hud_tm_s", (now - tm->t0) / 1000u);        /* seconds by our count */
+    cs_log(HUD_LOG, "hud_tm_f", tm->forced);                    /* h8: repaints the render hook asked for the timer */
     tm->t0 = 0u;
 }
 
@@ -901,6 +964,7 @@ static int ex_draw_timer(void *canvas, int x, int y)
         tm->last_ms = now ? now : 1u;
         tm->draws++;
         tm->drawn = sec + 1u;
+        RH->tvis = 1u;
     }
     return n + ex_draw_text(canvas, x, y, t, 2, rec ? &EX_WHITE : &EX_GREY, &EX_DIM);
 }
@@ -929,7 +993,8 @@ static int ex_draw_top(void *canvas, volatile const struct hud_state *s)
     }
     *ex_fmt_rec(l, s->ex_rec) = 0;
     n += ex_draw_text(canvas, xl, y, l, 2, &EX_GREY, &EX_DIM);
-    n += ex_draw_timer(canvas, py >= EX_TOP_MIN ? -1 : xl + ex_text_w(l, 2) + 16, y);   /* band: centred; strip: after */
+    if (CFG(CFG_SONY) == 1u)                   /* h8: with Show, Sony's own STBY / timer is on screen */
+        n += ex_draw_timer(canvas, py >= EX_TOP_MIN ? -1 : xl + ex_text_w(l, 2) + 16, y);   /* band: centred; strip: after */
     *ex_put(ex_num(q, (uint32_t)s->ex_bat), "%") = 0;
     int xq = xr - ex_text_w(q, 2), xb = xq - 6 - 24;
     n += ex_draw_text(canvas, xq, y, q, 2, &EX_GREY, &EX_DIM);

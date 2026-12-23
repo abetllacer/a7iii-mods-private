@@ -148,6 +148,34 @@ hud_wdtor_entry:
 .Lwd_back:
     .word 0x068a2605
 
+/* h8: GraphicsEngine render (libObj 4.04 +0x5e8490), entered on every UI frame tick on Sony's UI thread; at +0x5e84a6
+ * it reads Sony's "full redraws pending" count, and only if that or its dirty ring says something changed does it
+ * draw, present and call our postRender callback. The loader replaces its first 12 bytes with a jump to
+ * hud_render_entry: hud_render_hook() may set that count to 1 (cinema_expo.inc.h, struct rh_state), then these 12
+ * bytes run as Sony wrote them, the call made here with its absolute address:
+ *   push {r4,r5,r7,lr}; mov r4,r0; sub sp,#8; add r7,sp,#0; bl +0x60de5c (render table +0x0c, if set)
+ * then back to +0x5e849c (bl +0x6121b8). r0-r3 reach +0x60de5c as Sony passed them; ip is free there. */
+.balign 4
+.global hud_render_entry
+.hidden hud_render_entry
+.thumb_func
+hud_render_entry:
+    push {r0, r1, r2, r3, r4, lr}
+    bl hud_render_hook
+    pop {r0, r1, r2, r3, r4, lr}
+    push {r4, r5, r7, lr}
+    mov r4, r0
+    sub sp, #8
+    add r7, sp, #0
+    ldr.w ip, .Lrn_fn
+    blx ip
+    ldr.w pc, .Lrn_back
+    .balign 4
+.Lrn_fn:
+    .word 0x068cde5d
+.Lrn_back:
+    .word 0x068a849d
+
 /* The 48 live-view item classes Sony Info: Hide acts on: vtable address points in viewUnified2.so 4.04 (each one's
  * +0x18 is Widget::setMode, +0x48 Widget::reset, +0x10c LayoutableWidgetBase::getDefWidgetMode). Order = class index
  * in the log. [0]..[13] since test h; [14]..[47] (test h3) are the status items of master_camera.uxc (the shooting

@@ -79,11 +79,14 @@
 #define SI_N1       48u                           /* classes in hud_si_vt */
 #define SI_N        70u                           /* ... and in hud_si_vt2 (h5) */
 #define SI_LBL      SI_N                          /* h7: kind index of the leftover 0:00 label (see si_walk) */
-#define SI_NT       (SI_N + 1u)                   /* kinds tracked: the SI_N classes and SI_LBL */
+#define SI_LBL2     (SI_N + 1u)                   /* h8: ... and of the PAS_LabelCustom left after it */
+#define SI_NL       2u                            /* label kinds (st_label) */
+#define SI_NT       (SI_N + SI_NL)                /* kinds tracked: the SI_N classes, SI_LBL and SI_LBL2 */
 #define SI_LBL_MS   250u                          /* a 0:00 candidate must stay this long (ms) ... */
 #define SI_LBL_WALKS 2u                           /* ... and this many walks, with no Sony menu on the plane */
 #define SI_LBL_LOGP 8u                            /* children of its parent logged with the first one */
 #define VU_LBL_VT   0x8d0eb0u                     /* PAS_LabelFixedFont vtable, viewUnified2 4.04 offset (h6 census) */
+#define VU_LBL2_VT  0x8d68d0u                     /* PAS_LabelCustom vtable, viewUnified2 4.04 offset (h7 census) */
 #define OB_LM_VT    0x1248268u                    /* libObj 4.04 vtables: LayoutMaster ... */
 #define OB_WN_VT    0x121d200u                    /* ... and WidgetNode */
 #define SI_EV_MAX   16u
@@ -106,7 +109,7 @@
 #define ST_ROOT_MAX 4u
 #define ST_DUMPS    6u                            /* census dumps logged per ON */
 #define ST_DUMP_GAP 500u                          /* ms between two census dumps */
-#define ST_SV       16u                           /* items still on screen logged with a census */
+#define ST_SV       13u                           /* items still on screen logged with a census (h7 saw at most 12) */
 #define ST_DUMP_N   24u                           /* census lines per hud_step */
 #define ST_SLOW_MS  4u                            /* a walk this long (ms) or longer ... */
 #define ST_BACK_MS  200u                          /* ... makes the next one wait this long */
@@ -217,11 +220,12 @@ struct si_tree {
     uint32_t pruned;              /* subtrees skipped in the last walk (an item Sony doesn't draw) */
     uint32_t last_dt, dump_ms;    /* the last walk's time (ms); when the last census dump started */
     uint32_t nsv, sv_i;           /* items in sv; next sv entry to log + 1 (0 = none pending) */
-    uint32_t sv[ST_SV][5];        /* own vtable, widget ID, parent vtable, parent widget ID, grandparent vtable */
-    uint32_t lvt;                 /* h7: PAS_LabelFixedFont's vtable this boot (0 before si_on) */
-    uint32_t lbl_w, lbl_ms;       /* the 0:00 candidate: widget (0 = none), when first seen */
-    uint32_t lbl_walks;           /* walks it has been seen in, in a row */
-    uint32_t lbl_n, lbl_multi;    /* 0:00 labels tracked this ON; candidates in one walk when more than one (logged once) */
+    uint32_t sv[ST_SV][8];        /* own vtable, widget ID, parent vtable, parent widget ID, grandparent vtable; h8: on-
+                                   * screen x << 16 | y (st_pos), raw width and height words (Element +0x58 / +0x5c) */
+    uint32_t lvt[SI_NL];          /* PAS_LabelFixedFont's (h7) / PAS_LabelCustom's (h8) vtable this boot (0 before si_on) */
+    uint32_t lbl_w[SI_NL], lbl_ms[SI_NL];   /* per label kind: the candidate's widget (0 = none), when first seen */
+    uint32_t lbl_walks[SI_NL];    /* walks it has been seen in, in a row */
+    uint32_t lbl_n[SI_NL], lbl_multi[SI_NL];   /* labels tracked this ON; candidates in one walk if > 1 (logged once) */
     uint32_t vlo, vhi;            /* lowest / highest of the SI_N class vtables (cheap first test) */
     uint32_t cvt[ST_CH];          /* class hash: SI_N vtables (0 = free slot) ... */
     uint8_t  cix[ST_CH];          /* ... and their class index */
@@ -264,7 +268,8 @@ static void si_on(void)
     }
     st->vlo = lo;
     st->vhi = hi;
-    st->lvt = si_vt(0) - 0x8c75d8u + VU_LBL_VT;                 /* viewUnified2's place + the label's vtable */
+    st->lvt[0] = si_vt(0) - 0x8c75d8u + VU_LBL_VT;              /* viewUnified2's place + the labels' vtables */
+    st->lvt[1] = si_vt(0) - 0x8c75d8u + VU_LBL2_VT;
 }
 
 /* The class index of a vtable, or SI_N (not one of ours). Before si_on (vlo = vhi = 0): SI_N for every vtable. */
@@ -284,7 +289,7 @@ static uint32_t si_vis(uint32_t w)            /* gfxeng::Element::isVisible(w + 
 
 static int si_alive(volatile struct si_trk *t)  /* still the object we recorded (C++ destruction rewrites the vptr) */
 {
-    uint32_t v = t->cls < SI_N ? si_vt(t->cls) : t->cls == SI_LBL ? ST->lvt : 0u;
+    uint32_t v = t->cls < SI_N ? si_vt(t->cls) : t->cls - SI_N < SI_NL ? ST->lvt[t->cls - SI_N] : 0u;
     return v && *(const volatile uint32_t *)(uintptr_t)t->w == v &&
            *(const volatile uint32_t *)(uintptr_t)(t->w + 0x24u) == t->wid;
 }
@@ -308,9 +313,12 @@ __attribute__((used)) uint32_t hud_setmode(uint32_t w, uint32_t mode)
     volatile struct si_state *si = SI;
     uint32_t vp = *(const volatile uint32_t *)(uintptr_t)w;
     uint32_t ci = si_class(vp), lbl = 0u;
-    if (ci >= SI_N) {                                            /* h7: a 0:00 label the walk tracks stays hidden */
-        if (!ST->lvt || vp != ST->lvt) return mode;
-        ci = SI_LBL;
+    if (ci >= SI_N) {                                            /* h7/h8: a label the walk tracks stays hidden */
+        volatile struct si_tree *st = ST;
+        if (!vp) return mode;
+        if (vp == st->lvt[0]) ci = SI_LBL;
+        else if (vp == st->lvt[1]) ci = SI_LBL2;
+        else return mode;
         lbl = 1u;
     }
     uint32_t wid = *(const volatile uint32_t *)(uintptr_t)(w + 0x24u);
@@ -449,33 +457,62 @@ static int st_container(uint32_t vp, uint32_t vu, uint32_t ob)
     return o == 0x1248268u || o == 0x1248178u || o == 0x121d200u || o == 0x12230d0u;
 }
 
+/* h8: an item's place on screen, for the log: the whole-number part of its Element's world position (floats at
+ * Element +0x2c / +0x30 = widget +0x5c / +0x60, what Sony's calcWorldPos starts from), x << 16 | y, each clamped to
+ * -32767..32767. Integer bit work only. */
+static uint32_t st_f2i(uint32_t b)
+{
+    uint32_t e = (b >> 23) & 0xffu, v;
+    if (e < 127u) v = 0u;
+    else if (e > 127u + 14u) v = 0x7fffu;
+    else v = ((b & 0x7fffffu) | 0x800000u) >> (23u - (e - 127u));
+    return ((b >> 31) ? 0u - v : v) & 0xffffu;
+}
+
+static uint32_t st_pos(uint32_t w)
+{
+    return (st_f2i(*(const volatile uint32_t *)(uintptr_t)(w + 0x5cu)) << 16) |
+           st_f2i(*(const volatile uint32_t *)(uintptr_t)(w + 0x60u));
+}
+
 /* h7: the 0:00 Sony leaves in standby (h6 census: the one item still drawn, a PAS_LabelFixedFont whose parent is a
  * libObj LayoutMaster and grandparent a WidgetNode). The Fn menu uses the same label kind, so it is tracked only when
  * it is the only such label on screen, has stayed SI_LBL_WALKS walks and SI_LBL_MS, and no Sony menu was on the plane
- * meanwhile (overlay_busy). Then si_apply hides it like the others and gives it back on Show / OFF. */
+ * meanwhile (overlay_busy). Then si_apply hides it like the others and gives it back on Show / OFF.
+ * h8: camera h7 hid that label (the TC/UB group's) and a 0:00 stayed; the one label then still drawn was a
+ * PAS_LabelCustom in the same place (k = 1, kind SI_LBL2, same rules). Logged with its place and size (hud_si_lx /
+ * _ls / _lt; kind 1: hud_si_m, hud_si_m2, hud_si_mp / _mq, hud_si_mx / _ms / _mt). */
 static void st_label(volatile struct hud_state *s, volatile struct si_state *si, volatile struct si_tree *st,
-                     uint32_t lw, uint32_t ln, uint32_t now)
+                     uint32_t kd, uint32_t lw, uint32_t ln, uint32_t now)
 {
     if (s->busy || ln != 1u) {
-        st->lbl_w = 0u;
-        if (ln > 1u && !st->lbl_multi) { st->lbl_multi = ln; cs_log(HUD_LOG, "hud_si_l2", ln); }
+        st->lbl_w[kd] = 0u;
+        if (ln > 1u && !st->lbl_multi[kd]) {
+            st->lbl_multi[kd] = ln;
+            cs_log(HUD_LOG, kd ? "hud_si_m2" : "hud_si_l2", ln);
+        }
         return;
     }
-    if (st->lbl_w != lw) { st->lbl_w = lw; st->lbl_ms = now ? now : 1u; st->lbl_walks = 1u; return; }
-    uint32_t k = st->lbl_walks + 1u;
-    st->lbl_walks = k;
-    if (k < SI_LBL_WALKS || now - st->lbl_ms < SI_LBL_MS) return;
-    st->lbl_w = 0u;
-    if (!st_track(si, st, lw, SI_LBL)) return;
-    st->lbl_n++;
-    cs_log(HUD_LOG, "hud_si_l", (k << 16) | (*(const volatile uint32_t *)(uintptr_t)(lw + 0x24u) & 0xffffu));
-    if (st->lbl_n != 1u) return;                                 /* the first one: its parent's children, for later */
+    if (st->lbl_w[kd] != lw) { st->lbl_w[kd] = lw; st->lbl_ms[kd] = now ? now : 1u; st->lbl_walks[kd] = 1u; return; }
+    uint32_t k = st->lbl_walks[kd] + 1u;
+    st->lbl_walks[kd] = k;
+    if (k < SI_LBL_WALKS || now - st->lbl_ms[kd] < SI_LBL_MS) return;
+    st->lbl_w[kd] = 0u;
+    if (!st_track(si, st, lw, SI_LBL + kd)) return;
+    st->lbl_n[kd]++;
+    cs_log(HUD_LOG, kd ? "hud_si_m" : "hud_si_l",
+           (k << 16) | (*(const volatile uint32_t *)(uintptr_t)(lw + 0x24u) & 0xffffu));
+    cs_log(HUD_LOG, kd ? "hud_si_mx" : "hud_si_lx", st_pos(lw));
+    cs_log(HUD_LOG, kd ? "hud_si_ms" : "hud_si_ls", *(const volatile uint32_t *)(uintptr_t)(lw + 0x88u));
+    cs_log(HUD_LOG, kd ? "hud_si_mt" : "hud_si_lt", *(const volatile uint32_t *)(uintptr_t)(lw + 0x8cu));
+    if (st->lbl_n[kd] != 1u) return;                             /* the first one: its parent's children, for later */
     uint32_t (*gp)(uint32_t) = (uint32_t (*)(uint32_t))hud_si_api[2];
     uint32_t (*ns)(uint32_t) = (uint32_t (*)(uint32_t))hud_si_api[5];
     uint32_t (*fc)(uint32_t) = (uint32_t (*)(uint32_t))hud_si_api[6];
     uint32_t vu = si_vt(0) - 0x8c75d8u, p = gp(lw), c = p ? fc(p) : 0u;
     for (uint32_t i = 0; c && i < SI_LBL_LOGP; i++, c = ns(c))
-        cs_log(HUD_LOG, c == lw ? "hud_si_lq" : "hud_si_lp", st_vtname(*(const volatile uint32_t *)(uintptr_t)c, vu));
+        cs_log(HUD_LOG, c == lw ? (kd ? "hud_si_mq" : "hud_si_lq") : (kd ? "hud_si_mp" : "hud_si_lp"),
+               st_vtname(*(const volatile uint32_t *)(uintptr_t)c, vu));
 }
 
 static void si_walk(volatile struct hud_state *s, uint32_t now)
@@ -510,7 +547,8 @@ static void si_walk(volatile struct hud_state *s, uint32_t now)
     uint32_t vu = si_vt(0) - 0x8c75d8u, vu_rw = vu + VU_RW_LO;  /* viewUnified2's place / vtables this boot */
     uint32_t ob = hud_si_api[2] - 0x5e2809u;                     /* libObj's place (getParent is +0x5e2809) */
     uint32_t added0 = st->added;
-    uint32_t lvt = st->lvt, lm = ob + OB_LM_VT, wn = ob + OB_WN_VT, lw = 0u, ln = 0u;
+    uint32_t lvt0 = st->lvt[0], lvt1 = st->lvt[1], lm = ob + OB_LM_VT, wn = ob + OB_WN_VT;
+    uint32_t lw[SI_NL] = { 0u, 0u }, ln[SI_NL] = { 0u, 0u };
     uint32_t nodes = 0u, pruned = 0u, t0 = cs_now_ms();
     for (uint32_t r = 0; r < nroot; r++) {
         uint32_t stack[ST_DEPTH], sp = 0u, n = root[r];
@@ -520,11 +558,12 @@ static void si_walk(volatile struct hud_state *s, uint32_t now)
             uint32_t vp = *(const volatile uint32_t *)(uintptr_t)n;
             uint32_t v = si_vis(n), e = v & (sp ? effs[sp - 1u] : 1u);
             st_visit(si, st, n, vp, e, census);
-            if (vp == lvt && e && sp >= 2u &&                    /* h7: the 0:00 = a label right on a layout */
+            if ((vp == lvt0 || vp == lvt1) && e && sp >= 2u &&   /* h7/h8: the 0:00 = a label right on a layout */
                 *(const volatile uint32_t *)(uintptr_t)stack[sp - 1u] == lm &&
                 *(const volatile uint32_t *)(uintptr_t)stack[sp - 2u] == wn) {
-                if (!lw) lw = n;
-                ln++;
+                uint32_t kd = vp == lvt0 ? 0u : 1u;
+                if (!lw[kd]) lw[kd] = n;
+                ln[kd]++;
             }
             if (census && e && sp && st->nsv < ST_SV && !st_container(vp, vu, ob)) {   /* on screen, not a container */
                 volatile uint32_t *q = st->sv[st->nsv++];
@@ -534,6 +573,9 @@ static void si_walk(volatile struct hud_state *s, uint32_t now)
                 q[2] = st_vtname(p1v, vu);
                 q[3] = p1v - vu_rw < VU_RW_LEN ? *(const volatile uint32_t *)(uintptr_t)(p1 + 0x24u) : 0u;
                 q[4] = sp > 1u ? st_vtname(*(const volatile uint32_t *)(uintptr_t)stack[sp - 2u], vu) : 0u;
+                q[5] = st_pos(n);                                /* h8: where it is drawn, and its size */
+                q[6] = *(const volatile uint32_t *)(uintptr_t)(n + 0x88u);
+                q[7] = *(const volatile uint32_t *)(uintptr_t)(n + 0x8cu);
             }
             nodes++;
             uint32_t c = 0u;
@@ -558,7 +600,8 @@ static void si_walk(volatile struct hud_state *s, uint32_t now)
     st->nodes = nodes;
     st->nroot = nroot;
     st->pruned = pruned;
-    st_label(s, si, st, lw, ln, now);
+    st_label(s, si, st, 0u, lw[0], ln[0], now);
+    st_label(s, si, st, 1u, lw[1], ln[1], now);
     if (!census || st->added != added0) return;                  /* not counted, or the screen is still changing */
     if (st->dump_ms && now - st->dump_ms < ST_DUMP_GAP) return;
     uint32_t sig = nodes * 0x9e3779b1u ^ st->nvt;
@@ -602,7 +645,7 @@ static void st_flush(void)
         st->dump_i++;
     }
     if (st->dump_i || !st->sv_i) return;
-    for (uint32_t k = 0; k < 4u && st->sv_i; k++) {             /* then the items still on screen, 4 per step */
+    for (uint32_t k = 0; k < 3u && st->sv_i; k++) {             /* then the items still on screen, 3 per step */
         uint32_t i = st->sv_i - 1u;
         if (i >= st->nsv) { st->sv_i = 0u; break; }
         volatile uint32_t *q = st->sv[i];
@@ -611,6 +654,9 @@ static void st_flush(void)
         cs_log(HUD_LOG, "hud_svp", q[2]);
         cs_log(HUD_LOG, "hud_svpw", q[3]);
         cs_log(HUD_LOG, "hud_svq", q[4]);
+        cs_log(HUD_LOG, "hud_svx", q[5]);
+        cs_log(HUD_LOG, "hud_svs", q[6]);
+        cs_log(HUD_LOG, "hud_svt", q[7]);
         st->sv_i = i + 2u;
     }
 }

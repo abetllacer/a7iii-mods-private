@@ -603,3 +603,54 @@ h7 (Cinema HUD `2304fe79…`, pack MLV2.TAR `a2d2aaa9…`, not camera-tested):
   (requests, setMode calls while recording), `hud_tm_d` (draws, longest gap) and `hud_tm_s` measure it.
 - BSS +64 bytes (TM_BYTES, after the tree walk state); the hook reads the clock only while recording with
   Exposure Info and Hide on. Emulator: 76 tests (new test_80 timer and repaint requests, test_81 the 0:00 rule).
+
+## Camera test h7 result and test h8 (2026-12-24)
+
+Camera h7 (log `experimental/expo_info/camera_logs/20261224_015053/cinema_hud.log`, fresh, `hud_si_fp 00000007`):
+a 0:00 still on screen; our timer stayed `STBY 0:00:00`; everything else stayed hidden through DISP.
+
+- **The label h7 hid** (`hud_si_l 00033eab`) is a PAS_LabelFixedFont in Sony's TC/UB group: its parent's children
+  were PAS_TcubCtrl (`0x8dc1f0`), ACT_LabelMovieStanbyWithTCUB (`0x8ad8b0`, class 25), ACT_LabelMovieRecTimeWithTCUB
+  (`0x8c7410`, class 8) and the label. Every census after the hide: no PAS_LabelFixedFont on screen, but one
+  **PAS_LabelCustom** (vtable `0x8d68d0`; IDs 3e09, then 4288 / 46bb on later screens) right on a libObj LayoutMaster
+  under a WidgetNode, beside PAS_Icon (3e02, 3e44 while recording) and PAS_TouchPosition (3e3b). It is the likeliest
+  remaining 0:00, not proven: no positions were logged.
+- **The timer drew but was not shown.** Recording 1: `hud_tm 0003003b`, `hud_tm_d 000b2452` (11 draws, longest gap
+  9298 ms), `hud_tm_s 0b`, `hud_pr_rec 00070007`. Recording 2: `hud_tm 0002003d`, `hud_tm_d 0008720d` (8 draws,
+  29197 ms), `hud_tm_s 1f`, `hud_pr_rec 00050005`.
+- **Why (offline, libObj 4.04):** GraphicsEngine render (entry +0x5e8490, called indirectly, no symbol) tests
+  [this+0x232]; if 0 it reads Sony's "full redraws pending" count (+0x60de74): not 0 → the whole screen marked dirty
+  (0x805820 / 0x829b4a) and the count decremented (+0x60de8c), else +0x5e1352. Then +0x8297c6 tests the dirty ring:
+  empty → +0x60dfd8, nothing drawn or presented; else the 640×480 check, the dirty union rect (+0x829d86) passed to
+  +0x60df38 as the presented region, draw (+0x60e050, postRender inside) and present (+0x60de18). So our drawing
+  reaches the LCD only inside Sony's own dirty area or at a whole-screen repaint; `set_scissor(0,0,640,480)` in our
+  callback does not widen it. h7's setMode-hook request (`hud_obj_api[7]` = +0x5e1320) only sets ResourceUpdater
+  state (+0x224, read by +0x5e1352), which no render reads.
+
+Test h8 (`CinemaHUD.mod` `769673935fb29c9c…`, 40300 B, 3 hooks; pack MLV2.TAR `4b068a6579f156b4…`):
+
+- **Third loader hook on render's entry**, `0x068a8490:b0b5044682b000af25f0e0fc` (`push {r4,r5,r7,lr}; mov r4,r0;
+  sub sp,#8; add r7,sp,#0; bl +0x60de5c`). `hud_render_entry` saves r0–r4/lr, calls `hud_render_hook()`, restores,
+  replays the 12 bytes with the call made absolute (`ldr.w ip, =+0x60de5c|1; blx ip`, relocated word) and returns to
+  +0x5e849c (relocated word). +0x60de5c loads a function pointer from a table (+0xc) and calls it if set; ip is scratch
+  there and at +0x5e849c.
+- `hud_render_hook()` (Sony's UI thread, before render reads the count; no log, no file): only with the HUD ON, magic
+  set and the count's reader fingerprinted (`s->pend`). It sets the count to 1 (if 0) when (bit 0) the HUD's drawing
+  signature (FNV-1a over every `gpu_fill_rect` x / y / w / h / colour of one postRender) differs from the one at the
+  last whole-screen repaint, (bit 1) recording with the timer drawn and its second stale, or (bit 2) Hide applies
+  (set by hud_step: plane present, not busy, `si_wanted`) and no hud_step for 500 ms. At most one every 150 ms; the
+  clock is read only when one of the three can apply. A drawing made during a whole-screen repaint (count not 0
+  after the hook) counts as shown, so a changed drawing costs one repaint, not two.
+- Logged in pr_log's 10 s window: `hud_rh` = calls << 16 | repaints asked (≤255) << 8 | reasons; per recording
+  `hud_tm_f` = repaints asked for the timer. BSS +64 (RH_BYTES, after TM).
+- Our timer is drawn only with Sony Info: Hide (Show leaves Sony's own on screen).
+- The 0:00 rule has a second kind, PAS_LabelCustom (`SI_LBL2`, class bit 7 of word 3), same place test and guards
+  (only candidate, 2 walks and 250 ms, not busy), own candidate state and log lines (`hud_si_m`, `_m2`, `_mp`, `_mq`).
+- Positions: `st_pos()` = whole part of the Element's world position floats (widget +0x5c / +0x60), x << 16 | y,
+  integer bit work only; size words raw (widget +0x88 / +0x8c, Element +0x58 / +0x5c; int or float not settled).
+  Each hidden label: `_lx` / `_ls` / `_lt` (`_mx` / `_ms` / `_mt`); each census item: `hud_svx` / `hud_svs` /
+  `hud_svt`. 13 census items (was 16) so the tree state still fits 3264 bytes; 3 items logged per step.
+- Emulator: 78 tests. New: test_82 (render hook: changed drawing, timer second, heartbeat, 150 ms limit, log window,
+  busy plane, Show, OFF, no count reader), test_83 (PAS_LabelCustom rule). The harness now runs render's entry through
+  the loader's jump and checks Sony's registers, stack and the +0x60de5c call after the replay; widgets are 0x140
+  bytes.

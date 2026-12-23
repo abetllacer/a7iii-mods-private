@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build CinemaHUD.mod (SMOD v2 + RLC1 + SMNU submenu, 1 hook: Sony Info on Widget::setMode) for Sony A7 III (ILCE-7M3 FW 4.04).
+"""Build CinemaHUD.mod (SMOD v2 + RLC1 + SMNU submenu, 3 hooks: Sony Info on Widget::setMode and ~Widget, h8 render) for Sony A7 III (ILCE-7M3 FW 4.04).
 
 EXPERIMENTAL (cinema-update). Output: build/CinemaHUD.mod + build/symbols.json (offsets for the Unicorn test).
 --install also copies it to components/experimental/ (never to components/ used by the production pack).
@@ -23,8 +23,9 @@ BIONZ_ROOT = pathlib.Path(
 MOD_LD = BIONZ_ROOT / "tools/native_camera/mlv2/mod_v2.ld"
 REF_LAYOUT = BIONZ_ROOT / "tools/native_camera/mlv2/reference_layout_ilce7m3.txt"
 BAD_RELOCS = {2, 24, 25, 26, 27, 21, 22, 38, 96}   # 96 R_ARM_GOT_PREL: an address through an unrelocated GOT word
-BSS = 16 + 256 + 1120 + 2304 + 3264 + 64  # 8 option bytes (+pad), struct hud_state, Exposure Info scan state (EX_SC_BYTES),
-                               # Sony Info event log (SI_BYTES), h4 tree walk state (ST_BYTES), h7 rec timer (TM_BYTES)
+BSS = 16 + 256 + 1120 + 2304 + 3264 + 64 + 64  # 8 option bytes (+pad), struct hud_state, Exposure Info scan state
+                               # (EX_SC_BYTES), Sony Info event log (SI_BYTES), h4 tree walk state (ST_BYTES), h7 rec timer
+                               # (TM_BYTES), h8 render hook state (RH_BYTES)
 
 SUBMENU = [
     "Red Frame:2:Off|Thin|Medium|Thick",
@@ -32,16 +33,20 @@ SUBMENU = [
     "Social Guide:0:Off|1:1|4:5|9:16",          # the loader allows 6 options: combos are on the Fn tile only
     "Guide Area:0:Auto|16:9 video|Open Gate 3:2",
     "Exposure Info:0:Off|On",
-    "Sony Info:0:Show|Hide",                     # test h7: hide Sony's own movie live-view items (cinema_sonyinfo.inc.h)
+    "Sony Info:0:Show|Hide",                     # test h8: hide Sony's own movie live-view items (cinema_sonyinfo.inc.h)
 ]
 # ux::wgtsys::Widget::setMode(WidgetMode), libObj.so 4.04 +0x5e255c (ref base 0x062c0000): the loader checks these 12
 # stock bytes (push {r4,r5,r7,lr}; uxtb r1,r1; ldrb.w r3,[r0,#0x21]; add r7,sp,#0; mov r4,r0) before it writes the jump.
 # ux::wgtsys::Widget::~Widget() D2, libObj.so 4.04 +0x5e25f8: push {r3,r4,r7,lr}; mov r4,r0; ldr r3,[pc,#0x24];
 # add r7,sp,#0; ldr r2,[pc,#0x24]; add r3,pc (hud_wdtor_entry replays them with the two loads resolved).
+# h8: ux::gfxeng GraphicsEngine render, libObj.so 4.04 +0x5e8490 (every UI frame tick): push {r4,r5,r7,lr}; mov r4,r0;
+# sub sp,#8; add r7,sp,#0; bl +0x60de5c (hud_render_entry replays them, the call with its absolute address).
 HOOKS = ["0x068a255c:b0b5c9b290f8213000af0446:hud_setmode_entry",
-         "0x068a25f8:98b50446094b00af094a7b44:hud_wdtor_entry"]
+         "0x068a25f8:98b50446094b00af094a7b44:hud_wdtor_entry",
+         "0x068a8490:b0b5044682b000af25f0e0fc:hud_render_entry"]
 EXPORTS = ["hud_life", "hud_cfg", "hud_tile_get", "hud_tile_set", "hud_grid_get", "hud_grid_set", "hud_step", "hud_post_render_cb", "hud_vu_api", "hud_obj_api", "__smod_bss",
-           "hud_setmode", "hud_setmode_entry", "hud_setmode_orig", "hud_si_api", "hud_si_vt", "hud_wdtor", "hud_wdtor_entry"]
+           "hud_setmode", "hud_setmode_entry", "hud_setmode_orig", "hud_si_api", "hud_si_vt", "hud_wdtor", "hud_wdtor_entry",
+           "hud_render_hook", "hud_render_entry"]
 
 
 def run(cmd, cwd=None):
@@ -108,11 +113,11 @@ def main():
     for h in HOOKS:
         cmd += ["--hook", h]
     meta = json.loads(run(cmd, cwd=BIONZ_ROOT))
-    assert meta.get("hooks") == 2, meta
+    assert meta.get("hooks") == 3, meta
     relocs = meta.get("reloc_words", [])
-    assert len(relocs) == 116, (f"expected 116 relocated words (90 viewUnified2: 18 + 2 Sony Info getters + 70 class "
-                               f"vtables; 26 libObj: 8 tree walk +: 13 + getParent + its helper + setMode return + ~Widget GOT and "
-                               f"return), got {relocs}")
+    assert len(relocs) == 118, (f"expected 118 relocated words (90 viewUnified2: 18 + 2 Sony Info getters + 70 class "
+                               f"vtables; 28 libObj: 8 tree walk +: 13 + getParent + its helper + setMode return + ~Widget GOT and "
+                               f"return + render's call and return), got {relocs}")
     syms = symbols(elf_out)
     missing = [e for e in EXPORTS if e not in syms]
     assert not missing, f"symbols missing: {missing}"

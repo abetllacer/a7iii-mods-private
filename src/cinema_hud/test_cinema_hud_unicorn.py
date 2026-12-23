@@ -53,6 +53,10 @@ OBJ_PEND_RD = LIVE_OBJ + 0x614ca8
 PEND_FP = bytes.fromhex("044b80b57b4400af1878003818bf012080bd00bf80e7cd00"
                         "044b80b57b4400af1a780ab1013a1a7080bd00bf68e7cd00")
 OBJ_RENDER = LIVE_OBJ + 0x5e84a0
+# h8: render's entry (the loader hooks its first 12 bytes), the call it makes there (render table +0x0c) and where the
+# hook's replay hands back (+0x5e849c, bl +0x6121b8)
+OBJ_RENDER_IN, OBJ_RTAB, OBJ_RENDER_BACK = LIVE_OBJ + 0x5e8490, LIVE_OBJ + 0x60de5c, LIVE_OBJ + 0x5e849c
+RENDER_IN_FP = bytes.fromhex("b0b5044682b000af25f0e0fc")
 RENDER_FP = bytes.fromhex("94f8323273b925f0e5fc40b104f174001df2b6f941f249fb25f0e8fc02e02046f8f747ff")
 PEND_BYTE = LIVE_OBJ + 0x12f3430
 # Sony Info (test h2): Sony's view-status getters (viewUnified2), Widget::getParent + helper, setMode and ~Widget
@@ -261,18 +265,21 @@ def expo_timer(x, y, rec_sec=None):
 
 def expo_top(out, top, py, y0):
     """py >= 26: black band above the picture; py 0 (Open Gate Top): a row inside the strip at y0 + 4 ("Top A").
-    top = (record label, PP label or None, battery %[, seconds recording or None = standby])."""
+    top = (record label, PP label or None, battery %[, timer: seconds recording or None = standby]). h8: the timer is
+    drawn only with Sony Info: Hide, so a 3-tuple (Show) has none."""
     if not top:
         return out
     left, pp, pct = top[:3]
-    rec_sec = top[3] if len(top) > 3 else None
+    timer = len(top) > 3
+    rec_sec = top[3] if timer else None
     if py >= 26:
         y, xl, xr = (py - 12) // 2 + 2, 16, 640 - 16
         out = out + [("rect", EX_BLACK, (0, 0, 640, py))]
     else:
         y, xl, xr = y0 + 4, 20, 640 - 18
     out = out + ex_text(xl, y, left, 12, EX_GREY, EX_DIM)
-    out += expo_timer(None if py >= 26 else xl + ex_w(left, 12) + 16, y, rec_sec)
+    if timer:
+        out += expo_timer(None if py >= 26 else xl + ex_w(left, 12) + 16, y, rec_sec)
     q = f"{pct}%"
     xq = xr - ex_w(q, 12)
     xb = xq - 30
@@ -403,8 +410,10 @@ class Cam:
         for key, a, fp in (("movst", SI_MOVST, SI_MOVST_FP), ("pbbase", SI_PBBASE, SI_PBBASE_FP),
                            ("gp", OBJ_GETPARENT, SI_GP_FP), ("gph", OBJ_GPH, SI_GPH_FP)):
             uc.mem_write(a, fp if key not in si_bad else b"\x70\x47" * (len(fp) // 2))
+        self.hooks = []                                         # (target, stock bytes) of each hook record
         for i in range(self.nh):                                # the loader's jumps, as it writes them
             t, ln, fix, orig, tmpl = struct.unpack_from("<IBB2x16s16s", raw, 68 + i * 40)
+            self.hooks.append((t, orig))
             jump = bytearray(tmpl[:ln])
             struct.pack_into("<I", jump, fix, MOD_BASE + struct.unpack_from("<I", jump, fix)[0])
             uc.mem_write(t - REF_OBJ + LIVE_OBJ, bytes(jump))
@@ -448,6 +457,10 @@ class Cam:
         self.redraws = 0
         uc.mem_write(OBJ_PEND_RD, PEND_FP if pend_fp else b"\x70\x47" * 24)
         uc.mem_write(OBJ_RENDER, RENDER_FP if render_fp else RENDER_FP[:-2] + b"\x00\xbf")
+        uc.mem_write(OBJ_RTAB, b"\x70\x47")
+        self.rtab_seen = []       # (r0, r4, lr) of each call render's replayed entry makes to +0x60de5c
+        self.renders = 0          # render() calls / those that drew (whole screen or dirty)
+        self.render_draws = 0
         self.pend_writes = []     # (addr, value) of every write to the count's page
         self.full_repaints = 0    # renders that Sony's count turned into a whole-screen repaint
         self.frame_on_lcd = False # screen model: red pixels stay until a whole-screen repaint
@@ -496,6 +509,7 @@ class Cam:
             uc.hook_add(UC_HOOK_CODE, self._obj_api, begin=fn_addr, end=fn_addr + 1)
         uc.hook_add(UC_HOOK_MEM_WRITE_PROT, self._wr_prot)
         uc.hook_add(UC_HOOK_CODE, self._redraw, begin=OBJ_REDRAW, end=OBJ_REDRAW + 1)
+        uc.hook_add(UC_HOOK_CODE, self._rtab, begin=OBJ_RTAB, end=OBJ_RTAB + 1)
         uc.hook_add(UC_HOOK_MEM_WRITE, self._pend_wr, begin=PEND_BYTE & ~0xfff, end=(PEND_BYTE | 0xfff))
 
     def _ex_get(self, uc, addr, size, i):
@@ -643,6 +657,37 @@ class Cam:
         self.redraws += 1
         uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
 
+    def _rtab(self, uc, addr, size, ud):
+        self.rtab_seen.append((uc.reg_read(UC_ARM_REG_R0), uc.reg_read(UC_ARM_REG_R4), uc.reg_read(UC_ARM_REG_LR)))
+        uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
+
+    def render(self, dirty=False):
+        """One UI frame tick: Sony calls GraphicsEngine render(this) through the loader's jump at its entry; our hook
+        runs, then Sony's 12 bytes as replayed by the trampoline, back at +0x5e849c. Then Sony's own logic: draw (and
+        call postRender) only if its count is not 0 (whole screen) or something of its own is dirty."""
+        uc = self.uc
+        sp0 = STACK_TOP - 64
+        uc.reg_write(UC_ARM_REG_SP, sp0)
+        uc.reg_write(UC_ARM_REG_R0, GFXENG_VA)
+        for r, v in ((UC_ARM_REG_R4, 0x44444444), (UC_ARM_REG_R5, 0x55555555), (UC_ARM_REG_R7, 0x77777777)):
+            uc.reg_write(r, v)
+        uc.reg_write(UC_ARM_REG_LR, LR_SENT | 1)
+        n = len(self.rtab_seen)
+        uc.emu_start(OBJ_RENDER_IN | 1, OBJ_RENDER_BACK, count=200000)
+        assert not self.bad_writes, f"bad writes: {[hex(x) for x in self.bad_writes]}"
+        assert uc.reg_read(UC_ARM_REG_PC) == OBJ_RENDER_BACK, "back in Sony's render at +0x5e849c"
+        sp = uc.reg_read(UC_ARM_REG_SP)
+        assert sp == sp0 - 24, "push {r4,r5,r7,lr}; sub sp,#8 as Sony's own entry"
+        assert uc.reg_read(UC_ARM_REG_R4) == GFXENG_VA and uc.reg_read(UC_ARM_REG_R7) == sp, "mov r4,r0; add r7,sp,#0"
+        assert struct.unpack("<4I", uc.mem_read(sp0 - 16, 16)) == (0x44444444, 0x55555555, 0x77777777, LR_SENT | 1), \
+            "Sony's saved r4, r5, r7, lr"
+        assert len(self.rtab_seen) == n + 1 and self.rtab_seen[-1][0] == GFXENG_VA, "+0x60de5c called once with this"
+        self.renders += 1
+        if self.pend() or dirty:
+            self.render_draws += 1
+            return self.post_render()
+        return False
+
     def submenu(self):
         raw, p = self.raw, self.smnu_pos
         m, cnt, cfg_off, _r, cfg_call = struct.unpack_from("<IBBHI", raw, p)
@@ -730,12 +775,17 @@ class Cam:
     def widget(self, vt_off, wid, mode=1):
         """A Sony widget: vptr (viewUnified2 vtable address point) at +0, mode at +0x21, ID at +0x24, Element at +0x30
         (node flags at +0x38, bit 1 = visible)."""
-        w = self._alloc(0x40)
+        w = self._alloc(0x140)                                   # every Widget in libObj 4.04 is 0x13c+ bytes
         self._wr32(w, LIVE_VU + vt_off)
         self.uc.mem_write(w + 0x21, bytes([mode]))
         self._wr32(w + 0x24, wid)
         self._wr32(w + 0x38, 0 if mode == 3 else 2)
         return w
+
+    def place(self, w, x, y, ww, hh):
+        """h8: Element world position (floats at widget +0x5c / +0x60) and width / height words (+0x88 / +0x8c)."""
+        self.uc.mem_write(w + 0x5c, struct.pack("<ff", x, y))
+        self.uc.mem_write(w + 0x88, struct.pack("<ff", ww, hh))
 
     def tree(self, parent, kids):
         """Sony's widget tree: kids become parent's children, in order (parent 0: top-level siblings)."""
@@ -946,9 +996,13 @@ class TestCinemaHudGpu(unittest.TestCase):
     def test_01_header_submenu_relocs(self):
         c = Cam()
         self.assertEqual(c.name, "Cinema HUD")
-        self.assertEqual(c.nh, 2)  # Sony Info: Widget::setMode and Widget::~Widget (test h2)
+        self.assertEqual(c.nh, 3)  # Sony Info: Widget::setMode and Widget::~Widget (test h2); h8: render entry
+        self.assertEqual([(t, orig[:12]) for t, orig in c.hooks],
+                         [(0x068a255c, bytes.fromhex("b0b5c9b290f8213000af0446")),
+                          (0x068a25f8, bytes.fromhex("98b50446094b00af094a7b44")),
+                          (OBJ_RENDER_IN - LIVE_OBJ + REF_OBJ, RENDER_IN_FP)])
         self.assertTrue(c.flags & 8, "auto-on: the loader switches it ON when the pack loads")
-        self.assertEqual(len(c.relocs), 116)
+        self.assertEqual(len(c.relocs), 118)
         libs = [lib for _, lib, _ in c.relocs]
         self.assertEqual(libs.count("viewUnified2.so"), 90)
         olds = [old for _, _, old in c.relocs]
@@ -956,7 +1010,9 @@ class TestCinemaHudGpu(unittest.TestCase):
             self.assertIn((a - LIVE_VU + REF_VU) | 1, olds, f"getter {a - LIVE_VU:#x}")
         for a, _ in EX_STR.values():
             self.assertIn(a - LIVE_VU + REF_VU, olds, f"model name {a - LIVE_VU:#x} (data: no Thumb bit)")
-        self.assertEqual(libs.count("libObj.so"), 26)
+        self.assertEqual(libs.count("libObj.so"), 28)
+        self.assertIn((OBJ_RTAB - LIVE_OBJ + REF_OBJ) | 1, olds, "h8: render's call, replayed")
+        self.assertIn((OBJ_RENDER_BACK - LIVE_OBJ + REF_OBJ) | 1, olds, "h8: render's return point")
         for va in (0x068a283f, 0x068a2849, 0x068a2879, 0x068bb866, 0x06ae6e76, 0x06ae6f4e, 0x06aeefb2, 0x06aef3c0):
             self.assertIn(va, olds, f"tree walk {va:#x} (h4)")
         for a, _ in MR_OBJ.values():
@@ -2307,7 +2363,7 @@ class TestExposureInfo(unittest.TestCase):
         the record label (Open Gate Top); with Hide on, Sony's setMode asks for a repaint once the second is stale."""
         c = self.on(cfg=(0, 0, 0, 0, 1, 1))
         self.full(c)
-        self.assertEqual(self.draw(c), expo_rects(self.LINE, 420, wb="AWB", top=("HD 24P", "PP8", 72)))
+        self.assertEqual(self.draw(c), expo_rects(self.LINE, 420, wb="AWB", top=("HD 24P", "PP8", 72, None)))
         w = c.widget(0x123456, 0x42)                        # any widget Sony calls setMode on
         c.clock_tick = 1                                    # standby: the hook reads no clock
         t = c.now_ms
@@ -2336,12 +2392,13 @@ class TestExposureInfo(unittest.TestCase):
         c.rec = 0
         self.draw(c, 300)
         self.assertEqual([x for x in c.log if x.startswith("hud_tm")],
-                         ["hud_tm 00020006", f"hud_tm_d 0003{12345:04x}", "hud_tm_s 0000000e"])
-        self.assertEqual(self.draw(c), expo_rects(self.LINE, 420, wb="AWB", top=("HD 24P", "PP8", 72)), "STBY again")
-        c = self.on(cfg=(0, 0, 0, 0, 1, 0))                 # Sony Info Show: Sony renders often enough, no request
+                         ["hud_tm 00020006", f"hud_tm_d 0003{12345:04x}", "hud_tm_s 0000000e", "hud_tm_f 00000000"])
+        self.assertEqual(self.draw(c), expo_rects(self.LINE, 420, wb="AWB", top=("HD 24P", "PP8", 72, None)),
+                         "STBY again")
+        c = self.on(cfg=(0, 0, 0, 0, 1, 0))                 # Sony Info Show: Sony's own timer, none of ours (h8)
         self.full(c)
         c.rec = 1
-        self.draw(c, 300)
+        self.assertEqual(self.draw(c, 300), expo_rects(self.LINE, 420, wb="AWB", top=("HD 24P", "PP8", 72)))
         c.now_ms += 5000
         c.set_mode(w, 1)
         self.assertEqual(c.redraws, 0)
@@ -2362,6 +2419,107 @@ class TestExposureInfo(unittest.TestCase):
         tx = [e for e in ev if e[1] in (EX_RED, EX_WHITE) and e[2][1] < 432 + 12 and e[2][1] >= 432]
         self.assertLess(max(e[2][0] + e[2][2] for e in tx if e[2][0] < 320), 320 - 90 - 18,
                         "the timer ends left of the EV label at -2.0")
+
+
+    RH_OFF = 16 + 256 + 1120 + 2304 + 3264 + 64             # struct rh_state in the BSS (cinema_expo.inc.h RH_OFF)
+
+    def rh(self, c):
+        k = ("calls", "forced", "why", "sig", "sig_last", "want", "full_ms", "tvis", "live", "total", "full_now")
+        return dict(zip(k, struct.unpack("<11I", c.uc.mem_read(c.bss + self.RH_OFF, 44))))
+
+    def test_82_render_hook_repaints_what_changed(self):
+        """h8: Sony renders, and shows, only what changed on its own screen (camera h7: the timer was drawn 11 times in
+        11 s and stayed "STBY 0:00:00"). The render hook sets Sony's "full redraws pending" count when our drawing
+        changed, the timer's second changed, or Hide applies and Sony has not rendered for 500 ms; at most one every
+        150 ms; nothing when OFF, with Show and nothing changing, on a busy plane, or without the count."""
+        c = self.on(cfg=(0, 0, 0, 0, 1, 1))
+        self.full(c)
+        c.now_ms = 200
+        self.assertTrue(c.render(dirty=True), "Sony draws something of its own: postRender runs, our strip is drawn")
+        self.assertEqual((c.full_repaints, self.rh(c)["want"]), (0, 1), "a new drawing: wanted on screen")
+        c.now_ms = 210
+        self.assertTrue(c.render(), "the hook set the count: the whole screen this very render")
+        self.assertEqual((c.full_repaints, c.pend_writes[-1]), (1, (PEND_BYTE, 1, 1)))
+        self.assertEqual(self.rh(c)["want"], 0, "the same drawing again: nothing more wanted")
+        for t in (220, 400, 699):
+            c.now_ms = t
+            self.assertFalse(c.render(), f"{t} ms: nothing changed, Sony rendered {t - 200} ms ago")
+        c.now_ms = 700
+        self.assertTrue(c.render(), "Hide on, no Sony render for 500 ms: the heartbeat (our step runs)")
+        self.assertEqual((c.full_repaints, self.rh(c)["why"]), (2, 1 | 4))
+        c.uc.mem_write(c.bss + self.RH_OFF + 20, struct.pack("<I", 1))      # a drawing change right after a repaint
+        c.now_ms = 760
+        self.assertFalse(c.render(), "at most one every 150 ms")
+        c.now_ms = 850
+        self.assertTrue(c.render())
+        # recording: our timer's second reaches the LCD within one tick of changing
+        c.rec = 1
+        c.now_ms = 1000
+        c.gfx_events.clear()
+        self.assertTrue(c.render(dirty=True))
+        self.assertIn("hud_rec 00000001", c.log)
+        self.assertEqual(strip_events(c), expo_rects(self.LINE, 420, wb="AWB", top=("HD 24P", "PP8", 72, 0)))
+        shown, n0, r0 = {}, c.full_repaints, c.renders      # the log window restarts with the recording
+        for t in range(1010, 4310, 50):
+            c.now_ms = t
+            c.gfx_events.clear()
+            if c.render():
+                ev = strip_events(c)
+                for sec in range(5):
+                    if ev == expo_rects(self.LINE, 420, wb="AWB", top=("HD 24P", "PP8", 72, sec)):
+                        shown.setdefault(sec, t)
+        self.assertEqual(shown, {0: 1010, 1: 2010, 2: 3010, 3: 4010}, "each second on the LCD 10 ms after it starts")
+        self.assertLessEqual(c.full_repaints - n0, 8, "the timer and the heartbeat: about 2 repaints a second")
+        c.rec = 0
+        c.now_ms = 4400
+        c.render(dirty=True)
+        tm = [x for x in c.log if x.startswith("hud_tm")]
+        self.assertEqual(tm[-1], "hud_tm_f 00000003", "3 repaints asked for the timer (0:00:01 .. 0:00:03)")
+        rh = self.rh(c)
+        self.assertEqual(rh["total"], c.renders, "one hook call per render")
+        # the 10 s log window: calls << 16 | forced << 8 | reasons (this render's hook call and heartbeat included)
+        c.now_ms = 12000
+        c.render(dirty=True)
+        line = [x for x in c.log if x.startswith("hud_rh ")]
+        self.assertEqual(len(line), 1)
+        v = int(line[0].split()[1], 16)
+        self.assertEqual((v >> 16, (v >> 8) & 0xff, v & 0xff), (c.renders - r0, c.full_repaints - n0, 1 | 2 | 4))
+        self.assertEqual(self.rh(c)["calls"], 0, "counted again from the next window")
+        # a busy plane (menu): no heartbeat
+        c.set_osd_opaque(True)
+        c.now_ms = 12100
+        c.render(dirty=True)
+        n = c.full_repaints
+        for t in range(12200, 14000, 100):
+            c.now_ms = t
+            c.render()
+        self.assertEqual(c.full_repaints, n)
+        # Show: Sony's own timer and none of ours; a still drawing never repaints by itself
+        c = self.on(cfg=(0, 0, 0, 0, 1, 0))
+        self.full(c)
+        c.now_ms = 200
+        c.render(dirty=True)
+        c.now_ms = 400
+        c.render()
+        n = c.full_repaints
+        c.rec = 1
+        for t in range(500, 5000, 100):
+            c.now_ms = t
+            c.render()
+        self.assertEqual(c.full_repaints, n)
+        # OFF, or no count found: never
+        for kw, off in (({}, True), ({"pend_fp": False}, False)):
+            c = self.on(cfg=(0, 0, 0, 0, 1, 1), **kw)
+            self.full(c)
+            if off:
+                c.call("hud_life", 0)
+            w = len(c.pend_writes)
+            for t in range(200, 3000, 100):
+                c.now_ms = t
+                c.render(dirty=not off)
+            self.assertEqual((len(c.pend_writes), c.full_repaints), (w, 0), kw)
+            if off:
+                self.assertEqual(self.rh(c)["calls"], 0)
 
 
 class TestSonyInfo(unittest.TestCase):
@@ -2936,6 +3094,7 @@ class TestSonyInfo(unittest.TestCase):
         msi = c.widget(0x8b7310, 0x7100)                   # ManageShootingInfo: a container, not listed
         grp = c.widget(0x8dc570, 0x7110)                   # PAS_ManageChild: container
         lab = c.widget(0x8d0eb0, 0x7120)                   # PAS_LabelFixedFont on screen: listed
+        c.place(lab, 24.75, 441.5, 60.0, 20.0)             # h8: with its place on screen and its size
         hid = c.widget(0x8d68d0, 0x7130, mode=3)           # PAS_LabelCustom Sony doesn't draw: not listed
         lm = c.widget(0, 0x7140)                           # a libObj LayoutMaster (container): not listed
         c._wr32(lm, LIVE_OBJ + 0x1248268)
@@ -2949,10 +3108,13 @@ class TestSonyInfo(unittest.TestCase):
         c.set_mode(evf, 2)
         self.step(c, 12)
         sv = [x for x in c.log if x.startswith("hud_sv")]
+        fw = lambda v: struct.unpack("<I", struct.pack("<f", v))[0]
         self.assertEqual(sv, [f"hud_sv {0x8d0eb0:08x}", "hud_svw 00007120", f"hud_svp {0x8dc570:08x}",
                               "hud_svpw 00007110", f"hud_svq {0x8b7310:08x}",
+                              f"hud_svx {(24 << 16) | 441:08x}", f"hud_svs {fw(60.0):08x}", f"hud_svt {fw(20.0):08x}",
                               f"hud_sv {LIVE_OBJ + 0x121d5d0:08x}", "hud_svw 00000000",
-                              f"hud_svp {LIVE_OBJ + 0x1248268:08x}", "hud_svpw 00000000", "hud_svq 00000000"])
+                              f"hud_svp {LIVE_OBJ + 0x1248268:08x}", "hud_svpw 00000000", "hud_svq 00000000",
+                              "hud_svx 00000000", "hud_svs 00000000", "hud_svt 00000000"])
         self.assertEqual(c.wmode(rt), 3)
         log = c.log
         self.assertLess(max(i for i, x in enumerate(log) if x.startswith(("hud_st ", "hud_stx"))),
@@ -2970,8 +3132,9 @@ class TestSonyInfo(unittest.TestCase):
             for i in range(n_lab):
                 lm = c.widget(0, base + 0x10 + i)
                 c._wr32(lm, LIVE_OBJ + 0x1248268)
-                ico = c.widget(0x8d68d0, base + 0x20 + i)          # a sibling on the same layout
+                ico = c.widget(0x8cded0, base + 0x20 + i)          # a sibling on the same layout (PAS_Icon)
                 lab = c.widget(0x8d0eb0, base + 0x30 + i)          # the 0:00
+                c.place(lab, 30.0, -2.5, 48.0, 18.0)
                 c.tree(lm, [ico, lab])
                 lms.append(lm)
                 labs.append(lab)
@@ -2991,8 +3154,10 @@ class TestSonyInfo(unittest.TestCase):
         self.assertEqual((c.wmode(lab), c.wvis(lab)), (3, 0), "hidden with Sony's own setMode(3)")
         self.assertEqual(c.wmode(other), 1, "the same kind under another parent: untouched")
         sl = [x for x in c.log if x.startswith("hud_si_l")]
+        fw = lambda v: struct.unpack("<I", struct.pack("<f", v))[0]
         self.assertTrue(sl[0].startswith("hud_si_l ") and sl[0].endswith("7030"), sl)
-        self.assertEqual(sl[1:], [f"hud_si_lp {0x8d68d0:08x}", f"hud_si_lq {0x8d0eb0:08x}"])
+        self.assertEqual(sl[1:], [f"hud_si_lx {(30 << 16) | 0xfffe:08x}", f"hud_si_ls {fw(48.0):08x}",
+                                  f"hud_si_lt {fw(18.0):08x}", f"hud_si_lp {0x8cded0:08x}", f"hud_si_lq {0x8d0eb0:08x}"])
         self.assertEqual(c.set_mode(lab, 1), 3, "Sony shows it again: it stays hidden")
         self.assertEqual(c.set_mode(other, 2), 2, "an untracked label: Sony's mode passes through")
         c.set_cfg([0, 0, 0, 0, 1, 0])
@@ -3031,6 +3196,78 @@ class TestSonyInfo(unittest.TestCase):
         self.assertEqual(c.wmode(lab2), 3)
         self.assertEqual(sum(1 for x in c.log if x.startswith("hud_si_l ")), 2)
         self.assertEqual(sum(1 for x in c.log if x.startswith("hud_si_lp")), 1, "parent's children: first one only")
+
+    def test_83_second_0_00_label_kind(self):
+        """h8: camera h7 hid the TC/UB group's PAS_LabelFixedFont and a 0:00 stayed; the one label still drawn was a
+        PAS_LabelCustom right on a libObj LayoutMaster under a WidgetNode. Same rules, its own candidate state and log
+        lines (hud_si_m...). Both kinds on one screen: both hidden. Under another parent, or two of them: never."""
+        fw = lambda v: struct.unpack("<I", struct.pack("<f", v))[0]
+
+        def scene(c, kinds=(0x8d68d0,), n=1, base=0x9000):
+            evf = self.w(c, self.SHUTTER, wid=base + 0x100)
+            wn = c.widget(0, base)
+            c._wr32(wn, LIVE_OBJ + 0x121d200)
+            lms, labs = [], []
+            for i in range(n):
+                lm = c.widget(0, base + 0x10 + i)
+                c._wr32(lm, LIVE_OBJ + 0x1248268)
+                ico = c.widget(0x8cded0, base + 0x20 + i)          # PAS_Icon beside it
+                kids = [ico]
+                for j, vt in enumerate(kinds):
+                    lab = c.widget(vt, base + 0x30 + 0x10 * j + i)
+                    c.place(lab, 22.0 + 100 * j, 446.0, 40.0, 16.0)
+                    kids.append(lab)
+                    labs.append(lab)
+                c.tree(lm, kids)
+                lms.append(lm)
+            grp = c.widget(0x8dc570, base + 0x40)                  # PAS_ManageChild
+            other = c.widget(0x8d68d0, base + 0x50)                # same kind, another parent
+            c.tree(grp, [other])
+            c.tree(wn, lms)
+            c.tree(0, [evf, wn, grp])
+            c.set_mode(evf, 2)
+            return labs, other
+
+        c = self.on()
+        (lab,), other = scene(c)
+        self.step(c, 3)
+        self.assertEqual(c.wmode(lab), 1, "not yet: 2 walks and 250 ms first")
+        self.step(c, 3)
+        self.assertEqual((c.wmode(lab), c.wvis(lab)), (3, 0), "hidden with Sony's own setMode(3)")
+        self.assertEqual(c.wmode(other), 1, "the same kind under another parent: untouched")
+        sm = [x for x in c.log if x.startswith("hud_si_m")]
+        self.assertTrue(sm[0].startswith("hud_si_m ") and sm[0].endswith("9030"), sm)
+        self.assertEqual(sm[1:], [f"hud_si_mx {(22 << 16) | 446:08x}", f"hud_si_ms {fw(40.0):08x}",
+                                  f"hud_si_mt {fw(16.0):08x}", f"hud_si_mp {0x8cded0:08x}", f"hud_si_mq {0x8d68d0:08x}"])
+        self.assertFalse([x for x in c.log if x.startswith("hud_si_l")], "the h7 kind's lines stay its own")
+        self.assertEqual(c.set_mode(lab, 1), 3, "Sony shows it again: it stays hidden")
+        self.assertEqual(c.set_mode(other, 2), 2, "an untracked label: Sony's mode passes through")
+        c.set_cfg([0, 0, 0, 0, 1, 0])
+        c.call("hud_cfg", 0)
+        self.assertEqual((c.wmode(lab), c.wvis(lab)), (1, 1), "Show: Sony's mode back")
+        c.set_cfg([0, 0, 0, 0, 1, 1])
+        c.call("hud_cfg", 0)
+        self.assertEqual(c.wmode(lab), 3, "Hide again: at once")
+        c.call("hud_life", 0)
+        self.assertEqual(c.wmode(lab), 1, "HUD OFF: back")
+
+        c = self.on()                                              # both kinds on one layout: both
+        labs, _ = scene(c, kinds=(0x8d0eb0, 0x8d68d0))
+        self.step(c, 6)
+        self.assertEqual([c.wmode(x) for x in labs], [3, 3])
+        self.assertEqual(sum(1 for x in c.log if x.startswith(("hud_si_l ", "hud_si_m "))), 2)
+
+        c = self.on()                                              # two PAS_LabelCustom on layouts: neither
+        labs, _ = scene(c, n=2)
+        self.step(c, 10)
+        self.assertEqual([c.wmode(x) for x in labs], [1, 1])
+        self.assertEqual([x for x in c.log if x.startswith("hud_si_m")], ["hud_si_m2 00000002"])
+
+        c = self.on()                                              # a Sony menu on the plane: never
+        (lab,), _ = scene(c)
+        c.set_osd_opaque(True)
+        self.step(c, 10)
+        self.assertEqual(c.wmode(lab), 1)
 
 
 if __name__ == "__main__":

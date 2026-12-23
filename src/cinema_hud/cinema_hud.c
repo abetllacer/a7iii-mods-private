@@ -345,9 +345,12 @@ static void hud_redraw(volatile struct hud_state *s)
 
 static int frame_px(uint8_t opt) { return opt == 1 ? 2 : opt == 2 ? 4 : opt == 3 ? 8 : 0; }
 
+static void rh_sig(int x, int y, int w, int h, const hud_gpu_color_t *col);   /* h8, cinema_expo.inc.h */
+
 static void gpu_fill_rect(void *canvas, int x, int y, int w, int h, const hud_gpu_color_t *col)
 {
     if (w <= 0 || h <= 0) return;
+    rh_sig(x, y, w, h, col);
     hud_gpu_rect_t r = { (int16_t)x, (int16_t)y, (int16_t)w, (int16_t)h };
     void (*fn)(void *, const hud_gpu_color_t *, const hud_gpu_rect_t *) =
         (void (*)(void *, const hud_gpu_color_t *, const hud_gpu_rect_t *))hud_obj_api[6];
@@ -394,6 +397,7 @@ void hud_post_render_cb(void)
         hud_step(now);
     }
     s->pr_calls++;
+    RH->tvis = 0u;                          /* h8: set again if the recording timer is drawn below */
     /* Red frame clean-up: Sony repaints only what changed, so lines we stop drawing would stay on the LCD. */
     if (s->frame_shown && !s->want.frame_t) {
         s->frame_shown = 0u;
@@ -431,7 +435,8 @@ void hud_post_render_cb(void)
     uint8_t soc = (uint8_t)(s->want.social && g < CG_SOCIAL_N ? g : 0u);
     uint8_t grd = (uint8_t)(s->want.social && s->grid == 1u);  /* thirds: same gate as the guides */
     uint8_t exo = (uint8_t)((s->want.social & HUD_ALLOW_EXPO) && CFG(CFG_EXPO) == 1u && (s->ex_fp & EX_NEED) == EX_NEED);
-    if (!(ft | soc | grd | exo)) return;
+    RH->sig = RH_SEED;                      /* h8: what this render draws, for the render hook */
+    if (!(ft | soc | grd | exo)) { rh_done(); return; }
     if (exo && (!s->ex_ms || now - s->ex_ms >= EX_READ_MS)) {   /* Sony's getters, outside the scene */
         s->ex_ms = now ? now : 1u;
         ex_read(s);
@@ -439,7 +444,7 @@ void hud_post_render_cb(void)
 
     void *(*get_canvas)(void) = (void *(*)(void))hud_obj_api[2];
     void *canvas = get_canvas();
-    if (!canvas) return;
+    if (!canvas) { RH->sig = RH->sig_last; return; }
 
     uint8_t in_scene = (*(const volatile uint8_t *)((const uint8_t *)canvas + CANVAS_IN_SCENE_OFF)) & 1u;
     s->pr_in_scene |= (1u << in_scene);
@@ -484,6 +489,38 @@ void hud_post_render_cb(void)
 
     if (!in_scene) end_scene();
     s->pr_drawn++;
+    rh_done();
+}
+
+/* h8: GraphicsEngine render entry (loader hook, hud_render_entry; every UI frame tick on Sony's UI thread, before
+ * Sony reads its "full redraws pending" count): set that count to 1 when the HUD's drawing changed, the timer's second
+ * changed, or Hide applies and Sony has not rendered for RH_BEAT_MS (see struct rh_state). Sony then repaints the whole
+ * screen this very render and calls our postRender. */
+__attribute__((used)) void hud_render_hook(void)
+{
+    volatile struct hud_state *s = S;
+    if (s->magic != HUD_MAGIC || !s->on || !s->pend) return;
+    volatile struct rh_state *rh = RH;
+    volatile struct tm_state *tm = TM;
+    volatile uint8_t *pend = (volatile uint8_t *)(uintptr_t)s->pend;
+    rh->calls++;
+    rh->total++;
+    uint32_t tmr = tm->t0 && rh->tvis;
+    if (rh->want || tmr || rh->live) {                          /* else nothing changes by itself: no clock read */
+        uint32_t now = cs_now_ms(), why = rh->want ? 1u : 0u;
+        if (!rh->full_ms || now - rh->full_ms >= RH_GAP_MS) {
+            if (tmr && tm->drawn != (now - tm->t0) / 1000u + 1u) why |= 2u;
+            if (rh->live && now - s->last_step_ms >= RH_BEAT_MS) why |= 4u;
+            if (why) {
+                if (*pend == 0u) *pend = 1u;
+                rh->full_ms = now ? now : 1u;
+                rh->forced++;
+                rh->why |= why;
+                if (why & 2u) tm->forced++;
+            }
+        }
+    }
+    rh->full_now = *pend != 0u ? 1u : 0u;                       /* Sony repaints the whole screen this render */
 }
 
 /* ---------------- Sony overlay heuristic (read-only /dev/mem check) ----------------
@@ -535,6 +572,7 @@ static void pr_log(volatile struct hud_state *s, uint32_t now)
     if (!s->win_ms) {
         s->win_ms = now ? now : 1u;
         s->pr_calls = s->pr_drawn = 0u;
+        RH->calls = RH->forced = RH->why = 0u;
         return;
     }
     if (now - s->win_ms < 10000u) return;
@@ -542,6 +580,12 @@ static void pr_log(volatile struct hud_state *s, uint32_t now)
     uint32_t d = s->pr_drawn > 0xffffu ? 0xffffu : s->pr_drawn;
     cs_log(HUD_LOG, s->rec ? "hud_pr_rec" : "hud_pr", (c << 16) | d);
     cs_log(HUD_LOG, "hud_pr_sc", s->pr_in_scene);
+    {   /* h8: render hook calls << 16 | whole-screen repaints it asked (max 255) << 8 | reasons (rh_state) */
+        volatile struct rh_state *rh = RH;
+        uint32_t rc = rh->calls > 0xffffu ? 0xffffu : rh->calls, rf = rh->forced > 0xffu ? 0xffu : rh->forced;
+        cs_log(HUD_LOG, "hud_rh", (rc << 16) | (rf << 8) | (rh->why & 0xffu));
+        rh->calls = rh->forced = rh->why = 0u;
+    }
     if (s->ex_draws) {   /* Exposure Info cost: rectangles per strip, slowest strip (ms), strips drawn */
         uint32_t dn = s->ex_draws > 0xffu ? 0xffu : s->ex_draws;
         cs_log(HUD_LOG, "hud_exp_cost", ((uint32_t)s->ex_rects << 16) | ((uint32_t)(s->ex_max_ms & 0xffu) << 8) | dn);
@@ -588,7 +632,7 @@ __attribute__((used)) void hud_step(uint32_t now)
     si_walk(s, now);                    /* h4: find Sony's items that never pass through setMode */
     si_apply(s, 0);
     si_flush(now);
-    if (!fb) return;
+    if (!fb) { RH->live = 0u; return; }
 
     /* 2b. Guide geometry (Open Gate or not), once a second. A change comes with a mode switch or a MODS visit, which
      * repaint the whole screen, so no redraw request here (never from inside a render). */
@@ -597,6 +641,7 @@ __attribute__((used)) void hud_step(uint32_t now)
     /* 3. Sony menu / playback on the plane: stop drawing until it goes away. */
     int busy = overlay_busy(fb);
     if (busy != (int)s->busy) { s->busy = (uint32_t)busy; cs_log(HUD_LOG, "hud_busy", (uint32_t)busy); }
+    RH->live = (!busy && (s->si_ok & 1u) && si_wanted(s)) ? 1u : 0u;   /* h8: the render hook's heartbeat */
     if (busy) { s->want.frame_t = 0u; s->want.social = 0u; return; }
 
     /* 4. Wanted picture (picked up atomically by hud_post_render_cb on every Sony GPU frame). */
@@ -749,6 +794,7 @@ __attribute__((used)) void hud_life(int on)
     s->ex_bat_bad = 0u;
     ex_scan_on();
     tm_reset();
+    rh_reset();
     si_on();
     s->si_ok = si_check_fp();
     cs_log(HUD_LOG, "hud_si_fp", s->si_ok);    /* 7 = Sony Info can hide (bit 0), log ancestors (bit 1), walk (bit 2) */
