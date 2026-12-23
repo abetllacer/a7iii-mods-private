@@ -1,5 +1,12 @@
 # Sony A7 III MODS
 
+> [!TIP]
+> **🎬 Coming in 2027 — Full HD Open Gate is already working**
+>
+> Open Gate 3:2 isn't limited to 4K 24p anymore. It now also works in **XAVC S HD 1080p at 24p, 30p, 60p and even 120p**. It records the full 3:2 sensor area (about 98 % of it at 120p), squeezed about 1.18× into the 16:9 file, with the 3:2 file tag. Change the Record Setting from Playback and Open Gate switches to the matching mode by itself, and **Face Track works at 120p with Open Gate on**.
+>
+> It's done and tested on my A7 III, just not pushed to this repository yet 😛. It will be released next year, after the holiday break. Stay tuned!
+
 Experimental, RAM-only Mod Loader v2 (`MLV2`) pack for the **Sony A7 III (`ILCE-7M3`), Firmware 4.04 only**. Adds a **MODS** tab (`MENU → tab 7`) without flashing camera firmware.
 
 > [!NOTE]
@@ -21,13 +28,6 @@ Experimental, RAM-only Mod Loader v2 (`MLV2`) pack for the **Sony A7 III (`ILCE-
 
 > [!IMPORTANT]
 > **Open Gate live-view desqueeze now works on the rear LCD only.** The EVF and HDMI remain squeezed. After power OFF/ON with Open Gate enabled, enter Playback once and half-press the shutter before recording to restore the Open Gate sensor settings. Test a short clip if you see a black strip. The S-Cinetone curve is camera-tested, but its full exposure response has not been measured. The Android v0.9.2 build and payload checks passed; physical USB-OTG testing of this exact APK is still pending.
-
-> [!CAUTION]
-> **SECURITY WARNING — malicious GitHub comments**
->
-> Attackers have posted fake USB troubleshooting instructions in this repository's issue threads to trick users into running malicious PowerShell commands. **Do not copy and run commands from untrusted comments, especially those that download and immediately execute remote scripts (e.g. `Invoke-RestMethod` combined with `Invoke-Expression`, or their aliases).** A confirmed example used the malware-delivery domain `syslog[.]sbs` ([ThreatFox security report](https://threatfox.abuse.ch/ioc/2109388/)).
->
-> Use only the installer, APK and documented commands published by this repository's maintainer. Report suspicious comments instead of running them. If you've already executed a suspicious command, disconnect the affected computer from the network, treat it as potentially compromised, scan it using trusted security software, and secure your accounts from a clean device.
 
 ## ⚠️ Disclaimer — Use at Your Own Risk
 
