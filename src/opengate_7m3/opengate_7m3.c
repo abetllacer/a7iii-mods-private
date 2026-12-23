@@ -209,7 +209,7 @@
 #elif OG_ROWTEST
 #define OG_A7MODS_BUILD "a7mods-a12u"
 #else
-#define OG_A7MODS_BUILD "a7mods-a15"
+#define OG_A7MODS_BUILD "a7mods-a15b"
 #endif
 /* a14z: the public header also holds the HD 120p table (mode FHD2, bit 0x400 = a14y's camera-verified "LV +180":
  * Sony's live-view sensor readout at 420 x 1430, +180 rows, 3:2). XAVC S HD 120p at ON picks it. */
@@ -228,6 +228,7 @@
 #endif
 enum { RES_FAIL = 0, RES_OK = 1, RES_SET = 2, RES_OFF = 3 };   /* og_run_body outcome (ST->res) */
 #define OG_RSN_AUTO 3
+#define OG_AUTO_POLL_MS 1000u   /* a15b: while Playback stays open (a Record Setting changed from MENU in Playback) */
 
 #define OG_MAGIC 0x4f473733u /* "OG73" */
 
@@ -316,6 +317,7 @@ struct og_state {
     uint8_t  au_nlog;            /* "stopped" lines logged since ON (bounded) */
     uint16_t au_n;               /* switches done since ON */
     uint8_t  spare_a15[2];
+    uint32_t au_ms;              /* a15b: time of the last Record Setting check while Playback stayed open */
 };
 
 /* ---------------------------------------------------------------- platform layer */
@@ -2691,6 +2693,19 @@ __attribute__((used)) void og_tick_cb(void) {
     ST->tick_ms = now ? now : 1u;
     ST->ticks++;
     int pb = og_playback();                         /* 2 = not the 4.04 function: counts as not open */
+#if OG_AUTO
+    /* a15b: Playback still open: a Record Setting changed from MENU in Playback switches here, before the owner
+     * leaves Playback (a change made in movie mode runs the new drive on the old mode's tables until Playback:
+     * camera 2026-12-23, 60p -> 120p half-screen glitch). The repair stays at entries only. */
+    if (pb == 1 && ST->pb_prev == 1) {
+        if (now - ST->au_ms >= OG_AUTO_POLL_MS && og_lock_try()) {
+            ST->au_ms = now ? now : 1u;
+            if (ST->tick_live) (void)og_auto();
+            og_lock_give();
+        }
+        return;
+    }
+#endif
     if (pb != 1 || ST->pb_prev == 1) {
         ST->pb_prev = (uint8_t)pb;
         return;
@@ -2698,6 +2713,7 @@ __attribute__((used)) void og_tick_cb(void) {
     if (!og_lock_try()) return;                     /* og_run is busy: the entry is seen again next tick */
     ST->pb_prev = 1u;
 #if OG_AUTO
+    ST->au_ms = now ? now : 1u;
     if (ST->tick_live && !og_auto()) og_repair();
 #else
     if (ST->tick_live) og_repair();

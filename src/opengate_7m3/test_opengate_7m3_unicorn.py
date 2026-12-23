@@ -1367,7 +1367,7 @@ class TestOpenGateFHD(unittest.TestCase):
                 vm = Cam(img, fmt=1, fps=fps)
                 log = vm.run(vm.m["on"], (0, 0, 0, 0))
                 self.assertIn("OG_ON rsn=1 mode=FHD ", log)
-                self.assertIn(" build=a7mods-a15", log)
+                self.assertIn(" build=a7mods-a15b", log)
                 self.assertIn(f" setting={name}", log)
                 self.assertNotIn("via=6k", log)
                 self.assertNotIn("path=hd24_via_6k", log)
@@ -1768,7 +1768,7 @@ class TestOpenGateFHD120(unittest.TestCase):
         vm = Cam(img, fmt=1, fps=4)
         log = vm.run(vm.m["on"], (0, 0, 0, 0))
         self.assertIn("OG_ON rsn=1 mode=FHD120 ", log)
-        self.assertIn(" build=a7mods-a15", log)
+        self.assertIn(" build=a7mods-a15b", log)
         self.assertIn(" setting=hd120", log)
         self.assertIn(" row20 t14=46,0,455,1320,455,1320 rt10=923,1,24 rt18=3236,00000293,02940294,2135467 rt40=3236,"
                       "00000293,02940294,2135467", log)
@@ -2020,6 +2020,25 @@ class TestOpenGateAuto(unittest.TestCase):
         for _ in range(5):
             self.assertEqual(vm.tick(), "")
         self.assertEqual(bytes(img), snap)
+
+    def test_change_in_playback_switches_without_leaving(self):
+        """a15b: Record Setting changed from MENU while Playback stays open: switched within about 1 s, before the
+        owner leaves Playback (no movie live view on the old mode's tables)."""
+        img = up.stock_image()
+        vm = HookCam(img, fmt=1, fps=0, stills=False, pb=1)
+        self.assertIn(" mode=FHD ", vm.run(vm.m["on"], (0, 0, 0, 0)))
+        self.assertEqual("".join(vm.tick() for _ in range(6)), "")   # Playback open, nothing changed: quiet
+        vm.fps = 4
+        log = "".join(vm.tick() for _ in range(5))
+        self.assertIn("held=FHD switch->FHD120", log)
+        self.assertIn(" final_rb=ok", log)
+        self.assertTrue(img == expected_fhd2(dsq=True))
+        self.assertEqual(vm.rp()["au_n"], 1)
+        self.assertEqual("".join(vm.tick() for _ in range(8)), "")   # once per change
+        power_cycle(img, [u for u in FHD2 if u["cls"] == 1][:3])
+        self.assertEqual("".join(vm.tick() for _ in range(8)), "")   # the repair waits for a Playback entry
+        log = self.entry(vm)
+        self.assertIn(" repair stored=3", log)
 
     def test_manual_on_resets_the_reference(self):
         img = up.stock_image()

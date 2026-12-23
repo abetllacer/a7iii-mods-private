@@ -415,3 +415,18 @@ nothing. A setting or lockout refusal (nothing written, nothing held) leaves Ope
 any other failure sets `auto_stop` (no switch until the next manual ON). Module `d1faec1f…` (70,364 B), public tests
 112 OK (9 new in TestOpenGateAuto; the two 6K-change tests and the lockout test now expect a switch / idle), test
 builds hd120 13, hd60 11, rowtest 10 OK, no write/write overlap. Pack `final_update_v4` rebuilt: MLV2 `f93262b9…`.
+
+## 3m. a15b: switch while Playback stays open (2026-12-23 camera result of a15)
+
+Camera, final_update_v4 with a15 (logs `final_update_v4/camera_logs/20261223_124027`): ON at HD 60p in photo mode
+(FHD, 93 units, final_rb ok); Record Setting changed to HD 120p; at the next Playback entry `OG_AUTO ... held=FHD
+switch->FHD120`: FHD restored 93/93, FHD120 applied 291 units / 449 bytes, final_rb ok, row-20 values identical to the
+clean a14y LV +180 run; OFF from photo mode restored 291, err 0. The owner saw the 120p live view half broken. Sony's
+log, copied at that same Playback entry (n=1, mode=FHD120), repeats `AIF1/AIF5 pbl_aif_set_func error[-3]`,
+`Last frame is not started`, `CamCore ParamSetError 0x2206` (the a14u faster-line failure signature), i.e. from before
+the switch: the 120p change was made in movie mode, so the 120p drive ran on FHD's shared units until Playback. The
+owner confirmed: changing from MENU in movie mode glitches; Playback → MENU → change → OFF → ON is clean.
+a15b: while Playback stays open the tick also runs the Record Setting check every `OG_AUTO_POLL_MS` (1 s), so a
+change made from MENU in Playback switches before movie mode whether or not leaving MENU counts as a Playback entry;
+the repair stays at entries only. Module `9ea6da28…` (70,428 B), public tests 113 OK, test builds 13/11/10 OK.
+v4 rebuilt: MLV2 `00d7ae6c…`. The guide now says: change the Record Setting only from Playback.

@@ -30,7 +30,7 @@ experimental/hud_redframe with OpenGate7M3.mod a14w -> a14y (every earlier pack 
 its pinned module no longer rebuilds from this tree).
 With --final: the same bytes as the new final build 2026-12-23 into experimental/final_update_v3/ (all packs protected).
 With --final4: the final build 2026-12-23b (v4) into experimental/final_update_v4/ = experimental/hud_redframe (final
-v3's mods + the camera-verified Cinema HUD red-frame clean-up) with OpenGate7M3.mod a14w -> a15 (public build: 4K
+v3's mods + the camera-verified Cinema HUD red-frame clean-up) with OpenGate7M3.mod a14w -> a15b (public build: 4K
 24p R726, HD 24p / 30p / 60p FHD, HD 120p FHD120 = a14y's LV +180, switching by itself at Playback entries). Every
 earlier pack protected.
 (Earlier packs built by this script: a12r row test at commit d1a435f, a12s bisect at commit 6ff87c6, a12t margin
@@ -235,13 +235,13 @@ if "--final4" in sys.argv[1:]:
     BASE = ROOT / "experimental" / "hud_redframe"
     BASE_TAR_SHA = "524ea5ca7373170d3fa5e074ad3bdb13fdb3f57bca9dcb9d4c6befc376b0ff2d"
     NEW = ROOT / "src" / "opengate_7m3" / "build" / NAME
-    NEW_SHA = "d1faec1ff73f795972f74597014de0e2dcb3b50c0afa4438de16317c5ade3f1c"  # a7mods-a15 public
+    NEW_SHA = "9ea6da28cada9e54d12bb0da3b207ab7f418304eb06c25adddcc0193905719a0"  # a7mods-a15b public
     SHIPPED_SHA = "7004a53785fa0560e9702711ccc468b87d8d855786dd26fd03cf3e55495f42d2"  # a14w in hud_redframe
     KEEP = KEEP + ["opengate_hdfront", "opengate_hd60", "opengate_hd", "final_update_v3", "opengate_hd120",
                    "opengate_hd120b", "opengate_hd120c", "opengate_hd120d", "hud_redframe", "hud_blink",
                    "opengate_hd120e", "opengate_hd120f"]
     INFO = ["Final build 2026-12-23b (12 mods) = final build 2026-12-23 (v3) with Cinema HUD -> the red-frame clean-up"
-            " (camera-verified 2026-12-23, experimental/hud_redframe) and OpenGate7M3.mod a13u -> a7mods-a15. See"
+            " (camera-verified 2026-12-23, experimental/hud_redframe) and OpenGate7M3.mod a13u -> a7mods-a15b. See"
             " README.md.",
             "new: Open Gate 3:2 in XAVC S HD 120p (mode FHD120 = test a14y LV +180: Sony's live-view sensor readout at"
             " 420 x 1430, +180 rows; camera-verified 2026-12-23 in experimental/opengate_hd120f: 97.8 % x 97.7 % of a"
@@ -250,6 +250,9 @@ if "--final4" in sys.argv[1:]:
             "a15: Open Gate follows the Record Setting by itself: at each Playback entry a changed Record Setting, 6K or"
             " Face Track 120p restores the held mode and applies the matching one (every check of a manual ON; a"
             " failed switch stops switching until the next manual ON; an unsupported setting leaves it idle).",
+            "a15b: while Playback stays open (Record Setting changed from MENU in Playback) the check also runs about once"
+            " a second, so the switch happens before movie mode. A Record Setting changed in movie mode runs the new drive"
+            " on the old mode's values until Playback (camera 2026-12-23: 60p -> 120p half-screen glitch, AIF errors).",
             "not seen on camera with this exact module: the auto switch, the combined table (HD and 120p in one build; every mode now"
             " also checks the other's sites as stock before it writes), the 120p 3:2 file tag and the 120p power-on"
             " repair."]

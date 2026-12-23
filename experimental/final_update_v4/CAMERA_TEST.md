@@ -16,7 +16,7 @@ You need: tripod, a scene with detail, the camera on NTSC, a card with space.
    ```bash
    sudo ../../../mods_menu_custom/.venv/bin/python run_a7m3_ram_test.py --run --pmca-dir ~/Movies/Sony-A7III-10bit-Research/mods_menu_custom
    ```
-   Type `YES`. The bundle line must show `MLV2.TAR: 409600 B  sha256=f93262b9…`.
+   Type `YES`. The bundle line must show `MLV2.TAR: 409600 B  sha256=00d7ae6c…`.
 3. Unplug USB. **Press MENU once, then close it.**
 4. MENU → MODS tab: all 12 mods are listed.
 
@@ -34,13 +34,13 @@ You need: tripod, a scene with detail, the camera on NTSC, a card with space.
 10. Photo mode, **Aspect Ratio 3:2**, take **one photo** of the scene (the reference).
 11. **XAVC S 4K 24p**, 6K OFF → **Playback** → MODS → Open Gate 3:2 → **ON** → leave Playback.
     Live view on the LCD: full picture, not squashed. Record **5 s** (clip 2).
-    From here Open Gate **stays ON**: after each Record Setting change, **press Playback once**, then leave Playback.
-    That is the new auto switch.
-12. Movie mode: set **XAVC S HD 24p** (6K OFF) → press **Playback** once → leave Playback → 3:2 picture → record
-    **5 s** (clip 3).
-13. Set **HD 30p** → Playback once → leave → record **5 s** (clip 4).
-14. Set **HD 60p** → Playback once → leave → record **5 s** (clip 5).
-15. Set **HD 120p** (**Face Track 120p OFF**) → Playback once → leave → record **5 s** (clip 6).
+    From here Open Gate **stays ON**. Change every setting **from Playback**: Playback → MENU → change → close the
+    menu → wait 2 s → leave Playback. That is the new auto switch. Never change it in movie mode.
+12. Playback → MENU → **XAVC S HD 24p** (6K OFF) → close, wait 2 s → leave → 3:2 picture → record **5 s** (clip 3).
+13. Playback → MENU → **HD 30p** → close, wait 2 s → leave → record **5 s** (clip 4).
+14. Playback → MENU → **HD 60p** → close, wait 2 s → leave → record **5 s** (clip 5).
+15. Playback → MENU → **HD 120p** (**Face Track 120p OFF**) → close, wait 2 s → leave → clean live view (no half-screen
+    glitch) → record **5 s** (clip 6).
 16. Still on 120p Open Gate: MODS → Open Gate → **LV Desqueeze Centred**, then **Off**, then back to **Top**. Each
     shows on the LCD (at once if picked from Playback, otherwise at the next Playback press).
 17. Still on 120p Open Gate: Fn → False Color **Rec709** → it shows on the 120p picture. Then False Color Off.
@@ -48,12 +48,14 @@ You need: tripod, a scene with detail, the camera on NTSC, a card with space.
     live view must look normal. Power switch **OFF**, wait 5 s, **ON** (the camera starts in P). Press **Playback
     once**, then turn the dial back to **Movie**: normal 120p Open Gate picture, no black strip. Record **5 s**
     (clip 7). **Do not** power OFF/ON while the dial is on Movie with 120p Open Gate ON (see README section 4).
-19. Set **HD 60p** → Playback once → leave (auto switch from 120p). Power switch **OFF** 5 s, **ON** → Playback once
+19. Playback → MENU → **HD 60p** → close, wait 2 s → leave (auto switch from 120p). Power switch **OFF** 5 s, **ON** → Playback once
     → half-press → record **5 s** (clip 8). (First camera check of the HD repair.)
-19b. **Unsupported setting:** set **XAVC S 4K 30p** → Playback once → leave: Sony's normal 16:9 picture (Open Gate
-    waits, MENU still shows ON). Set **XAVC S 4K 24p** → Playback once → leave: 3:2 again. No clip needed.
-20. **6K path:** MODS → 6K 24p/30p **ON**, set **HD 24p** → Playback once → leave → 3:2 → record **5 s** (clip 9).
-    Then 6K 24p/30p **OFF** → Playback once → leave (Open Gate moves to Sony's HD 24p mode).
+19b. **Unsupported setting:** Playback → MENU → **XAVC S 4K 30p** → close, wait 2 s → leave: Sony's normal 16:9
+    picture (Open Gate waits, MENU still shows ON). Playback → MENU → **XAVC S 4K 24p** → close, wait 2 s → leave:
+    3:2 again. No clip needed.
+20. **6K path:** Playback → MENU → MODS → 6K 24p/30p **ON** and Record Setting **HD 24p** → close, wait 2 s → leave →
+    3:2 → record **5 s** (clip 9). Then Playback → MENU → 6K 24p/30p **OFF** → close, wait 2 s → leave (Open Gate
+    moves to Sony's HD 24p mode).
 21. **Open Gate + Pro 422:** Playback → Open Gate **OFF**. Pro 422 Advanced **4K 24p 200M ON** (the way you normally
     do it; if you power OFF/ON, press Playback once after). Set XAVC S 4K 24p → Playback → Open Gate **ON** → record
     **5 s** (clip 10) → Playback → Open Gate **OFF** → Pro 422 Advanced **OFF**.
