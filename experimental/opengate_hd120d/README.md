@@ -92,3 +92,21 @@ How it was built:
   - `test_opengate_hd60_unicorn.py` (11 tests);
   - `test_opengate_rowtest_unicorn.py` (10 tests);
   - `test_opengate_7m3_unicorn.py` (96 tests).
+
+## Camera result (2026-12-23, logs `camera_logs/20261223_103030`, clips C0008-C0010, photo ZYE00047)
+
+Measured against a 3:2 photo (6000×4000, same tripod, 18 mm) by fitting each clip's width and height scale to the
+photo (edge profiles; correlation 0.985-0.991):
+
+| Clip | What it was | Width of the 3:2 photo | Height of the 3:2 photo | Desqueeze |
+|---|---|---|---|---|
+| C0008 | stock 120p | 100.0% | 84.2% | 1.00 |
+| C0009 | Open Gate OFF (no TKHD lines while ON: recorded while OFF) | 100.0% | 84.3% | 1.00 |
+| **C0010** | **+64 rows 15:9 (W64)** | **99.1%** | **89.1%** | **1.066** |
+
+- W64 works as designed: the side crop is gone (99.1% width vs 89.1% with the 3:2 byte), +5.6% height, desqueeze
+  1.066 (predicted 1.0667). Premiere: Scale Height 106.6%, Width 100.
+- Both ONs were W64 (`mode=W64` twice): **+72 rows 15:9 was not run**.
+- Sony's log is clean (no refresh / AIF errors).
+- For comparison, the 60p Open Gate pair from final v3 (C0006 stock / C0007 Open Gate, photo ZYE00046) covers
+  **99.9% × 99.7% of the 3:2 photo**: the full sensor, desqueeze 1.183.
