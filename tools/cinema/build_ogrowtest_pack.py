@@ -360,12 +360,12 @@ if "--hudpend" in sys.argv[1:]:
 if "--expo" in sys.argv[1:]:
     # Owner 2026-12-23: design D ("micro line") picked for our own shutter / ISO / aperture readout. Private.
     OUT = ROOT / "experimental" / "expo_info"
-    VERSION = "expo-info-h5-on-v5"
+    VERSION = "expo-info-h6-on-v5"
     BASE = ROOT / "experimental" / "final_update_v5"
     BASE_TAR_SHA = "03abe2cbae3dd8e9b42f07ebbee8a16cd2c7261ccb65d3e59472d71e2d5a956b"
     NAME = "CinemaHUD.mod"
     NEW = ROOT / "src" / "cinema_hud" / "build" / NAME
-    NEW_SHA = "1ec5d88baa2cfb8882ffb99482fec7d02579c0d7e99f540ef286e4b90db38262"     # Exposure Info H g + Sony Info h5
+    NEW_SHA = "9486514367609e730ea03dab45886d3caf462c3980430fa75e5a7c878b76653d"     # Exposure Info H g + Sony Info h6
     SCAN_LOGS = True
     SHIPPED_SHA = "2eda7b20a772aee3442808fbbedeac6db0a537d4ce0b4c4273b584f443245769"  # Cinema HUD in v4/v5
     KEEP = KEEP + ["opengate_hdfront", "opengate_hd60", "opengate_hd", "final_update_v3", "opengate_hd120",
@@ -475,6 +475,12 @@ if "--expo" in sys.argv[1:]:
             " levels; its census counts an item as on screen only if every item above it is (hud_st_p = subtrees"
             " skipped). Class lookup by a hash built at ON (hook and walk); class masks in three words"
             " (hud_si_cs3 / hud_si_ch3); hud_si_ob = Sony's getParent address this boot.",
+            "Test h6 (camera test h5, 12-24: only a 0:00 stayed, but after DISP Sony's full screen showed for up to a"
+            " second before going). The walk runs at every hud_step (after each render), 200 ms apart only after a walk"
+            " of 4 ms or more, and keeps hiding while a census is being logged; 64 hides per step. A census is logged"
+            " only when a walk found nothing new (6 at most, 500 ms apart), followed by up to 16 items still on screen"
+            " that are not containers: hud_sv (vtable), hud_svw (widget ID), hud_svp / hud_svpw (parent), hud_svq"
+            " (grandparent).",
             "Cinema HUD also has hud_pendfix's clean-up through Sony's 'full redraws pending' count and the"
             " render-paced blink (same code; not camera-tested yet).",
             "Every other entry is v5's own bytes."]

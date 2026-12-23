@@ -559,3 +559,18 @@ the mode or the visible bit back afterwards.
   hash (128 slots) built in `si_on` and used by the setMode hook and the walk, three-word masks, census by effective
   visibility in a 256-slot hash (≤ 160 kinds), 2048 items / 32 levels, `hud_st_p`, `hud_si_ob`. 116 relocated words
   (90 viewUnified2, 26 libObj). 73 emulator tests.
+
+## Camera test h5 result and test h6 (2026-12-24)
+
+- **h5 (build `1ec5d88b…`, log `experimental/expo_info/camera_logs/20261224_005658`):** pruned walks of 141–307 items
+  (93–127 subtrees skipped), 0–1 ms, never cut short. After the hide none of the 70 classes is visible; owner: only a
+  0:00 left. Still drawn (effective visibility): containers plus 2 PAS_Icon, 2 GEN_Icon (libObj +0x121e848), 2
+  GEN_Label (libObj +0x121d5d0), 1 PAS_LabelCustom, 1 PAS_LabelFixedFont, 1 GEN_Button, 1 PAS_TouchPosition.
+  `hud_si_ob` gives libObj's place, so libObj vtables are now named (typeinfo at vptr−4).
+- PAS_LabelFixedFont / PAS_LabelCustom / PAS_Icon derive from LayoutableWidgetBaseCustom (same Widget slots).
+  GEN_Label::getText (libObj +0x10d24f) returns a resource ID (TextSprite at +0x16c), not the text, so it can't name
+  the 0:00. PAS_LabelFixedFont also appears in viewFnMenu.uxc, so hiding the class blindly is not safe.
+- DISP flash: census 4 (a new screen) had every status item visible again before the walk hid it; walks ran once a
+  second. **h6:** a walk at every hud_step (200 ms back-off only after a walk of ≥ 4 ms), 64 hides per step, walks
+  keep hiding while a census is logged (counting paused), census only for settled walks (6 max, 500 ms apart), then
+  up to 16 effectively visible non-container items with widget ID and parent chain (`hud_sv*`). 74 emulator tests.
