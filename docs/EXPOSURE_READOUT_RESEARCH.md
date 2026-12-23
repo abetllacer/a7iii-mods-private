@@ -217,3 +217,22 @@ Pack `experimental/expo_info/` (MLV2.TAR `32e0f44b…`, CinemaHUD `55c871f1…`,
 - **Faster scan:** 16 groups per read with a 6 ms budget (test c: 6 groups took 2–5 ms), so a pass takes ~9 s at
   Sony's ~1.7 redraws/s. Pass lines carry the movie model name and camera time.
 - **Camera steps:** Record Setting 24p → 30p → 60p → 120p → 24p and File Format 4K → HD, 30 s apart, from live view.
+
+## Camera test d (2026-12-23 20:17)
+
+Logs: `experimental/expo_info/camera_logs/20261223_201735/` (git-ignored).
+
+- **PP label works:** `hud_exp_pp` went 10 → 0 → 10 → 9 → 8 as the owner used the PP key, and the strip followed.
+  **But its place is wrong.** In the picked design H, PP sits in the **top bar** (12 px grey, left of the battery,
+  with the recording format on the left; `tools/cinema/gen_expo_design.py design_h`), not at the strip's top-left.
+  The top bar covers Sony's top icons, so it needs the format, frame rate and battery values before it can be drawn.
+- **Faster scan:** passes took 2–8 s in live view and longer across menus. Draw cost: 322 rectangles, slowest draw
+  3–6 ms. Strips per 10 s varied from 8 to 140.
+- **Frame rate: still not found, for a fixable reason.** The scan muted the still-model group 0x6f in its first
+  ~11 s. That group holds id 0x2a2, which Sony reads next to its `ACT_IconMovieRecQuality` code. It was muted because
+  its ids 0x2a3/0x2a4 (type 2) are heap addresses that change on every read. The same happened to S54/Sd1/Sd3
+  (type 6 addresses) and to B04/B07 (type 5 bytes whose upper 3 bytes are leftover memory).
+  - Fix for the next scan: hash type 5 as its low byte only, and leave types 2, 3 and 6 (addresses) out of the hash.
+    Still write them in the dumps.
+- **The only movie-model change** was 0x0a id 0x207: 0 → 3 → 0, then muted, during the Record Setting steps.
+- **Battery 21 % → 20 %:** no value in the unmuted groups followed it.
