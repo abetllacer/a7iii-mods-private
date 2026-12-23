@@ -44,3 +44,24 @@ bottom edge, or a brightness / colour shift (the live-view readout has its own d
    ```bash
    sudo ../../../mods_menu_custom/.venv/bin/python run_a7m3_ram_test.py --fetch-logs --pmca-dir ~/Movies/Sony-A7III-10bit-Research/mods_menu_custom
    ```
+
+## Camera result (2026-12-23, logs `camera_logs/20261223_113805`, clips C0001–C0003, photo ZYE00046)
+
+| Choice | Live view | Clip | Width × height of the 3:2 photo | Picture | Desqueeze |
+|---|---|---|---|---|---|
+| stock 120p | – | C0001 | 99.9% × 84.3% | 1.778:1 | 1.000 |
+| **LV +180 rows** | **clean** | **C0002** | **97.8% × 97.7%** | **1.502:1** | **1.183** |
+| LV +72 rows | black | – | – | – | – |
+| 462 +32 rows | clean | C0003 | 96.5% × 86.7% | 1.670:1 | 1.065 |
+
+- All three applied and restored cleanly (LV: 291 units, `restored=291 err=0`; H462 183). Clips 119.88 fps, no
+  repeated frames in 300 checked. LV +180: edges clean (no dark or broken rows; row 0 is 2 levels brighter), colour
+  and brightness match stock. The picture keeps the top of the frame and misses ~2.6% at the bottom (the window was cut
+  at the bottom). Desqueeze 1.183 = the same as the 60p Open Gate.
+- `lst2=00000000,…`: Sony's second sensor list is empty (first pointer 0), so the flag path copies nothing.
+- LV +72: Sony's log "CamCore Start Error" + "S-Ele Refresh!" (53), as a14x's S420 / S429.
+
+**The rule behind every 120p result:** the sensor's readout must not end earlier in the frame than Sony's
+(1229 lines × 455 = 559,195 clocks). All 10 stripe-fixed tests split on it: clean = +23k…+33k clocks later,
+failed = −325…−16k earlier (a14v F390 failed only 325 clocks early). LV +72 at 420 ends at 546,420; LV +180 at
+591,780. So a14x's "the HD readout can't run a shorter line" was really "too few rows for that line". Plan doc 3j.

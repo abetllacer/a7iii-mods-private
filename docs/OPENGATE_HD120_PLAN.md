@@ -371,3 +371,18 @@ timing 420 × 1430 with the S420 writes. Variants `180qslh420v1430` (3:2 byte), 
 boot-built list (`0x641FECD0`) when the sensor object's `+0x244` flag is set; a14y logs its first row (`lst2=`) and
 never writes it. The re-init check `0x637B39E0` compares the old and new modes' column words, so moving between HD
 60p (column 17) and 120p (column 19) makes Sony reprogram the sensor fully.
+
+## 3j. a14y camera result: 120p 3:2 Open Gate works (2026-12-23)
+
+LV +180 (live-view readout, column 5 copy, 420 × 1430, 3:2 byte): **clean, 97.8% × 97.7% of the 3:2 photo, picture
+1.502:1, desqueeze 1.183**, 119.88 fps, no repeats, clean edges, stock colour. Picture full at the top, ~2.6% short at
+the bottom (window cut at the bottom; start `0x0022` = 65 kept). H462 +32: clean, 96.5% × 86.7%. LV +72: black
+(CamCore Start Error / S-Ele Refresh). `lst2` first pointer 0: Sony's second sensor list is empty.
+
+Rule (fits all 10 stripe-fixed 120p tests): **readout end (receiver lines × H) ≥ Sony's 1229 × 455 = 559,195
+clocks**; equivalently the vertical blank must not exceed Sony's 41,405 clocks. Clean: F455/W64 588,315, W72 591,955,
+LV180 591,780, H462 582,582. Failed: F420 558,180, F390 558,870 (−325), S420 543,060, S429 554,697, LV72 546,420.
+The a14u rule (readout end ≤ Sony's) had the sign backwards; a14x's "HD family can't go below 455" is not shown (its
+two tests broke this rule). At 420 the receiver needs ≥ 1332 lines (≥ +103 rows); +180 leaves 21 blank lines.
+Keeper for 120p: **LV180** (W72 superseded). Possible later tweak: move the window start down by half the cut to
+centre the picture (start units unknown).
