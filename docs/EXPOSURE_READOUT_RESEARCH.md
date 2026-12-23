@@ -341,3 +341,29 @@ Owner picked "Top A" and "Centred A" from the Open Gate mockups. Build `9f0933d8
   so nothing overlaps.
 - Emulator test 53 now checks all three Open Gate layouts against the expected drawing, that nothing lands on the
   picture rows, and that the info goes away when the battery stops reading. 54 tests OK.
+
+## Camera test g (2026-12-23 21:13)
+
+Logs: `experimental/expo_info/camera_logs/20261223_211324/`. All placements as designed (`hud_area` 3 → 2 → 3 → 1,
+120p with Desqueeze Off, back to 0). `hud_exp_rec 00ffff0a` once after every Open Gate switch (frame rate 0xff while
+the live view restarts). Owner photos show Sony's own `STBY` / `0:00`, AF frame and card icon still drawn, and in
+Centred Sony's exposure line half visible above our 26-row band. Owner asked to hide Sony's own icons.
+
+## Hiding Sony's own live-view icons: research start (2026-12-23, offline)
+
+- Sony's display debug dump in viewUnified2 (0x29a000–0x29f000; 345 named lines, each `bl getter` then `snprintf`
+  with the name) lists display switches. Several read `FeatureManager::TARGET_SETS_val` (GOT slot 0x8eb5f4), the
+  per-model feature table, not runtime state:
+  - `MDT_0132_00_DISP_MODE()` 0x17a0d0 = byte +0x5b;
+  - `MDT_0135_03_FnLOWER_BELT()` 0x2980f8 = +0x52; `IsDisplay_LowerBelt()` 0x298114 = +0x53;
+  - `MDT_0030_01_ICON_DISPLAY()` 0x298ab4 = +0xd5; `MDT_7066_01_DISPLAY_STBY()` 0x29902c = +0x115.
+  Changing one would change that feature for the whole camera (EVF, photo, playback too); its effect isn't known.
+- Movie live-view layouts (`LG_viewmovierecpatch`, typeinfo names): LCD `ST_MOVR_INFO_ON_LR` (Display All Info),
+  `ST_MOVR_INFO_OFF_LR` (No Disp. Info.), `ST_MOVR_HISTOGRAM_LR`, `ST_MOVR_LEVEL_LR`, `ST_MOVR_GRAPH_LR`; EVF
+  `ST_MOVR_EVF_*`; plus `BOTTOM_ICONS` and the header layouts `CMN_M_REC_HEADER_MOVIENOINFO_LR` (`LG_master_camera`).
+  So Sony's "No Disp. Info." for movie still has a header layout.
+- The layouts are data-driven: vtables 0x8e1088 (INFO_OFF_LR) / 0x8e1138 (INFO_ON_LR), constructors 0x5d9c70 /
+  0x5d9ca4 (vtable via GOT 0x8eae28 / 0x8e9d54, then the shared base 0x5d97fc). They differ only in three virtuals
+  that return constants: INFO_OFF_LR returns 0x0203a024 (slots 9, 10) and 0xa8b46ab1 (slot 3). The children come
+  from `/usr/share/app/viewmovierecpatch.uxc` (41716 B, "uxc" header, hashed names), not from code.
+- Next: see what Sony's own No Disp. Info. leaves on the LCD (owner test, no patch), then target what is left.

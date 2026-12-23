@@ -78,6 +78,21 @@ Send me: the photos from steps 7 and 8, and anything that sat on the picture or 
 
 ## Earlier results
 
+### Camera test g (build `9f0933d8…`, 2026-12-23 21:13)
+
+Logs: `camera_logs/20261223_211324/`. Owner photos: 120p with Desqueeze Off, normal HD 24p, Open Gate Top, Open Gate
+Centred.
+- **Placements work:** `hud_area` went 3 (Top) → 2 (Centred) → 3 → 1 (Off), then 120p (`hud_og 06…`) with Desqueeze
+  Off, then back to HD 24p and Open Gate off (`hud_area 0`). The photos show the info row inside the strip for Top,
+  in the band above for Centred, and the top bar for Off / normal video. Nothing of ours on the picture.
+- `hud_exp_rec` read `00ffff0a` once after every Open Gate switch (the live view restarting), so the label can show
+  `HD --` for a moment each time. Fix for the next build: keep the last good label while the frame rate reads 0xff.
+- Battery 16 % → 13 %. No recording in this run (no `hud_rec`).
+- **Seen in the photos:** Sony's own icons are still there: `STBY` and `0:00` over the picture, the AF frame, the
+  card icon, and in Centred, Sony's own exposure line sticks out above our one-line readout (Sony's line sits higher
+  than our 26-row band). The owner wants Sony's icons hidden so only our readout shows (research started, see
+  `docs/EXPOSURE_READOUT_RESEARCH.md`).
+
 ### Camera test f (build `be16c298…`, 2026-12-23 20:56)
 
 Logs: `camera_logs/20261223_205608/`. Owner: the top bar showed `HD 24P`, `PP8` and the battery at 22 %, and the
