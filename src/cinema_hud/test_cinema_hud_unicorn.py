@@ -8,6 +8,7 @@ ux_set_scissor, ux_begin_scene, ux_end_scene, and GraphicsContext3DOGL::fillRect
 """
 import json
 import pathlib
+import re
 import struct
 import unittest
 
@@ -73,6 +74,51 @@ HD_VA, HD_PA = 0x55300000, 0x03e15000         # HD Open Gate's fhd_dfe_drv words
 HD_STOCK = (0x00080470, 0x00060470)
 HD_FHD = (0x00080540, 0x00060540)              # HD 24p / 30p / 60p (+208 rows)
 HD_F120 = (0x00080524, 0x00060524)             # HD 120p (+180 rows)
+# Exposure Info getters (viewUnified2.so 4.04): address and first bytes (the mod's fingerprints)
+EX_FN = {
+    1: (LIVE_VU + 0x2e603c, "90b587b000af0021381d77f6f4e80f4835213a1d7844002377f6ccef40b1381d4ff4dc717bf6"),
+    2: (LIVE_VU + 0x2e608c, "90b587b000af0021381d77f6cce80f4835213a1d7844002377f6a4ef40b1381d40f2b9117bf6"),
+    3: (LIVE_VU + 0x2dc27c, "90b587b000af0021381d80f6d4ef104848213a1d7844002381f6acee48b1381d4ff4fa7185f6b8fa18b185f6b1fa"),
+    4: (LIVE_VU + 0x2dc428, "0022094bb0b5114600af7b44074c1c5915191459844208bf69680832b2f5f07ff4d10846"),
+    5: (LIVE_VU + 0x456210, "2de9f04f87b0002400af0c608946146021461c60381d92469b4607f502e82e4834213a1d2346784407f5daee"
+                            "002843d0381d40f27e210bf585fa044600283cd0381d40f2b5110bf5ddfa054670b3381d4ff4db710bf5d6fa"
+                            "064648b3381d40f2b7110bf5cffa"),
+    6: (LIVE_VU + 0x2ccf9c, "90b587b000af0021381d90f644e90f4833213a1d7844002391f61ce840b1381d4ff4d77194f6"),
+    7: (LIVE_VU + 0x2cd074, "90b587b000af0021381d90f6d8e80f4833213a1d7844002390f6b0ef40b1381d40f2b11194f6"),
+}
+EX_BLACK, EX_WHITE, EX_GREY = (0, 0, 0, 255), (0xec, 0xec, 0xec, 255), (0x8c, 0x8c, 0x8c, 255)
+
+
+def _load_expo_font():
+    t = (HERE / "expo_font.h").read_text()
+    chars = re.search(r'EXF_CHARS\[EXF_N \+ 1\] = "((?:[^"\\]|\\.)*)"', t).group(1).replace('\\"', '"')
+    adv = [int(x) for x in re.search(r"EXF_ADV\[EXF_N\] = \{([^}]*)\}", t).group(1).split(",")]
+    off = [int(x) for x in re.search(r"EXF_OFF\[EXF_N \+ 1\] = \{([^}]*)\}", t).group(1).split(",")]
+    body = re.sub(r"/\*.*?\*/", "", re.search(r"EXF_RECT\[\] = \{(.*?)\};", t, re.S).group(1), flags=re.S)
+    flat = [int(x) for x in re.findall(r"-?\d+", body)]
+    rects = [[tuple(flat[r * 4:r * 4 + 4]) for r in range(off[i], off[i + 1])] for i in range(len(chars))]
+    return chars, adv, rects
+
+
+EXF_CHARS, EXF_ADV, EXF_RECTS = _load_expo_font()
+
+
+def expo_rects(line, y0):
+    """The strip exactly as cinema_expo.inc.h draws it: black strip, then the glyph rectangles."""
+    h = 480 - y0
+    idx = [EXF_CHARS.index(ch) for ch in line]
+    w = sum(EXF_ADV[i] for i in idx)
+    if idx and w > 3:
+        w -= 3
+    x, y = 320 - w // 2, y0 + (h - 14) // 2
+    out = [("rect", EX_BLACK, (0, y0, 640, h))]
+    for ch, i in zip(line, idx):
+        col = EX_GREY if ch == "*" else EX_WHITE
+        out += [("rect", col, (x + rx, y + ry, rw, rh)) for rx, ry, rw, rh in EXF_RECTS[i]]
+        x += EXF_ADV[i]
+    return out
+
+
 OG_STOCK = (0x0d620c60, 0x0d400c60)
 OG_R726 = (0x0fd20c60, 0x0fb00c60)
 
@@ -123,7 +169,7 @@ def outline(col, r):
 
 class Cam:
     def __init__(self, cfg=None, isrec_fp=True, postrender_fp=True, existing_cb=0, in_scene=0, redraw_fp=True,
-                 pend_fp=True, render_fp=True):
+                 pend_fp=True, render_fp=True, ex_bad=()):
         raw = MOD.read_bytes()
         (self.magic, ver, self.flags, name, csz, fnv, self.bss_size, self.on_off, self.off_off,
          self.nh) = struct.unpack_from("<III32sIIIIII", raw, 0)
@@ -175,9 +221,18 @@ class Cam:
         for pg in (0x5e1000, 0x5e8000, 0x60d000, 0x611000, 0x612000, 0x614000, 0x812000):
             uc.mem_map(LIVE_OBJ + pg, 0x1000, UC_PROT_READ | UC_PROT_EXEC)
         uc.mem_map(PEND_BYTE & ~0xfff, 0x1000, UC_PROT_READ | UC_PROT_WRITE)   # libObj .bss page of the count
+        for pg, sz in ((0x2cc000, 0x2000), (0x2dc000, 0x1000), (0x2e6000, 0x1000), (0x456000, 0x1000)):
+            uc.mem_map(LIVE_VU + pg, sz, UC_PROT_READ | UC_PROT_EXEC)   # Exposure Info getters
 
         uc.mem_write(MOD_BASE, bytes(code))
         uc.mem_write(ISREC, ISREC_FP if isrec_fp else b"\x70\x47" * 8)
+        for i, (a, fp) in EX_FN.items():
+            b = bytes.fromhex(fp)
+            uc.mem_write(a, b if i not in ex_bad else b"\x70\x47" * (len(b) // 2))
+        # emulated camera values: shutter 1/50, ISO code 0x2e -> 800, aperture F2.8 (x100), EV +1/3
+        self.ex = {"ss": 1, "ssd": 50, "iso_code": 0x2e, "ap": (280, 180, 2200), "ap_ok": 1, "ev": 1, "evs": 3}
+        self.iso_table = {0x2e: 800, 0x30: 1250, 0x26: 100}
+        self.ex_calls = {i: 0 for i in EX_FN}
         uc.mem_write(OBJ_POSTRENDER, POSTRENDER_FP if postrender_fp else b"\x70\x47" * 8)
         uc.mem_write(OBJ_REDRAW, REDRAW_FP if redraw_fp else b"\x70\x47" * 16)
         self.redraws = 0
@@ -218,12 +273,36 @@ class Cam:
         self.set_hd(HD_STOCK)
 
         uc.hook_add(UC_HOOK_INTR, self._svc)
+        for i, (a, _) in EX_FN.items():
+            uc.hook_add(UC_HOOK_CODE, self._ex_get, begin=a, end=a + 1, user_data=i)
         uc.hook_add(UC_HOOK_CODE, self._isrec, begin=ISREC, end=ISREC + 1)
         for fn_addr in (OBJ_GET_INST, OBJ_GET_CANVAS, OBJ_SET_SCISS, OBJ_BEGIN_SC, OBJ_END_SC, OBJ_FILL_RECT):
             uc.hook_add(UC_HOOK_CODE, self._obj_api, begin=fn_addr, end=fn_addr + 1)
         uc.hook_add(UC_HOOK_MEM_WRITE_PROT, self._wr_prot)
         uc.hook_add(UC_HOOK_CODE, self._redraw, begin=OBJ_REDRAW, end=OBJ_REDRAW + 1)
         uc.hook_add(UC_HOOK_MEM_WRITE, self._pend_wr, begin=PEND_BYTE & ~0xfff, end=(PEND_BYTE | 0xfff))
+
+    def _ex_get(self, uc, addr, size, i):
+        self.ex_calls[i] += 1
+        e = self.ex
+        r0 = uc.reg_read(UC_ARM_REG_R0)
+        if i == 1: ret = e["ss"]
+        elif i == 2: ret = e["ssd"]
+        elif i == 3: ret = e["iso_code"]
+        elif i == 4: ret = self.iso_table.get(r0, 0)
+        elif i == 5:
+            assert r0 == 0, "aperture getter: r0 unused, the mod passes 0"
+            ptrs = [uc.reg_read(r) for r in (UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3)]
+            for pt in ptrs:
+                uc.mem_write(pt, struct.pack("<i", 0))
+            if e["ap_ok"]:
+                for pt, v in zip(ptrs, e["ap"]):
+                    uc.mem_write(pt, struct.pack("<i", v))
+            ret = e["ap_ok"]
+        elif i == 6: ret = e["ev"]
+        else: ret = e["evs"]
+        uc.reg_write(UC_ARM_REG_R0, ret & 0xffffffff)
+        uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
 
     def _pend_wr(self, uc, access, addr, size, value, ud):
         self.pend_writes.append((addr, value, size))
@@ -436,17 +515,21 @@ class TestCinemaHudGpu(unittest.TestCase):
         self.assertEqual(c.name, "Cinema HUD")
         self.assertEqual(c.nh, 0)  # zero .text hooks!
         self.assertTrue(c.flags & 8, "auto-on: the loader switches it ON when the pack loads")
-        self.assertEqual(len(c.relocs), 10)
+        self.assertEqual(len(c.relocs), 17)
         libs = [lib for _, lib, _ in c.relocs]
-        self.assertEqual(libs.count("viewUnified2.so"), 1)
+        self.assertEqual(libs.count("viewUnified2.so"), 8)
+        for a, _ in EX_FN.values():
+            self.assertIn((a - LIVE_VU + REF_VU) | 1, [old for _, _, old in c.relocs], f"getter {a - LIVE_VU:#x}")
         self.assertEqual(libs.count("libObj.so"), 9)
         self.assertIn(0x068a1321, [old for _, _, old in c.relocs], "full-redraw request")
         self.assertIn(0x068d4ca9, [old for _, _, old in c.relocs], "full redraws pending reader")
         m, cfg_off, cfg_call, items = c.submenu()
         self.assertEqual(m, 0x554e4d53)
         self.assertEqual(cfg_off, 0)
-        self.assertEqual([lbl for lbl, _, _ in items], ["Red Frame", "Frame Blink", "Social Guide", "Guide Area"])
+        self.assertEqual([lbl for lbl, _, _ in items],
+                         ["Red Frame", "Frame Blink", "Social Guide", "Guide Area", "Exposure Info"])
         self.assertEqual(items[3], ("Guide Area", 0, ["Auto", "16:9 video", "Open Gate 3:2"]))
+        self.assertEqual(items[4], ("Exposure Info", 0, ["Off", "On"]))
 
     def test_02_register_and_unregister_postrender(self):
         c = Cam()
@@ -1170,6 +1253,175 @@ class TestCinemaHudGpu(unittest.TestCase):
         c.gfx_events.clear()
         c.post_render()
         self.assertEqual(c.gfx_events, [], "left movie mode")
+
+
+def strip_events(c):
+    return [e for e in c.gfx_events if e[0] == "rect"]
+
+
+class TestExposureInfo(unittest.TestCase):
+    LINE = "1/50  *  F2.8  *  ISO 800  *  +0.3"
+
+    def on(self, cfg=(0, 0, 0, 0, 1), **kw):
+        c = Cam(cfg=list(cfg), in_scene=0, **kw)
+        c.call("hud_life", 1)
+        c.call("hud_step", 100)
+        return c
+
+    def draw(self, c, dt=200):
+        c.now_ms += dt
+        c.gfx_events.clear()
+        c.post_render()
+        return strip_events(c)
+
+    def test_30_default_off_reads_nothing(self):
+        c = self.on(cfg=(0, 0, 0, 0))
+        self.assertTrue(any("hud_exp_fp 000000fe" in x for x in c.log), c.log)
+        self.assertEqual(self.draw(c), [])
+        self.assertEqual(sum(c.ex_calls.values()), 0, "Exposure Info off: Sony's getters are never called")
+
+    def test_31_micro_line_16_9(self):
+        c = self.on()
+        self.assertEqual(self.draw(c), expo_rects(self.LINE, 420))
+        self.assertEqual(c.gfx_events[0], ("scissor", 0, 0, 640, 480))
+        self.assertEqual(c.gfx_events[1], ("begin", 0))
+        self.assertEqual(c.gfx_events[-1], ("end",))
+        self.assertTrue(all(c.ex_calls[i] == 1 for i in EX_FN), c.ex_calls)
+        for tag, val in (("hud_exp_ss", 0x00010032), ("hud_exp_iso", 0x002e0320), ("hud_exp_ap", 0x011800b4),
+                         ("hud_exp_ap3", 2200), ("hud_exp_ev", 0x00010003)):
+            self.assertIn(f"{tag} {val:08x}", c.log)
+        n = len(expo_rects(self.LINE, 420))
+        self.assertLess(n, 220, "far below the ~389 of the design preview")
+
+    def test_32_formats(self):
+        cases = [
+            (dict(ss=8, ssd=10), '0.8"  *  F2.8  *  ISO 800  *  +0.3'),
+            (dict(ss=300, ssd=10), '30"  *  F2.8  *  ISO 800  *  +0.3'),
+            (dict(ss=4, ssd=10), '0.4"  *  F2.8  *  ISO 800  *  +0.3'),
+            (dict(ss=13, ssd=10), '1.3"  *  F2.8  *  ISO 800  *  +0.3'),
+            (dict(ss=1, ssd=1), '1"  *  F2.8  *  ISO 800  *  +0.3'),
+            (dict(ss=1, ssd=3), "1/3  *  F2.8  *  ISO 800  *  +0.3"),
+            (dict(ss=1, ssd=8000), "1/8000  *  F2.8  *  ISO 800  *  +0.3"),
+            (dict(iso_code=0), "1/50  *  F2.8  *  ISO AUTO  *  +0.3"),
+            (dict(iso_code=0x3a), "1/50  *  F2.8  *  ISO AUTO  *  +0.3"),
+            (dict(iso_code=0x30), "1/50  *  F2.8  *  ISO 1250  *  +0.3"),
+            (dict(iso_code=0x55), "1/50  *  F2.8  *  ISO --  *  +0.3"),
+            (dict(ap=(1100, 0, 0)), "1/50  *  F11  *  ISO 800  *  +0.3"),
+            (dict(ap=(400, 0, 0)), "1/50  *  F4  *  ISO 800  *  +0.3"),
+            (dict(ap_ok=0), "1/50  *  F--  *  ISO 800  *  +0.3"),
+            (dict(ev=-2), "1/50  *  F2.8  *  ISO 800  *  -0.7"),
+            (dict(ev=0), "1/50  *  F2.8  *  ISO 800  *  0.0"),
+            (dict(ev=9), "1/50  *  F2.8  *  ISO 800  *  +3.0"),
+            (dict(ss=0), "--  *  F2.8  *  ISO 800  *  +0.3"),
+        ]
+        for vals, line in cases:
+            with self.subTest(line=line):
+                c = self.on()
+                c.ex.update(vals)
+                self.assertEqual(self.draw(c), expo_rects(line, 420))
+
+    def test_33_fingerprints_fail_closed(self):
+        c = self.on(ex_bad=(1,))
+        self.assertTrue(any("hud_exp_fp 000000fc" in x for x in c.log), c.log)
+        self.assertEqual(self.draw(c), [], "shutter getter not 4.04: no strip at all")
+        self.assertEqual(sum(c.ex_calls.values()), 0)
+        c = self.on(ex_bad=(5, 6))
+        self.assertEqual(self.draw(c), expo_rects("1/50  *  F--  *  ISO 800", 420))
+        self.assertEqual((c.ex_calls[5], c.ex_calls[6], c.ex_calls[7]), (0, 0, 1))
+
+    def test_34_open_gate_layouts(self):
+        c = Cam(cfg=[0, 0, 0, 0, 1], in_scene=0)
+        c.set_og(OG_R726)
+        c.set_dsq(DSQ_CTX_ON)
+        c.set_top(TOP_CTX_ON)
+        c.call("hud_life", 1)
+        c.call("hud_step", 100)
+        self.assertTrue(any("hud_area 00000003" in x for x in c.log), c.log)
+        self.assertEqual(self.draw(c), expo_rects(self.LINE, 428), "LV Top: the 52 rows under the 3:2 window")
+        c.set_top(TOP_CTX_STOCK)
+        c.now_ms += 1100
+        c.call("hud_step", c.now_ms)
+        self.assertEqual(self.draw(c), expo_rects(self.LINE, 454), "centred: the 26-row bar")
+        c.set_dsq(DSQ_CTX_STOCK)
+        c.now_ms += 1100
+        c.call("hud_step", c.now_ms)
+        self.assertEqual(self.draw(c), expo_rects(self.LINE, 420), "squeezed Open Gate: 16:9 screen layout")
+
+    def test_35_switching_off_cleans_the_strip(self):
+        c = self.on()
+        self.assertTrue(self.draw(c))
+        c.set_cfg([0, 0, 0, 0, 0])
+        self.assertEqual(self.draw(c), [])
+        self.assertEqual(c.pend(), 1, "Sony's count set: the next render repaints the whole screen")
+        self.assertIn("hud_exp_clr 00000002", c.log)
+        self.assertEqual(self.draw(c), [])
+        self.assertEqual((c.full_repaints, c.pend()), (1, 0))
+        self.draw(c)
+        self.assertEqual(c.full_repaints, 1, "once")
+        c = self.on(pend_fp=False)
+        self.draw(c)
+        c.set_cfg([0, 0, 0, 0, 0])
+        r0 = c.redraws
+        for _ in range(5):
+            self.draw(c)
+        self.assertEqual(c.redraws - r0, 4, "no count: the old 4-render request")
+
+    def test_36_gates_menu_and_photo(self):
+        c = self.on()
+        c.set_osd_opaque(True)
+        c.call("hud_step", 300)
+        self.assertEqual(self.draw(c), [], "Sony menu up")
+        self.assertEqual(sum(c.ex_calls.values()), 0)
+        c.set_osd_opaque(False)
+        c.call("hud_step", 400)
+        self.assertEqual(self.draw(c), expo_rects(self.LINE, 420))
+        c.maps_plane = 0
+        c.call("hud_step", 1000)
+        self.assertEqual(self.draw(c), [], "left movie mode")
+
+    def test_37_read_throttle_and_value_log(self):
+        c = self.on()
+        self.draw(c)
+        self.draw(c, dt=30)
+        self.draw(c, dt=30)
+        self.assertEqual(c.ex_calls[1], 1, "Sony's getters at most every 100 ms")
+        self.draw(c, dt=60)
+        self.assertEqual(c.ex_calls[1], 2)
+        n = sum(1 for x in c.log if x.startswith("hud_exp_ss"))
+        self.assertEqual(n, 1, "unchanged values: logged once")
+        c.ex["ssd"] = 100
+        self.assertEqual(self.draw(c, dt=120), expo_rects("1/100  *  F2.8  *  ISO 800  *  +0.3", 420))
+        self.assertIn("hud_exp_ss 00010064", c.log)
+        for k in range(200):                      # the value log stops at 400 lines per ON
+            c.ex["ssd"] = 200 + k
+            self.draw(c, dt=120)
+        tags = ("hud_exp_ss ", "hud_exp_iso ", "hud_exp_ap ", "hud_exp_ap3 ", "hud_exp_ev ")
+        self.assertEqual(sum(1 for x in c.log if x.startswith(tags)), 400)
+
+    def test_38_red_frame_stays_on_top(self):
+        c = self.on(cfg=(2, 0, 0, 0, 1))
+        c.rec = 1
+        c.call("hud_step", 400)
+        ev = self.draw(c)
+        exp = expo_rects(self.LINE, 420)
+        self.assertEqual(ev[:len(exp)], exp)
+        self.assertEqual(ev[len(exp):], [("rect", COL_RED, (0, 0, 640, 4)), ("rect", COL_RED, (0, 476, 640, 4)),
+                                         ("rect", COL_RED, (0, 4, 4, 472)), ("rect", COL_RED, (636, 4, 4, 472))])
+
+    def test_39_cost_log_and_no_threads(self):
+        c = self.on()
+        for _ in range(5):
+            self.draw(c)
+        c.now_ms += 10000
+        c.call("hud_step", c.now_ms)
+        line = [x for x in c.log if x.startswith("hud_exp_cost")]
+        self.assertTrue(line, c.log)
+        v = int(line[-1].split()[1], 16)
+        self.assertEqual(v >> 16, len(expo_rects(self.LINE, 420)))
+        self.assertEqual(v & 0xff, 5)
+        self.assertEqual(getattr(c, "clone_calls", 0), 0)
+        self.assertEqual(c.sleeps, 0)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

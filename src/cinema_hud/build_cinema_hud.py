@@ -30,6 +30,7 @@ SUBMENU = [
     "Frame Blink:0:Off|On",
     "Social Guide:0:Off|1:1|4:5|9:16",          # the loader allows 6 options: combos are on the Fn tile only
     "Guide Area:0:Auto|16:9 video|Open Gate 3:2",
+    "Exposure Info:0:Off|On",
 ]
 EXPORTS = ["hud_life", "hud_cfg", "hud_tile_get", "hud_tile_set", "hud_grid_get", "hud_grid_set", "hud_step", "hud_post_render_cb", "hud_vu_api", "hud_obj_api", "__smod_bss"]
 
@@ -97,7 +98,7 @@ def main():
         cmd += ["--submenu-item", item]
     meta = json.loads(run(cmd, cwd=BIONZ_ROOT))
     relocs = meta.get("reloc_words", [])
-    assert len(relocs) == 10, f"expected 10 relocated words (1 viewUnified2 + 9 libObj), got {relocs}"
+    assert len(relocs) == 17, f"expected 17 relocated words (8 viewUnified2 + 9 libObj), got {relocs}"
     syms = symbols(elf_out)
     missing = [e for e in EXPORTS if e not in syms]
     assert not missing, f"symbols missing: {missing}"

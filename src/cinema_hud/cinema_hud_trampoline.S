@@ -10,6 +10,14 @@
 .hidden hud_vu_api
 hud_vu_api:
     .word 0x14659db3
+    /* Exposure Info getters (viewUnified2.so 4.04 offsets + ref base 0x1436c000, Thumb), cinema_expo.inc.h */
+    .word 0x1465203d   /* [1] +0x2e603d CmnViewModelWrpCameraShutter::getShutterSpeed() */
+    .word 0x1465208d   /* [2] +0x2e608d CmnViewModelWrpCameraShutter::getShutterSpeedDenom() */
+    .word 0x1464827d   /* [3] +0x2dc27d ISO setting (no symbol) */
+    .word 0x14648429   /* [4] +0x2dc429 CmnViewIsoUtil::getISOtoInt(int) */
+    .word 0x147c2211   /* [5] +0x456211 aperture triple (no symbol) */
+    .word 0x14638f9d   /* [6] +0x2ccf9d CmnViewModelWrpCameraExposureBias::getExposureBias() */
+    .word 0x14639075   /* [7] +0x2cd075 CmnViewModelWrpCameraExposureBias::getExposureBiasStep() */
 
 /* libObj.so (ILCE-7M3 4.04, ref base 0x062c0000) GPU / GraphicsEngine API table, relocated by RLC1.
  *   [0] +0x5e1079 Thumb  ux::gfxeng::GraphicsEngine::sys_getInstance()

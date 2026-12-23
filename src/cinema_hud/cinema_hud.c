@@ -47,6 +47,9 @@
  *     off, the render callback sets that count to 1 if it is 0 (same UI thread as render, no race), so the next render
  *     repaints everything. Used only if the reader, the count-down and render's use of them hold the 4.04 bytes;
  *     otherwise the old 4-render request runs.
+ *   - Exposure Info (2026-12-23, EXPERIMENTAL, not camera-tested; design D "micro line"): our own exposure line in a black
+ *     strip below the picture, over Sony's exposure line. Values from Sony's own viewUnified2 getters, read on the UI
+ *     thread inside the render at most every 100 ms; see cinema_expo.inc.h.
  */
 #include <stdint.h>
 #include "../cinema_common/cinema_sys.h"
@@ -65,7 +68,8 @@
 #define HUD_MAGIC  0x48554433u   /* "HUD3" (GPU postRender layout) */
 
 /* Submenu option bytes at __smod_bss + 0 (pack: --submenu-bss-off 0), in item order. */
-enum { CFG_FRAME, CFG_BLINK, CFG_SOCIAL, CFG_AREA, CFG_N };   /* Guide Area: 0 Auto, 1 16:9 video, 2 Open Gate */
+enum { CFG_FRAME, CFG_BLINK, CFG_SOCIAL, CFG_AREA, CFG_EXPO, CFG_N };   /* Guide Area: 0 Auto, 1 16:9 video, 2 Open Gate;
+                                                                       * Exposure Info: 0 Off, 1 On (micro line) */
 #define STATE_OFF 16u
 
 /* GraphicsEngine postRender callback slot offsets (verified in ILCE-7M3 FW 4.04 libObj.so +0x5e1426). */
@@ -75,7 +79,8 @@ enum { CFG_FRAME, CFG_BLINK, CFG_SOCIAL, CFG_AREA, CFG_N };   /* Guide Area: 0 A
 
 extern uint8_t __smod_bss[] __attribute__((visibility("hidden")));
 extern long hud_spawn_thread(void (*entry)(void), uint32_t stack_top) __attribute__((visibility("hidden")));
-/* viewUnified2.so API table (RLC1): [0] WrapperSettingUtil::isMovieRecording */
+/* viewUnified2.so API table (RLC1): [0] WrapperSettingUtil::isMovieRecording, [1..7] Exposure Info getters
+ * (cinema_expo.inc.h) */
 extern const uint32_t hud_vu_api[] __attribute__((visibility("hidden")));
 /* libObj.so API table (RLC1): [0] sys_getInstance, [1] postRender (fp only), [2] ux_get_canvas,
  * [3] ux_set_scissor, [4] ux_begin_scene, [5] ux_end_scene, [6] GraphicsContext3DOGL::fillRect,
@@ -151,6 +156,13 @@ struct hud_state {
     uint32_t blink_vis;     /* blink phase while recording: 1 = frame shown */
     uint32_t blink_ms;      /* when the blink phase last flipped (0 = not recording) */
 #endif
+    uint32_t ex_fp;         /* Exposure Info: bit i = hud_vu_api[i] holds the 4.04 bytes (i = 1..7) */
+    uint32_t ex_ms;         /* last getter read (0 = none yet) */
+    uint32_t ex_shown;      /* 1 = the strip was drawn in an earlier render */
+    uint32_t ex_hash, ex_logs;
+    int32_t  ex_ss_num, ex_ss_den, ex_iso_code, ex_iso, ex_ap[3], ex_ev, ex_ev_step;
+    uint16_t ex_rects, ex_max_ms;   /* rectangles in the last strip, slowest strip draw (ms) this log window */
+    uint32_t ex_draws;
 };
 _Static_assert(sizeof(struct hud_state) + STATE_OFF <= 16 + 256, "hud_state must fit the BSS");
 #define S ((volatile struct hud_state *)(__smod_bss + STATE_OFF))
@@ -335,6 +347,8 @@ static void gpu_outline(void *canvas, int x, int y, int w, int h, int t, const h
     gpu_fill_rect(canvas, x + w - t, y + t, t, h - 2 * t, col);
 }
 
+#include "cinema_expo.inc.h"
+
 /* Renders that ask Sony for a whole-screen repaint once the red frame goes off (Sony renders about 1-3 times a second
  * in movie standby; its dirty ring holds a few entries). */
 #define HUD_CLR_RENDERS 4u
@@ -371,6 +385,17 @@ void hud_post_render_cb(void)
         }
         if (!s->rec) cs_log(HUD_LOG, "hud_clr", s->pend ? 2u : s->redraw_ok);  /* recording ended (blink-off: counted) */
     }
+    /* Exposure Info switched off: the strip would stay on the LCD (same clean-up as the red frame). */
+    if (s->ex_shown && CFG(CFG_EXPO) != 1u) {
+        s->ex_shown = 0u;
+        if (s->pend) {
+            volatile uint8_t *pend = (volatile uint8_t *)(uintptr_t)s->pend;
+            if (*pend == 0u) *pend = 1u;
+        } else {
+            s->clr_left = HUD_CLR_RENDERS;
+        }
+        cs_log(HUD_LOG, "hud_exp_clr", s->pend ? 2u : s->redraw_ok);
+    }
     if (s->clr_n && !s->rec) {             /* once after each recording: clean-ups through Sony's count */
         cs_log(HUD_LOG, "hud_clr_n", s->clr_n);
         s->clr_n = 0u;
@@ -384,7 +409,12 @@ void hud_post_render_cb(void)
     uint32_t g = s->guide;                                  /* plane/menu gate from the step, guide read now */
     uint8_t soc = (uint8_t)(s->want.social && g < CG_SOCIAL_N ? g : 0u);
     uint8_t grd = (uint8_t)(s->want.social && s->grid == 1u);  /* thirds: same gate as the guides */
-    if (!(ft | soc | grd)) return;
+    uint8_t exo = (uint8_t)(s->want.social && CFG(CFG_EXPO) == 1u && (s->ex_fp & EX_NEED) == EX_NEED);
+    if (!(ft | soc | grd | exo)) return;
+    if (exo && (!s->ex_ms || now - s->ex_ms >= EX_READ_MS)) {   /* Sony's getters, outside the scene */
+        s->ex_ms = now ? now : 1u;
+        ex_read(s);
+    }
 
     void *(*get_canvas)(void) = (void *(*)(void))hud_obj_api[2];
     void *canvas = get_canvas();
@@ -424,6 +454,7 @@ void hud_post_render_cb(void)
         const hud_gpu_color_t yellow = { 0xffu, 0xe8u, 0x00u, 0xffu };
         gpu_outline(canvas, cr.x, cr.y, cr.w, cr.h, 2, &yellow);
     }
+    if (exo) ex_draw(canvas, s);   /* below the picture; the red frame stays on top */
     if (ft) {
         const hud_gpu_color_t red = { 0xffu, 0x00u, 0x00u, 0xffu };
         gpu_outline(canvas, 0, 0, CD_W, CD_H, (int)ft, &red);
@@ -490,6 +521,12 @@ static void pr_log(volatile struct hud_state *s, uint32_t now)
     uint32_t d = s->pr_drawn > 0xffffu ? 0xffffu : s->pr_drawn;
     cs_log(HUD_LOG, s->rec ? "hud_pr_rec" : "hud_pr", (c << 16) | d);
     cs_log(HUD_LOG, "hud_pr_sc", s->pr_in_scene);
+    if (s->ex_draws) {   /* Exposure Info cost: rectangles per strip, slowest strip (ms), strips drawn */
+        uint32_t dn = s->ex_draws > 0xffu ? 0xffu : s->ex_draws;
+        cs_log(HUD_LOG, "hud_exp_cost", ((uint32_t)s->ex_rects << 16) | ((uint32_t)(s->ex_max_ms & 0xffu) << 8) | dn);
+        s->ex_max_ms = 0u;
+        s->ex_draws = 0u;
+    }
     s->win_ms = now ? now : 1u;
     s->pr_calls = s->pr_drawn = 0u;
     s->win_left--;
@@ -664,6 +701,10 @@ __attribute__((used)) void hud_life(int on)
 #if HUD_BLINK_RENDERS
     s->blink_vis = s->blink_ms = 0u;
 #endif
+    s->ex_fp = ex_check_fp();
+    s->ex_ms = s->ex_shown = s->ex_hash = s->ex_logs = s->ex_draws = 0u;
+    s->ex_rects = s->ex_max_ms = 0u;
+    cs_log(HUD_LOG, "hud_exp_fp", s->ex_fp);   /* 0xfe = all seven getters hold the 4.04 bytes */
     og_update(s, cs_now_ms());
     if (!s->redraw_ok) {
         s->redraw_ok = fp_match_n(hud_obj_api[7], REDRAW_FP, 32);
@@ -685,7 +726,7 @@ __attribute__((used)) void hud_life(int on)
         fnt_publish((uint8_t *)(uintptr_t)s->gfxeng, FNT_TILE_GRID,
                     (uint32_t)(uintptr_t)&hud_grid_get, (uint32_t)(uintptr_t)&hud_grid_set);
     }
-    cs_log(HUD_LOG, "hud_on", ((uint32_t)CFG(CFG_AREA) << 12) | ((uint32_t)CFG(CFG_FRAME) << 8) |
+    cs_log(HUD_LOG, "hud_on", ((uint32_t)CFG(CFG_EXPO) << 16) | ((uint32_t)CFG(CFG_AREA) << 12) | ((uint32_t)CFG(CFG_FRAME) << 8) |
                               ((uint32_t)CFG(CFG_BLINK) << 4) | CFG(CFG_SOCIAL));
 }
 
@@ -696,7 +737,7 @@ __attribute__((used)) void hud_cfg(int reason)
 {
     volatile struct hud_state *s = S;
     uint32_t c = CFG(CFG_SOCIAL) <= 3u ? CFG(CFG_SOCIAL) : 0u;
-    cs_log(HUD_LOG, "hud_cfg", ((uint32_t)reason << 16) | ((uint32_t)CFG(CFG_AREA) << 12) |
+    cs_log(HUD_LOG, "hud_cfg", ((uint32_t)CFG(CFG_EXPO) << 24) | ((uint32_t)reason << 16) | ((uint32_t)CFG(CFG_AREA) << 12) |
                                ((uint32_t)CFG(CFG_FRAME) << 8) | ((uint32_t)CFG(CFG_BLINK) << 4) | c);
     if (s->magic != HUD_MAGIC || !s->on) return;
     int redraw = og_update(s, cs_now_ms()) && s->guide;   /* Guide Area may have changed */
