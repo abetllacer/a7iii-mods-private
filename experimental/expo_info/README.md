@@ -114,6 +114,11 @@ battery % is exact (Sony also showed 22 %).
 - **Cost:** 391–399 rectangles per frame (test e: 286); the slowest strip draw per 10 s was 4–8 ms, except 26 ms
   once in the 10 s after recording started (test e had one 16 ms spike without recording).
 - Fn Tiles, False Color and the loader logged no errors.
+- **Owner checks:** the red frame cleared when recording stopped, and Sony's REC counter stayed visible while
+  recording (the top bar doesn't cover it).
+- **Launcher receipt fix works on camera:** `--run` read the receipt (`receipt_read_ok`, 3-byte request). It got the
+  first two lines only (`LAUNCH_START`, `PRE`): the camera installs the mods after USB is unplugged, so the rest is
+  only in the `--fetch-logs` copy. A refusal is written before that point, so `--run` would still show it.
 
 ### Camera test e (build `80b82f81…`, 2026-12-23 20:30)
 

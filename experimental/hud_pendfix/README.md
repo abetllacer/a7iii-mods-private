@@ -1,4 +1,10 @@
-# Cinema HUD clean-up + launcher receipt test pack (2026-12-23) — NOT camera-tested, private
+# Cinema HUD clean-up + launcher receipt test pack (2026-12-23) — partly camera-tested, private
+
+**Camera result (2026-12-23 20:56, same Cinema HUD code inside the Exposure Info test f pack,
+`experimental/expo_info`):** after a recording with the 2 px red frame (Blink off), the frame was cleaned up through
+Sony's pending count (`hud_clr 00000002`, `hud_clr_n 00000001`) and the owner confirmed it cleared. `--run` read the
+camera's receipt (`receipt_read_ok`; the first two lines, since the mods install after USB is unplugged). **Not tested
+yet: Blink On** (the blink that stayed on, issue #12).
 
 = final pack v5 (`experimental/final_update_v5`, owner-verified) with **two changes**:
 
