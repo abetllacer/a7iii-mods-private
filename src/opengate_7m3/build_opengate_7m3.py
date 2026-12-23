@@ -35,8 +35,10 @@ ROWTEST_MENU = OG_ITEMS + ["HD Test:0:+16 fixed|Full fixed|FE stock"]  # a12u fr
 ROWTEST_VARIANTS = "0x400:16df:HD16f,0x40:208f:HD208f,0x1000:16ds:FEstk"  # FE before-scaler fields only; FE stock
 HD60_MENU = OG_ITEMS + ["HD60 Test:0:+128 rows|Full P860|Full P800"]   # a13t HD 60p test: cfg[CFG_ROWS] = 2
 HD60_VARIANTS = "0x400:128dfp910:60p128,0x40:208fp860:60F860,0x1000:208fp800:60F800"   # FE fix recipe + 60p pace
-HD120_MENU = OG_ITEMS + ["HD120 Test:0:420 +64 rows|429 +64 rows|+72 rows 15:9"]   # a14x HD 120p test: cfg[CFG_ROWS] = 2
-HD120_VARIANTS = "0x400:64qswh420v1430:S420,0x40:64qswh429v1400:S429,0x1000:72qsw:W72"  # a14x: shorter line, same rows
+HD120_MENU = OG_ITEMS + ["HD120 Test:0:LV +180 rows|LV +72 rows|462 +32 rows"]   # a14y HD 120p test: cfg[CFG_ROWS] = 2
+HD120_VARIANTS = "0x400:180qslh420v1430:LV180,0x40:72qswlh420v1430:LV72,0x1000:32qswh462v1300:H462"  # a14y: live-view readout
+# (a14x "0x400:64qswh420v1430:S420,0x40:64qswh429v1400:S429,0x1000:72qsw:W72", commit 240bbc2: S420 / S429 black
+#  (CamCore Start Error 0x820a, S-Ele Refresh: the HD readout can't run a shorter line), W72 clean)
 # (a14w "0x400:64qsw:W64,0x40:72qsw:W72,0x1000:64qs:F455", commit b97e4fe: W64 and W72 clean, 15:9 keeps the width)
 # (a14v "0x400:64qs:F455,0x40:100qsh420v1430:F420,0x1000:204qsh390v1540:F390", commit aa68fc4: F455 clean but 3:2
 #  crop cut the width to 0.891; F420 / F390 AIF5 busy)
@@ -136,7 +138,7 @@ def main():
     ap.add_argument("--hd60", action="store_true",
                     help="HD 60p test build (a13t: +128 at stock pace / full at pace 860 / full at pace 800); never the final pack")
     ap.add_argument("--hd120", action="store_true",
-                    help="HD 120p test build (a14x: +64 rows at 420x1430 / 429x1400 (shorter sensor line, same rows as the clean W64), W72 keeper; CalcRC 15:9); never the final pack")
+                    help="HD 120p test build (a14y: live-view readout (sensor column 5 copy in column 19) at 420x1430 +180 (3:2 byte) / +72 (15:9 byte), HD readout at 462x1300 +32 (15:9 byte)); never the final pack")
     a = ap.parse_args()
     assert sum((a.dev, a.rowtest, a.hd60, a.hd120)) <= 1
     subprocess.run([sys.executable, str(CUSTOM_ROOT / "tools" / "opengate" / "gen_og_fhd.py"), "--check"],

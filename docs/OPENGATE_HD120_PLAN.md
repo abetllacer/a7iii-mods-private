@@ -361,3 +361,13 @@ Risks: (1) column 5 has 94 overhead lines vs HD's 81, so ~13 non-picture lines m
 then shift); (2) black level / OB rows may differ (tint or level shift); (3) unknown code may read mode 20's window
 registers (`0x0724/0x0728/0x072a`, zero in column 5); (4) the FE pace limit (model 2) is not ruled out: LV +73 passes
 it, LV +181 does not (1410 × 455 > 600,600). Failure mode so far has always been a black live view, cleared by OFF.
+
+### 3i-built. a14y built (2026-12-23, `experimental/opengate_hd120f`, not camera-tested)
+
+Generator spec `l` (`gen_og_fhd.py`, `plan_hd120(lv=True)`): column 19 := column 5 (count 658 / 604), column word of
+mode 20 17 → 19 (new 4-byte segment; the register list is inside upstream's two reglist segments), the R726 stripe set,
+timing 420 × 1430 with the S420 writes. Variants `180qslh420v1430` (3:2 byte), `72qswlh420v1430` (15:9),
+`32qswh462v1300` (HD readout, 15:9). Sony's copy routine `0x637B280C` also copies the same column of a second,
+boot-built list (`0x641FECD0`) when the sensor object's `+0x244` flag is set; a14y logs its first row (`lst2=`) and
+never writes it. The re-init check `0x637B39E0` compares the old and new modes' column words, so moving between HD
+60p (column 17) and 120p (column 19) makes Sony reprogram the sensor fully.

@@ -183,13 +183,13 @@
 #error "OG_HD60 needs OG_ROWTEST"
 #endif
 #ifndef OG_HD120
-#define OG_HD120 0     /* a14x: HD 120p test build (build_opengate_7m3.py --hd120, implies OG_ROWTEST) */
+#define OG_HD120 0     /* a14y: HD 120p test build (build_opengate_7m3.py --hd120, implies OG_ROWTEST) */
 #endif
 #if OG_HD120 && (!OG_ROWTEST || OG_HD60)
 #error "OG_HD120 needs OG_ROWTEST and excludes OG_HD60"
 #endif
 #if OG_HD120
-#include "og_avcam_sites_hd120.h"     /* HD 120p test, R726 stripe set, CalcRC 15:9: +64 at 420x1430 / 429x1400, +72 Sony */
+#include "og_avcam_sites_hd120.h"     /* HD 120p test, R726 stripe set: live-view readout +180 / +72 at 420x1430, HD +32 at 462x1300 */
 #elif OG_HD60
 #include "og_avcam_sites_hd60.h"      /* HD 60p test: +128 stock pace / full pace 860 / full pace 800 (--variants) */
 #elif OG_ROWTEST
@@ -203,7 +203,7 @@
 #define OG_DEV_MENU 0
 #endif
 #if OG_HD120
-#define OG_A7MODS_BUILD "a7mods-a14x"
+#define OG_A7MODS_BUILD "a7mods-a14y"
 #elif OG_HD60
 #define OG_A7MODS_BUILD "a7mods-a13t"
 #elif OG_ROWTEST
@@ -1366,6 +1366,16 @@ static int og_apply(int m, uintptr_t mpr_base, int mpr_ident) {
             else lb_str(&l, "map_err");
             pg_drop(&g);
         }
+        /* a14y: Sony's second sensor list (GOT 0x647538B4 + 0xBCC -> 0x641FECD0, boot-built, same row layout: pointer +
+         * 20 column bytes, stride 0x18). 0x637B280C copies column [0x63E20220 + 8n] of it too when the sensor object's
+         * +0x244 flag is set; the live-view variants never write it. First row, read only: pointer and columns 5, 17,
+         * 19 (column 19 differing from column 5 here would mean the flag path feeds the sensor column-19 zeros). */
+        t = pg_at(&g, 0x041FECD0u);
+        lb_str(&l, " lst2=");
+        if (t) { lb_hex(&l, ld_w(t, 4)); lb_ch(&l, ','); lb_dec(&l, t[4 + 5]); lb_ch(&l, ','); lb_dec(&l, t[4 + 17]);
+                 lb_ch(&l, ','); lb_dec(&l, t[4 + 19]); lb_ch(&l, ','); lb_hex(&l, ld_w(t + 0x18, 4)); }
+        else lb_str(&l, "map_err");
+        pg_drop(&g);
 #else
         const volatile uint8_t *r19 = pg_at(&g, OG_T14_ROW19_PA);
         lb_str(&l, " fhd row19=");
@@ -1994,7 +2004,7 @@ static int og_rec_setting(uint32_t *fmt, uint32_t *fps) {
     if (*fps == 2u && *fmt == 1u) return 4;       /* a13u: XAVC S HD 30p (drive 0x05, the same tables as 60p) */
 #endif
 #if OG_HD120
-    if (*fps == 4u && *fmt == 1u) return 5;       /* a14t-x: XAVC S HD 120p (drive 0x46; HD 120p test build only) */
+    if (*fps == 4u && *fmt == 1u) return 5;       /* a14t-y: XAVC S HD 120p (drive 0x46; HD 120p test build only) */
 #endif
     return *fps != 3u ? 0 : *fmt == 6u ? 1 : *fmt == 1u ? 2 : 0;
 }

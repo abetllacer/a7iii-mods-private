@@ -24,6 +24,8 @@ With --hudfix: the Cinema HUD red-frame clean-up test pack into experimental/hud
 With --hudblink: the same with the blink fix too, into experimental/hud_blink/ (hud_redframe protected).
 With --hd120e: the HD 120p test pack 5 (a14x) into experimental/opengate_hd120e/ = experimental/hud_redframe (a14w +
 the camera-verified Cinema HUD red-frame clean-up) with OpenGate7M3.mod a14w -> a14x (every earlier pack protected).
+With --hd120f: the HD 120p test pack 6 (a14y, live-view readout) into experimental/opengate_hd120f/ =
+experimental/hud_redframe with OpenGate7M3.mod a14w -> a14y (every earlier pack protected).
 With --final: the same bytes as the new final build 2026-12-23 into experimental/final_update_v3/ (all packs protected).
 (Earlier packs built by this script: a12r row test at commit d1a435f, a12s bisect at commit 6ff87c6, a12t margin
 test at commit 991028d.)
@@ -200,6 +202,26 @@ if "--hd120e" in sys.argv[1:]:
             " No 3:2 file tag. 4K 24p = R726.",
             "Question: does a shorter line fail by itself (sensor timing class: next route = the live-view sensor"
             " family) or only with more rows (front-end pace: W72 is about the 120p ceiling)?"]
+if "--hd120f" in sys.argv[1:]:
+    # a14y HD 120p test pack 6: 120p on Sony's live-view sensor readout (column 5 copy) at 420 x 1430
+    OUT = ROOT / "experimental" / "opengate_hd120f"
+    VERSION = "opengate-hd120-a14y"
+    BASE = ROOT / "experimental" / "hud_redframe"
+    BASE_TAR_SHA = "524ea5ca7373170d3fa5e074ad3bdb13fdb3f57bca9dcb9d4c6befc376b0ff2d"
+    NEW = ROOT / "src" / "opengate_7m3" / "build_hd120" / NAME
+    NEW_SHA = "d95a928bfc7707812e3c799e0f647f2bbbd89adcc8c9be761273548247924b14"  # a7mods-a14y HD 120p test
+    SHIPPED_SHA = "7004a53785fa0560e9702711ccc468b87d8d855786dd26fd03cf3e55495f42d2"  # a14w in hud_redframe
+    KEEP = KEEP + ["opengate_hdfront", "opengate_hd60", "opengate_hd", "final_update_v3", "opengate_hd120",
+                   "opengate_hd120b", "opengate_hd120c", "opengate_hd120d", "hud_redframe", "hud_blink",
+                   "opengate_hd120e"]
+    INFO = ["Open Gate HD 120p test pack 6 (a14y) = experimental/hud_redframe (a14w + Cinema HUD red-frame clean-up,"
+            " camera-verified) with OpenGate7M3.mod a14w -> a14y. NOT camera-tested.",
+            "Menu: Open Gate 3:2 -> HD120 Test LV +180 rows | LV +72 rows | 462 +32 rows. XAVC S HD 120p at ON (6K OFF,"
+            " Face Track 120p OFF). LV = Sony's live-view sensor readout (column 5 copy in the free column 19, mode 20"
+            " column word 17 -> 19) at 420 x 1430: +180 (~98% of 3:2, CalcRC 3:2 byte) / +72 (W72's rows, 15:9 byte)."
+            " 462 +32 = HD readout on a longer line (timing-write check). No 3:2 file tag. 4K 24p = R726.",
+            "a14x (opengate_hd120e): the HD readout can't run a shorter line (CamCore Start Error 0x820a); W72 is"
+            " the 120p keeper (in hud_redframe)."]
 if "--final" in sys.argv[1:]:
     # Final pack 2026-12-23 (v3): the a13u test pack's exact bytes (owner: "i tested it and its all working"),
     # written as the new final build; every earlier pack is protected.

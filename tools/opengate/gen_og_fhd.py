@@ -101,6 +101,12 @@ RT10_F20 = 146.0                                 # ROM 0x63E20398 + 0x20 * 20 + 
 REGLIST ={0x0012: 0x646F04D0, 0x002C: 0x646F0650, 0x002E: 0x646F0668,
            0x0728: 0x646F13B8, 0x0729: 0x646F13D0, 0x072A: 0x646F13E8, 0x072B: 0x646F1400, 0x0717: None}
 COL = 17
+# a14y live-view readout (plan doc 3i): register list rows (pointer + 20 column bytes) from 0x646F0320 to the zero
+# pointer; driver mode n reads column u32 [COLTAB + 8n] (0x637B280C copies that column into the sensor shadow). Mode 16
+# (drive 0x44, 3:2 full-height live view) = column 5, mode 7 (live view 420 x 1430) = column 7, mode 20 (HD 120p) =
+# column 17; column 19 is used by no mode and is all zero. Column 5 receiver lines = 2 x count(0x0024/25) + 94.
+REGLIST_BASE, REGLIST_ROW, COLTAB, LV_COL, FREE_COL = 0x646F0320, 24, 0x63E20220, 5, 19
+LV_OVERHEAD = 94
 REG_SPECIAL = {0xFC0AD314, 0xFC0A7018, 0xFC0A1D14, 0xFC0A1520}
 
 
@@ -352,7 +358,15 @@ def plan_fhd(fw, units, x, keep_d14=False, test=False, vpad=0, fe_mode="r726", p
     return p
 
 
-def plan_hd120(fw, units, x, timing=None, stripe_full=False):
+def reglist_rows(fw):
+    rows, va = [], REGLIST_BASE
+    while fw.u32(va):
+        rows.append((fw.u16(fw.u32(va) - 2), va))
+        va += REGLIST_ROW
+    return rows
+
+
+def plan_hd120(fw, units, x, timing=None, stripe_full=False, lv=False):
     """HD 120p test variant (a14t): +x rows on drive 0x46 with the a13u recipe (FE fields before the vertical scaler,
     D14 origin kept at stock), on the 120p front-end stripes (records 6 + 1) and the 120p DFE lists; no transfer list, no
     ports. timing = (H, V) for timing row 20 (exact 119.88 Hz frame, H2 = H, V2 = V: Sony's 120p row has pair 2 =
@@ -366,8 +380,10 @@ def plan_hd120(fw, units, x, timing=None, stripe_full=False):
     assert [fw.u32(ROWDRV + 4 * r) for r in (18, 19, 20)] == [0x05, 0x07, 0x46], "row -> drive table"
     assert [fw.u32(ROM20 + 4 * i) for i in range(6)] == [455, 1320, 0, 455, 1320, 0]
     h, v = timing or (455, 1320)
-    if h * v != 455 * 1320 or v % 2 or not 385 <= h <= 455:
-        raise SystemExit(f"FAIL: 120p timing {h} x {v}: not an exact 119.88 Hz frame with even V and H 385..455")
+    if h * v != 455 * 1320 or v % 2 or not 385 <= h <= 462:
+        raise SystemExit(f"FAIL: 120p timing {h} x {v}: not an exact 119.88 Hz frame with even V and H 385..462")
+    if lv and (h, v) != (420, 1430):
+        raise SystemExit("FAIL: the live-view readout runs at Sony's live-view 120p timing 420 x 1430 only (mode 7)")
     blank = v - (RCV_HD + x)
     if blank < BLANK_MIN + 1:
         raise SystemExit(f"FAIL: 120p +{x} rows at V {v}: {blank} blank lines (Sony's smallest is {BLANK_MIN})")
@@ -483,6 +499,38 @@ def plan_hd120(fw, units, x, timing=None, stripe_full=False):
             p.words[base + 0x10] = [659, v // 2 - 1, 2, 2, NTSC, f"fhd_timing_{nm}_20 vm1"]
             p.words[base + 0x18] = [660 | 660 << 16, (v // 2) | (v // 2) << 16, 4, 2, NTSC, f"fhd_timing_{nm}_20 vpair"]
 
+    aspect = 16 / 9 * 1146 / (1146 + x)
+    if lv:
+        # --- a14y: drive 0x46 on the live-view readout. Column 19 (free) := column 5 with the window count cut so the
+        # sensor sends rcv + 1 lines (2 x count + 94 is even, 1229 + x odd: one spare line after the receiver's last,
+        # never one short); mode 20's column word 17 -> 19. Column 17 (HD 24p / 30p / 60p) is not touched.
+        rows = reglist_rows(fw)
+        assert len(rows) == 229 and len({r for r, _ in rows}) == 229, len(rows)
+        modes_cols = [fw.u32(COLTAB + 8 * n) for n in range(47)]
+        assert modes_cols[16] == LV_COL and modes_cols[7] == 7 and modes_cols[20] == COL, modes_cols
+        assert FREE_COL not in modes_cols and all(fw.u32(COLTAB + 8 * n + 4) == 0 for n in range(47))
+        assert all(fw.u8(va + 4 + FREE_COL) == 0 for _, va in rows), "column 19 not free"
+        byreg = {r: va for r, va in rows}
+        c5 = lambda r: fw.u8(byreg[r] + 4 + LV_COL)
+        assert (c5(0x0001), c5(0x0022), c5(0x0023), c5(0x0024) | c5(0x0025) << 8) == (4, 65, 0, 672)
+        diff7 = sorted(r for r, va in rows if fw.u8(va + 4 + LV_COL) != fw.u8(va + 4 + 7))
+        assert diff7 == [0x0001, 0x0005, 0x000B, 0x0022, 0x0024, 0x0025], [hex(r) for r in diff7]
+        count = (RCV_HD + x - LV_OVERHEAD + 1) // 2
+        assert 2 * count + LV_OVERHEAD == RCV_HD + x + 1 and count < 672, count
+        want = {r: fw.u8(va + 4 + LV_COL) for r, va in rows}
+        want[0x0024], want[0x0025] = count & 0xFF, count >> 8
+        for r, val in want.items():
+            if val:
+                p.set_byte(byreg[r] + 4 + FREE_COL, val, "fhd_lv_reglist", 1)
+        p.words[COLTAB + 8 * 20] = [COL, FREE_COL, 4, 1, 0, "fhd_lv_coltab20"]
+        fe_lines = 1146 + x
+        p.notes.append(f"HD 120p LIVE-VIEW readout rows +{x} ({aspect:.3f}:1) R726 stripe set timing {h}x{v} blank "
+                       f"{blank}; sensor column 19 = column 5 (mode 4, 1/3 x 1/3) count 672->{count} (sends "
+                       f"{2 * count + LV_OVERHEAD} lines, receiver {RCV_HD + x}); mode 20 column 17->19; FE "
+                       f"{fe_lines} lines ~{fe_lines / 1352 * 100:.0f}% of 3:2; FE stripes step 4096->{step_new}")
+        p.hd60, p.hd120, p.timing, p.lv = False, True, (h, v), True
+        return p
+
     # --- sensor register list, column 17 (shared with HD 24p / 30p / 60p): the a13u window rule
     def col(reg):
         return REGLIST[reg] + 4 + COL
@@ -498,7 +546,6 @@ def plan_hd120(fw, units, x, timing=None, stripe_full=False):
     for r, val in want.items():
         if val != stock[r]:
             p.set_byte(col(r), val, "fhd_reglist", 1)
-    aspect = 16 / 9 * 1146 / (1146 + x)
     p.notes.append(f"HD 120p rows +{x} ({aspect:.3f}:1) {'R726 stripe set' if stripe_full else 'rec12 rule'} "
                    f"timing {h}x{v} blank {blank} readout end "
                    f"{(RCV_HD + x) * h}/{READOUT_END}; sensor window A {a0}->{a1} "
@@ -535,7 +582,7 @@ def build(fw, units, segs, variants):
     for bit, spec, label in variants:
         assert bit in (0x40, 0x400, 0x1000) and not bit & all_bits, hex(bit)   # v27 frees bits 6, 10, 12 only
         all_bits |= bit
-        m120 = re.fullmatch(r"(\d+)q(s?)(w?)(?:h(\d+)v(\d+))?", spec)
+        m120 = re.fullmatch(r"(\d+)q(s?)(w?)(l?)(?:h(\d+)v(\d+))?", spec)
         rc159 = False
         if spec == "tbb":
             assert test
@@ -543,8 +590,8 @@ def build(fw, units, segs, variants):
         elif m120:                                         # a14t: HD 120p test variant (test builds only)
             assert test
             pv = plan_hd120(fw, base_units, int(m120.group(1)),
-                            (int(m120.group(4)), int(m120.group(5))) if m120.group(4) else None,
-                            stripe_full=bool(m120.group(2)))
+                            (int(m120.group(5)), int(m120.group(6))) if m120.group(5) else None,
+                            stripe_full=bool(m120.group(2)), lv=bool(m120.group(4)))
             rc159 = bool(m120.group(3))                    # "w" = the CalcRC 15:9 byte instead of 3:2
             if rc159:
                 pv.notes[0] = "CalcRC 15:9; " + pv.notes[0]
@@ -591,6 +638,8 @@ def build(fw, units, segs, variants):
             if khd is not None and name != "trs":
                 blocks.append((khd, 8 * len(fw.entries(khd)), f"fhd_dfe_{name}", 0))
         blocks.append((ROM20, 0x14, "fhd_timing_rom20", NTSC))
+        if any(getattr(v, "lv", False) for v in variants_plans):   # a14y: mode 20's column word (the column table
+            blocks.append((COLTAB + 8 * 20, 4, "fhd_lv_coltab20", 0))   # is in no upstream segment; the register list is)
         blocks.append((T14_20 + 0x08, 8, "fhd_timing_rt20 pair 1 (boot-built)", NTSC, struct.pack("<II", 455, 1320)))
         blocks.append((T14_20 + 0x68, 8, "fhd_timing_rt20 pair 2 (boot-built)", NTSC, struct.pack("<II", 455, 1320)))
         blocks.append((RT10_20 + 0x12, 2, "fhd_timing_rt10_20 (boot-built)", NTSC, struct.pack("<H", 923)))
