@@ -182,3 +182,28 @@ Safety design:
 - No scan while recording.
 - At most 12 writes per group per ON. Groups that change on 3 passes in a row are muted.
 - The files are 16 × ~15 kB in `/tmp_bt/mods/`.
+
+## Camera test c (2026-12-23 20:03)
+
+Logs: `experimental/expo_info/camera_logs/20261223_200310/` (git-ignored).
+
+- **All 18 parts match** (`hud_exp_fp 0007fffe`). The layout check passed (`hud_sc_walk 00010010`). The movie model is
+  `@M0C7` and the still model is `@M00F`. The scan wrote 18 passes into 4 files (46 kB) and freed every list.
+- **White balance works.** The owner saw the labels on the strip. Scrolling the WB menu logged raw codes 0x0b 0x0c
+  0x0d 1 2 4 3 9 8 5 6 7 0x12 0x0e. That is Custom 1–3, then Auto, Daylight, Shade, Cloudy, Incandescent, Fluor.
+  −1/0/+1/+2, Underwater, C.Temp., so Sony's value order is the menu order and the labels are right. Flash (0x0a)
+  never appears in movie mode. C.Temp. 5700 K → 4500 K logged as 0x39 → 0x2d.
+- **Picture profile = `"model/CAMERA"` group 0x4a, id 0x275.** It logged 0x0a → 0 → 8 → 0x0a during the owner's
+  PP steps (PP10 → Off → PP8 → PP10). Group 0x49 holds the profile's settings as pairs, and they change with it.
+  `"@M00B"` 0x48 id 0x1f5 (Sony's `getIsoMin`) went 0x14 → 0x0b → 0x14: the ISO floor is 800 with the profile and
+  100 at Off.
+- **Frame rate / record setting: not found.** No movie-model group changed except 0x0a ids 0x200/0x207, once, at
+  ~290 s. Id 0x200 is read near `ViewMovieExpModeToInstance` (movie exposure mode), and focus distance (`"@M00B"`
+  0x04 id 0x10a) changed at the same time.
+- **Why the scan was slow.** In movie standby Sony redraws the screen only about 1.7 times a second (16–19 strips per
+  10 s), so a full pass took ~22 s, not 4 s. Changes made 15 s apart landed on passes in a row, so the WB groups were
+  muted.
+- **Battery:** no power-model value changed.
+- **Sony's record-quality, frame-rate and battery icons** (`ACT_IconMovieRecQuality`, `ACT_IconFrameRate`,
+  `ACT_IconBattery`) don't call `getModelInfo` themselves. They update through the widget cache framework, so the
+  offline route to their values is long.
