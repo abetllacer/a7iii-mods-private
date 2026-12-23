@@ -209,7 +209,7 @@
 #elif OG_ROWTEST
 #define OG_A7MODS_BUILD "a7mods-a12u"
 #else
-#define OG_A7MODS_BUILD "a7mods-a15b"
+#define OG_A7MODS_BUILD "a7mods-a15c"
 #endif
 /* a14z: the public header also holds the HD 120p table (mode FHD2, bit 0x400 = a14y's camera-verified "LV +180":
  * Sony's live-view sensor readout at 420 x 1430, +180 rows, 3:2). XAVC S HD 120p at ON picks it. */
@@ -865,6 +865,13 @@ static const struct { uint32_t pa; uint8_t len; uint8_t stock[4]; } OG_F120[5] =
     {0x03934f0au, 4, {0x42, 0xeb, 0x0c, 0x02}},
     {0x03934f38u, 2, {0x00, 0x23, 0x00, 0x00}},
 };
+/* a15c (owner 2026-12-23: "we gotta patch the face tracking in opengate 120p"): Face Track 120p may stay ON in the
+ * public build. The lockout was a precaution of the first port (2026-12-20); the two mods share no byte (og_footprints:
+ * Face Track 120p's 5 av-cam code sites and its im.elf patches are neither written nor checked by Open Gate, and Face
+ * Track never touches Open Gate's units). Its five sites are still read and logged; a map error still refuses. */
+#ifndef OG_F120_OK
+#define OG_F120_OK OG_AUTO
+#endif
 static int og_lockouts(long fd, int probe, uint32_t *maps, int want6k) {
     lbuf_t l;
     l.n = 0;
@@ -908,7 +915,8 @@ static int og_lockouts(long fd, int probe, uint32_t *maps, int want6k) {
 #endif
         rc = -1;
     }
-    else if (f120) { lb_str(&l, pre); lb_str(&l, "refused_face120p_on (turn Face Track 120p OFF first)"); rc = -1; }
+    else if (f120 == 2) { lb_str(&l, pre); lb_str(&l, "refused_face120p_unreadable"); rc = -1; }
+    else if (f120 && !OG_F120_OK) { lb_str(&l, pre); lb_str(&l, "refused_face120p_on (turn Face Track 120p OFF first)"); rc = -1; }
     else if (g3c != 0) { lb_str(&l, pre); lb_str(&l, "refused_g3c"); rc = -1; }
     if (rc && !probe) lb_str(&l, " nothing_written");
     lb_flush(&l);
@@ -2655,8 +2663,11 @@ static int og_auto(void) {
     int mode = og_pick_format();
     int w6 = mode == OG_MODE_R726 && s == 2;
     int ok = og_is_fhd(mode) ? og_fhd_ok(mode, s) : s == 1 || (s == 2 && w6);
-    if (ST->applied && ST->applied == mode && ST->via6k == (uint8_t)w6 && ok && was &&
-        ((was >> 16) & 0xffu) == ((sig >> 16) & 0xffu)) {
+    /* a15c: with Face Track 120p allowed, only the 6K state and a Face Track map error change the tables' checks */
+    uint32_t lkm = OG_F120_OK ? 0x3u : 0xffu;
+    uint32_t lkw = ((was >> 16) & lkm) | (OG_F120_OK && ((was >> 18) & 3u) == 2u ? 0x100u : 0u);
+    uint32_t lks = ((sig >> 16) & lkm) | (OG_F120_OK && ((sig >> 18) & 3u) == 2u ? 0x100u : 0u);
+    if (ST->applied && ST->applied == mode && ST->via6k == (uint8_t)w6 && ok && was && lkw == lks) {
         ST->s4k24 = og_read_s4k24();                /* e.g. HD 24p -> 60p: the same FHD tables */
         lb_str(&l, " st=same_tables (nothing to rewrite)");
         lb_flush(&l);
@@ -2904,7 +2915,9 @@ static void og_run_body(int on, int reason) {
 #elif !OG_ROWTEST
 #if OG_PUB120
         else if (mode == OG_MODE_FHD2)
-            log1(" NEXT: movie mode in XAVC S HD 120p only (6K and Face Track 120p OFF). After a Record Setting "
+            log1(OG_F120_OK ? " NEXT: movie mode in XAVC S HD 120p only (6K OFF; Face Track 120p may be ON). After a Record "
+                 "Setting change, press Playback once: Open Gate switches to the matching mode"
+                 : " NEXT: movie mode in XAVC S HD 120p only (6K and Face Track 120p OFF). After a Record Setting "
                  "change, press Playback once: Open Gate switches to the matching mode", "");
 #endif
         else if (og_is_fhd(mode))

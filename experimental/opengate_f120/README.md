@@ -1,0 +1,64 @@
+# Face Track 120p + Open Gate — TEST pack (Open Gate a15c)
+
+**NOT camera-tested.** RAM-only, like every pack. A battery pull puts the camera back to stock.
+
+| File | SHA-256 |
+|---|---|
+| `MLV2.TAR` (409,600 B) | `03abe2cbae3dd8e9b42f07ebbee8a16cd2c7261ccb65d3e59472d71e2d5a956b` |
+| `libJit.so` (17,116 B) | `97950f59e0c17d021b99cce8b795a115cf3bf855b044dfad254ad3963def292e` |
+
+Built by `tools/cinema/build_ogrowtest_pack.py --f120test` from `experimental/final_update_v4/` (the final pack you
+verified on 2026-12-23, left unchanged). **One change:** Open Gate a15b → **a15c** (`636dce7f…`).
+
+## What changed
+- Before: with **Face Track 120p ON**, Open Gate refused to turn on in every mode (`refused_face120p_on`).
+- Now: Face Track 120p may stay ON, in every Open Gate mode, HD 120p included.
+- Why that was a refusal: a precaution from the first Open Gate port (2026-12-20). The two mods share no memory byte:
+  Face Track changes 5 code spots in the camera's real-time core plus menu tables in Linux, and Open Gate changes
+  the sensor / front-end tables. Neither writes or checks the other's bytes (overlap tool `og_footprints.py`).
+- Open Gate still reads Face Track's 5 spots and logs `f120=on`. If they can't be read, it still refuses.
+- Turning Face Track OFF or ON while Open Gate is ON rewrites nothing (`same_tables` in the log).
+- Everything else is exactly v4.
+
+## What we don't know yet (that's what the test is for)
+- Whether face detection finds faces in the taller 120p Open Gate picture.
+- Whether the face box (and the focus) sits **on the face** everywhere in the frame, especially near the top and
+  bottom, which are the parts Open Gate adds.
+- Whether 120p still records smoothly with the face detector running on the bigger picture.
+
+## Camera steps (about 5 minutes, NTSC)
+1. **Full Cold Reset** (battery out, wait, battery in), because v4 is still loaded.
+2. Load this pack:
+   ```bash
+   cd ~/Movies/Sony-A7III-10bit-Research/mods_menu_custom_opengate/experimental/opengate_f120
+   ```
+   ```bash
+   sudo ../../../mods_menu_custom/.venv/bin/python run_a7m3_ram_test.py --run --pmca-dir ~/Movies/Sony-A7III-10bit-Research/mods_menu_custom
+   ```
+   The bundle line must show `MLV2.TAR: 409600 B  sha256=03abe2cb…`.
+3. Unplug USB. **Press MENU once, then close it.**
+4. MENU → focus settings: **Face/Eye Prty in AF ON** (and the Focus Area you normally use for face tracking).
+5. Press **Playback** → MENU → Record Setting **XAVC S HD 60p** → MODS → **Face Track 120p ON** → MODS →
+   **Open Gate 3:2 ON** → close the menu → leave Playback. Quick look: 60p Open Gate, face box on a face.
+6. Press **Playback** → MENU → Record Setting **XAVC S HD 120p** → close the menu, wait 2 s → leave Playback.
+   (Starting at 60p and switching to 120p is also how Face Track 120p likes to start.)
+7. Check the live view:
+   - clean 3:2 picture, no half-screen glitch;
+   - a face box appears on a face;
+   - frame the face near the **top**, the **middle** and the **bottom** of the picture: the box should stay on the
+     face each time, and focus should follow it.
+8. Record **10 s** while the face moves around the frame (clip 1).
+9. Reference: **Playback** → MODS → **Open Gate OFF** → leave Playback → record **5 s** of the same, stock 120p with
+   Face Track (clip 2).
+10. Plug USB and fetch the logs:
+    ```bash
+    sudo ../../../mods_menu_custom/.venv/bin/python run_a7m3_ram_test.py --fetch-logs --pmca-dir ~/Movies/Sony-A7III-10bit-Research/mods_menu_custom
+    ```
+    Then mount the card so the clips can be checked.
+
+**If something goes wrong:** a glitchy or frozen live view → press Playback once, then fetch the logs. If the camera
+hangs or restarts → battery out and in (back to stock), then tell me what you were doing.
+
+## Tell me
+- Did the face box show in 120p Open Gate? Did it stay on the face at the top, middle and bottom?
+- Was the live view clean, and did the clip look smooth?

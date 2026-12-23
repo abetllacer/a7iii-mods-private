@@ -407,8 +407,20 @@ class TestOpenGateA7Mods(unittest.TestCase):
     def test_lockout_6k(self):
         self._refused("st=refused_6k_on", poke=[(SIXK_PA, b"\x00\xbf\x00\xbf")])
 
-    def test_lockout_face120p(self):
-        self._refused("st=refused_face120p_on", poke=F120)
+    def test_face120p_on_is_allowed(self):
+        """a15c: Face Track 120p ON no longer refuses (no shared byte); its sites are read, logged, never written."""
+        img = up.stock_image()
+        for pa, b in F120:
+            img[pa - PA0:pa - PA0 + len(b)] = b
+        vm = Cam(img)
+        log = vm.run(vm.m["on"], cfg("R726"))
+        self.assertIn(" lockout sixk=stock f120=on g3c=00", log)
+        self.assertIn(" st=ok", log)
+        self.assertNotIn("refused", log)
+        want = expected("R726")
+        for pa, b in F120:
+            want[pa - PA0:pa - PA0 + len(b)] = b
+        self.assertTrue(img == want)
 
     def test_lockout_g3c(self):
         self._refused("st=refused_g3c", poke=[(G3C_PA, b"\x01")])
@@ -1367,7 +1379,7 @@ class TestOpenGateFHD(unittest.TestCase):
                 vm = Cam(img, fmt=1, fps=fps)
                 log = vm.run(vm.m["on"], (0, 0, 0, 0))
                 self.assertIn("OG_ON rsn=1 mode=FHD ", log)
-                self.assertIn(" build=a7mods-a15b", log)
+                self.assertIn(" build=a7mods-a15c", log)
                 self.assertIn(f" setting={name}", log)
                 self.assertNotIn("via=6k", log)
                 self.assertNotIn("path=hd24_via_6k", log)
@@ -1768,7 +1780,7 @@ class TestOpenGateFHD120(unittest.TestCase):
         vm = Cam(img, fmt=1, fps=4)
         log = vm.run(vm.m["on"], (0, 0, 0, 0))
         self.assertIn("OG_ON rsn=1 mode=FHD120 ", log)
-        self.assertIn(" build=a7mods-a15b", log)
+        self.assertIn(" build=a7mods-a15c", log)
         self.assertIn(" setting=hd120", log)
         self.assertIn(" row20 t14=46,0,455,1320,455,1320 rt10=923,1,24 rt18=3236,00000293,02940294,2135467 rt40=3236,"
                       "00000293,02940294,2135467", log)
@@ -1841,7 +1853,7 @@ class TestOpenGateFHD120(unittest.TestCase):
         self.assertTrue(img == expected_fhd2(dsq=True))
 
     def test_hd120_lockouts(self):
-        for poke, want in ((F120, "st=refused_face120p_on"), (None, "st=refused_6k_on")):
+        for poke, want in ((F120, " final_rb=ok"), (None, "st=refused_6k_on")):
             with self.subTest(want=want):
                 img = six_on(up.stock_image()) if poke is None else up.stock_image()
                 for pa, b in poke or []:
@@ -1851,7 +1863,11 @@ class TestOpenGateFHD120(unittest.TestCase):
                 log = vm.run(vm.m["on"], (0, 0, 0, 0))
                 self.assertIn(" mode=FHD120 ", log)
                 self.assertIn(want, log)
-                self.assertEqual(bytes(img), snap)
+                if poke is None:
+                    self.assertEqual(bytes(img), snap)
+                else:                                        # a15c: Face Track 120p ON, FHD120 applied
+                    self.assertIn(" f120=on ", log)
+                    self.assertTrue(img == f120_on(expected_fhd2(dsq=True)))
 
     def test_boot_built_row20_mismatch_refuses_every_mode(self):
         """Row 20 values are boot-built: a value other than the camera's refuses every mode, nothing written."""
@@ -1972,7 +1988,9 @@ class TestOpenGateAuto(unittest.TestCase):
         self.assertIn(" final_rb=ok", log)
         self.assertTrue(img == expected_fhd(dsq=True))
 
-    def test_face_track_lockout_idles_then_applies_when_off(self):
+    def test_face_track_120p_on_switches_and_toggles_write_nothing(self):
+        """a15c: Face Track 120p ON with Open Gate: 60p -> 120p switches to FHD120 with Face Track's bytes untouched;
+        turning Face Track OFF or ON later is the same tables (nothing rewritten)."""
         img = up.stock_image()
         vm = HookCam(img, fmt=1, fps=0, stills=False, pb=1)
         self.assertIn(" mode=FHD ", vm.run(vm.m["on"], (0, 0, 0, 0)))
@@ -1980,16 +1998,21 @@ class TestOpenGateAuto(unittest.TestCase):
         vm.fps = 4
         log = self.entry(vm)
         self.assertIn("f120=1", log)
-        self.assertIn(" restore mode=FHD", log)
-        self.assertIn("st=refused_face120p_on", log)
-        self.assertIn("OG_AUTO st=idle", log)
-        self.assertTrue(img == f120_on(up.stock_image()))
-        for pa, b in F120:                                   # Face Track 120p OFF again
+        self.assertIn("held=FHD switch->FHD120", log)
+        self.assertIn(" lockout sixk=stock f120=on", log)
+        self.assertIn(" final_rb=ok", log)
+        self.assertNotIn("refused", log)
+        self.assertTrue(img == f120_on(expected_fhd2(dsq=True)))
+        for pa, b in F120:                                   # Face Track 120p OFF
             img[pa - PA0:pa - PA0 + len(b)] = up.stock_image()[pa - PA0:pa - PA0 + len(b)]
         log = self.entry(vm)
         self.assertIn("f120=0", log)
-        self.assertIn("held=0 switch->FHD120", log)
+        self.assertIn("st=same_tables", log)
         self.assertTrue(img == expected_fhd2(dsq=True))
+        f120_on(img)                                         # and ON again
+        log = self.entry(vm)
+        self.assertIn("st=same_tables", log)
+        self.assertTrue(img == f120_on(expected_fhd2(dsq=True)))
 
     def test_failed_switch_stops_switching(self):
         img = up.stock_image()

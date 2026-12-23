@@ -458,3 +458,16 @@ at the next Playback `OG_FIX playback_check=2 ... repair stored=0 dsq=written(ce
 2eda7b20: `hud_og 01620c60` (stock) → `05080540` (FHD) → `hud_area 3` (Top) → `06080524` (FHD120) → `hud_area 2`
 (Centred): guides and grid follow HD Open Gate. Not in this log: 4K 24p, 6K path, Pro 422, power-on repairs,
 unsupported setting.
+
+## 3p. a15c: Face Track 120p allowed with Open Gate (2026-12-23, owner: "we gotta patch the face tracking in opengate 120p")
+
+The `refused_face120p_on` lockout came from the first port (fff7ad7, 2026-12-20) as a precaution, in every mode. Face
+Track 120p (Face120p.mod 9af3f91d) writes 5 av-cam code sites (GetPrcRequest 0x03B2F67E / 0x03B2F690, byte_1598
+0x03934EEC / 0x03934F0A / 0x03934F38: PRC_ON_FOPD in Sequence_HfrMovie) plus im.elf tables; og_footprints: no byte
+written or checked by both, no shared page. a15c (`636dce7f…`, public build only: `OG_F120_OK = OG_AUTO`, the test
+builds keep refusing): f120=on is logged and allowed, a map error still refuses (`refused_face120p_unreadable`), and
+og_auto's same-tables test ignores Face Track toggles (only the 6K bits and a Face Track map error count). Tests:
+public 113 OK (test_face120p_on_is_allowed, test_hd120_lockouts F120 now applies, test_face_track_120p_on_switches_
+and_toggles_write_nothing), test builds 13/11/10 OK. Unknowns for the camera: detection in the taller picture, face
+box / AF position near the top and bottom (the rows Open Gate adds), 120p smoothness with the detector running.
+Test pack `experimental/opengate_f120` = final_update_v4 (protected) + a15c: MLV2 03abe2cb….

@@ -32,6 +32,9 @@ With --final: the same bytes as the new final build 2026-12-23 into experimental
 With --final4: the final build 2026-12-23b (v4) into experimental/final_update_v4/ = experimental/hud_redframe (final
 v3's mods + the camera-verified Cinema HUD red-frame clean-up) with OpenGate7M3.mod a14w -> a15b (public build: 4K
 24p R726, HD 24p / 30p / 60p FHD, HD 120p FHD120 = a14y's LV +180, switching by itself at Playback entries). Every
+earlier pack protected (built at commit 325092f; its Open Gate a15b no longer rebuilds from this tree).
+With --f120test: the Face Track 120p + Open Gate test pack into experimental/opengate_f120/ = experimental/final_update_v4
+(camera-verified by the owner 2026-12-23) with OpenGate7M3.mod a15b -> a15c (Face Track 120p may stay ON). v4 and every
 earlier pack protected.
 (Earlier packs built by this script: a12r row test at commit d1a435f, a12s bisect at commit 6ff87c6, a12t margin
 test at commit 991028d.)
@@ -228,7 +231,25 @@ if "--hd120f" in sys.argv[1:]:
             " 462 +32 = HD readout on a longer line (timing-write check). No 3:2 file tag. 4K 24p = R726.",
             "a14x (opengate_hd120e): the HD readout can't run a shorter line (CamCore Start Error 0x820a); W72 is"
             " the 120p keeper (in hud_redframe)."]
-if "--final4" in sys.argv[1:]:
+if "--f120test" in sys.argv[1:]:
+    # Owner 2026-12-23: "we gotta patch the face tracking in opengate 120p bro. we need it"
+    OUT = ROOT / "experimental" / "opengate_f120"
+    VERSION = "opengate-f120-test-a15c"
+    BASE = ROOT / "experimental" / "final_update_v4"
+    BASE_TAR_SHA = "70f151954565a4cea4d361b83860a9c349d8d4719ec9fb7da4c40f8e4d7de870"
+    NEW = ROOT / "src" / "opengate_7m3" / "build" / NAME
+    NEW_SHA = "636dce7fe660087a49677b8380f7b1d106340d7132d0549fd8b27eff1a6f3712"  # a7mods-a15c public
+    SHIPPED_SHA = "9ea6da28cada9e54d12bb0da3b207ab7f418304eb06c25adddcc0193905719a0"  # a15b in final_update_v4
+    KEEP = KEEP + ["opengate_hdfront", "opengate_hd60", "opengate_hd", "final_update_v3", "opengate_hd120",
+                   "opengate_hd120b", "opengate_hd120c", "opengate_hd120d", "hud_redframe", "hud_blink",
+                   "opengate_hd120e", "opengate_hd120f", "final_update_v4"]
+    INFO = ["Face Track 120p + Open Gate TEST pack = final build 2026-12-23b (v4, camera-verified by the owner) with"
+            " OpenGate7M3.mod a15b -> a7mods-a15c. NOT camera-tested.",
+            "a15c: Face Track 120p may stay ON with Open Gate (any mode, HD 120p included). The lockout was a precaution"
+            " of the first port; og_footprints: no byte written or checked by both. Face Track's 5 av-cam sites are"
+            " still read and logged (f120=on); a map error still refuses; turning Face Track OFF/ON while Open Gate is"
+            " ON rewrites nothing (same_tables). Everything else is a15b."]
+elif "--final4" in sys.argv[1:]:
     # Final pack 2026-12-23b (v4): Open Gate HD 120p 3:2 (owner: "make new final pack with 120p and red frame fix")
     OUT = ROOT / "experimental" / "final_update_v4"
     VERSION = "final-update-20261223b"
