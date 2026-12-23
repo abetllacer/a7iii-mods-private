@@ -79,3 +79,20 @@ Owner: "its working i think".
 - **Face boxes: owner-verified** ("Yes, boxes on faces"): the box stayed on the face at the top and bottom of the
   frame in 120p Open Gate with LV Desqueeze.
 - Still open: the cause of the repeating Sony memory error above (whether Face Track 120p alone does it too).
+
+## Check 2: does Face Track 120p alone cause the memory error? (no new build, same pack)
+Sony's log is an 8 KB ring (0x031A20E4, "RBUF") that old lines stay in until new ones push them out. Open Gate copies
+it at the first Playback press after it is ON (oldest line first, file overwritten each copy). So: run Face Track
+alone at 120p, then switch to 60p, turn Open Gate ON and press Playback once. The copy still holds the Face
+Track-alone lines, followed by the 60p lines. Face Track does nothing at 60p, so any error pairs in the older part
+come from Face Track alone.
+
+1. If the camera still has this pack (MODS tab, Open Gate build a15c), carry on; otherwise load it as above.
+2. **Playback** → MODS → **Open Gate OFF** → MENU → Record Setting **HD 60p** → MODS → **Face Track 120p ON** →
+   MENU → Record Setting **HD 120p** → close the menu → leave Playback.
+3. Normal 120p live view with a face in frame for about **30 s**, then record **10 s**.
+4. **Playback** → MENU → Record Setting **HD 60p** → MODS → **Open Gate ON** → close the menu → leave Playback.
+5. Wait 2 s, press **Playback once**, then plug USB and fetch the logs (don't press Playback again before the fetch).
+
+Reading it: the error pair in the older part of `og_camlog.txt` means Face Track alone causes it (it's Sony's own
+behaviour with Face Track, not Open Gate). No error pair means it comes only from the combination.
