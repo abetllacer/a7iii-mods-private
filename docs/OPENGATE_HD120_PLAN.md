@@ -271,5 +271,5 @@ folding F455 into the HD mode.
   - 455 +72 (19 blank lines, untested) → 1.063× height, 0.997× width, same desqueeze.
 - An exact ratio (for example 69:41 for +64) would need the 15:9 case's two `movs` immediates (`0x635D649A/C`, the
   class-6 units A3rL17 uses), which are RTOS code bytes. Not worth it for 0.5% per side.
-- Next kit (a14w, not built): F455 +64 and F455 +72, both with the 15:9 byte. Generator: a spec flag that puts the
+- Next kit (a14w, built 2026-12-23 as `experimental/opengate_hd120d`, not camera-tested): +64 and +72, both with the 15:9 byte, plus a14v's +64 3:2 as a fallback. Generator: a spec flag that puts the
   variant's bit on the `0x33` class-5 unit instead of the `0x0E` one.

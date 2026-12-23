@@ -524,21 +524,30 @@ def build(fw, units, segs, variants):
     units = [dict(u) for u in units]
     tbb = [u for u in units if u["cls"] == 5 and u["target"] == 0x0E]
     assert len(tbb) == 1 and tbb[0]["modes"] & R726
+    # a14w: the CalcRC 15:9 case byte (0x33, class 5, shared with upstream's A3 modes; data only like 0x0E). FitAspect
+    # keeps the largest 15:9 window of the FE output, so a 120p input of ~1.68:1 keeps its full height and 99% of the
+    # width (the 3:2 byte cut it to 1.5/1.683 = 0.891 on the camera, plan doc 3f).
+    tbb159 = [u for u in units if u["cls"] == 5 and u["target"] == 0x33 and u["pa"] == tbb[0]["pa"]]
+    assert len(tbb159) == 1 and not tbb159[0]["modes"] & (0x40 | 0x400 | 0x1000)
     all_bits = 0
     new_units, p = [], None
     test = len(variants) > 1
     for bit, spec, label in variants:
         assert bit in (0x40, 0x400, 0x1000) and not bit & all_bits, hex(bit)   # v27 frees bits 6, 10, 12 only
         all_bits |= bit
-        m120 = re.fullmatch(r"(\d+)q(s?)(?:h(\d+)v(\d+))?", spec)
+        m120 = re.fullmatch(r"(\d+)q(s?)(w?)(?:h(\d+)v(\d+))?", spec)
+        rc159 = False
         if spec == "tbb":
             assert test
             pv = TbbOnly()
         elif m120:                                         # a14t: HD 120p test variant (test builds only)
             assert test
             pv = plan_hd120(fw, base_units, int(m120.group(1)),
-                            (int(m120.group(3)), int(m120.group(4))) if m120.group(3) else None,
+                            (int(m120.group(4)), int(m120.group(5))) if m120.group(4) else None,
                             stripe_full=bool(m120.group(2)))
+            rc159 = bool(m120.group(3))                    # "w" = the CalcRC 15:9 byte instead of 3:2
+            if rc159:
+                pv.notes[0] = "CalcRC 15:9; " + pv.notes[0]
         else:
             m = re.fullmatch(r"(\d+)(d?)([fs]?)(?:v(\d+))?(?:p(\d+))?", spec)
             assert m, spec
@@ -561,7 +570,7 @@ def build(fw, units, segs, variants):
             for u in base_units:
                 if u["pa"] < nu["pa"] + nu["width"] and nu["pa"] < u["pa"] + u["width"]:
                     raise SystemExit(f"FAIL: FHD unit {nu['pa']:#x} overlaps {u['name']} {u['pa']:#x}")
-        tbb[0]["modes"] |= bit
+        (tbb159 if rc159 else tbb)[0]["modes"] |= bit
         new_units += mine
         pv.bit, pv.n, pv.label = bit, len(mine), label
         variants_plans.append(pv)

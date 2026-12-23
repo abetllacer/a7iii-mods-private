@@ -1,17 +1,15 @@
 #!/usr/bin/env python3
-"""Unicorn tests of the HD 120p TEST build (build_hd120/OpenGate7M3.mod, build_opengate_7m3.py --hd120), a14v.
+"""Unicorn tests of the HD 120p TEST build (build_hd120/OpenGate7M3.mod, build_opengate_7m3.py --hd120), a14w.
 
-The test build adds a third menu item, "HD120 Test" (455 +64 rows | 420 +100 rows | 390 +204 rows). With XAVC S HD
+The test build adds a third menu item, "HD120 Test" (+64 rows 15:9 | +72 rows 15:9 | +64 rows 3:2). With XAVC S HD
 120p at ON (6K OFF, Face Track 120p OFF) Open Gate applies one variant (tables og_avcam_sites_hd120.h, gen_og_fhd.py
---variants ...qs): drive 0x46 = FE stripes 6 + 1 with R726's full stripe set (every field R726 changes in the 4K
-stripe records: full height +x, +0x1E4/+0x1EC +x/2, +0x250/+0x254 +x/4, V step scaled; a14t / a14u kept 26 of them
-with the single-record rule and failed on the camera), the 120p DFE lists (no transfer list, no ports), the HD driver
-record and the sensor window:
-  F455 +64  = Sony's 455 x 1320, no timing write (a14t A with the stripe fix);
-  F420 +100 = 420 x 1430;   F390 +204 = 390 x 1540 (exact 119.88 Hz).
-The timing variants write ROM row 20 (H, V, H2, V2), the boot-built T14 row 20 pair 1 (SGC0 source) and pair 2,
-rt_t10[20] +0x12 (round(H x 146 / 72)) and rt_t18[20] / rt_t40[20] +0x04 (round(H x 64 / 9)), +0x10 (V/2 - 1), +0x18
-(V/2 pair), every boot-built word checked first against the values read on the camera (a14t log). No 3:2 file tag.
+--variants ...qs[w]): drive 0x46 = FE stripes 6 + 1 with R726's full stripe set (full height +x, +0x1E4/+0x1EC +x/2,
++0x250/+0x254 +x/4, V step scaled), the 120p DFE lists (no transfer list, no ports), the HD driver record and the
+sensor window, all at Sony's 455 x 1320 timing (no timing write):
+  W64 +64 and W72 +72 with the CalcRC 15:9 case byte (tbb[0] 0x33, shared with upstream's A3 modes): Sony keeps the
+  largest 15:9 window of the ~1.68:1 FE output, i.e. the full height and 99% of the width;
+  F455 +64 with the 3:2 byte 0x0E (a14v's camera-verified choice: clean, but the 3:2 window cut the width to 0.891).
+Every boot-built row-20 word is still checked against the values read on the camera (a14t log). No 3:2 file tag.
 With XAVC S 4K 24p it applies R726. Never packaged in the final pack.
 """
 import json
@@ -30,7 +28,7 @@ t.MOD = HERE / "build_hd120" / "OpenGate7M3.mod"
 t.SYMS = json.loads((HERE / "build_hd120" / "symbols.json").read_text())
 up, PA0, NTSC = t.up, t.PA0, t.NTSC
 Cam, HookCam = t.Cam, t.HookCam
-VARIANTS_ARG = "0x400:64qs:F455,0x40:100qsh420v1430:F420,0x1000:204qsh390v1540:F390"
+VARIANTS_ARG = "0x400:64qsw:W64,0x40:72qsw:W72,0x1000:64qs:F455"
 
 T14_ROW20, RT10_ROW20, RT18_ROW20, RT40_ROW20 = 0x04200960, 0x042019C8, 0x041FF0F8, 0x041FFA84
 ROM20 = 0x03E21138
@@ -64,8 +62,10 @@ SITES = [dict(pa=int(a, 16), stock=int(b, 16), target=int(c, 16), width=int(w), 
               cls=int(k), name=n.strip())
          for a, b, c, w, s_, m, k, n in re.findall(t._UNIT_RE, (HERE / "og_avcam_sites_hd120.h").read_text())]
 # menu index -> (mode bit, rows, timing, log name, own units)
-VARIANTS = {0: (0x400, 64, None, "F455", 167), 1: (0x40, 100, (420, 1430), "F420", 183),
-            2: (0x1000, 204, (390, 1540), "F390", 183)}
+VARIANTS = {0: (0x400, 64, None, "W64", 167), 1: (0x40, 72, None, "W72", 167),
+            2: (0x1000, 64, None, "F455", 167)}
+RC_BYTE = {0x400: 0x33, 0x40: 0x33, 0x1000: 0x0E}       # CalcRC tbb[0]: 15:9 case / 3:2 case
+TBB0 = 0x035D6432
 SIDE = [(RT10_ROW20 + 0x12, 2), (RT18_ROW20 + 4, 4), (RT18_ROW20 + 0x10, 2), (RT18_ROW20 + 0x18, 4),
         (RT40_ROW20 + 4, 4), (RT40_ROW20 + 0x10, 2), (RT40_ROW20 + 0x18, 4)]
 FE6, FE1, FE12 = 0x03E0C298, 0x03E0A858, 0x03E0E218
@@ -121,10 +121,10 @@ class TestHd120Build(unittest.TestCase):
     def test_menu_and_build_tag(self):
         blob = t.MOD.read_bytes()
         self.assertIn(b"HD120 Test", blob)
-        for opt in (b"455 +64 rows", b"420 +100 rows", b"390 +204 rows"):
+        for opt in (b"+64 rows 15:9", b"+72 rows 15:9", b"+64 rows 3:2"):
             self.assertIn(opt, blob)
-        self.assertIn(b"a7mods-a14v", blob)
-        for other in (b"a7mods-a14u", b"a7mods-a14t", b"a7mods-a13t", b"a7mods-a12u", b"a7mods-a13u", b"og_test_build", b"A +64 rows", b"429 +72 rows"):
+        self.assertIn(b"a7mods-a14w", blob)
+        for other in (b"a7mods-a14v", b"a7mods-a14u", b"a7mods-a14t", b"a7mods-a13t", b"a7mods-a12u", b"a7mods-a13u", b"og_test_build", b"A +64 rows", b"429 +72 rows"):
             self.assertNotIn(other, blob)
 
     def test_table(self):
@@ -133,7 +133,8 @@ class TestHd120Build(unittest.TestCase):
             us = units_of(bit)
             with self.subTest(variant=name):
                 self.assertEqual(len(us), n + 1)                          # own units + the shared CalcRC byte
-                self.assertEqual(len([u for u in us if u["cls"] == 5]), 1)
+                rc = [u for u in us if u["cls"] == 5]
+                self.assertEqual([(u["pa"], u["stock"], u["target"]) for u in rc], [(TBB0, 0x14, RC_BYTE[bit])])
                 own = {u["pa"]: u for u in us if u["cls"] != 5}
                 for u in own.values():
                     if u["cls"] not in (2, 3):
@@ -216,7 +217,7 @@ class TestHd120Build(unittest.TestCase):
                 vm = Cam(img, fmt=1, fps=4, stills=False, pb=1)
                 log = on(vm, idx)
                 self.assertIn(f"OG_ON rsn=1 mode={name} ", log)
-                self.assertIn(" build=a7mods-a14v", log)
+                self.assertIn(" build=a7mods-a14w", log)
                 self.assertIn(" setting=hd120", log)
                 self.assertIn(" row20 t14=46,0,455,1320,455,1320 rt10=923,1,24 rt18=3236,00000293,02940294,2135"
                               "467 rt40=3236,00000293,02940294,2135467", log)
@@ -227,6 +228,7 @@ class TestHd120Build(unittest.TestCase):
                 self.assertIn(" NEXT: movie mode in XAVC S HD 120p only", log)
                 want = expected(bit)
                 self.assertTrue(img == want, up.first_diff(bytes(img), bytes(want)))
+                self.assertEqual(img[TBB0 - PA0], RC_BYTE[bit])
                 if timing:
                     o = T14_ROW20 - PA0
                     self.assertEqual(struct.unpack_from("<II", img, o + 8), timing)
@@ -245,13 +247,13 @@ class TestHd120Build(unittest.TestCase):
         self.assertIn(" st=ok", on(vm, 0))
         log = on(vm, 2)
         self.assertIn(f"units restored={len(units_of(0x400))} stock=0 skipped=0 err=0", log)
-        self.assertIn(" mode=F390 ", log)
+        self.assertIn(" mode=F455 ", log)
         self.assertIn(" st=ok", log)
         self.assertTrue(img == expected(0x1000))
         self.assertIn(" st=ok_unchanged", on(vm, 2))
         log = on(vm, 1)
         self.assertIn(f"units restored={len(units_of(0x1000))} stock=0 skipped=0 err=0", log)
-        self.assertIn(" mode=F420 ", log)
+        self.assertIn(" mode=W72 ", log)
         self.assertIn(" st=ok", log)
         self.assertTrue(img == expected(0x40))
 
@@ -282,7 +284,7 @@ class TestHd120Build(unittest.TestCase):
         snap = bytes(img)
         vm = Cam(img, fmt=1, fps=4, stills=False, pb=1)
         log = on(vm, 2)
-        self.assertIn(" mode=F390 ", log)
+        self.assertIn(" mode=F455 ", log)
         self.assertNotIn(" st=ok", log)
         self.assertEqual(bytes(img), snap)
 
@@ -304,7 +306,7 @@ class TestHd120Build(unittest.TestCase):
         snap = bytes(img)
         vm = Cam(img, fmt=1, fps=4)
         log = on(vm, 0)
-        self.assertIn(" mode=F455 ", log)
+        self.assertIn(" mode=W64 ", log)
         self.assertIn("st=refused_6k_on", log)
         self.assertEqual(bytes(img), snap)
 
@@ -328,7 +330,7 @@ class TestHd120Build(unittest.TestCase):
                 log = on(vm, 2)
                 # HD 24p takes the public route (R726 through 6K), which needs 6K ON: refused here too
                 self.assertIn("refused_hd24_needs_6k" if (fmt, fps) == (1, 3) else "st=refused_record_setting", log)
-                self.assertNotIn(" mode=F390 ", log)
+                self.assertNotIn(" mode=F455 ", log)
                 self.assertTrue(img == up.stock_image())
 
     def test_no_tag_at_120p(self):
