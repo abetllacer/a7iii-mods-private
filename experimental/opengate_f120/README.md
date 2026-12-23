@@ -96,3 +96,16 @@ come from Face Track alone.
 
 Reading it: the error pair in the older part of `og_camlog.txt` means Face Track alone causes it (it's Sony's own
 behaviour with Face Track, not Open Gate). No error pair means it comes only from the combination.
+
+### Check 2, run 1 (15:11, logs `camera_logs/20261223_151104`): inconclusive
+- C0020 (15:09, 120p, 1080 tag) = Face Track alone, as planned.
+- Then Open Gate ON at 60p (`OG_ON mode=FHD`), but two more clips were recorded before the Playback press: C0021
+  (60p, 3:2 tag) and C0022 (120p, 3:2 tag; 60p tables at 120p until the next Playback switched to FHD120).
+- Sony's copy (8 KB, newest last) is all error pairs again (handle now 0x19d6), but it only reaches back into the
+  C0022 period (Open Gate + Face Track at 120p). The Face Track-alone part was pushed out.
+
+### Check 2, run 2 (redo, shorter): the pack is still loaded, start from where you are
+1. **Playback** → MODS → **Open Gate OFF** → leave Playback (Record Setting stays HD 120p, Face Track stays ON).
+2. About **30 s** of live view with a face, then record **10 s**.
+3. **Playback** → MENU → Record Setting **HD 60p** → MODS → **Open Gate ON** → close the menu → leave Playback.
+4. **Don't record, don't change anything.** Wait 3 s, press **Playback once**, then fetch the logs.
