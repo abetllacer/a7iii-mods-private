@@ -39,3 +39,15 @@ og_footprints: no byte written by two mods, no forbidden address.
    ```bash
    sudo ../../../mods_menu_custom/.venv/bin/python run_a7m3_ram_test.py --fetch-logs --pmca-dir ~/Movies/Sony-A7III-10bit-Research/mods_menu_custom
    ```
+
+## Camera result (2026-12-23, logs `camera_logs/20261223_111916`)
+
+- **420 +64 rows** and **429 +64 rows**: black live view. Both applied and restored cleanly (`st=ok`, 183 units,
+  `restored=183 err=0`). Sony's log: **"CamCore Start Error 0x820a"** + **"S-Ele Refresh!"** 114 times (the sensor
+  loses sync and Sony keeps restarting it), no AIF errors.
+- **+72 rows 15:9** (W72): clean again.
+
+Same rows as the clean W64, only a shorter line: so the shorter line fails by itself. The front-end pace model
+predicted a pass (1293 × 455 < 600,600), so it is the sensor mode. Sony's register tables agree: the HD sensor setting
+(column 17) uses 5-40% longer internal timing values than the live-view family (e.g. `0x042d` 126 vs 114, `0x0441`
+125 vs 101, `0x0089` 238 vs 170), and Sony never runs it below 455. Plan doc 3i.

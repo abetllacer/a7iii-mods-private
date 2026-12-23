@@ -320,3 +320,23 @@ frame memory below 455.
 
 - 420 +64 fails → sensor timing class. Next kit: 120p on the live-view sensor family (column-5 copy), toward 98% 3:2.
 - 420 +64 passes → front-end pace. W72 (99.6% × 89.6%) is about the 120p ceiling; fold W72 into the HD mode.
+
+## 3i. a14x camera result and the live-view route (2026-12-23)
+
+a14x: 420 +64 and 429 +64 black ("CamCore Start Error 0x820a" + "S-Ele Refresh!" loop, no AIF error); W72 clean.
+Same rows as the clean W64 → the shorter line fails by itself → **model 1 (sensor timing class)**.
+
+Sensor register columns (reglist `0x646F0320`, register = u16 at pointer − 2; column per driver mode = u32 at
+`0x63E20220 + 8n`; driver mode n uses timing row n of `0x63E20F58`):
+- mode 16 = column 5 (3:2 full-height live view, 420 × 2860, 59.94); mode 7 = column 7 (live view **420 × 1430,
+  119.88**); mode 20 = column 17 (HD 120p, 455 × 1320). Column 19: no mode uses it, all zero.
+- **Column 5 vs column 7 differ in only 6 registers:** `0x0001` mode 4/10, `0x0005`/`0x000b` 3/1, window `0x0022`
+  start 65/61, `0x0024/25` count 672/404. All ~110 internal timing registers are identical: the live-view family runs
+  a 420 line at 120 fps (mode 7), so column 5's geometry at 420 × 1430 is within what the sensor does.
+- **Column 5 vs column 17: 123 registers differ** (the families). The HD family's internal timing values are 5-40%
+  longer, which is why it can't go below 455.
+
+Route: drive 0x46 (mode 20) on a copy of column 5 placed in the free column 19, with the window count cut so the
+received frame fits 1430 lines, at timing 420 × 1430 (the S420 timing writes). Column 5 reads 1438 receiver lines for
+the full height (window 1344 lines + 94); fitting 1430 − 19 blank = 1411 lines means cutting ~27 lines → **about 98%
+of the 3:2 height** (W72: 89.6%).
