@@ -77,27 +77,6 @@ hud_si_api:
     .word 0x068a2809
     .word 0x068bb828
 
-/* The 14 movie-rec item classes Sony Info: Hide acts on: vtable address points in viewUnified2.so 4.04 (each one's
- * +0x18 is Widget::setMode, +0x10c LayoutableWidgetBase::getDefWidgetMode). Order = class index in the log. */
-.balign 4
-.global hud_si_vt
-.hidden hud_si_vt
-hud_si_vt:
-    .word 0x14c335d8   /* [0]  +0x8c75d8 ACT_IconShutterSpeed */
-    .word 0x14c27120   /* [1]  +0x8bb120 ACT_IconIris */
-    .word 0x14c23bf0   /* [2]  +0x8b7bf0 ACT_IconExposureCompensation */
-    .word 0x14c33970   /* [3]  +0x8c7970 ACT_ISOSensitivity */
-    .word 0x14c1efa0   /* [4]  +0x8b2fa0 ACT_IconJogDialGuide */
-    .word 0x14c1aa70   /* [5]  +0x8aea70 ACT_IconTriDialGuide */
-    .word 0x14c31d18   /* [6]  +0x8c5d18 ACT_IconRecControl (STBY / REC) */
-    .word 0x14c2d2a8   /* [7]  +0x8c12a8 ACT_LabelMovieRecTime */
-    .word 0x14c33410   /* [8]  +0x8c7410 ACT_LabelMovieRecTimeWithTCUB */
-    .word 0x14c26bd0   /* [9]  +0x8babd0 ACT_IconExpModeMovie */
-    .word 0x14c25308   /* [10] +0x8b9308 ACT_IconBattery_Rec */
-    .word 0x14c32420   /* [11] +0x8c6420 ACT_IconBatteryLevel_C */
-    .word 0x14c32978   /* [12] +0x8c6978 ACT_IconMediaMovieRec */
-    .word 0x14c37238   /* [13] +0x8cb238 ACT_AudioLevelMeter */
-
 /* ux::wgtsys::Widget::setMode(WidgetMode) (libObj 4.04 +0x5e255c): the loader replaces its first 12 bytes with a jump
  * to hud_setmode_entry (build_cinema_hud.py HOOKS). These are those 12 bytes, then back to +0x5e2568 (cmp r3, r1). */
 .balign 4
@@ -151,6 +130,68 @@ hud_wdtor_entry:
     .word 0x0752ae58
 .Lwd_back:
     .word 0x068a2605
+
+/* The 48 live-view item classes Sony Info: Hide acts on: vtable address points in viewUnified2.so 4.04 (each one's
+ * +0x18 is Widget::setMode, +0x48 Widget::reset, +0x10c LayoutableWidgetBase::getDefWidgetMode). Order = class index
+ * in the log. [0]..[13] since test h; [14]..[47] (test h3) are the status items of master_camera.uxc (the shooting
+ * screens' layouts): WB, focus mode / area, metering, creative style / PP, DRO, card remaining, record format, frame
+ * rate, audio, STBY label, face / AF / AE lock, APS-C, MR, LV setting, network, sensor, ND, the exposure gauges and the
+ * small guides. Left out on purpose: warnings (temperature, card, shake, SteadyShot), focus frames and tracking, MF /
+ * zoom bars, histogram, grid / markers / centre guide, the container (ManageShootingInfo), photo-only items.
+ * Placed after the hook entries, not with the API tables above: the packer relocates words only in data runs of
+ * at most 256 bytes between code, and the API tables plus this list would make one run of 332. */
+.balign 4
+.global hud_si_vt
+.hidden hud_si_vt
+hud_si_vt:
+    .word 0x14c335d8   /* [0 ] +0x8c75d8 ACT_IconShutterSpeed */
+    .word 0x14c27120   /* [1 ] +0x8bb120 ACT_IconIris */
+    .word 0x14c23bf0   /* [2 ] +0x8b7bf0 ACT_IconExposureCompensation */
+    .word 0x14c33970   /* [3 ] +0x8c7970 ACT_ISOSensitivity */
+    .word 0x14c1efa0   /* [4 ] +0x8b2fa0 ACT_IconJogDialGuide */
+    .word 0x14c1aa70   /* [5 ] +0x8aea70 ACT_IconTriDialGuide */
+    .word 0x14c31d18   /* [6 ] +0x8c5d18 ACT_IconRecControl (STBY / REC) */
+    .word 0x14c2d2a8   /* [7 ] +0x8c12a8 ACT_LabelMovieRecTime */
+    .word 0x14c33410   /* [8 ] +0x8c7410 ACT_LabelMovieRecTimeWithTCUB */
+    .word 0x14c26bd0   /* [9 ] +0x8babd0 ACT_IconExpModeMovie */
+    .word 0x14c25308   /* [10] +0x8b9308 ACT_IconBattery_Rec */
+    .word 0x14c32420   /* [11] +0x8c6420 ACT_IconBatteryLevel_C */
+    .word 0x14c32978   /* [12] +0x8c6978 ACT_IconMediaMovieRec */
+    .word 0x14c37238   /* [13] +0x8cb238 ACT_AudioLevelMeter */
+    .word 0x14c25f70   /* [14] +0x8b9f70 ACT_IconWbMode */
+    .word 0x14c1cc18   /* [15] +0x8b0c18 ACT_IconFocus */
+    .word 0x14c289f0   /* [16] +0x8bc9f0 ACT_IconAfArea */
+    .word 0x14c33248   /* [17] +0x8c7248 ACT_IconMeteringMode */
+    .word 0x14c337a8   /* [18] +0x8c77a8 ACT_IconColorMode */
+    .word 0x14c2e7e8   /* [19] +0x8c27e8 ACT_IconDrange */
+    .word 0x14c20a48   /* [20] +0x8b4a48 ACT_LabelMovieRemain */
+    .word 0x14c30600   /* [21] +0x8c4600 ACT_IconMovieRecQuality */
+    .word 0x14c1a358   /* [22] +0x8ae358 ACT_IconFrameRate */
+    .word 0x14c1edd8   /* [23] +0x8b2dd8 ACT_IconMovieAudio */
+    .word 0x14c34408   /* [24] +0x8c8408 ACT_LabelMovieStanby */
+    .word 0x14c198b0   /* [25] +0x8ad8b0 ACT_LabelMovieStanbyWithTCUB */
+    .word 0x14c2e298   /* [26] +0x8c2298 ACT_IconFaceDetection */
+    .word 0x14c2e450   /* [27] +0x8c2450 ACT_IconAFlock */
+    .word 0x14c2b480   /* [28] +0x8bf480 ACT_IconAfLight_C */
+    .word 0x14c19e08   /* [29] +0x8ade08 ACT_IconAELock */
+    .word 0x14c28d88   /* [30] +0x8bcd88 ACT_IconAPSCSize */
+    .word 0x14c2a648   /* [31] +0x8be648 ACT_IconMR */
+    .word 0x14c1e328   /* [32] +0x8b2328 ACT_IconLiveViewDisplaySetting */
+    .word 0x14c2bd50   /* [33] +0x8bfd50 ACT_IconWlanOrWifiStatus */
+    .word 0x14c31ed0   /* [34] +0x8c5ed0 ACT_IconDropSensorOff */
+    .word 0x14c35b28   /* [35] +0x8c9b28 ACT_IconDualRecWritingAnime */
+    .word 0x14c216b0   /* [36] +0x8b56b0 ACT_IconNdFilterAct */
+    .word 0x14c1e6b8   /* [37] +0x8b26b8 ACT_ExposureCompensation_Classic */
+    .word 0x14c2f450   /* [38] +0x8c3450 ACT_ExposureCompensation_Evf */
+    .word 0x14c31268   /* [39] +0x8c5268 ACT_EV_Guage */
+    .word 0x14c299e8   /* [40] +0x8bd9e8 ACT_EV_Guage_Classical */
+    .word 0x14c30d18   /* [41] +0x8c4d18 ACT_GainValue */
+    .word 0x14c22bf0   /* [42] +0x8b6bf0 ACT_IconExpMode */
+    .word 0x14c21a30   /* [43] +0x8b5a30 ACT_FocusRange */
+    .word 0x14c30ee8   /* [44] +0x8c4ee8 ACT_IconControlRingGuide */
+    .word 0x14c1afc0   /* [45] +0x8aefc0 ACT_IconDialLock */
+    .word 0x14c2cd58   /* [46] +0x8c0d58 ACT_IconGpsLevel */
+    .word 0x14c1c6c8   /* [47] +0x8b06c8 ACT_EcoMode */
 
 .balign 4
 .global hud_trampoline_end

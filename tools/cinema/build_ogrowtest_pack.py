@@ -360,12 +360,12 @@ if "--hudpend" in sys.argv[1:]:
 if "--expo" in sys.argv[1:]:
     # Owner 2026-12-23: design D ("micro line") picked for our own shutter / ISO / aperture readout. Private.
     OUT = ROOT / "experimental" / "expo_info"
-    VERSION = "expo-info-h2-on-v5"
+    VERSION = "expo-info-h3-on-v5"
     BASE = ROOT / "experimental" / "final_update_v5"
     BASE_TAR_SHA = "03abe2cbae3dd8e9b42f07ebbee8a16cd2c7261ccb65d3e59472d71e2d5a956b"
     NAME = "CinemaHUD.mod"
     NEW = ROOT / "src" / "cinema_hud" / "build" / NAME
-    NEW_SHA = "4a3625b4015fee6e356eac6b5adea5be9e125ce21a985b65bd78aa5bb3d73d00"     # Exposure Info H g + Sony Info h2
+    NEW_SHA = "104e39071a175ac3136f601e1d20f2c75b97bbceaf59539f7c7368b94b21d820"     # Exposure Info H g + Sony Info h3
     SCAN_LOGS = True
     SHIPPED_SHA = "2eda7b20a772aee3442808fbbedeac6db0a537d4ce0b4c4273b584f443245769"  # Cinema HUD in v4/v5
     KEEP = KEEP + ["opengate_hdfront", "opengate_hd60", "opengate_hd", "final_update_v3", "opengate_hd120",
@@ -443,6 +443,15 @@ if "--expo" in sys.argv[1:]:
             " replayed in the stub) drops destroyed items, and each item's vtable and widget ID are checked again before"
             " any call. Log: hud_si (class, mode before, visible bit before/after), hud_si_n (hidden / shown again),"
             " hud_si_t (tracked / table full), hud_si_r and hud_si_rv (items that came back by themselves).",
+            "Test h3 (camera test h2, 12-23: the hiding works, the EVF went clean and the audio meters went on the LCD,"
+            " but the LCD shooting screen draws WB, focus, PP, DRO, card remaining and record format with other item"
+            " classes). Hide now covers 48 classes: the 14 plus 34 status classes of Sony's shooting layouts"
+            " (master_camera.uxc), each with the same setMode / reset / default-mode slots. Warnings, focus frames, MF /"
+            " zoom bars, histogram, grid / markers and photo-only items stay Sony's. Table 128 items (was 64); log"
+            " hud_si_cs / hud_si_cs2 (classes seen) and hud_si_ch / hud_si_ch2 (classes hidden). Also: during movie"
+            " playback the screen stays see-through, so the strip and guides kept drawing; now Sony's view-status"
+            " getters stop the guides over a playback view and keep the Exposure Info strip to the movie live view"
+            " (log hud_allow: 3 both, 1 guides only, 0 none).",
             "Cinema HUD also has hud_pendfix's clean-up through Sony's 'full redraws pending' count and the"
             " render-paced blink (same code; not camera-tested yet).",
             "Every other entry is v5's own bytes."]

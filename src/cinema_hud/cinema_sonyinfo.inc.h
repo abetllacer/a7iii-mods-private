@@ -1,4 +1,4 @@
-/* Sony Info: Hide (test h2, 2026-12-23, EXPERIMENTAL, not camera-tested).
+/* Sony Info: Hide (test h3, 2026-12-23, EXPERIMENTAL, not camera-tested).
  *
  * With MODS -> Cinema HUD -> Sony Info = Hide and Exposure Info = On, Sony's own exposure / status items in the movie
  * live view are hidden, so only our Exposure Info readout shows. Sony's UI does the hiding itself, the way it hides an
@@ -9,7 +9,7 @@
  * Camera test h (12-23) changed the mode inside the FIRST setMode of each item, while Sony was still building the
  * layout (Sony asks mode 2 there; +0x138 then fills the item's pictures and text through +0x1a4): Sony's model said
  * hidden (136 items), yet every item stayed on screen with live values. So h2 leaves the build alone:
- *   1. hook 1, Widget::setMode: an item of the 14 movie-rec classes (vtable compare, hud_si_vt) that Sony shows is
+ *   1. hook 1, Widget::setMode: an item of the SI_N live-view classes (vtable compare, hud_si_vt) that Sony shows is
  *      only RECORDED (pointer, Sony's widget ID at +0x24, class, the mode Sony asked). The mode passes unchanged.
  *      Only an item we already hid gets 3 again if Sony sets its mode later.
  *   2. hud_step (Sony's UI thread, after a render), when Hide applies (Sony Info = Hide, Exposure Info = On, our
@@ -25,6 +25,13 @@
  * Photo-only and playback classes are not in the list (docs/EXPOSURE_READOUT_RESEARCH.md). The two Sony getters only
  * read Sony's view-status word; both are used only if their bytes hold the 4.04 values (si_ok bit 0).
  *
+ * Camera test h2 (12-23): the hiding works (the EVF went clean, the audio meters went on the LCD), but the LCD
+ * shooting screen draws most of its status with classes that were not in the list (WB, focus, PP, DRO, card, format).
+ * h3 hides 48 classes: the 14, plus 34 status classes of master_camera.uxc (cinema_hud_trampoline.S hud_si_vt). Every
+ * one has the same setMode / reset / getDefWidgetMode slots. Warnings, focus frames, bars, histogram and guides stay
+ * Sony's. The table holds SI_TRK_MAX items; hud_si_cs / hud_si_cs2 log the classes seen (bits 0..31 / 32..47), and
+ * hud_si_ch / hud_si_ch2 the classes hidden, each time they change.
+ *
  * Each hud_step also checks the items we hid: Sony's mode back to not-3 (hud_si_r high half: hidden again next step)
  * or the element's visible bit back on while the mode is still 3 (low half: something showed it without setMode; the
  * first SI_RV_LOG of these are logged as hud_si_rv = class << 24 | mode << 16 | visible bit).
@@ -34,18 +41,18 @@
  * Sony's Widget::getParent, si_ok bit 1), totals hud_si_n (hidden << 16 | shown again), hud_si_t (items tracked
  * << 16 | table full) and hud_si_r. */
 
-#define SI_N        14u
-#define SI_EV_MAX   24u
+#define SI_N        48u
+#define SI_EV_MAX   16u
 #define SI_ANC      4u
-#define SI_TRK_MAX  64u
+#define SI_TRK_MAX  128u
 #define SI_STEP_MAX 16u                          /* hides per hud_step */
 #define SI_OFF      (16u + 256u + EX_SC_BYTES)   /* after the Exposure Info scan state (build_cinema_hud.py BSS) */
-#define SI_BYTES    1472u
+#define SI_BYTES    2048u
 #define SI_FLUSH_N  2u                            /* events written per hud_step (each = 2..6 short log lines) */
 #define SI_RV_LOG   8u                            /* visible-again items logged one by one */
 
 /* hud_si_api (cinema_hud_trampoline.S, RLC1): [0] getMovieModeStatus, [1] getCurrentViewPbBase (viewUnified2),
- * [2] Widget::getParent, [3] its helper +0x5fb828 (libObj, fingerprint only). hud_si_vt: the 14 class vtables.
+ * [2] Widget::getParent, [3] its helper +0x5fb828 (libObj, fingerprint only). hud_si_vt: the SI_N class vtables.
  * hud_setmode_orig: Sony's own Widget::setMode without our hook (its first 12 bytes, then Sony's code). */
 extern const uint32_t hud_si_api[] __attribute__((visibility("hidden")));
 extern const uint32_t hud_si_vt[] __attribute__((visibility("hidden")));
@@ -93,10 +100,13 @@ struct si_state {
     uint32_t log_hides, log_shows, log_trk, log_full, log_re, log_ms;
     uint32_t rv_n, rv_logged;     /* visible-again items stored / logged */
     uint32_t rv[SI_RV_LOG];       /* class << 24 | mode << 16 | visible bit */
+    uint32_t seen[2], hid[2];     /* classes tracked / hidden this ON (bit = class index) */
+    uint32_t log_seen[2], log_hid[2];
     struct si_ev ev[SI_EV_MAX];
     struct si_trk trk[SI_TRK_MAX];
 };
 _Static_assert(sizeof(struct si_state) <= SI_BYTES, "Sony Info state must fit its BSS part");
+_Static_assert(SI_N <= 64u && SI_N < 256u, "class index: one byte, two mask words");
 #define SI ((volatile struct si_state *)(__smod_bss + SI_OFF))
 
 /* bit 0: movie-view and playback getters hold the 4.04 bytes (tracking and hiding allowed); bit 1: getParent (log). */
@@ -164,6 +174,7 @@ __attribute__((used)) uint32_t hud_setmode(uint32_t w, uint32_t mode)
     free_t->asked = (uint8_t)mode;
     free_t->st = SI_SHOWN;
     si->trk_n++;
+    si->seen[ci >> 5] |= 1u << (ci & 31u);
     return mode;                                                 /* the build is left as Sony made it */
 }
 
@@ -236,6 +247,7 @@ static void si_apply(volatile struct hud_state *s, int force_show)
             t->st = SI_HIDDEN;
             t->rv = 0u;
             si->hides++;
+            si->hid[t->cls >> 5] |= 1u << (t->cls & 31u);
             hid++;
             changed = 1u;
             si_note(s, si, t, mb, (vb << 4) | si_vis(t->w));
@@ -278,6 +290,18 @@ static void si_flush(uint32_t now)
         si->log_full = si->full;
         si->log_ms = now ? now : 1u;
         cs_log(HUD_LOG, "hud_si_t", (si->trk_n << 16) | (si->full & 0xffffu));
+    }
+    for (uint32_t k2 = 0; k2 < 2u; k2++) {
+        if (si->seen[k2] != si->log_seen[k2]) {
+            si->log_seen[k2] = si->seen[k2];
+            si->log_ms = now ? now : 1u;
+            cs_log(HUD_LOG, k2 ? "hud_si_cs2" : "hud_si_cs", si->seen[k2]);
+        }
+        if (si->hid[k2] != si->log_hid[k2]) {
+            si->log_hid[k2] = si->hid[k2];
+            si->log_ms = now ? now : 1u;
+            cs_log(HUD_LOG, k2 ? "hud_si_ch2" : "hud_si_ch", si->hid[k2]);
+        }
     }
     if (si->remode + si->revis != si->log_re) {
         si->log_re = si->remode + si->revis;

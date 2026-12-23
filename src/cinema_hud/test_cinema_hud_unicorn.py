@@ -69,9 +69,14 @@ WDTOR_GOT = 0x00c88852 + LIVE_OBJ + 0x5e2606                     # r3 after Sony
 SI_GP_FP = bytes.fromhex("80b500af19f01cf8")
 SI_GPH_FP = bytes.fromhex("98b5041d00af20462bf28dfb38b120462bf289fb2bf287fb003818bf012098bdb0b500af0446fff7ebff38b1"
                           "201df7f79bf818b1bde8b040f7f788b8b0bd")
-# the 14 class vtables (viewUnified2 offsets), in the mod's class-index order
+# the 48 class vtables (viewUnified2 offsets), in the mod's class-index order: [0..13] since test h, [14..47] test h3
 SI_VT = [0x8c75d8, 0x8bb120, 0x8b7bf0, 0x8c7970, 0x8b2fa0, 0x8aea70, 0x8c5d18, 0x8c12a8, 0x8c7410, 0x8babd0,
-         0x8b9308, 0x8c6420, 0x8c6978, 0x8cb238]
+         0x8b9308, 0x8c6420, 0x8c6978, 0x8cb238, 0x8b9f70, 0x8b0c18, 0x8bc9f0, 0x8c7248, 0x8c77a8, 0x8c27e8,
+         0x8b4a48, 0x8c4600, 0x8ae358, 0x8b2dd8, 0x8c8408, 0x8ad8b0, 0x8c2298, 0x8c2450, 0x8bf480, 0x8ade08,
+         0x8bcd88, 0x8be648, 0x8b2328, 0x8bfd50, 0x8c5ed0, 0x8c9b28, 0x8b56b0, 0x8b26b8, 0x8c3450, 0x8c5268,
+         0x8bd9e8, 0x8c4d18, 0x8b6bf0, 0x8b5a30, 0x8c4ee8, 0x8aefc0, 0x8c0d58, 0x8b06c8]
+SI_TRK = 128                 # SI_TRK_MAX
+SI_EV = 16                   # SI_EV_MAX
 LIB_DIR = pathlib.Path("/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/emulator/a7m3_extracted_404/usr/lib")
 
 LR_SENT = 0x500ff000
@@ -876,9 +881,9 @@ class TestCinemaHudGpu(unittest.TestCase):
         self.assertEqual(c.name, "Cinema HUD")
         self.assertEqual(c.nh, 2)  # Sony Info: Widget::setMode and Widget::~Widget (test h2)
         self.assertTrue(c.flags & 8, "auto-on: the loader switches it ON when the pack loads")
-        self.assertEqual(len(c.relocs), 52)
+        self.assertEqual(len(c.relocs), 86)
         libs = [lib for _, lib, _ in c.relocs]
-        self.assertEqual(libs.count("viewUnified2.so"), 34)
+        self.assertEqual(libs.count("viewUnified2.so"), 68)
         olds = [old for _, _, old in c.relocs]
         for a, _ in EX_FN.values():
             self.assertIn((a - LIVE_VU + REF_VU) | 1, olds, f"getter {a - LIVE_VU:#x}")
@@ -2229,7 +2234,7 @@ class TestExposureInfo(unittest.TestCase):
 
 
 class TestSonyInfo(unittest.TestCase):
-    """Sony Info: Hide (test h2): Widget::setMode only records the 14 movie-rec classes; hud_step hides them later with
+    """Sony Info: Hide (test h2/h3): Widget::setMode only records the 48 live-view classes; hud_step hides them later with
     Sony's own setMode(3); hud_cfg / hud_life / hud_step show them again; Widget::~Widget forgets destroyed ones."""
     SHUTTER, IRIS, ISO, RECCTL, BATREC, AUDIO = 0, 1, 3, 6, 10, 13
 
@@ -2300,7 +2305,7 @@ class TestSonyInfo(unittest.TestCase):
         olds = [old for _, _, old in c.relocs]
         self.assertIn(REF_OBJ + 0x126ae58, olds, "libObj's GOT, as Sony's add r3, pc makes it")
         self.assertIn(REF_OBJ + 0x5e2605, olds, "back to ~Widget + 12 (Thumb)")
-        # the 14 vtables (data segment: file offset = vaddr - 0x8000): slot +0x18 of every one is the dynamic
+        # the 48 vtables (data segment: file offset = vaddr - 0x8000): slot +0x18 of every one is the dynamic
         # import of ux::wgtsys::Widget::setMode, i.e. the libObj function the loader hooks
         for off in SI_VT:
             self.assertIn(REF_VU + off, olds)
@@ -2327,9 +2332,10 @@ class TestSonyInfo(unittest.TestCase):
 
     def test_62_build_left_alone_then_hidden_after(self):
         c = self.on()
+        m0 = dict(c.si_calls)                        # hud_step asks the view status (h3 Playback gate), setMode never
         ws = self.built(c)
         self.assertEqual([c.wvis(w) for w in ws], [1] * 14, "still on screen right after Sony's build")
-        self.assertEqual(c.si_calls["movst"], 0, "nothing asked of Sony from inside its setMode")
+        self.assertEqual(c.si_calls, m0, "nothing asked of Sony from inside its setMode")
         self.assertEqual(c.pend(), 0)
         n = len(c.setmode_seen)
         self.step(c)
@@ -2455,21 +2461,23 @@ class TestSonyInfo(unittest.TestCase):
         loop = c.widget(0x123456, 0xbbbb0000)
         c.parents = {loop: loop}             # a parent chain that never ends: at most SI_ANC (4) parents
         ws = []
-        for i in range(70):
-            w = self.w(c, i % 14, wid=0x10000 * (i + 1))
+        for i in range(SI_TRK + 6):
+            w = self.w(c, i % len(SI_VT), wid=0x10000 * (i + 1))
             if i == 0:
                 c.parents[w] = loop
             self.assertEqual(c.set_mode(w, 2), 2)
             ws.append(w)
-        self.step(c, 30)
+        self.step(c, 60)
         si = self.si_lines(c)
-        self.assertEqual(sum(x.startswith("hud_si ") for x in si), 24, "at most 24 events per ON")
+        self.assertEqual(sum(x.startswith("hud_si ") for x in si), SI_EV, "at most SI_EV events per ON")
         self.assertEqual(sum(x.startswith("hud_si_a") for x in si), 4)
-        self.assertEqual([c.wmode(w) for w in ws[:64]], [3] * 64, "64 items tracked and hidden")
-        self.assertEqual([c.wmode(w) for w in ws[64:]], [2] * 6, "the rest left as Sony made them")
-        self.assertIn(f"hud_si_t {(64 << 16) | 6:08x}", si)
+        self.assertEqual([c.wmode(w) for w in ws[:SI_TRK]], [3] * SI_TRK, "SI_TRK items tracked and hidden")
+        self.assertEqual([c.wmode(w) for w in ws[SI_TRK:]], [2] * 6, "the rest left as Sony made them")
+        self.assertIn(f"hud_si_t {(SI_TRK << 16) | 6:08x}", si)
+        for tag, v in (("cs", 0xffffffff), ("cs2", 0xffff), ("ch", 0xffffffff), ("ch2", 0xffff)):
+            self.assertIn(f"hud_si_{tag} {v:08x}", si, "all 48 classes seen and hidden")
         c.call("hud_life", 0)
-        self.assertEqual([c.wmode(w) for w in ws], [2] * 70, "OFF shows all 64 again")
+        self.assertEqual([c.wmode(w) for w in ws], [2] * (SI_TRK + 6), "OFF shows them all again")
         c.call("hud_life", 1)                # a new ON starts fresh tables
         c.log.clear()
         w = self.w(c, self.AUDIO, wid=0x9000)
@@ -2506,9 +2514,9 @@ class TestSonyInfo(unittest.TestCase):
         n = len(c.setmode_seen)
         self.step(c, 2)
         self.assertEqual(len(c.setmode_seen), n, "widget ID changed: dropped, not called")
-        ws = self.built(c, cis=[i % 14 for i in range(64)], wid=0x20000)
-        self.step(c, 5)
-        self.assertEqual([c.wmode(w) for w in ws], [3] * 64, "dropped items freed their slots")
+        ws = self.built(c, cis=[i % len(SI_VT) for i in range(SI_TRK)], wid=0x20000)
+        self.step(c, 10)
+        self.assertEqual([c.wmode(w) for w in ws], [3] * SI_TRK, "dropped items freed their slots")
 
     def test_71_reverts_detected(self):
         c = self.on()
@@ -2525,6 +2533,65 @@ class TestSonyInfo(unittest.TestCase):
         self.assertIn(f"hud_si_rv {(self.IRIS << 24) | (3 << 16) | 1:08x}", si)
         self.assertEqual(sum(x.startswith("hud_si_rv") for x in si), 1, "once per item")
         self.assertIn("hud_si_r 00010001", si)
+
+    def test_72_h3_status_classes_hidden_and_shown(self):
+        """test h3: WB, record format, card remaining, creative style / PP, DRO, focus, STBY label, EcoMode."""
+        WB, FOCUS, COLOR, DRO, REMAIN, QUALITY, STBY, ECO = 14, 15, 18, 19, 20, 21, 24, 47
+        cis = [WB, FOCUS, COLOR, DRO, REMAIN, QUALITY, STBY, ECO]
+        c = self.on()
+        ws = self.built(c, cis=cis)
+        self.step(c, 3)
+        self.assertEqual([c.wmode(w) for w in ws], [3] * len(cis), "hidden with Sony's setMode(3)")
+        self.assertEqual([c.wvis(w) for w in ws], [0] * len(cis), "element visible bit off")
+        si = self.si_lines(c)
+        cs = sum(1 << ci for ci in cis if ci < 32)
+        cs2 = sum(1 << (ci - 32) for ci in cis if ci >= 32)
+        self.assertIn(f"hud_si_cs {cs:08x}", si)
+        self.assertIn(f"hud_si_cs2 {cs2:08x}", si)
+        self.assertIn(f"hud_si_ch {cs:08x}", si)
+        self.assertIn(f"hud_si_ch2 {cs2:08x}", si)
+        c.set_cfg([0, 0, 0, 0, 1, 0])                       # Sony Info: Show
+        c.call("hud_cfg", 0)
+        self.assertEqual([c.wmode(w) for w in ws], [2] * len(cis), "Show: Sony's own mode back at once")
+        self.assertEqual([c.wvis(w) for w in ws], [1] * len(cis))
+
+    def test_73_nothing_over_playback_strip_only_in_movie_view(self):
+        """test h3: during movie playback the plane stays see-through (no busy), so the view-status getters decide."""
+        c = self.on()
+        self.assertEqual(c.call("hud_tile_set", 1), 1)      # 1:1 guide on
+        self.step(c, 2)
+        c.gfx_events.clear()
+        c.post_render()
+        ev = strip_events(c)
+        self.assertTrue(any(e[1] == COL_YELLOW for e in ev), "guide drawn")
+        self.assertTrue(set(expo_rects(TestExposureInfo.LINE, 420)) <= set(ev), "strip drawn")
+        self.assertIn("hud_allow 00000003", c.log)
+        c.movie_view = 0                                    # not the movie rec view (photo mode)
+        self.step(c, 2)
+        c.gfx_events.clear()
+        c.post_render()
+        ev = strip_events(c)
+        self.assertTrue(any(e[1] == COL_YELLOW for e in ev), "guide still drawn")
+        self.assertFalse(set(expo_rects(TestExposureInfo.LINE, 420)) & set(ev), "no strip outside the movie view")
+        self.assertIn("hud_allow 00000001", c.log)
+        c.movie_view, c.pb_base = 1, 0x80                   # a playback view open
+        self.step(c, 2)
+        c.gfx_events.clear()
+        c.post_render()
+        self.assertEqual(strip_events(c), [], "nothing of ours over Playback")
+        self.assertIn("hud_allow 00000000", c.log)
+        c.pb_base = 0
+        self.step(c, 2)
+        c.gfx_events.clear()
+        c.post_render()
+        self.assertTrue(set(expo_rects(TestExposureInfo.LINE, 420)) <= set(strip_events(c)), "back after Playback")
+        c = self.on(si_bad=("movst",))                     # getters not 4.04: as before
+        c.pb_base = 0x80
+        self.step(c, 2)
+        c.gfx_events.clear()
+        c.post_render()
+        self.assertTrue(set(expo_rects(TestExposureInfo.LINE, 420)) <= set(strip_events(c)), "getters unused")
+        self.assertEqual(c.si_calls["movst"] + c.si_calls["pbbase"], 0)
 
 
 if __name__ == "__main__":

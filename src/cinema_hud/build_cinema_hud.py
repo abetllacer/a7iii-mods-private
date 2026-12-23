@@ -23,7 +23,7 @@ BIONZ_ROOT = pathlib.Path(
 MOD_LD = BIONZ_ROOT / "tools/native_camera/mlv2/mod_v2.ld"
 REF_LAYOUT = BIONZ_ROOT / "tools/native_camera/mlv2/reference_layout_ilce7m3.txt"
 BAD_RELOCS = {2, 24, 25, 26, 27, 21, 22, 38, 96}   # 96 R_ARM_GOT_PREL: an address through an unrelocated GOT word
-BSS = 16 + 256 + 1120 + 1472   # 8 option bytes (+pad), struct hud_state, Exposure Info scan state (EX_SC_BYTES),
+BSS = 16 + 256 + 1120 + 2048   # 8 option bytes (+pad), struct hud_state, Exposure Info scan state (EX_SC_BYTES),
                                # Sony Info event log (SI_BYTES)
 
 SUBMENU = [
@@ -32,7 +32,7 @@ SUBMENU = [
     "Social Guide:0:Off|1:1|4:5|9:16",          # the loader allows 6 options: combos are on the Fn tile only
     "Guide Area:0:Auto|16:9 video|Open Gate 3:2",
     "Exposure Info:0:Off|On",
-    "Sony Info:0:Show|Hide",                     # test h2: hide Sony's own movie live-view items (cinema_sonyinfo.inc.h)
+    "Sony Info:0:Show|Hide",                     # test h3: hide Sony's own movie live-view items (cinema_sonyinfo.inc.h)
 ]
 # ux::wgtsys::Widget::setMode(WidgetMode), libObj.so 4.04 +0x5e255c (ref base 0x062c0000): the loader checks these 12
 # stock bytes (push {r4,r5,r7,lr}; uxtb r1,r1; ldrb.w r3,[r0,#0x21]; add r7,sp,#0; mov r4,r0) before it writes the jump.
@@ -110,7 +110,7 @@ def main():
     meta = json.loads(run(cmd, cwd=BIONZ_ROOT))
     assert meta.get("hooks") == 2, meta
     relocs = meta.get("reloc_words", [])
-    assert len(relocs) == 52, (f"expected 52 relocated words (34 viewUnified2: 18 + 2 Sony Info getters + 14 class "
+    assert len(relocs) == 86, (f"expected 86 relocated words (68 viewUnified2: 18 + 2 Sony Info getters + 48 class "
                                f"vtables; 18 libObj: 13 + getParent + its helper + setMode return + ~Widget GOT and "
                                f"return), got {relocs}")
     syms = symbols(elf_out)

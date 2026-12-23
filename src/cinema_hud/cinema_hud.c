@@ -113,8 +113,10 @@ static const uint8_t RENDER_FP[36] = {
 
 typedef struct {
     uint8_t frame_t;        /* 0 = none, else border px */
-    uint8_t social;         /* cg guide id, 0 = none */
+    uint8_t social;         /* bit 0 = guides allowed, bit 1 = Exposure Info allowed too (HUD_ALLOW_*) */
 } hud_desc_t;
+#define HUD_ALLOW_GUIDES 1u  /* plane shown, no Sony menu */
+#define HUD_ALLOW_EXPO   2u  /* and Sony's movie rec view open, no playback view (test h3: no strip over Playback) */
 
 typedef struct {
     uint8_t r, g, b, a;     /* CColor verified at libObj.so +0x80add2 */
@@ -138,6 +140,7 @@ struct hud_state {
     uint32_t last_q_ms, last_scan_ms;
     uint32_t last_step_ms;  /* throttle hud_step() inside hud_post_render_cb to ~20 Hz */
     hud_desc_t want;        /* desired elements for hud_post_render_cb */
+    uint8_t allow_log;      /* last want.social logged (hud_allow) */
     uint8_t  pad[2];
     uint32_t q_ok;          /* 1 = isMovieRecording holds the 4.04 bytes */
     uint32_t pr_ok;         /* 1 = postRender holds the 4.04 bytes */
@@ -426,7 +429,7 @@ void hud_post_render_cb(void)
     uint32_t g = s->guide;                                  /* plane/menu gate from the step, guide read now */
     uint8_t soc = (uint8_t)(s->want.social && g < CG_SOCIAL_N ? g : 0u);
     uint8_t grd = (uint8_t)(s->want.social && s->grid == 1u);  /* thirds: same gate as the guides */
-    uint8_t exo = (uint8_t)(s->want.social && CFG(CFG_EXPO) == 1u && (s->ex_fp & EX_NEED) == EX_NEED);
+    uint8_t exo = (uint8_t)((s->want.social & HUD_ALLOW_EXPO) && CFG(CFG_EXPO) == 1u && (s->ex_fp & EX_NEED) == EX_NEED);
     if (!(ft | soc | grd | exo)) return;
     if (exo && (!s->ex_ms || now - s->ex_ms >= EX_READ_MS)) {   /* Sony's getters, outside the scene */
         s->ex_ms = now ? now : 1u;
@@ -615,7 +618,17 @@ __attribute__((used)) void hud_step(uint32_t now)
     }
 #endif
     s->want.frame_t = ft;
-    s->want.social = 1u;    /* guides allowed (plane shown, no Sony menu); which one is read at draw time */
+    /* Guides allowed (plane shown, no Sony menu); which one is read at draw time. test h3: during movie playback the
+     * plane stays see-through, so the busy check above lets everything through; Sony's own view-status getters (the
+     * ones Sony Info uses, si_ok bit 0) stop the guides when a playback view is open and keep the Exposure Info strip
+     * to Sony's movie rec view. Getters not 4.04: as before (both allowed). */
+    uint8_t al = (uint8_t)(HUD_ALLOW_GUIDES | HUD_ALLOW_EXPO);
+    if (s->si_ok & 1u) {
+        if (((uint32_t (*)(void))hud_si_api[1])()) al = 0u;                          /* playback view open */
+        else if (!((uint32_t (*)(void))hud_si_api[0])()) al = (uint8_t)HUD_ALLOW_GUIDES;  /* not the movie rec view */
+    }
+    if (al != s->allow_log) { s->allow_log = al; cs_log(HUD_LOG, "hud_allow", al); }
+    s->want.social = al;
 }
 
 /* ---------------- postRender registration & lifecycle (zero threads) ---------------- */

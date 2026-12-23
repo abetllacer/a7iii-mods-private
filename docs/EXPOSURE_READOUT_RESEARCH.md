@@ -489,3 +489,25 @@ prologue has two PC-relative loads (`ldr r3,[pc,#0x24]` = 0x00c88852, `ldr r2,[p
 0x0752ae58). Before each call the item's vtable and widget ID (+0x24) are checked again. If items still stay on screen,
 `hud_si` says whether Sony's visible bit went 1 → 0 at our call, and `hud_si_r` / `hud_si_rv` say whether something set
 the mode or the visible bit back afterwards.
+
+## Camera test h2 result and test h3 (2026-12-23)
+
+- **h2 (build `4a3625b4…`, after a battery pull):** the hiding works. Every hide: Sony's mode 2 → 3 and the element's
+  visible bit 1 → 0, no reverts, nothing shown again by Sony. Classes hidden: shutter, F, EV, ISO, tri-dial guide, both
+  rec-time labels, movie exposure-mode icon, rec battery, audio meter. STBY/REC control, battery level bars, movie card
+  icon and jog-dial guide were never set up through setMode on that screen. Owner: the EVF went clean; on the LCD
+  only the audio meters went; WB, AF-C, focus area, PP / STD, DRO, card remaining and the record format stayed (also in
+  Open Gate). Our strip drew over a clip playing in Playback.
+- **Where the LCD icons come from:** Sony's shooting layouts are `usr/share/app/master_camera.uxc` (98 `ACT_` widget
+  classes by class ID; `viewmovierecpatch.uxc` only adds STBY/REC, rec time, markers and a few warnings). Class IDs come
+  from viewUnified2's WidgetClassInfo registrations (the `…Converter` factories), vtables from the type-info names.
+- **h3:** 34 status classes of `master_camera.uxc` added (48 in all; list and order in `cinema_hud_trampoline.S`
+  `hud_si_vt`). All 48 have the same slots: +0x18 `Widget::setMode` (import), +0x48 `Widget::reset`, +0x10c
+  `LayoutableWidgetBase::getDefWidgetMode`. Left out: warnings (`IconCautionTemp`, `IconCautionDb`,
+  `IconCameraShakeWarning`, `IconCautionSteady`, `IconSteadyShotError`, `MemoryCardCaution`), focus frames / tracking,
+  MF / zoom bars, histogram, grid / markers / centre guide, the `ManageShootingInfo` container, photo-only items.
+  Table 128 items, 16 logged events, class masks `hud_si_cs/cs2/ch/ch2`. The packer relocates words only in data runs
+  of ≤ 256 bytes between code, so the 192-byte list sits after the hook entries, not with the API tables.
+- **Playback gate:** movie playback leaves the plane see-through, so the busy check doesn't stop us. hud_step now asks
+  `getCurrentViewPbBase()` (playback open → no guides, no strip) and `getMovieModeStatus()` (strip only in the movie
+  rec view); log `hud_allow`. Only with the 4.04 fingerprints (si_ok bit 0); otherwise as before.
