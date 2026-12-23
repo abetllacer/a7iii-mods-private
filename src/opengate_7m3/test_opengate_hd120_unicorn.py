@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
-"""Unicorn tests of the HD 120p TEST build (build_hd120/OpenGate7M3.mod, build_opengate_7m3.py --hd120), a14t.
+"""Unicorn tests of the HD 120p TEST build (build_hd120/OpenGate7M3.mod, build_opengate_7m3.py --hd120), a14u.
 
-The test build adds a third menu item, "HD120 Test" (A +64 rows | L +148 rows | N +180 rows). With XAVC S HD 120p at
-ON (6K OFF, Face Track 120p OFF) Open Gate applies one variant (tables og_avcam_sites_hd120.h, gen_og_fhd.py
+The test build adds a third menu item, "HD120 Test" (429 +72 rows | 420 +100 rows | 390 +204 rows). With XAVC S HD
+120p at ON (6K OFF, Face Track 120p OFF) Open Gate applies one variant (tables og_avcam_sites_hd120.h, gen_og_fhd.py
 --variants ...q): the a13u recipe moved to drive 0x46 = FE stripes 6 + 1 (before-scaler fields +x, the two half-height
-fields +x/2, V step scaled), the 120p DFE lists (no transfer list, no ports), the HD driver record, sensor window:
-  A +64  = Sony's 120p timing 455 x 1320 (27 blank lines), no timing write;
-  L +148 = timing row 20 at 429 x 1400 (exact 119.88 Hz, 23 blank lines);
-  N +180 = timing row 20 at 420 x 1430 (exact 119.88 Hz, Sony's own LV 120p pair, 21 blank lines).
-The timing variants write ROM row 20 (H, V, H2, V2) and the boot-built T14 row 20 pair 1 (SGC0 source) and pair 2,
-each checked at 455 / 1320 first. No 3:2 file tag. With XAVC S 4K 24p it applies R726. Never packaged in the final pack.
+fields +x/2, V step scaled), the 120p DFE lists (no transfer list, no ports), the HD driver record, the sensor window,
+and timing row 20 at a shorter line so the readout ends no later than Sony's ((1229 + x) x H <= 1229 x 455; a14t's
++64 at Sony's 455 looped S-Ele Refresh on the camera):
+  P429 +72  = 429 x 1400;   P420 +100 = 420 x 1430;   P390 +204 = 390 x 1540 (all exact 119.88 Hz).
+Each writes ROM row 20 (H, V, H2, V2), the boot-built T14 row 20 pair 1 (SGC0 source) and pair 2, rt_t10[20] +0x12
+(round(H x 146 / 72)) and rt_t18[20] / rt_t40[20] +0x04 (round(H x 64 / 9)), +0x10 (V/2 - 1), +0x18 (V/2 pair), every
+boot-built word checked first against the values read on the camera (a14t log). No 3:2 file tag. With XAVC S 4K 24p it
+applies R726. Never packaged in the final pack.
 """
 import json
 import re
@@ -27,7 +29,7 @@ t.MOD = HERE / "build_hd120" / "OpenGate7M3.mod"
 t.SYMS = json.loads((HERE / "build_hd120" / "symbols.json").read_text())
 up, PA0, NTSC = t.up, t.PA0, t.NTSC
 Cam, HookCam = t.Cam, t.HookCam
-VARIANTS_ARG = "0x400:64q:A64,0x40:148qh429v1400:L429,0x1000:180qh420v1430:N420"
+VARIANTS_ARG = "0x400:72qh429v1400:P429,0x40:100qh420v1430:P420,0x1000:204qh390v1540:P390"
 
 T14_ROW20, RT10_ROW20, RT18_ROW20, RT40_ROW20 = 0x04200960, 0x042019C8, 0x041FF0F8, 0x041FFA84
 ROM20 = 0x03E21138
@@ -35,23 +37,23 @@ _IMG = up.stock_image
 
 
 def stock_image_hd120(sys_=up.NTSC):
-    """Boot-built row 20 values as the camera should hold them (T14 = ROM row 20 with drive 0x46), plus made-up rt_t10 /
-    rt_t18 / rt_t40 words that only the read-only log prints."""
+    """Boot-built row 20 values exactly as the camera showed them (a14t ON log 2026-12-23: row20 t14=46,0,455,1320,455,1320
+    rt10=923,1,24 rt18=3236,00000293,02940294,2135467 rt40=3236,00000293,02940294,2135467)."""
     img = _IMG(sys_)
     if sys_ == up.NTSC:
         o = T14_ROW20 - PA0
-        img[o:o + 16] = struct.pack("<IIII", 0x46, 3, 455, 1320)
+        img[o:o + 16] = struct.pack("<IIII", 0x46, 0, 455, 1320)
         img[o + 0x68:o + 0x70] = struct.pack("<II", 455, 1320)
         o = RT10_ROW20 - PA0
-        img[o + 0x12:o + 0x14] = struct.pack("<H", 1485)
+        img[o + 0x12:o + 0x14] = struct.pack("<H", 923)
         img[o + 0x18:o + 0x1A] = struct.pack("<H", 1)
         img[o + 0x24] = 24
-        for base, k in ((RT18_ROW20, 0), (RT40_ROW20, 1)):
+        for base in (RT18_ROW20, RT40_ROW20):
             o = base - PA0
-            img[o + 4:o + 8] = struct.pack("<I", 1618 + k)
-            img[o + 0x10:o + 0x14] = struct.pack("<I", 0x01C60293)
+            img[o + 4:o + 8] = struct.pack("<I", 3236)
+            img[o + 0x10:o + 0x14] = struct.pack("<I", 0x00000293)
             img[o + 0x18:o + 0x1C] = struct.pack("<I", 0x02940294)
-            img[o + 0x24:o + 0x28] = struct.pack("<I", 0x00209BAB)
+            img[o + 0x24:o + 0x28] = struct.pack("<I", 2135467)
     return img
 
 
@@ -61,8 +63,10 @@ SITES = [dict(pa=int(a, 16), stock=int(b, 16), target=int(c, 16), width=int(w), 
               cls=int(k), name=n.strip())
          for a, b, c, w, s_, m, k, n in re.findall(t._UNIT_RE, (HERE / "og_avcam_sites_hd120.h").read_text())]
 # menu index -> (mode bit, rows, timing, log name, own units)
-VARIANTS = {0: (0x400, 64, None, "A64", 115), 1: (0x40, 148, (429, 1400), "L429", 124),
-            2: (0x1000, 180, (420, 1430), "N420", 124)}
+VARIANTS = {0: (0x400, 72, (429, 1400), "P429", 130), 1: (0x40, 100, (420, 1430), "P420", 131),
+            2: (0x1000, 204, (390, 1540), "P390", 131)}
+SIDE = [(RT10_ROW20 + 0x12, 2), (RT18_ROW20 + 4, 4), (RT18_ROW20 + 0x10, 2), (RT18_ROW20 + 0x18, 4),
+        (RT40_ROW20 + 4, 4), (RT40_ROW20 + 0x10, 2), (RT40_ROW20 + 0x18, 4)]
 FE6, FE1, FE12 = 0x03E0C298, 0x03E0A858, 0x03E0E218
 HALF_FIELDS = (0x1E4, 0x1EC)
 DRV_HD = 0x03E1579C
@@ -73,7 +77,13 @@ ROM18, ROM19 = 0x03E21108, 0x03E21120
 FHD_ALL = 0x400 | 0x1000 | 0x40
 ALLOWED = [(FE6, 0x540), (FE1, 0x540), (DRV_HD, 0xC0), (0x03E1E87C, 0x400), (0x03E1DE60, 0x400),
            (0x03E1A2E8, 0x400), (0x03E1DD20, 0x100), (0x03E1D688, 0x100), (0x03E1D9B0, 0x200), (0x03E1B114, 0x200),
-           (ROM20, 0x14), (T14_ROW20 + 8, 8), (T14_ROW20 + 0x68, 8), (0x046F0320, 0x1300)]
+           (ROM20, 0x14), (T14_ROW20 + 8, 8), (T14_ROW20 + 0x68, 8), (0x046F0320, 0x1300)] + SIDE
+
+
+def side_want(h, v):
+    """rt_t10 +0x12, rt_t18 / rt_t40 +0x04, +0x10, +0x18 for timing (h, v); Sony's 455 x 1320 gives the camera values."""
+    return [round(h * 146 / 72), round(h * 64 / 9), v // 2 - 1, (v // 2) | (v // 2) << 16] + \
+        [round(h * 64 / 9), v // 2 - 1, (v // 2) | (v // 2) << 16]
 
 
 def units_of(bit):
@@ -107,10 +117,10 @@ class TestHd120Build(unittest.TestCase):
     def test_menu_and_build_tag(self):
         blob = t.MOD.read_bytes()
         self.assertIn(b"HD120 Test", blob)
-        for opt in (b"A +64 rows", b"L +148 rows", b"N +180 rows"):
+        for opt in (b"429 +72 rows", b"420 +100 rows", b"390 +204 rows"):
             self.assertIn(opt, blob)
-        self.assertIn(b"a7mods-a14t", blob)
-        for other in (b"a7mods-a13t", b"a7mods-a12u", b"a7mods-a13u", b"og_test_build"):
+        self.assertIn(b"a7mods-a14u", blob)
+        for other in (b"a7mods-a14t", b"a7mods-a13t", b"a7mods-a12u", b"a7mods-a13u", b"og_test_build", b"+64 rows"):
             self.assertNotIn(other, blob)
 
     def test_table(self):
@@ -143,6 +153,8 @@ class TestHd120Build(unittest.TestCase):
                                  (1229, 1229 + rows))
                 v_total = timing[1] if timing else 1320
                 self.assertGreaterEqual(v_total - (1229 + rows), 17)    # Sony's smallest blank is 16
+                self.assertLessEqual((1229 + rows) * timing[0], 1229 * 455)   # readout ends no later than Sony's
+                self.assertEqual(rows % 4, 0)
                 for rec in (FE6, FE1):
                     fe = {p - rec: u for p, u in own.items() if rec <= p < rec + 0x540}
                     self.assertEqual(fe[0x000]["target"] >> 16, 1146 + rows)
@@ -174,6 +186,9 @@ class TestHd120Build(unittest.TestCase):
                         self.assertEqual((own[pa]["stock"], own[pa]["target"], own[pa]["width"]), (st, tg, 4), hex(pa))
                         self.assertEqual(own[pa]["cls"], 2 if pa >= T14_ROW20 else 0)
                         self.assertEqual(own[pa]["sys"], NTSC)
+                    for (pa, w), st, tg in zip(SIDE, side_want(455, 1320), side_want(h, v)):
+                        self.assertEqual((own[pa]["stock"], own[pa]["target"], own[pa]["width"], own[pa]["cls"],
+                                          own[pa]["sys"]), (st, tg, w, 2, NTSC), hex(pa))
         # everything else in the table is the public one
         mine = [dict(u, modes=u["modes"] & ~FHD_ALL) for u in SITES if u["modes"] & ~FHD_ALL]
         self.assertEqual(sorted((u["pa"], u["target"], u["modes"] & ~0x40) for u in t.SITES if u["modes"] & ~0x40),
@@ -186,10 +201,10 @@ class TestHd120Build(unittest.TestCase):
                 vm = Cam(img, fmt=1, fps=4, stills=False, pb=1)
                 log = on(vm, idx)
                 self.assertIn(f"OG_ON rsn=1 mode={name} ", log)
-                self.assertIn(" build=a7mods-a14t", log)
+                self.assertIn(" build=a7mods-a14u", log)
                 self.assertIn(" setting=hd120", log)
-                self.assertIn(" row20 t14=46,3,455,1320,455,1320 rt10=1485,1,24 rt18=1618,01c60293,02940294,2137"
-                              "003 rt40=1619,01c60293,02940294,2137003", log)
+                self.assertIn(" row20 t14=46,0,455,1320,455,1320 rt10=923,1,24 rt18=3236,00000293,02940294,2135"
+                              "467 rt40=3236,00000293,02940294,2135467", log)
                 self.assertIn(" lockout sixk=stock f120=stock g3c=00", log)
                 us = units_of(bit)
                 self.assertIn(f"final_rb=ok units={len(us)} bytes={changed_bytes(us)}", log)
@@ -202,6 +217,9 @@ class TestHd120Build(unittest.TestCase):
                     self.assertEqual(struct.unpack_from("<II", img, o + 8), timing)
                     self.assertEqual(struct.unpack_from("<II", img, o + 0x68), timing)
                     self.assertEqual(struct.unpack_from("<IIIII", img, ROM20 - PA0), (*timing, 0, *timing))
+                    got = [int.from_bytes(img[pa - PA0:pa - PA0 + w], "little") for pa, w in SIDE]
+                    self.assertEqual(got, side_want(*timing))
+                    self.assertEqual(struct.unpack_from("<I", img, RT18_ROW20 - PA0 + 0x24)[0], 2135467)  # period kept
                 log = vm.run(vm.m["off"], (2, 0, idx, 0), reason=0)
                 self.assertIn(f"units restored={len(us)} stock=0 skipped=0 err=0", log)
                 self.assertTrue(img == up.stock_image(), up.first_diff(bytes(img), bytes(up.stock_image())))
@@ -212,29 +230,35 @@ class TestHd120Build(unittest.TestCase):
         self.assertIn(" st=ok", on(vm, 0))
         log = on(vm, 2)
         self.assertIn(f"units restored={len(units_of(0x400))} stock=0 skipped=0 err=0", log)
-        self.assertIn(" mode=N420 ", log)
+        self.assertIn(" mode=P390 ", log)
         self.assertIn(" st=ok", log)
         self.assertTrue(img == expected(0x1000))
         self.assertIn(" st=ok_unchanged", on(vm, 2))
         log = on(vm, 1)
         self.assertIn(f"units restored={len(units_of(0x1000))} stock=0 skipped=0 err=0", log)
-        self.assertIn(" mode=L429 ", log)
+        self.assertIn(" mode=P420 ", log)
         self.assertIn(" st=ok", log)
         self.assertTrue(img == expected(0x40))
 
     def test_boot_built_row20_mismatch_refuses(self):
-        """T14 row 20 not at Sony's 455 / 1320: every variant (also A, which writes no timing) refuses, nothing
-        written; the read-only row-20 log still shows the values found."""
-        for off, val in ((0x08, 454), (0x0C, 1321), (0x68, 910), (0x6C, 1154)):
+        """Any boot-built row-20 word (T14 pairs, rt_t10 +0x12, rt_t18 / rt_t40 +0x04 / +0x10 / +0x18) not at the value
+        the camera showed: every variant refuses, nothing written; the read-only row-20 log shows the values found."""
+        cases = [(T14_ROW20 + off, struct.pack("<I", val), str(val))
+                 for off, val in ((0x08, 454), (0x0C, 1321), (0x68, 910), (0x6C, 1154))]
+        cases += [(RT10_ROW20 + 0x12, struct.pack("<H", 922), "rt10=922,"),
+                  (RT18_ROW20 + 4, struct.pack("<I", 3235), "rt18=3235,"),
+                  (RT40_ROW20 + 0x10, struct.pack("<H", 660), "rt40=3236,00000294,"),
+                  (RT18_ROW20 + 0x18, struct.pack("<I", 0x02940295), ",02940295,")]
+        for pa, raw, shown in cases:
             for idx in (0, 1, 2):
-                with self.subTest(off=hex(off), variant=idx):
+                with self.subTest(pa=hex(pa), variant=idx):
                     img = up.stock_image()
-                    img[T14_ROW20 - PA0 + off:T14_ROW20 - PA0 + off + 4] = struct.pack("<I", val)
+                    img[pa - PA0:pa - PA0 + len(raw)] = raw
                     snap = bytes(img)
                     vm = Cam(img, fmt=1, fps=4, stills=False, pb=1)
                     log = on(vm, idx)
-                    self.assertIn(" row20 t14=46,3,", log)
-                    self.assertIn(str(val), log)
+                    self.assertIn(" row20 t14=46,0,", log)
+                    self.assertIn(shown, log)
                     self.assertIn("st=refused_not_stock nothing_written", log)
                     self.assertEqual(bytes(img), snap)
 
@@ -243,7 +267,7 @@ class TestHd120Build(unittest.TestCase):
         snap = bytes(img)
         vm = Cam(img, fmt=1, fps=4, stills=False, pb=1)
         log = on(vm, 2)
-        self.assertIn(" mode=N420 ", log)
+        self.assertIn(" mode=P390 ", log)
         self.assertNotIn(" st=ok", log)
         self.assertEqual(bytes(img), snap)
 
@@ -265,7 +289,7 @@ class TestHd120Build(unittest.TestCase):
         snap = bytes(img)
         vm = Cam(img, fmt=1, fps=4)
         log = on(vm, 0)
-        self.assertIn(" mode=A64 ", log)
+        self.assertIn(" mode=P429 ", log)
         self.assertIn("st=refused_6k_on", log)
         self.assertEqual(bytes(img), snap)
 
@@ -289,7 +313,7 @@ class TestHd120Build(unittest.TestCase):
                 log = on(vm, 2)
                 # HD 24p takes the public route (R726 through 6K), which needs 6K ON: refused here too
                 self.assertIn("refused_hd24_needs_6k" if (fmt, fps) == (1, 3) else "st=refused_record_setting", log)
-                self.assertNotIn(" mode=N420 ", log)
+                self.assertNotIn(" mode=P390 ", log)
                 self.assertTrue(img == up.stock_image())
 
     def test_no_tag_at_120p(self):

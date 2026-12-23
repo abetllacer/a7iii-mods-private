@@ -87,8 +87,17 @@ ROWDRV = 0x63E20978
 ROM20 = 0x63E20F58 + 0x18 * 20
 T14_20 = 0x64200000 + 0x78 * 20                 # 0x64200960: +0x00 drive 0x46, +0x08 H, +0x0C V, +0x68 H2, +0x6C V2
 RT10_20 = 0x64201B6C - 0x24 - 8 * 0x30           # 0x642019C8: +0x12 round(H / 72 * f), +0x18 V multiplier, +0x24 derived
-RT18_20, RT40_20 = 0x641FECE8 + 20 * 0x34, 0x641FF674 + 20 * 0x34   # logged only (formula fields not all known)
+RT18_20, RT40_20 = 0x641FECE8 + 20 * 0x34, 0x641FF674 + 20 * 0x34   # +0x04 round(H*64/9), +0x10 V/2-1, +0x18 V/2 pair
 RCV_HD, BLANK_MIN = 1229, 16                     # stock receiver lines (0xFC0A1224); Sony's smallest V - rcv (LV 252 fps)
+# a14t camera result: at 120p the engine needs Sony's time after the last received line (1320 - 1229 lines of 455 clocks
+# = 41,405 clocks); +64 rows at 455 (12,285 left) looped S-Ele Refresh / AIF busy / ParamSetError 0x2206. a14u rule:
+# (1229 + rows) x H <= 1229 x 455, so the readout ends no later than Sony's.
+READOUT_END = RCV_HD * 455
+# boot-built side tables of timing row 20 as read on the camera (a14t ON log 2026-12-23: rt10=923,1,24
+# rt18/rt40=3236,0x293,0x02940294,2135467). v7h (Pro 422 Advanced 194M+v7h, camera-proven) rewrites the same rt_t18 /
+# rt_t40 fields (+0x10, +0x18, +0x24) for its row-24 change; +0x24 (frame clocks x 32/9) and rt_t10 +0x24
+# (round(24 x H2 / H)) stay here: the frame period and H2 / H do not change.
+RT10_F20 = 146.0                                 # ROM 0x63E20398 + 0x20 * 20 + 0x18 (float): rt_t10 +0x12 = round(H*f/72)
 REGLIST ={0x0012: 0x646F04D0, 0x002C: 0x646F0650, 0x002E: 0x646F0668,
            0x0728: 0x646F13B8, 0x0729: 0x646F13D0, 0x072A: 0x646F13E8, 0x072B: 0x646F1400, 0x0717: None}
 COL = 17
@@ -354,11 +363,17 @@ def plan_hd120(fw, units, x, timing=None):
     assert [fw.u32(ROWDRV + 4 * r) for r in (18, 19, 20)] == [0x05, 0x07, 0x46], "row -> drive table"
     assert [fw.u32(ROM20 + 4 * i) for i in range(6)] == [455, 1320, 0, 455, 1320, 0]
     h, v = timing or (455, 1320)
-    if h * v != 455 * 1320 or v % 2 or not 400 <= h <= 455:
-        raise SystemExit(f"FAIL: 120p timing {h} x {v}: not an exact 119.88 Hz frame with even V and H 400..455")
+    if h * v != 455 * 1320 or v % 2 or not 385 <= h <= 455:
+        raise SystemExit(f"FAIL: 120p timing {h} x {v}: not an exact 119.88 Hz frame with even V and H 385..455")
     blank = v - (RCV_HD + x)
     if blank < BLANK_MIN + 1:
         raise SystemExit(f"FAIL: 120p +{x} rows at V {v}: {blank} blank lines (Sony's smallest is {BLANK_MIN})")
+    if (RCV_HD + x) * h > READOUT_END:
+        raise SystemExit(f"FAIL: 120p +{x} rows at H {h}: readout ends at {(RCV_HD + x) * h} clocks, after Sony's "
+                         f"{READOUT_END} (a14t: the engine then misses the next frame)")
+    assert struct.unpack("<f", fw.raw(0x63E20398 + 0x20 * 20 + 0x18, 4))[0] == RT10_F20
+    assert fw.u32(0x63E20398 + 0x20 * 20 + 0x10) >> 16 == 1, "row 20 V multiplier 1"
+    assert round(455 * RT10_F20 / 72) == 923 and round(455 * 64 / 9) == 3236 and round(600600 * 32 / 9) == 2135467
     # descriptors are 0xC8 bytes: the mode tables 0x646EF3C8 / 0x646F0250 point at D + 0xC8, a second part that R726
     # (4K) and a13u (60p) never change
     assert [fw.u32(t + 4) for t in (0x646EF3C8, 0x646F0250)] == [DESC_60 + 0xC8] * 2
@@ -452,6 +467,12 @@ def plan_hd120(fw, units, x, timing=None):
             p.words[ROM20 + 4 * i] = [fw.u32(ROM20 + 4 * i), val, 4, 0, NTSC, "fhd_timing_rom20"]
         for o, st, val in ((0x08, 455, h), (0x0C, 1320, v), (0x68, 455, h), (0x6C, 1320, v)):
             p.words[T14_20 + o] = [st, val, 4, 2, NTSC, "fhd_timing_rt20"]
+        # a14u: the boot-built side tables follow (stock values as read on the camera)
+        p.words[RT10_20 + 0x12] = [923, round(h * RT10_F20 / 72), 2, 2, NTSC, "fhd_timing_rt10_20"]
+        for base, nm in ((RT18_20, "rt18"), (RT40_20, "rt40")):
+            p.words[base + 0x04] = [3236, round(h * 64 / 9), 4, 2, NTSC, f"fhd_timing_{nm}_20 line"]
+            p.words[base + 0x10] = [659, v // 2 - 1, 2, 2, NTSC, f"fhd_timing_{nm}_20 vm1"]
+            p.words[base + 0x18] = [660 | 660 << 16, (v // 2) | (v // 2) << 16, 4, 2, NTSC, f"fhd_timing_{nm}_20 vpair"]
 
     # --- sensor register list, column 17 (shared with HD 24p / 30p / 60p): the a13u window rule
     def col(reg):
@@ -469,7 +490,8 @@ def plan_hd120(fw, units, x, timing=None):
         if val != stock[r]:
             p.set_byte(col(r), val, "fhd_reglist", 1)
     aspect = 16 / 9 * 1146 / (1146 + x)
-    p.notes.append(f"HD 120p rows +{x} ({aspect:.3f}:1) timing {h}x{v} blank {blank}; sensor window A {a0}->{a1} "
+    p.notes.append(f"HD 120p rows +{x} ({aspect:.3f}:1) timing {h}x{v} blank {blank} readout end "
+                   f"{(RCV_HD + x) * h}/{READOUT_END}; sensor window A {a0}->{a1} "
                    f"B {b0}->{b1} c 4->{c}; FE stripes step 4096->{step_new}")
     p.hd60, p.hd120, p.timing = False, True, (h, v)
     return p
@@ -551,6 +573,12 @@ def build(fw, units, segs, variants):
         blocks.append((ROM20, 0x14, "fhd_timing_rom20", NTSC))
         blocks.append((T14_20 + 0x08, 8, "fhd_timing_rt20 pair 1 (boot-built)", NTSC, struct.pack("<II", 455, 1320)))
         blocks.append((T14_20 + 0x68, 8, "fhd_timing_rt20 pair 2 (boot-built)", NTSC, struct.pack("<II", 455, 1320)))
+        blocks.append((RT10_20 + 0x12, 2, "fhd_timing_rt10_20 (boot-built)", NTSC, struct.pack("<H", 923)))
+        for base, nm in ((RT18_20, "rt18"), (RT40_20, "rt40")):
+            blocks.append((base + 0x04, 4, f"fhd_timing_{nm}_20 line (boot-built)", NTSC, struct.pack("<I", 3236)))
+            blocks.append((base + 0x10, 2, f"fhd_timing_{nm}_20 vm1 (boot-built)", NTSC, struct.pack("<H", 659)))
+            blocks.append((base + 0x18, 4, f"fhd_timing_{nm}_20 vpair (boot-built)", NTSC,
+                           struct.pack("<HH", 660, 660)))
     else:
         blocks = [(FE_HD, 0x540, "fhd_fe_rec12", 0), (DRV_HD, DRV_LEN, "fhd_dfe_drv", 0)]
         for k4, (khd, name) in LISTS.items():
