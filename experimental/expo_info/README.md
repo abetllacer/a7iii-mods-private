@@ -1,45 +1,46 @@
-# Exposure Info test pack (2026-12-23): test h3 (Sony Info: Hide, more item types). Private
+# Exposure Info test pack (2026-12-23): test h4 (Sony Info: Hide finds the LCD's items). Private
 
 This is final pack v5 (`experimental/final_update_v5`, owner-verified) with one mod replaced:
 
-- `CinemaHUD.mod` `2eda7b20…` → `104e3907…` (test h3). It is the hud_pendfix build (`experimental/hud_pendfix`) plus
-  the **Exposure Info** option (layout H, tests a–g) and the **Sony Info** option (tests h, h2, h3).
+- `CinemaHUD.mod` `2eda7b20…` → `a1c22053…` (test h4). It is the hud_pendfix build (`experimental/hud_pendfix`) plus
+  the **Exposure Info** option (layout H, tests a–g) and the **Sony Info** option (tests h, h2, h3, h4).
 - `run_a7m3_ram_test.py` has the hud_pendfix receipt fix (`--run` shows the camera's receipt), and `--fetch-logs` also
   fetches the scan files `cinema_sc0.log` … `cinema_sc15.log`.
 
-Pack hashes: MLV2.TAR `ecac85027eaddfe90d1f495ed7891b22277542f156eaaef56b891382f3053c86`, libJit: see `SHA256SUMS`.
+Pack hashes: MLV2.TAR `427fa1b0c6396ebb0a58bad516c2170621044f7bb12e0a0b72d481ac5a7604bd`, libJit: see `SHA256SUMS`.
 See also `BUILD_INFO.txt`. Built by `tools/cinema/build_ogrowtest_pack.py --expo`. The other 11 mods are v5's bytes.
 This is a private build only and nothing in it is pushed.
 
-## What test h3 changes
+## What test h4 changes
 
 The menu is the same: **MENU → MODS → Cinema HUD → Sony Info: Show / Hide** (default **Show** = nothing changes).
 **Hide** works only while **Exposure Info is On**, in the **movie live view** only.
 
-What test h2 showed: the hiding works. In the EVF everything went, and on the LCD the audio meters went. But the LCD
-draws most of its icons (WB, AF-C, focus area, PP / STD, DRO, card remaining, `XAVC S HD 24p 50M`) with other kinds of
-item that weren't on the list.
+What test h3 showed: the EVF went clean, but on the LCD only the audio meters went, and Sony's own shutter value
+still followed the dial. The log says why: Hide only knew the items Sony "set up" after the mod loaded (18–19 per
+screen). The LCD's shooting screen was set up before the mod loaded, so most of its items (shutter, WB, focus, PP,
+DRO, card, `XAVC S`) never reached Hide at all. Hide wasn't failing on them: it never knew they existed.
 
-What h3 does:
+What h4 does:
 
-- **Hide covers 48 kinds of item** instead of 14: the 14 from before, plus 34 status items from Sony's shooting
-  screens: WB, focus mode, focus area, metering, creative style / picture profile, DRO, card remaining, record format,
-  frame rate, audio icon, the STBY label, face detection, AF / AE lock, APS-C, memory recall, live-view setting,
-  Wi-Fi, sensor, ND, the exposure gauges and the small dial guides. All 48 work the same way inside Sony's code as
-  the 14 that h2 already hid.
-- **Kept on purpose:** warnings (overheating, card errors, shake / SteadyShot warnings), focus frames and tracking,
-  the MF and zoom bars, the histogram, grid lines, markers and the centre guide.
-- **No strip over Playback:** while a video played in Playback, our strip and guides were still drawn. Now the guides
-  stop while a playback screen is open, and the Exposure Info strip only shows in the movie live view.
-- The list of tracked items is twice as long (128), and the log now says which kinds of item each screen used.
+- **Finds the items that already exist.** Once a second while Hide applies, the HUD walks Sony's own list of screen
+  items, read only, using Sony's own "parent / next / first child" functions. It starts from the items it already
+  knows, goes up to the top, then visits every item below (at most 1024 items, 24 levels deep).
+- Every item it finds of the same 48 kinds is **hidden the same way h2/h3 hid them** (Sony's own hide), and comes back
+  with its own setting on **Show**, in photo mode, in Playback, or when Exposure Info is Off.
+- The walk only reads. It changes nothing in Sony's list, and each of Sony's functions is used only if its bytes are
+  exactly firmware 4.04's.
+- **A full list for the log:** the first few walks write down every kind of item found, how many, and how many were
+  on screen. If an icon still stays, this tells me which kind it is without guessing.
 
 Things to know:
 
 - **No timer and no STBY/REC while hidden.** Our red frame is the only recording sign.
-- If an icon is still there after this, tell me which one (a photo is best): it's a kind I haven't added yet.
+- Hiding may take up to 2 s after the menu closes (one walk a second, a few items per screen update).
+- If an icon is still there after this, tell me which one (a photo is best).
 - If anything hangs, restarts or goes black: pull the battery. Everything goes back to stock (RAM only).
 
-## Camera steps (test h3)
+## Camera steps (test h4)
 
 Use the **buttons named here** (DISP = top of the control wheel, MENU, Playback, MOVIE). If you use one of your own
 custom keys instead, that's fine, just tell me which.
@@ -54,39 +55,38 @@ custom keys instead, that's fine, just tell me which.
    ```bash
    sudo ../../../mods_menu_custom/.venv/bin/python run_a7m3_ram_test.py --run --pmca-dir ~/Movies/Sony-A7III-10bit-Research/mods_menu_custom
    ```
-   The first lines should say `MLV2.TAR: 430080 B sha256=ecac8502…`. At the end it prints `--- Camera receipt ---`
+   The first lines should say `MLV2.TAR: 430080 B sha256=427fa1b0…`. At the end it prints `--- Camera receipt ---`
    with two lines; that's normal. If it says `CAMERA REFUSED`, stop and send me the output.
 4. Unplug USB. Mode dial to **Movie**. Press **MENU** once, then close it (the mods start after the first MENU).
 5. In live view: **MENU → Camera Settings2 (red camera tab 2) → File Format → XAVC S HD**, then **Record Setting →
    24p 50M**. Check that **Open Gate 3:2 is OFF** and **6K 24p/30p is OFF** (MENU → MODS). Close the menu.
 6. Press **DISP** until Sony shows **Display All Info.** (the busiest screen).
 7. **MENU → MODS → Cinema HUD → Exposure Info: On**, then **Sony Info: Hide**. Close the menu (MENU button).
-   - **Check:** do Sony's items disappear by themselves, without pressing anything? Wait 2 s. Which Sony icons
-     are still on screen (WB, AF-C, focus area, PP, DRO, card, `XAVC S`, anything else)?
+   - **Check:** wait 3 s without pressing anything. Which Sony icons are still on the **LCD** (shutter, F, ISO, WB,
+     AF-C, focus area, PP, DRO, card, `XAVC S`, STBY, battery, anything else)?
    - **Check:** our strip is there (shutter, F, ISO, EV scale, WB, and the top bar `HD 24P`, PP, battery, %).
    - Photo of the LCD.
 8. Turn the **rear dial** (shutter) a few clicks.
-   - **Check:** our shutter value follows. Sony's shutter value stays hidden.
+   - **Check:** our shutter value follows. Is Sony's white shutter value gone, or still there and changing?
 9. Press **DISP** once at a time through all four screens (Display All Info., No Disp. Info., Histogram, Level).
-   - **Check on each:** which Sony items are still there after 2 s? Photo of each if you can.
+   - **Check on each:** which Sony items are still there after 3 s? Photo of each if you can.
 10. **Record 5 s:** press **MOVIE**, wait 5 s, press **MOVIE** again.
     - **Check:** our red frame shows while recording and clears when you stop. No Sony `REC` / timer (expected).
 11. **Viewfinder:** look through the EVF for a few seconds, then take your eye away.
-    - **Check:** in the EVF, Sony's info, our strip, both, or neither? Back on the LCD, still hidden?
+    - **Check:** in the EVF, still clean? Back on the LCD, still hidden?
 12. **Photo mode:** turn the mode dial to **P**. Wait 2 s.
     - **Check:** Sony's normal photo screen with all its info. Nothing hidden.
-    - Turn the dial back to **Movie**. Wait 2 s. **Check:** Sony's movie items hidden again, by themselves.
+    - Turn the dial back to **Movie**. Wait 3 s. **Check:** Sony's movie items hidden again, by themselves.
 13. **Playback:** press **Playback**. Play the clip from step 10 (centre button).
-    - **Check:** Playback looks normal, with the battery and card icons, and **none of ours** (no strip, no top bar,
-      no guide) while the clip plays. Press **Playback** again to leave.
-      **Check:** Sony's movie items hidden again after 2 s, our strip back.
+    - **Check:** Playback looks normal, and **none of ours** (no strip, no top bar, no guide) while the clip plays.
+      Press **Playback** again to leave. **Check:** Sony's movie items hidden again after 3 s, our strip back.
 14. **Open Gate:** **Playback → MENU → MODS → Open Gate 3:2 → ON** → close the menu → wait 2 s → press Playback to
     leave (LV Desqueeze is **Top**).
-    - **Check:** picture at the top, our strip under it, Sony's items hidden. Press **DISP** once.
-      **Check:** which Sony icons are still there after 2 s? Photo.
+    - **Check:** picture at the top, our strip under it. Wait 3 s, press **DISP** once, wait 3 s.
+      **Check:** which Sony icons are still there? Photo.
     - **Playback → MENU → MODS → Open Gate 3:2 → OFF** → close the menu → wait 2 s → leave Playback.
 15. **Show again:** **MENU → MODS → Cinema HUD → Sony Info: Show.** Close the menu.
-    - **Check:** Sony's items come back right away, all of them.
+    - **Check:** Sony's items come back right away, all of them, on the LCD and in the EVF.
 16. **MENU → MODS → Cinema HUD → Exposure Info: Off.** Close the menu. Everything of ours is gone, Sony's items are
     all there.
 17. Plug in USB and fetch the logs:
@@ -94,21 +94,37 @@ custom keys instead, that's fine, just tell me which.
     sudo ../../../mods_menu_custom/.venv/bin/python run_a7m3_ram_test.py --fetch-logs --pmca-dir ~/Movies/Sony-A7III-10bit-Research/mods_menu_custom
     ```
 
-Send me: the photos (steps 7, 9, 14), what you saw in the EVF (step 11), and anything that looked wrong. If Hide
-again does nothing on screen, stop after step 9 and fetch the logs (step 17): the log tells me why.
+Send me: the photos (steps 7, 9, 14) and anything that looked wrong. If the camera feels slow or stutters once a
+second, say so (that would be the walk). If Hide again does nothing on the LCD, stop after step 9 and fetch the
+logs (step 17): the full list in the log tells me why.
 
 ### What I'll look for
 
-- `cinema_hud.log`: the log starts fresh (`hud_qfp`, `hud_on` first; a new receipt, not `pid=765`); `hud_si_cs` /
-  `hud_si_cs2` = kinds of item seen, `hud_si_ch` / `hud_si_ch2` = kinds hidden (bit = class number,
-  `cinema_hud_trampoline.S` `hud_si_vt`); `hud_allow` 3 = strip and guides, 1 = guides only, 0 = none (Playback);
-  `hud_si_fp 00000003`; `hud_si` = class << 24 | Sony's mode before << 16 | visible bit before / after
-  (`10` = it was on screen and Sony switched it off) << 8 | parents logged; `hud_si_w` / `hud_si_a` Sony widget IDs;
-  `hud_si_n` = hidden << 16 | shown again; `hud_si_t` = items noted << 16 | table full;
-  `hud_si_r` / `hud_si_rv`: items that came back by themselves (if Hide fails again, these say how).
+- `cinema_hud.log`: the log starts fresh (`hud_qfp`, `hud_prfp`, `hud_si_fp` first); `hud_si_fp 00000007` (bit 2 =
+  the walk's Sony functions are 4.04's).
+- The walk: `hud_st_w` = walk number << 16 | items visited, `hud_st_r` = top lists, `hud_st_ms` = that walk's time
+  in ms; then one line per kind of item: `hud_st` = viewUnified2 vtable offset << 8 | items (max 15) << 4 | on
+  screen (max 15), or `hud_stx` (vtable elsewhere) + `hud_stn` (items << 16 | on screen); `hud_st_a` = items the
+  walk added to Hide, `hud_st_b` = walk cut short (1 = 1024 items, 2 = 24 levels, 4 = more than 96 kinds),
+  `hud_st_mx` = longest walk.
+- As before: `hud_si_cs` / `hud_si_cs2` = kinds seen, `hud_si_ch` / `hud_si_ch2` = kinds hidden (bit = class
+  number, `cinema_hud_trampoline.S` `hud_si_vt`); `hud_allow` 3 / 1 / 0; `hud_si` hide events; `hud_si_n` =
+  hidden << 16 | shown again; `hud_si_t` = items noted << 16 | table full; `hud_si_r` / `hud_si_rv` = items that
+  came back by themselves.
 - `opengate_7m3.log`: the Open Gate switches.
 
 ## Earlier results
+
+### Camera test h3 (build `104e3907…`, 2026-12-23 23:26, after a battery pull): EVF clean, LCD not
+
+- Log `camera_logs/20261223_232632/cinema_hud.log` (227 lines, fresh). `hud_allow` toggled 3 / 0 / 1 as designed.
+- Kinds seen: 0, 1, 2, 3, 5, 7, 8, 9, 10, 11, 13, 24, 25, 27, 29, 30, 31, 36, 39, 42, 45; hidden: 0, 1, 2, 3, 5, 7, 8,
+  9, 10, 13, 24, 25, 39. Kinds 14–23 (WB, focus, AF area, metering, PP, DRO, card remaining, record format, frame
+  rate, movie audio) were **never seen**. Only 18–19 items tracked per screen.
+- Owner: the EVF shows no Sony icons. On the LCD, Sony's icons stay (only the audio meters went; STBY stays), and
+  Sony's shutter value still follows the dial. P mode shows Sony's normal photo screen.
+- Meaning: the LCD's items were set up before the mod loaded and Sony never calls setMode on them again, so Hide
+  never learned about them. → test h4 walks Sony's widget tree to find them.
 
 ### Camera test h2 (build `4a3625b4…`, 2026-12-23 23:06, after a battery pull): the hiding works, list too short
 

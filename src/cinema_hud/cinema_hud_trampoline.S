@@ -67,7 +67,16 @@ hud_obj_api:
  *   [0] vu2 +0x2f37f5 Thumb  CmnForUseMultipleViewStatus::getMovieModeStatus()   (28-byte fingerprint)
  *   [1] vu2 +0x2f35a9 Thumb  CmnForUseMultipleViewStatus::getCurrentViewPbBase() (68-byte fingerprint)
  *   [2] obj +0x5e2809 Thumb  ux::wgtsys::Widget::getParent() const               (8-byte fingerprint, log only)
- *   [3] obj +0x5fb828 data   its tree-node helpers (62-byte fingerprint only, never called directly) */
+ *   [3] obj +0x5fb828 data   its tree-node helpers (62-byte fingerprint only, never called directly)
+ * h4, the tree walk (cinema_sonyinfo.inc.h si_walk):
+ *   [4] obj +0x5e283f Thumb  ux::wgtsys::Widget::getPrevSibling() const  (80-byte fingerprint over [4]..[6])
+ *   [5] obj +0x5e2849 Thumb  ux::wgtsys::Widget::getNextSibling() const
+ *   [6] obj +0x5e2879 Thumb  ux::wgtsys::Widget::getFirstChild() const
+ *   [7] obj +0x5fb866 data   sibling node -> owner helpers   (44-byte fingerprint only)
+ *   [8] obj +0x826e76 data   first child / next sibling node (56)
+ *   [9] obj +0x826f4e data   parent / previous sibling node  (28)
+ *   [10] obj +0x82efb2 data  link reads                      (50)
+ *   [11] obj +0x82f3c0 data  list head -> node                (14) */
 .balign 4
 .global hud_si_api
 .hidden hud_si_api
@@ -76,6 +85,14 @@ hud_si_api:
     .word 0x1465f5a9
     .word 0x068a2809
     .word 0x068bb828
+    .word 0x068a283f
+    .word 0x068a2849
+    .word 0x068a2879
+    .word 0x068bb866
+    .word 0x06ae6e76
+    .word 0x06ae6f4e
+    .word 0x06aeefb2
+    .word 0x06aef3c0
 
 /* ux::wgtsys::Widget::setMode(WidgetMode) (libObj 4.04 +0x5e255c): the loader replaces its first 12 bytes with a jump
  * to hud_setmode_entry (build_cinema_hud.py HOOKS). These are those 12 bytes, then back to +0x5e2568 (cmp r3, r1). */

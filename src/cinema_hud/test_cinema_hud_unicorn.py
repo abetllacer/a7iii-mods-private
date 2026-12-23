@@ -75,6 +75,20 @@ SI_VT = [0x8c75d8, 0x8bb120, 0x8b7bf0, 0x8c7970, 0x8b2fa0, 0x8aea70, 0x8c5d18, 0
          0x8b4a48, 0x8c4600, 0x8ae358, 0x8b2dd8, 0x8c8408, 0x8ad8b0, 0x8c2298, 0x8c2450, 0x8bf480, 0x8ade08,
          0x8bcd88, 0x8be648, 0x8b2328, 0x8bfd50, 0x8c5ed0, 0x8c9b28, 0x8b56b0, 0x8b26b8, 0x8c3450, 0x8c5268,
          0x8bd9e8, 0x8c4d18, 0x8b6bf0, 0x8b5a30, 0x8c4ee8, 0x8aefc0, 0x8c0d58, 0x8b06c8]
+# test h4: Widget::getPrevSibling / getNextSibling / getFirstChild (entries) and the bytes the mod checks (libObj 4.04)
+OBJ_PREVSIB, OBJ_NEXTSIB, OBJ_FIRSTCH = LIVE_OBJ + 0x5e283e, LIVE_OBJ + 0x5e2848, LIVE_OBJ + 0x5e2878
+SI_TW_FP = {   # libObj offset -> bytes, in hud_si_api order [4], [7]..[11]
+    0x5e283e: bytes.fromhex("80b500af19f010f880bd80b500af19f016f880bd80b5002000af80bd80b5002000af80bd80b5002000af80bd"
+                            "80b5043000afbde8804044f299bb80b5043000af44f2fafa18b1bde8804010f074b880bd"),
+    0x5fb866: bytes.fromhex("80b5043000af2bf275fb18b1bde88040f7f77db880bd80b5043000af2bf20cfb18b1bde88040f7f772b880bd"),
+    0x826e76: bytes.fromhex("036880b500afdb68984720b108f09dfa08b1043880bd80bd80b5043000af08f002fa00b1043880bd80b5043000af"
+                            "08f085f800b1043880bd"),
+    0x826f4e: bytes.fromhex("c06880b520f0030000af80bd80b5043000af08f039f800b1043880bd"),
+    0x82efb2: bytes.fromhex("80b500af006880bd036880b503f0030341ea030300af036080bd80b520f0030000af80bd80b500af4068bde88040"
+                            "fff7f4bf"),
+    0x82f3c0: bytes.fromhex("80b500af0068bde88040fff7ffbd"),
+}
+ST_NODE_MAX, ST_DEPTH, ST_VT_MAX = 1024, 24, 96
 SI_TRK = 128                 # SI_TRK_MAX
 SI_EV = 16                   # SI_EV_MAX
 LIB_DIR = pathlib.Path("/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/emulator/a7m3_extracted_404/usr/lib")
@@ -350,6 +364,10 @@ class Cam:
         uc.mem_map(LIVE_VU + 0x2f3000, 0x1000, UC_PROT_READ | UC_PROT_EXEC)
         uc.mem_map(LIVE_OBJ + 0x5e2000, 0x1000, UC_PROT_READ | UC_PROT_EXEC)
         uc.mem_map(LIVE_OBJ + 0x5fb000, 0x1000, UC_PROT_READ | UC_PROT_EXEC)
+        for pg in (0x826000, 0x82e000, 0x82f000):                # h4: the tree walk's node helpers (bytes only)
+            uc.mem_map(LIVE_OBJ + pg, 0x1000, UC_PROT_READ | UC_PROT_EXEC)
+        for off, fp in SI_TW_FP.items():
+            uc.mem_write(LIVE_OBJ + off, fp if "tw" not in si_bad else b"\x70\x47" * (len(fp) // 2))
         for key, a, fp in (("movst", SI_MOVST, SI_MOVST_FP), ("pbbase", SI_PBBASE, SI_PBBASE_FP),
                            ("gp", OBJ_GETPARENT, SI_GP_FP), ("gph", OBJ_GPH, SI_GPH_FP)):
             uc.mem_write(a, fp if key not in si_bad else b"\x70\x47" * (len(fp) // 2))
@@ -364,7 +382,8 @@ class Cam:
         self.parents = {}         # widget -> parent widget (Widget::getParent)
         self.setmode_seen = []    # (r0, r1, r3, r4) when Sony's setMode continues at +0x5e2568
         self.wdtor_seen = []      # (r0, r2, r3, r4, r7, sp) when ~Widget continues at +0x5e2604
-        self.si_calls = {"movst": 0, "pbbase": 0, "gp": 0}
+        self.si_calls = {"movst": 0, "pbbase": 0, "gp": 0, "tw": 0}
+        self.prev, self.next, self.child = {}, {}, {}   # h4 tree links (Widget::getPrevSibling / Next / FirstChild)
         uc.mem_write(MOD_BASE, bytes(code))
         uc.mem_write(ISREC, ISREC_FP if isrec_fp else b"\x70\x47" * 8)
         for i, (a, fp) in EX_FN.items():
@@ -437,7 +456,8 @@ class Cam:
         for i, (a, _) in MR_OBJ.items():
             uc.hook_add(UC_HOOK_CODE, self._mr_obj, begin=a, end=a + 1, user_data=i)
         uc.hook_add(UC_HOOK_CODE, self._isrec, begin=ISREC, end=ISREC + 1)
-        for a in (SI_MOVST, SI_PBBASE, OBJ_GETPARENT, OBJ_SETMODE + 12, OBJ_WDTOR + 12):
+        for a in (SI_MOVST, SI_PBBASE, OBJ_GETPARENT, OBJ_SETMODE + 12, OBJ_WDTOR + 12, OBJ_PREVSIB, OBJ_NEXTSIB,
+                  OBJ_FIRSTCH):
             uc.hook_add(UC_HOOK_CODE, self._si_api, begin=a, end=a + 1)
         for fn_addr in (OBJ_GET_INST, OBJ_GET_CANVAS, OBJ_SET_SCISS, OBJ_BEGIN_SC, OBJ_END_SC, OBJ_FILL_RECT):
             uc.hook_add(UC_HOOK_CODE, self._obj_api, begin=fn_addr, end=fn_addr + 1)
@@ -665,6 +685,9 @@ class Cam:
         elif addr == SI_PBBASE:
             self.si_calls["pbbase"] += 1
             ret = self.pb_base
+        elif addr in (OBJ_PREVSIB, OBJ_NEXTSIB, OBJ_FIRSTCH):
+            self.si_calls["tw"] += 1
+            ret = {OBJ_PREVSIB: self.prev, OBJ_NEXTSIB: self.next, OBJ_FIRSTCH: self.child}[addr].get(r0, 0)
         else:
             self.si_calls["gp"] += 1
             ret = self.parents.get(r0, 0)
@@ -680,6 +703,16 @@ class Cam:
         self._wr32(w + 0x24, wid)
         self._wr32(w + 0x38, 0 if mode == 3 else 2)
         return w
+
+    def tree(self, parent, kids):
+        """Sony's widget tree: kids become parent's children, in order (parent 0: top-level siblings)."""
+        for i, k in enumerate(kids):
+            if parent:
+                self.parents[k] = parent
+            if i:
+                self.prev[k], self.next[kids[i - 1]] = kids[i - 1], k
+        if parent and kids:
+            self.child[parent] = kids[0]
 
     def wmode(self, w):
         return self.uc.mem_read(w + 0x21, 1)[0]
@@ -834,14 +867,14 @@ class Cam:
             ret = 0
         uc.reg_write(UC_ARM_REG_R0, ret & 0xffffffff)
 
-    def call(self, sym, *args):
+    def call(self, sym, *args, count=200000):
         uc = self.uc
         uc.reg_write(UC_ARM_REG_SP, STACK_TOP - 64)
         for i, a in enumerate(args):
             uc.reg_write([UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3][i], a & 0xffffffff)
         uc.reg_write(UC_ARM_REG_LR, LR_SENT | 1)
         addr = MOD_BASE + SYMS["symbols"][sym]
-        uc.emu_start(addr | 1, LR_SENT, count=200000)
+        uc.emu_start(addr | 1, LR_SENT, count=count)
         assert not self.bad_writes, f"bad writes: {[hex(x) for x in self.bad_writes]}"
         assert self.osd_writes == 0, f"unexpected /dev/mem OSD write! count={self.osd_writes}"
         return uc.reg_read(UC_ARM_REG_R0)
@@ -881,7 +914,7 @@ class TestCinemaHudGpu(unittest.TestCase):
         self.assertEqual(c.name, "Cinema HUD")
         self.assertEqual(c.nh, 2)  # Sony Info: Widget::setMode and Widget::~Widget (test h2)
         self.assertTrue(c.flags & 8, "auto-on: the loader switches it ON when the pack loads")
-        self.assertEqual(len(c.relocs), 86)
+        self.assertEqual(len(c.relocs), 94)
         libs = [lib for _, lib, _ in c.relocs]
         self.assertEqual(libs.count("viewUnified2.so"), 68)
         olds = [old for _, _, old in c.relocs]
@@ -889,7 +922,9 @@ class TestCinemaHudGpu(unittest.TestCase):
             self.assertIn((a - LIVE_VU + REF_VU) | 1, olds, f"getter {a - LIVE_VU:#x}")
         for a, _ in EX_STR.values():
             self.assertIn(a - LIVE_VU + REF_VU, olds, f"model name {a - LIVE_VU:#x} (data: no Thumb bit)")
-        self.assertEqual(libs.count("libObj.so"), 18)
+        self.assertEqual(libs.count("libObj.so"), 26)
+        for va in (0x068a283f, 0x068a2849, 0x068a2879, 0x068bb866, 0x06ae6e76, 0x06ae6f4e, 0x06aeefb2, 0x06aef3c0):
+            self.assertIn(va, olds, f"tree walk {va:#x} (h4)")
         for a, _ in MR_OBJ.values():
             self.assertIn((a - LIVE_OBJ + REF_OBJ) | 1, olds, f"ParamList {a - LIVE_OBJ:#x}")
         self.assertIn(0x068a1321, [old for _, _, old in c.relocs], "full-redraw request")
@@ -2288,6 +2323,8 @@ class TestSonyInfo(unittest.TestCase):
         self.assertEqual(d2, [0x5e25f9], "+0x5e25f8 is ux::wgtsys::Widget::~Widget() D2")
         self.assertEqual(obj[0x5e2808:0x5e2810], SI_GP_FP)
         self.assertEqual(obj[0x5fb828:0x5fb866], SI_GPH_FP)
+        for off, fp in SI_TW_FP.items():
+            self.assertEqual(obj[off:off + len(fp)], fp, f"tree walk bytes +{off:#x} (h4)")
         self.assertEqual(vu[0x2f37f4:0x2f3810], SI_MOVST_FP)
         self.assertEqual(vu[0x2f35a8:0x2f35ec], SI_PBBASE_FP)
         c = Cam()
@@ -2325,8 +2362,9 @@ class TestSonyInfo(unittest.TestCase):
 
     def test_61_fingerprints_logged(self):
         c = self.on()
-        self.assertIn("hud_si_fp 00000003", c.log)
-        for bad, want in ((("movst",), 2), (("pbbase",), 2), (("gp",), 1), (("gph",), 1), (("movst", "gp"), 0)):
+        self.assertIn("hud_si_fp 00000007", c.log)
+        for bad, want in ((("movst",), 6), (("pbbase",), 6), (("gp",), 1), (("gph",), 1), (("movst", "gp"), 0),
+                          (("tw",), 3)):
             c = self.on(si_bad=bad)
             self.assertIn(f"hud_si_fp {want:08x}", c.log, bad)
 
@@ -2450,7 +2488,8 @@ class TestSonyInfo(unittest.TestCase):
         self.assertIn(f"hud_si {(self.RECCTL << 24) | (2 << 16) | (0x10 << 8) | 2:08x}", si)
         self.assertIn(f"hud_si_w {0x5000 + self.RECCTL:08x}", si)
         self.assertEqual([x for x in si if x.startswith("hud_si_a")], ["hud_si_a aaaa0002", "hud_si_a aaaa0001"])
-        self.assertEqual(c.si_calls["gp"], 3, "getParent until it returns 0")
+        self.assertEqual(c.si_calls["gp"], 6, "getParent until it returns 0: the hide's ancestors, and the h4 walk "
+                                              "climbing to the top (once a second)")
         self.assertEqual(c.set_mode(w, 2), 3, "Sony updates a hidden item: it stays hidden")
         self.assertEqual((c.wmode(w), c.wvis(w)), (3, 0))
         self.step(c, 4)
@@ -2592,6 +2631,122 @@ class TestSonyInfo(unittest.TestCase):
         c.post_render()
         self.assertTrue(set(expo_rects(TestExposureInfo.LINE, 420)) <= set(strip_events(c)), "getters unused")
         self.assertEqual(c.si_calls["movst"] + c.si_calls["pbbase"], 0)
+
+    # ---- test h4: Sony's widget tree walk ----
+
+    def lcd(self, c, cis, top_wid=0x7000, mode=2):
+        """The LCD's items: built before the mod loaded, so setMode never sees them. top -> group -> items, plus one
+        widget of another class (0x8d0000) next to them and one item Sony hid itself."""
+        top, grp = c.widget(0x8d1000, top_wid), c.widget(0x8d1000, top_wid + 1)
+        items = [self.w(c, ci, wid=0x9000, mode=mode) for ci in cis]
+        other = c.widget(0x8d0000, top_wid + 2, mode)
+        own = self.w(c, self.AUDIO, wid=0xa000, mode=3)
+        c.tree(top, [grp])
+        c.tree(grp, items + [other, own])
+        return top, items, other, own
+
+    def test_74_walk_finds_items_setmode_never_saw(self):
+        """h3 camera: the EVF went clean, the LCD kept its icons (their setMode ran before the mod loaded). h4 walks from a
+        tracked item's top to all its siblings' items and hides the 48 classes the proven way."""
+        WB, FOCUS = 14, 15
+        c = self.on()
+        evf_top = c.widget(0x8d1000, 0x6000)
+        evf = self.w(c, self.SHUTTER, wid=0x6100)
+        c.tree(evf_top, [evf])
+        lcd_top, items, other, own = self.lcd(c, [WB, self.ISO, FOCUS, self.SHUTTER])
+        c.tree(0, [evf_top, lcd_top])                      # two top-level siblings
+        self.assertEqual(c.set_mode(evf, 2), 2)            # only the EVF's item passes through setMode
+        self.step(c, 6)
+        self.assertEqual([c.wmode(w) for w in items], [3] * 4, "found by the walk and hidden with setMode(3)")
+        self.assertEqual([c.wvis(w) for w in items], [0] * 4)
+        self.assertEqual(c.wmode(evf), 3)
+        self.assertEqual((c.wmode(other), c.wvis(other)), (2, 1), "other classes: counted, never touched")
+        self.assertEqual(c.wmode(own), 3, "an item Sony hid itself stays as it is")
+        self.assertNotIn(own, self.hidden_calls(c), "and is not tracked")
+        st = [x for x in c.log if x.startswith("hud_st")]
+        self.assertIn(f"hud_st_w {(1 << 16) | 10:08x}", st, "walk 1: 10 widgets (2 tops, 2 groups... all of them)")
+        self.assertIn("hud_st_r 00000001", st, "one top list")
+        self.assertIn(f"hud_st_a {4:08x}", st, "4 items added by the walk")
+        self.assertIn(f"hud_st {(SI_VT[WB] << 8) | 0x11:08x}", st, "census: WB, 1 item, 1 visible")
+        self.assertIn(f"hud_st {(0x8d1000 << 8) | 0x33:08x}", st, "census: the tops and the group")
+        self.assertIn(f"hud_st {(SI_VT[self.SHUTTER] << 8) | 0x22:08x}", st, "2 shutter items, both visible: the first "
+                                                                             "walk runs before the hide")
+        self.step(c, 18)                                    # the next walk: the same items, now hidden
+        st = [x for x in c.log if x.startswith("hud_st")]
+        self.assertIn(f"hud_st_w {(2 << 16) | 10:08x}", st)
+        self.assertIn(f"hud_st {(SI_VT[self.SHUTTER] << 8) | 0x20:08x}", st, "after the hide: none visible")
+        self.assertIn(f"hud_st {(0x8d0000 << 8) | 0x11:08x}", st, "the other class still visible")
+        self.assertIn(f"hud_st {(SI_VT[self.AUDIO] << 8) | 0x10:08x}", st, "Sony's own hidden item: 1, not visible")
+        self.assertIn("hud_si_fp 00000007", c.log)
+        c.set_cfg([0, 0, 0, 0, 1, 0])                       # Sony Info: Show
+        c.call("hud_cfg", 0)
+        self.assertEqual([c.wmode(w) for w in items], [2] * 4, "Show: the mode each had when found")
+        self.assertEqual([c.wvis(w) for w in items], [1] * 4)
+        self.assertEqual(c.wmode(own), 3)
+
+    def test_75_walk_paced_gated_and_census_logged_a_few_times(self):
+        c = self.on()
+        evf = self.w(c, self.SHUTTER, wid=0x6100)
+        lcd_top, items, _, _ = self.lcd(c, [self.ISO])
+        c.tree(0, [evf, lcd_top])
+        c.set_mode(evf, 2)
+        self.step(c, 1)
+        n1 = c.si_calls["tw"]
+        self.assertGreater(n1, 0, "first walk at the first step")
+        self.step(c, 15)                                    # 60 ms steps: under a second
+        self.assertEqual(c.si_calls["tw"], n1, "at most one walk a second")
+        self.step(c, 2)
+        self.assertGreater(c.si_calls["tw"], n1, "the next second")
+        self.assertEqual(sum(x.startswith("hud_st_w") for x in c.log), 2, "logged again: the items are hidden now")
+        self.step(c, 18)
+        self.assertEqual(sum(x.startswith("hud_st_w") for x in c.log), 2, "same census: not logged again")
+        for k in range(6):                                  # the census changes every second: logged 4 times at most
+            c.tree(items[0], [c.widget(0x8d2000 + k, 0x7800 + k)])
+            self.step(c, 18)
+        self.assertEqual(sum(x.startswith("hud_st_w") for x in c.log), 4, "ST_DUMPS")
+        c.movie_view = 0                                    # Hide doesn't apply (photo mode): no walk
+        self.step(c, 2)
+        n2 = c.si_calls["tw"]
+        self.step(c, 40)
+        self.assertEqual(c.si_calls["tw"], n2, "no walk outside the movie view")
+        self.assertEqual(c.wmode(items[0]), 2, "and shown again there")
+        c = self.on(si_bad=("tw",))                         # tree functions not 4.04: no walk
+        evf = self.w(c, self.SHUTTER, wid=0x6100)
+        lcd_top, items, _, _ = self.lcd(c, [self.ISO])
+        c.tree(0, [evf, lcd_top])
+        c.set_mode(evf, 2)
+        self.step(c, 40)
+        self.assertEqual(c.si_calls["tw"], 0)
+        self.assertEqual(c.wmode(items[0]), 2, "not found, not hidden")
+        self.assertEqual(c.wmode(evf), 3, "setMode-tracked items still hidden (h3 behaviour)")
+        self.assertFalse([x for x in c.log if x.startswith("hud_st")])
+        c = self.on()                                       # nothing tracked yet: nothing to start from
+        self.step(c, 40)
+        self.assertEqual(c.si_calls["tw"], 0)
+
+    def test_76_walk_bounded(self):
+        """At most ST_NODE_MAX widgets and ST_DEPTH levels per walk, ST_VT_MAX census classes; all three noted."""
+        c = self.on()
+        evf = self.w(c, self.SHUTTER, wid=0x6100)
+        row = [c.widget(0x8e0000 + 8 * k, 0x20000 + k) for k in range(ST_NODE_MAX + 200)]
+        deep = [c.widget(0x8d3000, 0x30000 + k) for k in range(ST_DEPTH + 6)]
+        for a, b in zip(deep, deep[1:]):
+            c.tree(a, [b])
+        hid = self.w(c, self.ISO, wid=0x40000)              # under the deepest level: out of reach
+        c.tree(deep[-1], [hid])
+        c.tree(0, [evf, deep[0]] + row)
+        c.set_mode(evf, 2)
+        for _ in range(2):                                  # a 1024-widget walk: more than one step's usual budget
+            c.now_ms += 60
+            c.call("hud_step", c.now_ms, count=2000000)
+        st = [x for x in c.log if x.startswith("hud_st")]
+        self.assertIn(f"hud_st_w {(1 << 16) | ST_NODE_MAX:08x}", st, "stopped at ST_NODE_MAX widgets")
+        self.assertIn("hud_st_b 00000007", st, "cut short: widgets, depth, census full")
+        self.assertEqual(c.wmode(hid), 1, "beyond ST_DEPTH: not reached, left in its mode")
+        self.step(c, 6)
+        n = sum(x.startswith(("hud_st ", "hud_stx")) for x in c.log)
+        self.assertEqual(n, ST_VT_MAX, "census: ST_VT_MAX classes logged, ST_DUMP_N per step")
+        self.assertTrue(any(x.startswith("hud_st_ms") for x in c.log), "walk time logged")
 
 
 if __name__ == "__main__":

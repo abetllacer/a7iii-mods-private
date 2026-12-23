@@ -181,7 +181,8 @@ struct hud_state {
     int32_t  ex_ss_num, ex_ss_den, ex_iso_code, ex_iso, ex_ap[3], ex_ev, ex_ev_step;
     uint16_t ex_rects, ex_max_ms;   /* rectangles in the last strip, slowest strip draw (ms) this log window */
     uint32_t ex_draws;
-    uint32_t si_ok;                 /* Sony Info: bit 0 = movie-view / playback getters 4.04, bit 1 = getParent 4.04 */
+    uint32_t si_ok;                 /* Sony Info: bit 0 = movie-view / playback getters 4.04, bit 1 = getParent 4.04,
+                                     * bit 2 = sibling / child getters 4.04 (tree walk, h4) */
 };
 _Static_assert(sizeof(struct hud_state) + STATE_OFF <= 16 + 256, "hud_state must fit the BSS");
 #define S ((volatile struct hud_state *)(__smod_bss + STATE_OFF))
@@ -583,6 +584,7 @@ __attribute__((used)) void hud_step(uint32_t now)
         }
     }
     pr_log(s, now);
+    si_walk(s, now);                    /* h4: find Sony's items that never pass through setMode */
     si_apply(s, 0);
     si_flush(now);
     if (!fb) return;
@@ -746,7 +748,7 @@ __attribute__((used)) void hud_life(int on)
     ex_scan_on();
     si_on();
     s->si_ok = si_check_fp();
-    cs_log(HUD_LOG, "hud_si_fp", s->si_ok);    /* 3 = Sony Info can hide (bit 0) and log ancestors (bit 1) */
+    cs_log(HUD_LOG, "hud_si_fp", s->si_ok);    /* 7 = Sony Info can hide (bit 0), log ancestors (bit 1), walk (bit 2) */
     cs_log(HUD_LOG, "hud_exp_fp", s->ex_fp);   /* 0x3ffffe = all 21 parts hold the 4.04 bytes (0xfe: the 7 getters) */
     og_update(s, cs_now_ms());
     if (!s->redraw_ok) {

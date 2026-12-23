@@ -360,12 +360,12 @@ if "--hudpend" in sys.argv[1:]:
 if "--expo" in sys.argv[1:]:
     # Owner 2026-12-23: design D ("micro line") picked for our own shutter / ISO / aperture readout. Private.
     OUT = ROOT / "experimental" / "expo_info"
-    VERSION = "expo-info-h3-on-v5"
+    VERSION = "expo-info-h4-on-v5"
     BASE = ROOT / "experimental" / "final_update_v5"
     BASE_TAR_SHA = "03abe2cbae3dd8e9b42f07ebbee8a16cd2c7261ccb65d3e59472d71e2d5a956b"
     NAME = "CinemaHUD.mod"
     NEW = ROOT / "src" / "cinema_hud" / "build" / NAME
-    NEW_SHA = "104e39071a175ac3136f601e1d20f2c75b97bbceaf59539f7c7368b94b21d820"     # Exposure Info H g + Sony Info h3
+    NEW_SHA = "a1c22053c7de74bbf9c30b66bd63d53d719f0140ba0577fea3d93896e84b594b"     # Exposure Info H g + Sony Info h4
     SCAN_LOGS = True
     SHIPPED_SHA = "2eda7b20a772aee3442808fbbedeac6db0a537d4ce0b4c4273b584f443245769"  # Cinema HUD in v4/v5
     KEEP = KEEP + ["opengate_hdfront", "opengate_hd60", "opengate_hd", "final_update_v3", "opengate_hd120",
@@ -452,6 +452,18 @@ if "--expo" in sys.argv[1:]:
             " playback the screen stays see-through, so the strip and guides kept drawing; now Sony's view-status"
             " getters stop the guides over a playback view and keep the Exposure Info strip to the movie live view"
             " (log hud_allow: 3 both, 1 guides only, 0 none).",
+            "Test h4 (camera test h3, 12-23: the EVF went clean, but on the LCD only the audio meters went and Sony's"
+            " shutter value still followed the dial; the log shows only 18-19 items per screen reach setMode, WB /"
+            " focus / PP / DRO / card / format never do: the LCD's items were built before the mod loaded). Once a"
+            " second while Hide applies, the HUD's step (Sony's UI thread) walks Sony's widget tree read-only with"
+            " Sony's own libObj Widget::getParent / getPrevSibling / getNextSibling / getFirstChild (each used only if"
+            " its bytes and its node helpers' bytes match 4.04, hud_si_fp bit 2): from each tracked item up to its top,"
+            " to the first of the top's siblings, then every item below them (at most 1024 items, 24 levels). Items of"
+            " the 48 classes not already hidden by Sony are tracked and hidden exactly like the setMode ones; Show"
+            " gives each the mode it had when found. Every read stays inside Sony's objects (all WidgetBase classes are"
+            " over 0x13c bytes; the node's child-list virtual only returns node + 0x10). Log: hud_st_w (walk, items),"
+            " hud_st_r (tops), hud_st_ms (walk ms), hud_st / hud_stx + hud_stn (census per class: vtable, items,"
+            " visible; the first 4 different ones), hud_st_a (items added), hud_st_b (walk cut short), hud_st_mx.",
             "Cinema HUD also has hud_pendfix's clean-up through Sony's 'full redraws pending' count and the"
             " render-paced blink (same code; not camera-tested yet).",
             "Every other entry is v5's own bytes."]

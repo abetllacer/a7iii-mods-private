@@ -511,3 +511,29 @@ the mode or the visible bit back afterwards.
 - **Playback gate:** movie playback leaves the plane see-through, so the busy check doesn't stop us. hud_step now asks
   `getCurrentViewPbBase()` (playback open → no guides, no strip) and `getMovieModeStatus()` (strip only in the movie
   rec view); log `hud_allow`. Only with the 4.04 fingerprints (si_ok bit 0); otherwise as before.
+
+## Camera test h3 result and test h4 (2026-12-23)
+
+- **h3 (build `104e3907…`, after a battery pull, log `experimental/expo_info/camera_logs/20261223_232632`):** the EVF
+  went clean; on the LCD only the audio meters went and Sony's shutter value still followed the dial. Classes seen
+  through setMode: 0, 1, 2, 3, 5, 7, 8, 9, 10, 11, 13, 24, 25, 27, 29, 30, 31, 36, 39, 42, 45; classes 14–23 (WB,
+  focus, AF area, metering, colour mode, DRO, remain, rec quality, frame rate, movie audio) never. 18–19 items per
+  screen. So the LCD's shooting-screen items are built before the mod loads and are not passed through
+  `Widget::setMode` again (the EVF screen is rebuilt when the eye sensor switches, so its items are seen).
+- **Sony's tree accessors (libObj 4.04, all plain reads):** `Widget::getParent` +0x5e2809, `getPrevSibling`
+  +0x5e283f, `getNextSibling` +0x5e2849, `getFirstChild` +0x5e2879. Each works on the widget's tree node at
+  `this + 4` and returns the node's owner `[node + 0x18]`: previous / next sibling nodes through +0x5fb866 /
+  +0x5fb87c → +0x826f5a / +0x826e9e → link words `[+4] & ~3` / `[+0]` (minus 4); first child through +0x826e76: the
+  node's virtual +0xc (node vtable libObj +0x124b940, slot +0xc = +0x5f28d7 `adds r0, #0x10`, the child list head),
+  then +0x82f3c0 `[head] & ~3`, minus 4. No locks, no writes, no allocation.
+- **Object sizes:** the WidgetBase constructor (+0x5fb6e4) has three callers: `Widget::Widget` (two, size ≥ 0x13c:
+  it writes +0x138) and one larger class at +0x5f72a8 (members up to +0x1cc). So reading +0x21 (mode), +0x24 (ID)
+  and +0x38 (element flags) stays inside any object found in the tree.
+- **h4:** `si_walk` (cinema_sonyinfo.inc.h), once a second in hud_step while Hide applies, only with all tree
+  fingerprints matching (si_ok bit 2: 80 bytes over the three accessors, 44 / 56 / 28 / 50 / 14 bytes of the node
+  helpers). From each tracked item: getParent up to the top (≤ 32), getPrevSibling to the first top (≤ 96 steps),
+  then depth-first with getFirstChild / getNextSibling over that top list (≤ 1024 items, ≤ 24 levels, ≤ 4 lists).
+  Items of the 48 classes not in mode 3 are tracked exactly like the hook's (mode when found = the mode Show gives
+  back) and hidden by si_apply. Census: an open-addressing table of 128 slots (vtable → items, visible), up to 96
+  classes, logged the first 4 times it changes (`hud_st_w/r/ms`, `hud_st` or `hud_stx`/`hud_stn`, `hud_st_a/b/mx`).
+  Emulator cost: about 150–260 Thumb instructions per item plus Sony's accessors; 1024 items ≈ 0.3 M instructions.
