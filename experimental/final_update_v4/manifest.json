@@ -7,11 +7,11 @@
   "files": {
     "MLV2.TAR": {
       "bytes": 409600,
-      "sha256": "5f8d5b7cb71c95d3b26a08ff2e85dfa26d84e1668814e519dc00fbe1e5c2bcc5"
+      "sha256": "f93262b9bc30a33a2d1762806ad868327a6a7b261b18bd4d5620ffe367a63b3f"
     },
     "libJit.so": {
       "bytes": 17116,
-      "sha256": "887605b96c82d4ca82b7d5c045bbc1bcfdba95d2cedef64fd73ad01697182273"
+      "sha256": "4b518c439c35bafdb343b7411eb2cd4fee40804d660d65f1565696e9552c4fad"
     },
     "Pro422Advanced.mod": {
       "display_name": "Pro 422 Advanced",
@@ -60,8 +60,8 @@
     },
     "OpenGate7M3.mod": {
       "display_name": "Open Gate 3:2",
-      "bytes": 68700,
-      "sha256": "f54662daa4859cc6855c42c5e5875aa04862c3987a83ab900636b34e35cec3fb"
+      "bytes": 70364,
+      "sha256": "d1faec1ff73f795972f74597014de0e2dcb3b50c0afa4438de16317c5ade3f1c"
     },
     "FalseColor.mod": {
       "display_name": "False Color",

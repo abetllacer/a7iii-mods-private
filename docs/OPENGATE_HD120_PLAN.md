@@ -401,3 +401,17 @@ lockouts), 3:2 file tag at HD 120p (1920 x 1280), LCD desqueeze and power-on rep
 write/write with any mod, no forbidden address. Tests: public 103 OK (7 new FHD120), hd120 13, hd60 11, rowtest 10.
 Pack `experimental/final_update_v4` (`--final4`): hud_redframe (v3 mods + Cinema HUD red-frame clean-up) with Open Gate
 a14w -> a14z, MLV2 `5f8d5b7c…`. Not yet run on the camera as a combined module: README section 7 first-use check.
+
+## 3l. a15: auto switch at Playback entries (2026-12-23, owner: "Yes, add it")
+
+The owner turned Open Gate ON at 120p and changed to 60p: Open Gate stayed on the 120p tables and 60p recorded 16:9
+(by design up to a14z, and on that run the camera was in fact still on the a14y test pack, which refuses HD 60p).
+a15 (public build only, `OG_AUTO`): the PRH1 slot-6 tick (Sony's UI thread, the MODS menu's thread) compares, at each
+Playback entry, a signature = Record Setting format + frame rate + 6K state + Face Track 120p state with the one saved
+at the last manual ON or switch. On a change, once per change, it runs `og_run_body(1, OG_RSN_AUTO)`: the same gate,
+restore (every unit target-or-stock checked) and apply (stock / xseg / lockout checks, readback) as a manual ON, never
+short-circuited by "already applied". HD 24p / 30p / 60p (same FHD tables, same lockouts) log `same_tables` and write
+nothing. A setting or lockout refusal (nothing written, nothing held) leaves Open Gate idle with the tick still live;
+any other failure sets `auto_stop` (no switch until the next manual ON). Module `d1faec1f…` (70,364 B), public tests
+112 OK (9 new in TestOpenGateAuto; the two 6K-change tests and the lockout test now expect a switch / idle), test
+builds hd120 13, hd60 11, rowtest 10 OK, no write/write overlap. Pack `final_update_v4` rebuilt: MLV2 `f93262b9…`.

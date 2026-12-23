@@ -7,13 +7,14 @@ settings. A **Full Cold Reset** (see below) always brings the camera back to sto
 
 | File | SHA-256 |
 |---|---|
-| `MLV2.TAR` (409,600 B) | `5f8d5b7cb71c95d3b26a08ff2e85dfa26d84e1668814e519dc00fbe1e5c2bcc5` |
-| `libJit.so` (17,116 B) | `887605b96c82d4ca82b7d5c045bbc1bcfdba95d2cedef64fd73ad01697182273` |
+| `MLV2.TAR` (409,600 B) | `f93262b9bc30a33a2d1762806ad868327a6a7b261b18bd4d5620ffe367a63b3f` |
+| `libJit.so` (17,116 B) | `4b518c439c35bafdb343b7411eb2cd4fee40804d660d65f1565696e9552c4fad` |
 
 Built by `tools/cinema/build_ogrowtest_pack.py --final4` from `experimental/hud_redframe/` (unchanged). Compared with
 the 2026-12-23 final build (v3), two mods changed:
-- **Open Gate 3:2 a13u → a14z** (`f54662da…`): adds **XAVC S HD 120p**. The 4K and HD 24p / 30p / 60p tables are
-  unit for unit the same as v3.
+- **Open Gate 3:2 a13u → a15** (`d1faec1f…`): adds **XAVC S HD 120p** and **switches mode by itself** when you
+  change the Record Setting (press Playback once). The 4K and HD 24p / 30p / 60p tables are unit for unit the same
+  as v3.
 - **Cinema HUD → the red-frame clean-up** (`ad1b887d…`, source at commit `662a6df`): the same bytes that ran on the
   camera in the 120p tests.
 
@@ -52,6 +53,12 @@ Every other mod is byte for byte the same as v3.
   - Small crop left: about 2.6 % of the height at the bottom and about 1 % at each side.
 - **Cinema HUD red frame clears after recording.** When recording stops, the red frame is now wiped from the screen
   (before, its lines could stay on the LCD).
+- **Open Gate follows the Record Setting.** Change the Record Setting (for example 120p → 60p, or HD → 4K 24p),
+  6K or Face Track 120p, then **press Playback once**: Open Gate puts the old mode back and turns on the matching one,
+  with the same checks as turning it OFF and ON by hand. No more Playback → OFF → change → ON.
+  - On a setting Open Gate doesn't support (4K 30p, for example) it puts everything back to stock and waits. Pick a
+    supported setting again and press Playback once.
+  - If a switch ever fails, Open Gate stops switching until you turn it OFF and ON yourself (in Playback).
 - Open Gate refuses with a clear message if 6K or Face Track 120p is ON when you pick HD 120p.
 
 ### Since the 2026-12-22 final build (v2)
@@ -114,9 +121,8 @@ sudo ../../../mods_menu_custom/.venv/bin/python run_a7m3_ram_test.py --fetch-log
 | XAVC S HD 24p | ON | any | HD 3:2 through the 6K path |
 | anything else (4K 30p, PAL…) | – | – | refused, nothing changed |
 
-Open Gate picks the mode from the Record Setting **at the moment you turn it ON**. To change the Record Setting
-(for example 60p → 120p), 6K or Face Track 120p later: **Playback → Open Gate OFF**, change it, then **Open Gate ON**
-again in Playback.
+Open Gate picks the mode from the Record Setting when you turn it ON, and again **every time you press Playback**
+after changing the Record Setting, 6K or Face Track 120p (see "Change the Record Setting" below).
 
 ### Turn it on
 1. **MENU → File Format** and **Record Setting** from the table (e.g. XAVC S HD 120p 100M).
@@ -126,6 +132,16 @@ again in Playback.
 5. Half-press the shutter to leave Playback (or turn the dial back to Movie). Record.
 
 Open Gate turns ON or OFF **only from Playback or a photo mode**, never in movie mode or while recording.
+
+### Change the Record Setting (Open Gate stays ON)
+1. Change **Record Setting** (or 6K 24p/30p, or Face Track 120p) as usual, in movie mode or from Playback.
+2. **Press Playback once** (if you changed it from MENU in Playback, leave the menu back to Playback; if that does not
+   switch, half-press, then press Playback again).
+3. Leave Playback. The live view now shows the 3:2 picture for the new setting. Record.
+
+Until you press Playback, Open Gate still holds the old mode and the new setting records Sony's normal 16:9.
+HD 24p, 30p and 60p use the same Open Gate tables, so moving between those changes nothing in memory.
+On an unsupported setting Open Gate puts everything back to stock and waits (MENU still shows ON).
 
 ### Turn it off
 Press **Playback** → **MENU → MODS → Open Gate 3:2 → OFF** → leave Playback.
@@ -197,7 +213,8 @@ the height by 1.185:
 |---|---|
 | Open Gate HD 120p 3:2 (LV +180) | camera-verified 2026-12-23 in test pack `opengate_hd120f` (a14y module, tripod: 97.8 % × 97.7 %, squeeze 1.183); the same 291 units are in this build |
 | Cinema HUD red frame clears after recording | camera-verified 2026-12-23 (`hud_redframe`, same Cinema HUD bytes as this pack) |
-| This exact Open Gate module (HD + 120p in one table) | **not yet run on the camera**: run the first-use check below |
+| This exact Open Gate module (HD + 120p in one table, auto switch at Playback) | **not yet run on the camera**: run the first-use check below |
+| Open Gate auto switch (Record Setting, 6K, Face Track 120p; idle on unsupported settings; stops after a failed switch) | tested in the emulator only (9 tests) |
 | Open Gate 120p 3:2 file tag, 120p power-on repair (photo-mode route) | tested in the emulator only |
 | Photo-mode live view while 120p Open Gate is ON | not yet checked |
 | Open Gate R726 4K, HD 24p / 30p / 60p | camera-verified (same tables as v3) |
@@ -210,9 +227,9 @@ for stock values. If a value differs, Open Gate refuses with `refused_not_stock`
 confirm every mode still turns on:
 
 1. Load the pack, press MENU once and close it.
-2. **XAVC S 4K 24p**, 6K OFF → Playback → Open Gate **ON** → record ~5 s → Playback → Open Gate **OFF**.
-3. **XAVC S HD 60p** → Playback → Open Gate **ON** → record ~5 s → Playback → Open Gate **OFF**.
-4. **XAVC S HD 120p**, Face Track 120p OFF → Playback → Open Gate **ON** → record ~5 s → Playback → Open Gate
-   **OFF**.
-5. Plug USB and fetch the logs (section 3). If any step showed a squashed or broken picture, or Open Gate stayed OFF,
-   stop there and fetch the logs.
+2. **XAVC S 4K 24p**, 6K OFF → Playback → Open Gate **ON** → leave Playback → record ~5 s.
+3. Set **XAVC S HD 60p** → press **Playback once** → leave Playback → 3:2 picture → record ~5 s.
+4. Set **XAVC S HD 120p** (Face Track 120p OFF) → press **Playback once** → leave Playback → record ~5 s.
+5. Playback → Open Gate **OFF**.
+6. Plug USB and fetch the logs (section 3). If any step showed a squashed or broken picture, stop there and fetch the
+   logs.

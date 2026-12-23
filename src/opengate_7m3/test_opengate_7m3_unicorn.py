@@ -274,7 +274,9 @@ class Cam(up.ArmMachine):
         return {"ge": ge, "ticks": ticks, "checks": checks, "fixed": fixed, "lock": lock, "live": live,
                 "pb_prev": pb_prev, "state": rp_state, "nlog": nlog, "dsq_held": raw[187], "dsq_want": raw[221],
                 "applied": raw[16],
-                "pending": raw[25]}
+                "pending": raw[25],
+                "sig": struct.unpack_from("<I", raw, 228)[0], "res": raw[232], "auto_stop": raw[234],
+                "au_n": struct.unpack_from("<H", raw, 236)[0]}
 
     def hub(self):
         cur = struct.unpack("<I", self.mu.mem_read(GE + 0x22C, 4))[0]
@@ -1150,16 +1152,22 @@ class TestOpenGateRepair(unittest.TestCase):
         self.assertEqual(self.enter_playback(vm), "")        # stopped: no retry
         self.assertEqual(bytes(img), snap)
 
-    def test_lockout_rechecked_before_store(self):
+    def test_lockout_change_restores_and_idles(self):
+        """a15: a 6K change is a setting change: the switch restores R726 (every check) and the apply's lockout
+        refuses, so Open Gate idles with nothing held (before a15 the repair refused and kept R726 half-reset)."""
         vm, img, log = self.on()
         power_cycle(img)
-        img[SIXK_PA - PA0] ^= 0xFF                           # 6K mod turned on after Open Gate
-        snap = bytes(img)
+        img[SIXK_PA - PA0] ^= 0xFF                           # 6K bytes changed after Open Gate
+        want = up.stock_image()
+        want[SIXK_PA - PA0] ^= 0xFF
         log = self.enter_playback(vm)
+        self.assertIn("OG_AUTO setting fmt=06 fps=03 6k=3 f120=0", log)
+        self.assertIn(" restore mode=R726", log)
         self.assertIn("refused_6k_on", log)
+        self.assertIn("OG_AUTO st=idle", log)
         self.assertNotIn(" repair stored=", log)
-        self.assertEqual(bytes(img), snap)
-        self.assertEqual(vm.rp()["state"], 4)
+        self.assertTrue(img == want, up.first_diff(bytes(img), bytes(want)))
+        self.assertEqual((vm.rp()["applied"], vm.rp()["pending"], vm.rp()["res"]), (0, 0, 2))
 
 
 
@@ -1359,7 +1367,7 @@ class TestOpenGateFHD(unittest.TestCase):
                 vm = Cam(img, fmt=1, fps=fps)
                 log = vm.run(vm.m["on"], (0, 0, 0, 0))
                 self.assertIn("OG_ON rsn=1 mode=FHD ", log)
-                self.assertIn(" build=a7mods-a14z", log)
+                self.assertIn(" build=a7mods-a15", log)
                 self.assertIn(f" setting={name}", log)
                 self.assertNotIn("via=6k", log)
                 self.assertNotIn("path=hd24_via_6k", log)
@@ -1422,25 +1430,26 @@ class TestOpenGateFHD(unittest.TestCase):
         vm.col(2)
         self.assertEqual(vm.tkhd(1920, 1080)[1], 1080 << 16)
 
-    def test_6k_on_while_fhd_held_stops_tag_and_repair(self):
-        """HD 24p with 6K turned ON while FHD is held: the 6K drive, not Sony's HD drive. Tag stops, no store."""
+    def test_6k_on_while_fhd_held_switches_to_6k_path(self):
+        """a15: HD 24p with 6K turned ON while FHD is held: at the next Playback entry Open Gate restores FHD and
+        applies R726 through the 6K path (what Playback, OFF, ON did by hand)."""
         img = up.stock_image()
         vm = HookCam(img, fmt=1, fps=3, stills=False, pb=1)
         self.assertIn(" mode=FHD ", vm.run(vm.m["on"], (0, 0, 0, 0)))
         self.assertEqual(vm.tkhd(1920, 1080)[1], 1280 << 16)
         six_on(img)
         power_cycle(img, FHD_REGLIST)
-        mixed = bytes(img)
         vm.pb = 0
         vm.tick()
         vm.pb = 1
         log = vm.tick()
-        self.assertIn("6k=on_while_held: HD 3:2 tag stopped", log)
-        self.assertIn("st=refused_6k_on", log)                          # the repair stores nothing
-        self.assertEqual(bytes(img), mixed)
-        vm.col(2)
-        self.assertEqual(vm.tkhd(1920, 1080)[1], 1080 << 16)
-        log = vm.run(vm.m["off"], (0, 0, 0, 0), reason=0)              # OFF still puts back every unit it wrote
+        self.assertIn("held=FHD switch->R726+6k", log)
+        self.assertIn(" setting=hd24 via=6k", log)
+        self.assertIn(" final_rb=ok", log)
+        want = six_on(expected("R726"))
+        self.assertTrue(img == want, up.first_diff(bytes(img), bytes(want)))
+        self.assertEqual(vm.tkhd(1920, 1080)[1], 1280 << 16)
+        log = vm.run(vm.m["off"], (0, 0, 0, 0), reason=0)
         self.assertIn("err=0", log)
         self.assertTrue(img == six_on(up.stock_image()), up.first_diff(bytes(img), bytes(six_on(up.stock_image()))))
 
@@ -1613,26 +1622,27 @@ class TestOpenGate6KPath(unittest.TestCase):
         self.assertNotIn("6k=off_while_held", log)
         self.assertTrue(img == six_on(expected("R726", dsq=True)))
 
-    def test_6k_off_while_held_stops_tag_and_repair(self):
+    def test_6k_off_while_held_switches_to_fhd(self):
+        """a15: HD 24p through 6K, then 6K OFF (and a power OFF/ON): the next Playback entry restores R726 and
+        applies FHD on Sony's own HD 24p drive."""
         img = six_on(up.stock_image())
         vm = HookCam(img, fmt=1, fps=3, stills=False, pb=1)
         self.assertIn(" st=ok", vm.run(vm.m["on"], (0, 0, 0, 0)))
         self.assertEqual(vm.tkhd(1920, 1080)[1], 1280 << 16)
         img[SIXK_PA - PA0:SIXK_PA - PA0 + 4] = b"\x01\x4b\x7b\x44"       # 6K OFF (both blocks back to stock)
         img[SIXK_HD24_PA - PA0:SIXK_HD24_PA - PA0 + 2] = b"\x07\x20"
-        snap = bytes(img)
         power_cycle(img)
-        mixed = bytes(img)
         vm.pb = 0
         vm.tick()
         vm.pb = 1
         log = vm.tick()
-        self.assertIn("6k=off_while_held: HD 3:2 tag stopped", log)
-        self.assertIn("st=refused_hd24_needs_6k", log)                   # the repair stores nothing
-        self.assertEqual(bytes(img), mixed)
-        vm.col(2)                                                        # a layout refresh does not bring it back
-        self.assertEqual(vm.tkhd(1920, 1080)[1], 1080 << 16)
-        self.assertNotEqual(snap, mixed)
+        self.assertIn("held=R726+6k switch->FHD", log)
+        self.assertIn(" restore mode=R726", log)
+        self.assertIn(" final_rb=ok", log)
+        want = expected_fhd(dsq=True)
+        self.assertTrue(img == want, up.first_diff(bytes(img), bytes(want)))
+        vm.col(2)
+        self.assertEqual(vm.tkhd(1920, 1080)[1], 1280 << 16)
 
 
 # ---------------------------------------------------------------- a11b: camera-log copy (FHD24 diagnostic)
@@ -1758,7 +1768,7 @@ class TestOpenGateFHD120(unittest.TestCase):
         vm = Cam(img, fmt=1, fps=4)
         log = vm.run(vm.m["on"], (0, 0, 0, 0))
         self.assertIn("OG_ON rsn=1 mode=FHD120 ", log)
-        self.assertIn(" build=a7mods-a14z", log)
+        self.assertIn(" build=a7mods-a15", log)
         self.assertIn(" setting=hd120", log)
         self.assertIn(" row20 t14=46,0,455,1320,455,1320 rt10=923,1,24 rt18=3236,00000293,02940294,2135467 rt40=3236,"
                       "00000293,02940294,2135467", log)
@@ -1856,6 +1866,171 @@ class TestOpenGateFHD120(unittest.TestCase):
                     self.assertIn(f" mode={mode} ", log)
                     self.assertIn("st=refused_not_stock nothing_written", log)
                     self.assertEqual(bytes(img), snap)
+
+
+
+# ---------------------------------------------------------------- a15: switch at a Playback entry
+def f120_on(img):
+    for pa, b in F120:
+        img[pa - PA0:pa - PA0 + len(b)] = b
+    return img
+
+
+class TestOpenGateAuto(unittest.TestCase):
+    """a15: at each Playback entry the Record Setting, 6K and Face Track 120p are compared with the last ON or switch.
+    A change does what a manual Open Gate ON does in Playback: restore of the held mode with every check, then the
+    apply of the mode the setting asks for, with every check. Once per change; a failed switch stops switching."""
+
+    def entry(self, vm):
+        vm.pb = 0
+        self.assertEqual(vm.tick(), "")                      # movie mode: nothing, whatever the setting
+        vm.pb = 1
+        return vm.tick()
+
+    def test_120p_to_60p_and_back(self):
+        img = up.stock_image()
+        vm = HookCam(img, fmt=1, fps=4, stills=False, pb=1)
+        self.assertIn(" mode=FHD120 ", vm.run(vm.m["on"], (0, 0, 0, 0)))
+        self.assertTrue(img == expected_fhd2(dsq=True))
+        vm.fps = 0
+        log = self.entry(vm)
+        self.assertIn("OG_AUTO setting fmt=01 fps=00 6k=0 f120=0 was=80000401 held=FHD120 switch->FHD", log)
+        self.assertIn("OG_ON rsn=3 mode=FHD ", log)
+        self.assertIn(" restore mode=FHD120", log)
+        self.assertIn(" setting=hd60", log)
+        self.assertIn(" final_rb=ok", log)
+        self.assertTrue(img == expected_fhd(dsq=True), up.first_diff(bytes(img), bytes(expected_fhd(dsq=True))))
+        self.assertEqual(vm.tkhd(1920, 1080)[1], 1280 << 16)
+        self.assertEqual(vm.rp()["au_n"], 1)
+        vm.fps = 4
+        log = self.entry(vm)
+        self.assertIn("held=FHD switch->FHD120", log)
+        self.assertIn(" setting=hd120", log)
+        self.assertTrue(img == expected_fhd2(dsq=True))
+        self.assertEqual(vm.tkhd(1920, 1080)[1], 1280 << 16)
+        log = vm.run(vm.m["off"], (0, 0, 0, 0), reason=0)
+        self.assertIn("err=0", log)
+        self.assertTrue(img == up.stock_image())
+
+    def test_once_per_change(self):
+        img = up.stock_image()
+        vm = HookCam(img, fmt=1, fps=4, stills=False, pb=1)
+        vm.run(vm.m["on"], (0, 0, 0, 0))
+        vm.fps = 0
+        self.assertIn("switch->FHD", self.entry(vm))
+        snap = bytes(img)
+        log = self.entry(vm)                                 # same setting: only the usual repair check
+        self.assertNotIn("OG_AUTO", log)
+        self.assertNotIn("OG_ON", log)
+        self.assertEqual(bytes(img), snap)
+        self.assertEqual(vm.rp()["au_n"], 1)
+
+    def test_hd_rates_share_tables(self):
+        img = up.stock_image()
+        vm = HookCam(img, fmt=1, fps=0, stills=False, pb=1)
+        self.assertIn(" mode=FHD ", vm.run(vm.m["on"], (0, 0, 0, 0)))
+        snap = bytes(img)
+        for fps in (3, 2, 0):
+            vm.fps = fps
+            log = self.entry(vm)
+            self.assertIn("held=FHD st=same_tables (nothing to rewrite)", log)
+            self.assertNotIn("OG_ON", log)
+            self.assertEqual(bytes(img), snap)
+            self.assertEqual(vm.tkhd(1920, 1080)[1], 1280 << 16)
+        self.assertEqual(vm.rp()["au_n"], 0)
+
+    def test_unsupported_setting_idles_then_reapplies(self):
+        img = up.stock_image()
+        vm = HookCam(img, fmt=6, fps=3, stills=False, pb=1)
+        self.assertIn(" st=ok", vm.run(vm.m["on"], (0, 0, 0, 0)))
+        vm.fps = 2                                           # XAVC S 4K 30p
+        log = self.entry(vm)
+        self.assertIn("held=R726 not_supported: restore the held mode, then idle", log)
+        self.assertIn(" restore mode=R726", log)
+        self.assertIn("st=refused_record_setting", log)
+        self.assertIn("OG_AUTO st=idle", log)
+        self.assertTrue(img == up.stock_image(), up.first_diff(bytes(img), bytes(up.stock_image())))
+        self.assertEqual(vm.rp()["applied"], 0)
+        self.assertEqual(vm.tkhd(3840, 2160)[1], 2160 << 16)
+        vm.fps = 3                                           # back to XAVC S 4K 24p
+        log = self.entry(vm)
+        self.assertIn("held=0 switch->R726", log)
+        self.assertIn(" final_rb=ok", log)
+        self.assertTrue(img == expected("R726"))
+        self.assertEqual(vm.tkhd(3840, 2160)[1], 2560 << 16)
+
+    def test_on_refused_by_setting_applies_after_change(self):
+        img = up.stock_image()
+        vm = HookCam(img, fmt=6, fps=2, stills=False, pb=1)  # XAVC S 4K 30p at ON
+        log = vm.run(vm.m["on"], (0, 0, 0, 0))
+        self.assertIn("st=refused_record_setting", log)
+        self.assertIn(" repair_tick=on (slot 6", log)      # idle: the tick watches for a supported setting
+        self.assertTrue(img == up.stock_image())
+        vm.fmt, vm.fps = 1, 0
+        log = self.entry(vm)
+        self.assertIn("held=0 switch->FHD", log)
+        self.assertIn(" final_rb=ok", log)
+        self.assertTrue(img == expected_fhd(dsq=True))
+
+    def test_face_track_lockout_idles_then_applies_when_off(self):
+        img = up.stock_image()
+        vm = HookCam(img, fmt=1, fps=0, stills=False, pb=1)
+        self.assertIn(" mode=FHD ", vm.run(vm.m["on"], (0, 0, 0, 0)))
+        f120_on(img)
+        vm.fps = 4
+        log = self.entry(vm)
+        self.assertIn("f120=1", log)
+        self.assertIn(" restore mode=FHD", log)
+        self.assertIn("st=refused_face120p_on", log)
+        self.assertIn("OG_AUTO st=idle", log)
+        self.assertTrue(img == f120_on(up.stock_image()))
+        for pa, b in F120:                                   # Face Track 120p OFF again
+            img[pa - PA0:pa - PA0 + len(b)] = up.stock_image()[pa - PA0:pa - PA0 + len(b)]
+        log = self.entry(vm)
+        self.assertIn("f120=0", log)
+        self.assertIn("held=0 switch->FHD120", log)
+        self.assertTrue(img == expected_fhd2(dsq=True))
+
+    def test_failed_switch_stops_switching(self):
+        img = up.stock_image()
+        vm = HookCam(img, fmt=6, fps=3, stills=False, pb=1)
+        self.assertIn(" st=ok", vm.run(vm.m["on"], (0, 0, 0, 0)))
+        u = up.units_of("R726", NTSC)[40]
+        put(img, u, u["stock"] ^ u["target"] ^ 0x1)          # a value that is neither stock nor Open Gate
+        if u["stock"] ^ u["target"] ^ 0x1 in (u["stock"], u["target"]):
+            put(img, u, (u["stock"] + 3) & ((1 << (8 * u["width"])) - 1))
+        vm.fmt, vm.fps = 1, 0
+        log = self.entry(vm)
+        self.assertIn("switch->FHD", log)
+        self.assertNotIn(" apply mode=FHD", log)            # nothing applied on top of a held mode
+        self.assertIn("OG_AUTO st=stopped", log)
+        snap = bytes(img)
+        vm.fps = 2
+        log = self.entry(vm)
+        self.assertNotIn(" apply mode", log)
+        self.assertEqual(bytes(img), snap)
+
+    def test_no_switch_in_movie_mode(self):
+        img = up.stock_image()
+        vm = HookCam(img, fmt=6, fps=3, stills=False, pb=1)
+        vm.run(vm.m["on"], (0, 0, 0, 0))
+        snap = bytes(img)
+        vm.pb = 0
+        vm.fmt, vm.fps = 1, 4
+        for _ in range(5):
+            self.assertEqual(vm.tick(), "")
+        self.assertEqual(bytes(img), snap)
+
+    def test_manual_on_resets_the_reference(self):
+        img = up.stock_image()
+        vm = HookCam(img, fmt=6, fps=3, stills=False, pb=1)
+        vm.run(vm.m["on"], (0, 0, 0, 0))
+        self.assertEqual(vm.rp()["sig"], 0x80000306)
+        vm.run(vm.m["off"], (0, 0, 0, 0), reason=0)
+        vm.fmt, vm.fps = 1, 4
+        self.assertIn(" mode=FHD120 ", vm.run(vm.m["on"], (0, 0, 0, 0)))
+        self.assertEqual(vm.rp()["sig"], 0x80000401)
+        self.assertNotIn("OG_AUTO", self.entry(vm))
 
 
 if __name__ == "__main__":

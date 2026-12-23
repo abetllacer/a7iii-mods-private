@@ -209,7 +209,7 @@
 #elif OG_ROWTEST
 #define OG_A7MODS_BUILD "a7mods-a12u"
 #else
-#define OG_A7MODS_BUILD "a7mods-a14z"
+#define OG_A7MODS_BUILD "a7mods-a15"
 #endif
 /* a14z: the public header also holds the HD 120p table (mode FHD2, bit 0x400 = a14y's camera-verified "LV +180":
  * Sony's live-view sensor readout at 420 x 1430, +180 rows, 3:2). XAVC S HD 120p at ON picks it. */
@@ -218,6 +218,16 @@
 #else
 #define OG_PUB120 0
 #endif
+
+/* a15: the public build follows the Record Setting by itself at each Playback entry (owner 2026-12-23: "Yes, add
+ * it"). Test builds (row / HD 60p / HD 120p) keep the manual OFF / ON. */
+#if !OG_ROWTEST && !OG_HD60 && !OG_HD120 && !defined(OG_HOST_SIM)
+#define OG_AUTO 1
+#else
+#define OG_AUTO 0
+#endif
+enum { RES_FAIL = 0, RES_OK = 1, RES_SET = 2, RES_OFF = 3 };   /* og_run_body outcome (ST->res) */
+#define OG_RSN_AUTO 3
 
 #define OG_MAGIC 0x4f473733u /* "OG73" */
 
@@ -298,6 +308,14 @@ struct og_state {
     uint8_t  want6k;             /* a12: this ON asked for the 6K path (Record Setting XAVC S HD 24p at ON) */
     uint8_t  six_lost;           /* a12: 6K seen OFF at a Playback entry while via6k: the HD tag stops */
     uint8_t  spare_a12[2];
+    /* a15: auto switch at Playback entries */
+    uint32_t sig;                /* Record Setting + lockouts at the last ON or switch (og_sig_now; 0 = unread) */
+    uint8_t  res;                /* RES_*: outcome of the last og_run_body */
+    uint8_t  lk_ref;             /* 1 = the last apply was refused by a lockout (6K / Face Track 120p), nothing written */
+    uint8_t  auto_stop;          /* 1 = a switch failed: no more switches until the next manual ON */
+    uint8_t  au_nlog;            /* "stopped" lines logged since ON (bounded) */
+    uint16_t au_n;               /* switches done since ON */
+    uint8_t  spare_a15[2];
 };
 
 /* ---------------------------------------------------------------- platform layer */
@@ -1413,7 +1431,10 @@ static int og_apply(int m, uintptr_t mpr_base, int mpr_ident) {
 #endif
         lb_flush(&l);
     }
-    if (og_lockouts(g.fd, 0, (uint32_t *)0, m == OG_MODE_R726 && ST->want6k) < 0) goto out;   /* a7mods change 3 */
+    if (og_lockouts(g.fd, 0, (uint32_t *)0, m == OG_MODE_R726 && ST->want6k) < 0) {   /* a7mods change 3 */
+        ST->lk_ref = 1u;                    /* a15: a setting the owner can change (6K, Face Track 120p) */
+        goto out;
+    }
 
     /* full-block stock check of every segment of the mode, before any store; every segment of the other modes
      * (same TV system) must be fully stock too, so leftovers of another mode refuse a fresh apply and an adopt */
@@ -2564,6 +2585,105 @@ static void og_camlog(void) {
     }
 }
 
+#if OG_AUTO
+static void og_run_body(int on, int reason);
+
+/* a15: 6K state (sixk_state: 0 stock, 1 ON, 2 map error, 3 mixed) | Face Track 120p (0 stock, 1 ON, 2 map error)
+ * << 2. PROT_READ only: the same reads as og_lockouts. */
+static uint32_t og_lk_bits(void) {
+    lbuf_t l;
+    l.n = 0;                                        /* open_devmem's mmdbg note: not logged here */
+    long fd = open_devmem(&l);
+    if (fd < 0) return 0xffu;
+    pg_t r;
+    r.fd = fd;
+    r.page = 0xffffffffu;
+    r.va = (volatile uint8_t *)0;
+    r.maps = 0;
+    r.prot = 1;
+    uint32_t six = (uint32_t)sixk_state(&r) & 3u, f = 0;
+    for (int i = 0; i < 5 && f != 2u; i++) {
+        const volatile uint8_t *p = pg_at(&r, OG_F120[i].pa);
+        if (!p) { f = 2u; break; }
+        for (int k = 0; k < OG_F120[i].len; k++) if (p[k] != OG_F120[i].stock[k]) f = 1u;
+    }
+    pg_drop(&r);
+    sc3(6, fd, 0, 0);
+    return six | (f << 2);
+}
+
+/* a15: what the mode choice depends on: Record Setting format and frame rate, 6K and Face Track 120p (0 = unread). */
+static uint32_t og_sig_now(void) {
+    uint32_t fmt, fps;
+    if (og_rec_setting(&fmt, &fps) < 0) return 0u;
+    return 0x80000000u | (fmt & 0xffu) | ((fps & 0xffu) << 8) | ((og_lk_bits() & 0xffu) << 16);
+}
+
+/* a15: runs only from og_tick_cb, with the lock held, at a Playback entry (Sony's UI thread: the same thread as the
+ * MODS menu, whose ON already reads the Record Setting). If the Record Setting, 6K or Face Track 120p changed since
+ * the last ON or switch, it does what a manual Open Gate ON does in Playback (og_run_body: gate, restore of the held
+ * mode with every check, then the apply of the mode the setting asks for, with every check), once per change.
+ * A failed restore or apply stops switches until the next manual ON; a refusal by the setting gate or a lockout
+ * (nothing written, nothing held) leaves Open Gate idle until the next change. 1 = handled (no repair this entry). */
+static int og_auto(void) {
+    if (ST->pending || og_recording() != 0) return 0;
+    uint32_t sig = og_sig_now();
+    if (!sig || sig == ST->sig) return 0;
+    uint32_t was = ST->sig;
+    ST->sig = sig;
+    lbuf_t l;
+    l.n = 0;
+    lb_str(&l, "OG_AUTO" OG_BUILD_TAG " setting fmt="); lb_hex2(&l, sig & 0xffu);
+    lb_str(&l, " fps="); lb_hex2(&l, (sig >> 8) & 0xffu);
+    lb_str(&l, " 6k="); lb_dec(&l, (sig >> 16) & 3u);
+    lb_str(&l, " f120="); lb_dec(&l, (sig >> 18) & 3u);
+    lb_str(&l, " was="); lb_hex(&l, was);
+    lb_str(&l, " held="); lb_mode(&l, ST->applied);
+    if (ST->via6k) lb_str(&l, "+6k");
+    if (ST->auto_stop) {
+        if (ST->au_nlog < OG_RP_REFUSE_LOG) {
+            ST->au_nlog++;
+            lb_str(&l, " st=stopped (a switch failed earlier: Playback, MENU, Open Gate OFF then ON)");
+            lb_flush(&l);
+        }
+        return 1;
+    }
+    uint32_t fmt, fps;
+    int s = og_rec_setting(&fmt, &fps);
+    int mode = og_pick_format();
+    int w6 = mode == OG_MODE_R726 && s == 2;
+    int ok = og_is_fhd(mode) ? og_fhd_ok(mode, s) : s == 1 || (s == 2 && w6);
+    if (ST->applied && ST->applied == mode && ST->via6k == (uint8_t)w6 && ok && was &&
+        ((was >> 16) & 0xffu) == ((sig >> 16) & 0xffu)) {
+        ST->s4k24 = og_read_s4k24();                /* e.g. HD 24p -> 60p: the same FHD tables */
+        lb_str(&l, " st=same_tables (nothing to rewrite)");
+        lb_flush(&l);
+        return 0;                                   /* the usual repair check follows */
+    }
+    if (ok) {
+        lb_str(&l, " switch->"); lb_mode(&l, mode);
+        if (w6) lb_str(&l, "+6k");
+    } else {
+        lb_str(&l, " not_supported: restore the held mode, then idle");
+    }
+    lb_flush(&l);
+    ST->au_n++;
+    og_run_body(1, OG_RSN_AUTO);
+    ST->s4k24 = og_hooks_live() ? og_read_s4k24() : 0u;
+    ST->rp_state = RP_NONE;
+    ST->rp_nlog = 0;
+    ST->cl_n = 0;
+    if (ST->res == RES_SET)
+        log1("OG_AUTO" OG_BUILD_TAG " st=idle", " (nothing held; Open Gate stays ON and applies at the next Playback "
+             "press after a supported setting)");
+    else if (ST->res != RES_OK) {
+        ST->auto_stop = 1u;
+        log1("OG_AUTO" OG_BUILD_TAG " st=stopped", " (the switch did not finish: Playback, MENU, Open Gate OFF then ON)");
+    }
+    return 1;
+}
+#endif
+
 __attribute__((used)) void og_tick_cb(void) {
     if (ST->magic != OG_MAGIC || !ST->tick_live) return;
     uint32_t now = og_now_ms();
@@ -2577,7 +2697,11 @@ __attribute__((used)) void og_tick_cb(void) {
     }
     if (!og_lock_try()) return;                     /* og_run is busy: the entry is seen again next tick */
     ST->pb_prev = 1u;
+#if OG_AUTO
+    if (ST->tick_live && !og_auto()) og_repair();
+#else
     if (ST->tick_live) og_repair();
+#endif
     if (ST->tick_live && og_is32(ST->applied)) og_camlog();   /* a11b/a12: diagnostic while a 3:2 mode is held */
     og_lock_give();
 }
@@ -2610,7 +2734,11 @@ static void og_tick_in(void) {
         ST->ge = 0;
         lb_str(&l, "off (hub)");
     } else {
+#if OG_AUTO
+        lb_str(&l, "on (slot 6: at each Playback entry the Record Setting check, then the held units)");
+#else
         lb_str(&l, "on (slot 6: checks the R726 units at each Playback entry)");
+#endif
     }
     lb_flush(&l);
 }
@@ -2637,6 +2765,8 @@ static void og_run_body(int on, int reason) {
         ST->via6k = 0;
     }
     ST->run_count++;
+    ST->res = RES_FAIL;
+    ST->lk_ref = 0;
     int mode = sel_mode();
     if (on && mode == OG_MODE_R726) mode = og_pick_format();   /* a12: R726 (FHD24 only from the developer menu) */
     if (!on) mode = OG_MODE_OFF;
@@ -2691,11 +2821,13 @@ static void og_run_body(int on, int reason) {
         return;
     }
     /* Mode B counts as applied only while this mod also holds the libmpr gates (an adopt can fail there). */
-    int same = ST->applied && !ST->pending && ST->applied == mode && ST->applied_cfg[0] == og_cfgv(CFG_GUARD) &&
+    int same = reason != OG_RSN_AUTO &&          /* a15: a switch always restores and applies with every check */
+               ST->applied && !ST->pending && ST->applied == mode && ST->applied_cfg[0] == og_cfgv(CFG_GUARD) &&
                ST->applied_cfg[1] == og_cfgv(CFG_DFE) && ST->applied_cfg[2] == og_cfgv(CFG_PAL) &&
                ST->applied_cfg[3] == og_cfgv(CFG_RCFIT) && (mode != OG_MODE_B || ST->mpr_patched) &&
                ST->via6k == ST->want6k;
     if (same) {
+        ST->res = RES_OK;
         log1(" st=ok_unchanged (already applied)", "");
         return;
     }
@@ -2719,10 +2851,14 @@ static void og_run_body(int on, int reason) {
         }
     }
     if (mode == OG_MODE_OFF) {
+        ST->res = RES_OFF;
         log1(" st=off", "");
         return;
     }
-    if (og_gate_setting(mode) < 0) return;          /* a7mods change 2: R726 4K 24p only, a11: FHD24 HD 24p only */
+    if (og_gate_setting(mode) < 0) {                /* a7mods change 2: R726 4K 24p only, a11: FHD24 HD 24p only */
+        ST->res = RES_SET;                          /* a15: nothing written; the next setting change is tried */
+        return;
+    }
     log1(" note: apply only in stills or Playback, never during movie REC (gate checked)", "");
     ST->applied_cfg[0] = og_cfgv(CFG_GUARD);
     ST->applied_cfg[1] = og_cfgv(CFG_DFE);
@@ -2731,10 +2867,16 @@ static void og_run_body(int on, int reason) {
     int ar = og_apply(mode, base, ident);
     ST->via6k = (uint8_t)(ST->applied == OG_MODE_R726 && ST->want6k);
     ST->six_lost = 0;
+    ST->res = ar == 0 ? RES_OK : ST->lk_ref && !ST->applied && !ST->pending ? RES_SET : RES_FAIL;
     if (ar == 0) {
         if (ST->via6k)
+#if OG_AUTO
+            log1(" NEXT: movie mode in XAVC S HD 24p only (6K path). After a Record Setting or 6K change, press "
+                 "Playback once: Open Gate switches to the matching mode", "");
+#else
             log1(" NEXT: movie mode in XAVC S HD 24p only (6K path). Keep 6K 24p/30p ON while Open Gate is ON: Playback, "
                  "then Open Gate OFF before 6K OFF or any Record Setting change", "");
+#endif
 #if OG_HD120
         else if (og_is_fhd(mode))
             log1(" NEXT: movie mode in XAVC S HD 120p only (Face Track 120p OFF). HD 24p / 30p / 60p share the receiver "
@@ -2746,12 +2888,12 @@ static void og_run_body(int on, int reason) {
 #elif !OG_ROWTEST
 #if OG_PUB120
         else if (mode == OG_MODE_FHD2)
-            log1(" NEXT: movie mode in XAVC S HD 120p only (6K and Face Track 120p OFF). Before changing the Record "
-                 "Setting: Playback, then Open Gate OFF", "");
+            log1(" NEXT: movie mode in XAVC S HD 120p only (6K and Face Track 120p OFF). After a Record Setting "
+                 "change, press Playback once: Open Gate switches to the matching mode", "");
 #endif
         else if (og_is_fhd(mode))
-            log1(" NEXT: movie mode in XAVC S HD 24p, 30p or 60p (Sony's HD drives, 6K OFF). Before changing the "
-                 "Record Setting or 6K: Playback, then Open Gate OFF", "");
+            log1(" NEXT: movie mode in XAVC S HD 24p, 30p or 60p (Sony's HD drives, 6K OFF). After a Record Setting "
+                 "or 6K change, press Playback once: Open Gate switches to the matching mode", "");
 #endif
         else if (og_is_fhd(mode))
             log1(" NEXT: movie mode in XAVC S HD 24p only. HD 30p / 60p / 120p share these tables: before changing "
@@ -2778,8 +2920,14 @@ static void og_run(int on, int reason) {
 #endif
     og_run_body(on, reason);
 #if !defined(OG_HOST_SIM)
-    if (on && og_hooks_live()) {
-        ST->s4k24 = og_read_s4k24();                /* a11: for the mode held now (og_hooks_on ran before apply) */
+    if (on && (og_hooks_live() || (OG_AUTO && ST->res == RES_SET))) {   /* a15: also idle (setting refused) */
+        ST->s4k24 = og_hooks_live() ? og_read_s4k24() : 0u;   /* a11: for the mode held now */
+#if OG_AUTO
+        ST->auto_stop = 0;
+        ST->au_nlog = 0;
+        ST->au_n = 0;
+        ST->sig = og_sig_now();                     /* a15: switches start from what this ON saw */
+#endif
         og_tick_in();
     }
     og_lock_give();
