@@ -1,7 +1,7 @@
 # Sony A7 III MODS
 
 > [!TIP]
-> **🎬 Coming in 2027 — Full HD Open Gate is already working**
+> # 🎬 Coming in 2027 — Full HD Open Gate is already working
 >
 > Open Gate 3:2 isn't limited to 4K 24p anymore. It now also works in **XAVC S HD 1080p at 24p, 30p, 60p and even 120p**. It records the full 3:2 sensor area (about 98 % of it at 120p), squeezed about 1.18× into the 16:9 file, with the 3:2 file tag. Change the Record Setting from Playback and Open Gate switches to the matching mode by itself, and **Face Track works at 120p with Open Gate on**.
 >
