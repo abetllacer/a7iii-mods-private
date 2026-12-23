@@ -159,7 +159,8 @@ struct hud_state {
     uint32_t ex_fp;         /* Exposure Info: bit i = hud_vu_api[i] holds the 4.04 bytes (i = 1..7) */
     uint32_t ex_ms;         /* last getter read (0 = none yet) */
     uint32_t ex_shown;      /* 1 = the strip was drawn in an earlier render */
-    uint32_t ex_hash, ex_logs, ex_hash2, ex_pn;   /* value hashes (exposure, probes), log lines, read count */
+    uint32_t ex_logs, ex_pn;        /* value log lines this ON, getter reads this ON */
+    uint16_t ex_plv[5];             /* probe values' 16-bit fingerprints (cinema_expo.inc.h ex_fold) */
     int32_t  ex_ss_num, ex_ss_den, ex_iso_code, ex_iso, ex_ap[3], ex_ev, ex_ev_step;
     uint16_t ex_rects, ex_max_ms;   /* rectangles in the last strip, slowest strip draw (ms) this log window */
     uint32_t ex_draws;
@@ -702,7 +703,7 @@ __attribute__((used)) void hud_life(int on)
     s->blink_vis = s->blink_ms = 0u;
 #endif
     s->ex_fp = ex_check_fp();
-    s->ex_ms = s->ex_shown = s->ex_hash = s->ex_logs = s->ex_draws = s->ex_hash2 = s->ex_pn = 0u;
+    s->ex_ms = s->ex_shown = s->ex_logs = s->ex_draws = s->ex_pn = 0u;
     s->ex_rects = s->ex_max_ms = 0u;
     cs_log(HUD_LOG, "hud_exp_fp", s->ex_fp);   /* 0x7ffe = all 14 getters hold the 4.04 bytes (0xfe: the 7 drawn) */
     og_update(s, cs_now_ms());

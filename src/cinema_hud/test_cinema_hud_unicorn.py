@@ -149,16 +149,16 @@ def expo_rects(line, y0, ev=None):
     out += ex_text(18 + ex_w(sh, 16) + 20, yv, ir, 16, EX_WHITE)
     out += ex_text(640 - 18 - ex_w(iso, 16), yv, iso, 16, EX_WHITE)
     out.append(("rect", EX_GREY, (cx - 90, ly, 181, 1)))
-    for k in range(-9, 10):
+    for k in range(-6, 7):                         # -2..+2 EV, 15 px per 1/3 EV
         if k % 3 == 0:
-            out.append(("rect", EX_WHITE if k == 0 else EX_GREY, (cx + 10 * k, ly - 5, 1, 11)))
+            out.append(("rect", EX_WHITE if k == 0 else EX_GREY, (cx + 15 * k, ly - 5, 1, 11)))
         else:
-            out.append(("rect", EX_DIM, (cx + 10 * k, ly - 2, 1, 5)))
+            out.append(("rect", EX_DIM, (cx + 15 * k, ly - 2, 1, 5)))
     out += [("rect", EX_GREY, (cx - 102, ly, 5, 1)), ("rect", EX_GREY, (cx + 97, ly, 5, 1)),
             ("rect", EX_GREY, (cx + 99, ly - 2, 1, 5))]
     if lbl is not None:
         e = round(float(lbl) * 3) if ev is None else ev
-        mx = cx + 10 * max(-9, min(9, e))
+        mx = cx + 15 * max(-6, min(6, e))
         out += [("rect", EX_AMBER, (mx - i, ly + 8 + i, 2 * i + 1, 1)) for i in range(5)]
         out += ex_text(mx - ex_w(lbl, 14) // 2, y0 + b + 4, lbl, 14, EX_AMBER, EX_AMBER)
     return out
@@ -1452,12 +1452,18 @@ class TestExposureInfo(unittest.TestCase):
         c.ex["ssd"] = 100
         self.assertEqual(self.draw(c, dt=120), expo_rects("1/100  *  F2.8  *  ISO 800  *  +0.3", 420))
         self.assertIn("hud_exp_ss 00010064", c.log)
-        for k in range(200):                      # the value log stops at 400 lines per ON
-            c.ex["ssd"] = 200 + k
-            self.draw(c, dt=120)
+        self.assertEqual(sum(1 for x in c.log if x.startswith(("hud_exp_iso", "hud_exp_ev"))), 2,
+                         "a shutter change logs only the shutter")
         tags = ("hud_exp_ss ", "hud_exp_iso ", "hud_exp_ap ", "hud_exp_ap3 ", "hud_exp_ev ",
                 "hud_exp_pp ", "hud_exp_fr ", "hud_exp_rs ", "hud_exp_g6f ", "hud_exp_wb ")
+        before = sum(1 for x in c.log if x.startswith(tags))
+        self.assertEqual(before, 11, "first read: 5 values + 5 probes, then 1 line for the shutter change")
+        for k in range(450):                      # the value log stops at 400 lines per ON
+            c.ex["ssd"] = 200 + k
+            self.draw(c, dt=120)
         self.assertEqual(sum(1 for x in c.log if x.startswith(tags)), 400, "values + probes share 400 lines")
+        self.assertIn("hud_exp_ss 0001024c", c.log, "389 more shutter changes fit (1/200 .. 1/588)")
+        self.assertNotIn("hud_exp_ss 0001024d", c.log)
 
     def test_38_red_frame_stays_on_top(self):
         c = self.on(cfg=(2, 0, 0, 0, 1))
@@ -1484,7 +1490,7 @@ class TestExposureInfo(unittest.TestCase):
         self.assertEqual(c.sleeps, 0)
 
     def test_40_scale_marker_and_clamp(self):
-        for ev, lbl in ((0, "0.0"), (-2, "-0.7"), (3, "+1.0"), (9, "+3.0"), (-11, "-3.7"), (15, "+5.0")):
+        for ev, lbl in ((0, "0.0"), (-2, "-0.7"), (3, "+1.0"), (6, "+2.0"), (-6, "-2.0"), (9, "+3.0"), (-11, "-3.7")):
             with self.subTest(ev=ev):
                 c = self.on()
                 c.ex["ev"] = ev
@@ -1492,7 +1498,7 @@ class TestExposureInfo(unittest.TestCase):
                 got = self.draw(c)
                 self.assertEqual(got, exp)
                 tri = [e for e in got if e[1] == EX_AMBER and e[2][3] == 1 and e[2][1] > 450]
-                self.assertEqual(tri[0][2][0], 320 + 10 * max(-9, min(9, ev)), "marker tip on the scale")
+                self.assertEqual(tri[0][2][0], 320 + 15 * max(-6, min(6, ev)), "marker tip on the scale")
 
     def test_41_probes_once_a_second(self):
         c = self.on()

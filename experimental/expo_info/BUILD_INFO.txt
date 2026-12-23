@@ -1,15 +1,16 @@
 Exposure Info TEST pack = final build 2026-12-23c (v5, owner-verified) with CinemaHUD.mod -> the hud_pendfix build (not camera-tested) + Exposure Info, and the launcher's receipt read fixed. NOT camera-tested.
-Cinema HUD -> Exposure Info (new 5th item, default Off): our own exposure readout in an opaque black strip from the bottom of the picture to the bottom of the LCD, over Sony's exposure line. Layout H 'EV scale' when the strip has 52+ rows (16:9 video, Open Gate LV Top): shutter + iris left, ISO right (16 px white), a -3..+3 EV scale between them with an amber marker and value (14 px); the micro line ('1/50 · F2.8 · ISO 800 · +0.3', 14 px) in the 26-row strip of Open Gate centred. Own stroke font. Movie mode live view only, hidden under Sony menus. Values from Sony's own viewUnified2 getters (shutter, ISO, aperture, exposure comp.), each used only if its first bytes match 4.04, read on Sony's UI thread inside the render at most every 100 ms; raw values logged when they change (hud_exp_*).
+Cinema HUD -> Exposure Info (new 5th item, default Off): our own exposure readout in an opaque black strip from the bottom of the picture to the bottom of the LCD, over Sony's exposure line. Layout H 'EV scale' when the strip has 52+ rows (16:9 video, Open Gate LV Top): shutter + iris left, ISO right (16 px white), a -2..+2 EV scale between them (the movie-mode limit) with an amber marker and value (14 px); the micro line ('1/50 · F2.8 · ISO 800 · +0.3', 14 px) in the 26-row strip of Open Gate centred. Own stroke font. Movie mode live view only, hidden under Sony menus. Values from Sony's own viewUnified2 getters (shutter, ISO, aperture, exposure comp.), each used only if its first bytes match 4.04, read on Sony's UI thread inside the render at most every 100 ms; each raw value logged on its own line when it changes (hud_exp_*).
+Build b (after camera test a, 12-23): scale -2..+2 instead of -3..+3 (the dial's +-3 read back as +-2.0, Sony's movie limit), and one log line per changed value instead of five (test a filled the 400 lines before the probe step).
 Probes (logged only, nothing drawn): seven more read-only getters of the same shape, about once a second, for the next layout's top bar and WB (picture profile 0x1bd/0x1bc, frame rate 0x158, record 0x154/0x155, group 0x6f 0x2fd, WB group 0x141). hud_exp_fp 00007ffe = all 14 getters match.
-To confirm on the camera: aperture units (shown as F x 100 of id 0x1b5), exposure steps (shown as 1/3 EV), the ISO picked in AUTO (shown as 'ISO AUTO'), that the strip covers Sony's line, and the draw cost (hud_exp_cost: rectangles << 16 | slowest ms << 8 | strips; 223 rectangles for the sample in 16:9).
+To confirm on the camera: aperture units (shown as F x 100 of id 0x1b5), exposure steps (shown as 1/3 EV), the ISO picked in AUTO (shown as 'ISO AUTO'), that the strip covers Sony's line, and the draw cost (hud_exp_cost: rectangles << 16 | slowest ms << 8 | strips; 217 rectangles for the sample in 16:9).
 Cinema HUD also has hud_pendfix's clean-up through Sony's 'full redraws pending' count and the render-paced blink (same code; not camera-tested yet).
 Every other entry is v5's own bytes.
 base: experimental/final_update_v5/MLV2.TAR 03abe2cbae3dd8e9b42f07ebbee8a16cd2c7261ccb65d3e59472d71e2d5a956b
-MLV2.TAR  419840 B  87549c4427d87a21e91721a7d0521d171e9aa0d725c00d8ed7d68d434b1f4508
-libJit.so 17116 B  1e54098744c47d55e5f2eda772082bb6070778f8c01514c3ee9ddb0ec10a63ec
+MLV2.TAR  419840 B  5a01e3efe7b536486f12fdc0e3df54da706421f5113cfe17b7734fc953e4717f
+libJit.so 17116 B  f8ecd7db0510c78d5520208b4421fd22011ab45162a96c699bf2d0dd5f55eca5
 mods: 12
   Pro422Advanced.mod     Pro 422 Advanced          6220 B  39aac775fcbbf110  hooks []
-  CinemaHUD.mod          Cinema HUD               17860 B  c20cf75a88502215  hooks []
+  CinemaHUD.mod          Cinema HUD               17040 B  5bb5f06d6d21fc4c  hooks []
   Face120p.mod           Face Track 120p           2848 B  9af3f91dc91a818c  hooks []
   FilmSims3D.mod         Film Sims 3D            158844 B  f7e604d12a7a22e1  hooks ['0x06b23f9c']
   RecipeLab.mod          Recipe Lab               10348 B  9896e093e3cd3047  hooks ['0x06b23f88']

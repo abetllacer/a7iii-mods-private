@@ -2,7 +2,7 @@
  * EXPERIMENTAL, not camera-tested. Draws our own exposure readout over the bottom of the LCD, where Sony's exposure
  * line sits, in an opaque black strip below the picture:
  *   - layout H "EV scale" (owner's pick 2026-12-23) when the strip has >= 52 rows (16:9 video, Open Gate LV Top):
- *     shutter + iris left, ISO right (16 px white), a -3..+3 EV scale in the middle with an amber marker and value;
+ *     shutter + iris left, ISO right (16 px white), a -2..+2 EV scale in the middle with an amber marker and value;
  *   - the micro line "1/50 · F2.8 · ISO 800 · +0.3" (14 px) when it has less (Open Gate centred: 26 rows).
  *
  * Values come from Sony's own menu-library getters in viewUnified2.so 4.04 (all read-only; each one reads one value of
@@ -29,11 +29,13 @@
 #include "expo_font.h"
 
 #define EX_READ_MS   100u
-#define EX_LOG_MAX   400u              /* value log lines per ON */
+#define EX_LOG_MAX   400u              /* value log lines per ON (one line per changed value) */
 #define EX_MIN_H     20                /* strip height when the picture leaves less room */
 #define EX_NEED      0x1eu             /* shutter + ISO getters must match; aperture / EV are optional ("--") */
 #define EX_PROBE_N   10u               /* probes every 10th read (about 1 s) */
 #define EX_SCALE_H   52                /* strip rows needed for layout H */
+#define EX_EV_MAX    6                 /* scale ends: +-6 thirds = +-2.0 EV, the movie-mode limit */
+#define EX_EV_PX     15                /* px per 1/3 EV: 6 x 15 = 90, half the 181 px scale line */
 
 static const uint8_t EX_FP_SS[38] = {
     0x90, 0xb5, 0x87, 0xb0, 0x00, 0xaf, 0x00, 0x21, 0x38, 0x1d, 0x77, 0xf6, 0xf4, 0xe8, 0x0f, 0x48, 0x35, 0x21, 0x3a,
@@ -114,7 +116,27 @@ static uint32_t ex_check_fp(void)
 typedef int32_t (*ex_get0_t)(void);
 
 /* Probes: about once a second; raw values logged when they change (separate hash and log budget share). */
-static void ex_probe(volatile struct hud_state *s)
+/* One log line for one value, only when it changed (the caller decides), at most EX_LOG_MAX lines per ON. */
+static void ex_log1(volatile struct hud_state *s, int changed, const char *tag, uint32_t v)
+{
+    if (!changed || s->ex_logs >= EX_LOG_MAX) return;
+    s->ex_logs++;
+    cs_log(HUD_LOG, tag, v);
+}
+
+/* Probe value -> its 16-bit fingerprint, kept to spot a change (the state has no room for 5 full words; a change that
+ * keeps the fingerprint only skips one diagnostic line). */
+static uint32_t ex_fold(uint32_t v) { return (v ^ (v >> 16) ^ (v >> 24 << 8)) & 0xffffu; }
+
+static void ex_plog(volatile struct hud_state *s, int first, int i, const char *tag, uint32_t v)
+{
+    uint32_t f = ex_fold(v);
+    int changed = first || f != s->ex_plv[i];
+    s->ex_plv[i] = (uint16_t)f;
+    ex_log1(s, changed, tag, v);
+}
+
+static void ex_probe(volatile struct hud_state *s, int first)
 {
     uint32_t b = s->ex_fp;
     int32_t v[8];
@@ -126,17 +148,11 @@ static void ex_probe(volatile struct hud_state *s)
         v[7] = ((int32_t (*)(void *, int32_t *))hud_vu_api[14])((void *)0, &w);
         v[6] = w;
     }
-    uint32_t h = 2166136261u;
-    for (int i = 0; i < 8; i++) { h ^= (uint32_t)v[i]; h *= 16777619u; }
-    if (h != s->ex_hash2 && s->ex_logs < EX_LOG_MAX) {
-        s->ex_hash2 = h;
-        s->ex_logs += 5u;
-        cs_log(HUD_LOG, "hud_exp_pp", ((uint32_t)v[0] << 16) | ((uint32_t)v[1] & 0xffffu));   /* 0x1bd << 16 | 0x1bc */
-        cs_log(HUD_LOG, "hud_exp_fr", (uint32_t)v[2]);                                         /* 0x158 */
-        cs_log(HUD_LOG, "hud_exp_rs", ((uint32_t)v[3] << 16) | ((uint32_t)v[4] & 0xffffu));   /* 0x154 << 16 | 0x155 */
-        cs_log(HUD_LOG, "hud_exp_g6f", (uint32_t)v[5]);                                        /* 0x2fd */
-        cs_log(HUD_LOG, "hud_exp_wb", ((uint32_t)v[7] << 24) | ((uint32_t)v[6] & 0xffffffu));  /* ok << 24 | 0x141 */
-    }
+    ex_plog(s, first, 0, "hud_exp_pp", ((uint32_t)v[0] << 16) | ((uint32_t)v[1] & 0xffffu));   /* 0x1bd << 16 | 0x1bc */
+    ex_plog(s, first, 1, "hud_exp_fr", (uint32_t)v[2]);                                         /* 0x158 */
+    ex_plog(s, first, 2, "hud_exp_rs", ((uint32_t)v[3] << 16) | ((uint32_t)v[4] & 0xffffu));   /* 0x154 << 16 | 0x155 */
+    ex_plog(s, first, 3, "hud_exp_g6f", (uint32_t)v[5]);                                        /* 0x2fd */
+    ex_plog(s, first, 4, "hud_exp_wb", ((uint32_t)v[7] << 24) | ((uint32_t)v[6] & 0xffffffu));  /* ok << 24 | 0x141 */
 }
 
 /* Read every getter whose fingerprint matched (UI thread, inside postRender). Logs the raw values when they change. */
@@ -157,22 +173,23 @@ static void ex_read(volatile struct hud_state *s)
     }
     if (b & (1u << 6)) v[7] = ((ex_get0_t)hud_vu_api[6])();
     if (b & (1u << 7)) v[8] = ((ex_get0_t)hud_vu_api[7])();
-    uint32_t h = 2166136261u;                               /* FNV-1a of the raw values */
-    for (int i = 0; i < 9; i++) { h ^= (uint32_t)v[i]; h *= 16777619u; }
+    uint32_t n = s->ex_pn++;
+    int first = n == 0u;                                    /* first read since ON: log everything once */
+    if (n % EX_PROBE_N == 0u) ex_probe(s, first);
+    /* One line per value that changed since the last read (12-23: five lines per change filled the 400 too early). */
+    ex_log1(s, first || v[0] != s->ex_ss_num || v[1] != s->ex_ss_den,
+            "hud_exp_ss", ((uint32_t)v[0] << 16) | ((uint32_t)v[1] & 0xffffu));
+    ex_log1(s, first || v[2] != s->ex_iso_code || v[3] != s->ex_iso,
+            "hud_exp_iso", ((uint32_t)v[2] << 16) | ((uint32_t)v[3] & 0xffffu));
+    ex_log1(s, first || v[4] != s->ex_ap[0] || v[5] != s->ex_ap[1],
+            "hud_exp_ap", ((uint32_t)v[4] << 16) | ((uint32_t)v[5] & 0xffffu));
+    ex_log1(s, first || v[6] != s->ex_ap[2], "hud_exp_ap3", (uint32_t)v[6]);
+    ex_log1(s, first || v[7] != s->ex_ev || v[8] != s->ex_ev_step,
+            "hud_exp_ev", ((uint32_t)v[7] << 16) | ((uint32_t)v[8] & 0xffffu));
     s->ex_ss_num = v[0]; s->ex_ss_den = v[1];
     s->ex_iso_code = v[2]; s->ex_iso = v[3];
     s->ex_ap[0] = v[4]; s->ex_ap[1] = v[5]; s->ex_ap[2] = v[6];
     s->ex_ev = v[7]; s->ex_ev_step = v[8];
-    if (s->ex_pn++ % EX_PROBE_N == 0u) ex_probe(s);
-    if (h != s->ex_hash && s->ex_logs < EX_LOG_MAX) {
-        s->ex_hash = h;
-        s->ex_logs += 5u;
-        cs_log(HUD_LOG, "hud_exp_ss", ((uint32_t)v[0] << 16) | ((uint32_t)v[1] & 0xffffu));
-        cs_log(HUD_LOG, "hud_exp_iso", ((uint32_t)v[2] << 16) | ((uint32_t)v[3] & 0xffffu));
-        cs_log(HUD_LOG, "hud_exp_ap", ((uint32_t)v[4] << 16) | ((uint32_t)v[5] & 0xffffu));
-        cs_log(HUD_LOG, "hud_exp_ap3", (uint32_t)v[6]);
-        cs_log(HUD_LOG, "hud_exp_ev", ((uint32_t)v[7] << 16) | ((uint32_t)v[8] & 0xffffu));
-    }
 }
 
 /* ---- text ---- */
@@ -223,7 +240,7 @@ static char *ex_fmt_iso(char *p, int32_t code, int32_t iso)
     return ex_num(p, (uint32_t)iso);
 }
 
-static char *ex_fmt_ev(char *p, int32_t b)                /* 1/3 EV steps (to confirm) */
+static char *ex_fmt_ev(char *p, int32_t b)                /* 1/3 EV steps (camera 12-23: step 2, +-6 at +-2.0) */
 {
     if (b == 0) return ex_put(p, "0.0");
     uint32_t a = (uint32_t)(b < 0 ? -b : b);
@@ -302,7 +319,9 @@ static const hud_gpu_color_t EX_DIM = { 0x3au, 0x3au, 0x3au, 0xffu };
 static const hud_gpu_color_t EX_AMBER = { 0xffu, 0xb2u, 0x28u, 0xffu };
 
 /* Layout H "EV scale" in a strip of h >= 52 rows at y0: "1/50  F2.8" left, "ISO 800" right (16 px), and between them
- * a -3..+3 EV scale (30 px per EV, ticks every 1/3 EV) with an amber marker and the value above it. */
+ * a -2..+2 EV scale (45 px per EV, ticks every 1/3 EV) with an amber marker and the value above it. -2..+2 is the
+ * movie-mode range: Sony's own movie code stops exposure comp at +-6 thirds, and on the camera (12-23) the dial's
+ * +-3 read back as +-2.0. */
 static int ex_draw_scale(void *canvas, volatile const struct hud_state *s, int y0, int h)
 {
     char a[24], c[16], r[24], l[16];
@@ -316,9 +335,9 @@ static int ex_draw_scale(void *canvas, volatile const struct hud_state *s, int y
     n += ex_draw_text(canvas, CD_W - 18 - ex_text_w(r, 1), yv, r, 1, &EX_WHITE, &EX_GREY);
     gpu_fill_rect(canvas, cx - 90, ly, 181, 1, &EX_GREY);
     n++;
-    for (int k = -9; k <= 9; k++) {
-        if (k % 3 == 0) gpu_fill_rect(canvas, cx + 10 * k, ly - 5, 1, 11, k ? &EX_GREY : &EX_WHITE);
-        else            gpu_fill_rect(canvas, cx + 10 * k, ly - 2, 1, 5, &EX_DIM);
+    for (int k = -EX_EV_MAX; k <= EX_EV_MAX; k++) {
+        if (k % 3 == 0) gpu_fill_rect(canvas, cx + EX_EV_PX * k, ly - 5, 1, 11, k ? &EX_GREY : &EX_WHITE);
+        else            gpu_fill_rect(canvas, cx + EX_EV_PX * k, ly - 2, 1, 5, &EX_DIM);
         n++;
     }
     gpu_fill_rect(canvas, cx - 90 - 12, ly, 5, 1, &EX_GREY);          /* '-' and '+' at the ends */
@@ -326,8 +345,8 @@ static int ex_draw_scale(void *canvas, volatile const struct hud_state *s, int y
     gpu_fill_rect(canvas, cx + 90 + 9, ly - 2, 1, 5, &EX_GREY);
     n += 3;
     if (s->ex_fp & (1u << 6)) {
-        int e = s->ex_ev < -9 ? -9 : s->ex_ev > 9 ? 9 : (int)s->ex_ev;
-        int mx = cx + 10 * e;
+        int e = s->ex_ev < -EX_EV_MAX ? -EX_EV_MAX : s->ex_ev > EX_EV_MAX ? EX_EV_MAX : (int)s->ex_ev;
+        int mx = cx + EX_EV_PX * e;
         for (int i = 0; i < 5; i++) gpu_fill_rect(canvas, mx - i, ly + 8 + i, 2 * i + 1, 1, &EX_AMBER);
         *ex_fmt_ev(l, s->ex_ev) = 0;
         n += 5 + ex_draw_text(canvas, mx - ex_text_w(l, 0) / 2, y0 + b + 4, l, 0, &EX_AMBER, &EX_AMBER);

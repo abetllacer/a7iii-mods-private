@@ -360,12 +360,12 @@ if "--hudpend" in sys.argv[1:]:
 if "--expo" in sys.argv[1:]:
     # Owner 2026-12-23: design D ("micro line") picked for our own shutter / ISO / aperture readout. Private.
     OUT = ROOT / "experimental" / "expo_info"
-    VERSION = "expo-info-h-on-v5"
+    VERSION = "expo-info-h2-on-v5"
     BASE = ROOT / "experimental" / "final_update_v5"
     BASE_TAR_SHA = "03abe2cbae3dd8e9b42f07ebbee8a16cd2c7261ccb65d3e59472d71e2d5a956b"
     NAME = "CinemaHUD.mod"
     NEW = ROOT / "src" / "cinema_hud" / "build" / NAME
-    NEW_SHA = "c20cf75a88502215585f90dd03a66d91c75bfc947ac48f0a47abb9fc10637e91"     # hud_pendfix + Exposure Info H
+    NEW_SHA = "5bb5f06d6d21fc4c8c8c1823f611aab4abc64ed690cd1d182246592e12c0c6a3"     # hud_pendfix + Exposure Info H b
     SHIPPED_SHA = "2eda7b20a772aee3442808fbbedeac6db0a537d4ce0b4c4273b584f443245769"  # Cinema HUD in v4/v5
     KEEP = KEEP + ["opengate_hdfront", "opengate_hd60", "opengate_hd", "final_update_v3", "opengate_hd120",
                    "opengate_hd120b", "opengate_hd120c", "opengate_hd120d", "hud_redframe", "hud_blink",
@@ -377,17 +377,20 @@ if "--expo" in sys.argv[1:]:
             "Cinema HUD -> Exposure Info (new 5th item, default Off): our own exposure readout in an opaque black strip"
             " from the bottom of the picture to the bottom of the LCD, over Sony's exposure line. Layout H 'EV scale'"
             " when the strip has 52+ rows (16:9 video, Open Gate LV Top): shutter + iris left, ISO right (16 px white),"
-            " a -3..+3 EV scale between them with an amber marker and value (14 px); the micro line"
+            " a -2..+2 EV scale between them (the movie-mode limit) with an amber marker and value (14 px); the micro line"
             " ('1/50 · F2.8 · ISO 800 · +0.3', 14 px) in the 26-row strip of Open Gate centred. Own stroke font."
             " Movie mode live view only, hidden under Sony menus. Values from Sony's own viewUnified2 getters (shutter,"
             " ISO, aperture, exposure comp.), each used only if its first bytes match 4.04, read on Sony's UI thread"
-            " inside the render at most every 100 ms; raw values logged when they change (hud_exp_*).",
+            " inside the render at most every 100 ms; each raw value logged on its own line when it changes (hud_exp_*).",
+            "Build b (after camera test a, 12-23): scale -2..+2 instead of -3..+3 (the dial's +-3 read back as +-2.0,"
+            " Sony's movie limit), and one log line per changed value instead of five (test a filled the 400 lines"
+            " before the probe step).",
             "Probes (logged only, nothing drawn): seven more read-only getters of the same shape, about once a second,"
             " for the next layout's top bar and WB (picture profile 0x1bd/0x1bc, frame rate 0x158, record 0x154/0x155,"
             " group 0x6f 0x2fd, WB group 0x141). hud_exp_fp 00007ffe = all 14 getters match.",
             "To confirm on the camera: aperture units (shown as F x 100 of id 0x1b5), exposure steps (shown as 1/3"
             " EV), the ISO picked in AUTO (shown as 'ISO AUTO'), that the strip covers Sony's line, and the draw cost"
-            " (hud_exp_cost: rectangles << 16 | slowest ms << 8 | strips; 223 rectangles for the sample in 16:9).",
+            " (hud_exp_cost: rectangles << 16 | slowest ms << 8 | strips; 217 rectangles for the sample in 16:9).",
             "Cinema HUD also has hud_pendfix's clean-up through Sony's 'full redraws pending' count and the"
             " render-paced blink (same code; not camera-tested yet).",
             "Every other entry is v5's own bytes."]

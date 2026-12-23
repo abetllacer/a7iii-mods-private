@@ -112,3 +112,21 @@ of the shutter getter's shape. The test pack logs them as probes (`hud_vu_api[8.
 
 Left out: +0x436a01 (0x13 / 0x534) calls another Sony function when the value is 0 or 4, so it is not a pure getter.
 `WrapperWhiteBalance::getWhiteBalance` itself needs a `ViewBaseProduct*`, so it can't be called from the HUD.
+
+## Camera test a of layout H (2026-12-23 18:58) and build b
+
+Owner-run, logs kept local (`experimental/expo_info/camera_logs/20261223_185802/`, git-ignored).
+
+- All 14 getter fingerprints matched (`hud_exp_fp 00007ffe`).
+- Shutter, ISO and ISO AUTO read correctly (numbers above in the pack README). Aperture `0x1b5` = 280 = F2.8 the
+  whole test (owner left the lens there). `0x1b6`/`0x1b7` = 280/2200 are the lens range: Sony's movie code at
+  viewUnified2 `+0x613980` reads them as a pair and `0x1b5` alone at `+0x613a64`.
+- Exposure comp.: 1/3 EV steps, step value 2. The owner set the dial to ±3 and the strip showed ±2.0. This matches
+  Sony's movie code at `+0x5ed688`, which stops the value at ±6 when the step mode is 2 (±4 when it is 3), so movie
+  mode is limited to ±2.0 EV. `convertBiasValue` (`+0x2cd1e1`) converts stored values between ±15 thirds and ±10
+  halves when the EV step setting changes.
+- Probes: no usable data. Each change logged all five values, so the 400-line cap was reached during the exposure
+  step.
+
+Build b (`5bb5f06d…`): scale −2..+2 (owner's choice), one log line per changed value (compared with the previous
+read; probes by a 16-bit fingerprint, since the state block had 4 bytes free). 42 emulator tests OK.
