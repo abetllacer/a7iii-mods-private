@@ -20,7 +20,7 @@ from unicorn.arm_const import (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_A
 HERE = pathlib.Path(__file__).resolve().parent
 MOD = HERE / "build" / "Pro422Advanced.mod"
 SYMS = json.loads((HERE / "build" / "symbols.json").read_text())
-AVCAM = pathlib.Path("/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/emulator/a7m3_inputs/av-cam.bin")
+AVCAM = pathlib.Path(__import__("os").path.expanduser(__import__("os").environ.get("A7M3_WORK", "~/A7M3_WORK")) + "/emulator/a7m3_inputs/av-cam.bin")
 PROD_TABLE = HERE.parent / "pro_422_bitrate" / "p422_blocks.h"
 PHYS_DELTA, AVCAM_PHYS = 0x60000000, 0x035c6000
 G3C_PA = 0x6433ccac - PHYS_DELTA
@@ -30,7 +30,7 @@ MOD_BASE, STACK_TOP, LR_SENT = 0x50000000, 0x50400000, 0x500ff000
 LIVE_VU, REF_VU = 0x18000000, 0x1436c000
 ISREC = LIVE_VU + 0x2eddb2
 ISREC_FP = bytes.fromhex("80b5162200af0323bde8804071f60dbb")
-DUMP_DIR = pathlib.Path("/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/experiments/a7iii-sensor-timing-tested/"
+DUMP_DIR = pathlib.Path(__import__("os").path.expanduser(__import__("os").environ.get("A7M3_WORK", "~/A7M3_WORK")) + "/experiments/a7iii-sensor-timing-tested/"
                         "windows/camera_private/CAMCORE_DUMP_20261209T025816Z_dump")
 
 

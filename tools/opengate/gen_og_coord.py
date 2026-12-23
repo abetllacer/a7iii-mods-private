@@ -23,7 +23,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "src"
 OUT = SRC / "opengate_7m3" / "og_coord.h"
-AVCAM_DEFAULT = ROOT.parent / "emulator" / "a7m3_inputs" / "av-cam.bin"
+AVCAM_DEFAULT = __import__("pathlib").Path(__import__("os").path.expanduser(__import__("os").environ.get("A7M3_WORK", "~/A7M3_WORK"))) / "emulator" / "a7m3_inputs" / "av-cam.bin"
 AVCAM_SHA = "e1b0f84e8323005a"
 PA0 = 0x035C6000
 PA_DELTA = 0x60000000

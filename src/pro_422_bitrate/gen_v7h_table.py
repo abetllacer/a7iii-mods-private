@@ -4,7 +4,7 @@ import re
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-V7H_BASE = HERE.parents[2] / "research/tenbit/hd_60p_c16_fev7h_422_200m/m3c16_fev7h_base.c"
+V7H_BASE = HERE.parents[1] / "research/tenbit/hd_60p_c16_fev7h_422_200m/m3c16_fev7h_base.c"
 OUT = HERE / "p422_blocks.h"
 
 # 30 proven NTSC Pro 422 encoder blocks (6 modes: 4K24/30 @150M, HD24/30/60 @194M, HD120 @200M)

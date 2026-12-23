@@ -21,9 +21,9 @@ from elftools.elf.elffile import ELFFile
 
 HERE = pathlib.Path(__file__).resolve().parent
 CUSTOM_ROOT = HERE.parents[1]
-RE_PYTHON = "/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/research/tools/re_venv/bin/python"
+RE_PYTHON = __import__("os").environ.get("A7M3_RE_PYTHON", __import__("sys").executable)
 BIONZ_ROOT = pathlib.Path(
-    "/Users/lovewaveph/.gemini/antigravity/brain/9ae097a2-c108-466b-8b59-cff87720e01c/scratch/bionz-x-research"
+    __import__("os").path.expanduser(__import__("os").environ.get("A7M3_BIONZ", "~/bionz-x-research")) + ""
 )
 MOD_LD = BIONZ_ROOT / "tools/native_camera/mlv2/mod_v2.ld"
 REF_LAYOUT = BIONZ_ROOT / "tools/native_camera/mlv2/reference_layout_ilce7m3.txt"
@@ -41,11 +41,11 @@ HOOKS = [
     ("libObj.so", 0x06562DA4, "2de9f04784b004af054688463c6a", "og_ds_col_hook"),     # live layout dispatcher
     ("libmpr.so", 0x07E06914, "2de9f04fb7b004af4ff00008", "og_tkhd_c"),              # tkhd payload serializer
 ]
-AVCAM = pathlib.Path("/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/emulator/a7m3_inputs/av-cam.bin")
+AVCAM = pathlib.Path(__import__("os").path.expanduser(__import__("os").environ.get("A7M3_WORK", "~/A7M3_WORK")) + "/emulator/a7m3_inputs/av-cam.bin")
 AVCAM_BASE = 0x635C6000
 DSQ_CTX = (0x63D7B22A, "4368012b03d006d3022b0ed1")   # a8 LCD desqueeze branch at +4 (03d0 -> 05d0), must match av-cam
 TOP_CTX = (0x63A6E928, "012b3bd1408a122171f706f3")   # a9 top site at +2 (3bd1 408a -> 12d0 3ae0), must match av-cam
-FW_LIB = pathlib.Path("/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/emulator/a7m3_extracted_404/usr/lib")
+FW_LIB = pathlib.Path(__import__("os").path.expanduser(__import__("os").environ.get("A7M3_WORK", "~/A7M3_WORK")) + "/emulator/a7m3_extracted_404/usr/lib")
 FW_LIB_SHA = {"libObj.so": "1117453a", "libmpr.so": "16b0260a"}
 N_RELOC_WORDS = 6              # isMovieRecording, isPlaybackOpen, 2 x libObj API (a7), 1 x libObj, 1 x libmpr (a6)
 EXPORTS = ["og_on", "og_off", "og_cfg", "og_vu_api", "og_obj_api", "og_tick_cb", "__smod_bss", "og_ds_col_hook",

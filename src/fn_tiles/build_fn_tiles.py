@@ -20,9 +20,9 @@ HERE = pathlib.Path(__file__).resolve().parent
 CUSTOM_ROOT = HERE.parents[1]
 OUT_DIR = HERE / "build"
 EXP_DIR = CUSTOM_ROOT / "components" / "experimental"
-RE_PYTHON = "/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/research/tools/re_venv/bin/python"
+RE_PYTHON = __import__("os").environ.get("A7M3_RE_PYTHON", __import__("sys").executable)
 BIONZ_ROOT = pathlib.Path(
-    "/Users/lovewaveph/.gemini/antigravity/brain/9ae097a2-c108-466b-8b59-cff87720e01c/scratch/bionz-x-research"
+    __import__("os").path.expanduser(__import__("os").environ.get("A7M3_BIONZ", "~/bionz-x-research")) + ""
 )
 MOD_LD = BIONZ_ROOT / "tools/native_camera/mlv2/mod_v2.ld"
 REF_LAYOUT = BIONZ_ROOT / "tools/native_camera/mlv2/reference_layout_ilce7m3.txt"

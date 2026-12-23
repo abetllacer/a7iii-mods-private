@@ -13,9 +13,9 @@ from unicorn.arm_const import (
 
 HERE = pathlib.Path(__file__).resolve().parent
 CUSTOM_ROOT = HERE.parents[1]
-AVCAM_PATH = pathlib.Path("/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/emulator/a7m3_inputs/av-cam.bin")
+AVCAM_PATH = pathlib.Path(__import__("os").path.expanduser(__import__("os").environ.get("A7M3_WORK", "~/A7M3_WORK")) + "/emulator/a7m3_inputs/av-cam.bin")
 LIVE_DUMP = pathlib.Path(
-    "/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/experiments/a7iii-sensor-timing-tested/"
+    __import__("os").path.expanduser(__import__("os").environ.get("A7M3_WORK", "~/A7M3_WORK")) + "/experiments/a7iii-sensor-timing-tested/"
     "windows/camera_private/MOV_NR_LIVE_20261210T083204Z_dump/m3og_result.txt"
 )
 

@@ -10,7 +10,7 @@ from unicorn.arm_const import (
 )
 
 MOD_PATH = pathlib.Path(os.environ.get("MOD_PATH",   # MOD_PATH=.../components/experimental/RecipeLab.mod for the experimental build
-    "/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/mods_menu_custom/components/RecipeLab.mod"))
+    __import__("os").path.expanduser(__import__("os").environ.get("A7M3_WORK", "~/A7M3_WORK")) + "/mods_menu_custom/components/RecipeLab.mod"))
 
 MOD_BASE   = 0x50000000
 STACK_TOP  = 0x50400000

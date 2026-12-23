@@ -13,9 +13,9 @@ CUSTOM_ROOT = HERE.parents[1]
 OUT_DIR = HERE / "build"
 OUT_MOD = CUSTOM_ROOT / "components" / "Pro422Bitrate.mod"
 
-RE_PYTHON = "/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/research/tools/re_venv/bin/python"
+RE_PYTHON = __import__("os").environ.get("A7M3_RE_PYTHON", __import__("sys").executable)
 BIONZ_ROOT = pathlib.Path(
-    "/Users/lovewaveph/.gemini/antigravity/brain/9ae097a2-c108-466b-8b59-cff87720e01c/scratch/bionz-x-research"
+    __import__("os").path.expanduser(__import__("os").environ.get("A7M3_BIONZ", "~/bionz-x-research")) + ""
 )
 MOD_LD = BIONZ_ROOT / "tools/native_camera/mlv2/mod_v2.ld"
 

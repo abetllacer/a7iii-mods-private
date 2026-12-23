@@ -43,7 +43,7 @@ BR_200, BR_194, BR_STOCK = 0x2faf08, 0x2e40d1, 0x172068
 
 # libbackup.so 4.04 (real bytes of Backup_get_datasize / Backup_read, sha256 b6420f8f...), fake settings store.
 LIBB = 0x53000000
-LIBBACKUP = pathlib.Path("/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/emulator/a7m3_extracted_404/usr/lib/libbackup.so")
+LIBBACKUP = pathlib.Path("~/Movies/Sony-A7III-10bit-Research/emulator/a7m3_extracted_404/usr/lib/libbackup.so")
 B_DSIZE, B_READ = LIBB + 0x1174, LIBB + 0x1204
 ID_FPS, ID_FMT, ID_BR = 0x01070c9a, 0x01070c9c, 0x01070c9e
 MODE_HD24 = {ID_FMT: 1, ID_FPS: 3, ID_BR: 0x0a}

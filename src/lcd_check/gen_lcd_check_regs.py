@@ -26,7 +26,7 @@ import sys
 import capstone
 
 HERE = pathlib.Path(__file__).resolve().parent
-AVCAM = pathlib.Path("/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/emulator/a7m3_inputs/av-cam.bin")
+AVCAM = pathlib.Path(__import__("os").path.expanduser(__import__("os").environ.get("A7M3_WORK", "~/A7M3_WORK")) + "/emulator/a7m3_inputs/av-cam.bin")
 AVCAM_SHA = "e1b0f84e8323005a34b43de6dd0083fca712d2c654f0d9716512e0a54631bbe7"
 BASE = 0x635C6000
 PAGES = [0xF3440000, 0xF3441000, 0xF3442000, 0xF3443000, 0xF3445000]

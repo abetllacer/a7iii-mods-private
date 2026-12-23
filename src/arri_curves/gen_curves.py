@@ -32,7 +32,7 @@ import sys
 
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-AVCAM = ROOT.parent / "emulator" / "a7m3_inputs" / "av-cam.bin"
+AVCAM = __import__("pathlib").Path(__import__("os").path.expanduser(__import__("os").environ.get("A7M3_WORK", "~/A7M3_WORK"))) / "emulator" / "a7m3_inputs" / "av-cam.bin"
 AVCAM_LOAD_PA = 0x035C6000
 REC31_PA = 0x03E7D90C
 ARRI_MOD = ROOT / "components" / "ArriCurves.mod"

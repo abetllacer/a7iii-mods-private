@@ -3,7 +3,7 @@
 The table is parsed, not retyped, so the mod writes exactly the kit's bytes."""
 import pathlib, re
 HERE = pathlib.Path(__file__).resolve().parent
-KIT = HERE.parents[2] / "research/tenbit/hd_6k_native_v3_test/m3pipe1_422.c"
+KIT = HERE.parents[1] / "research/tenbit/hd_6k_native_v3_test/m3pipe1_422.c"
 src = KIT.read_text()
 arr = {m.group(1): bytes(int(x, 16) for x in re.findall(r"0x([0-9a-fA-F]{2})", m.group(3)))
        for m in re.finditer(r"static const u8 (\w+)\[(\d+)\]\s*=\s*\{([^}]*)\}", src)}

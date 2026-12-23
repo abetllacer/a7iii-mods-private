@@ -1,7 +1,7 @@
 # Handoff — Menu Touch Full on the A7 III (ILCE-7M3 FW 4.04)
 
 **Date:** 2026-12-08 (camera run `camera_logs/20261208_011156/`, pack `a8de140d`)
-**Pack directory:** `/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/mods_menu_custom/`
+**Pack directory:** `~/Movies/Sony-A7III-10bit-Research/mods_menu_custom/`
 **Main handoff:** `HANDOFF.md` (§4.27 build history, §4.28 log format). This file replaces both as the starting point for Menu Touch Full (MTF) work.
 
 ---
@@ -104,4 +104,4 @@ MTF assumes real Sony nodes everywhere below the root:
 
 ## 8. Ready-to-paste prompt
 
-> Read `/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/mods_menu_custom/HANDOFF_MENU_TOUCH.md`. Menu Touch Full works in the stock MENU tabs on my A7 III FW 4.04, but in the MODS tab I can't touch any mod or option. Do §5: compact the key logging, add a keys-only path for the loader's fake MODS-tab nodes (and mod submenus), test offline and in QEMU, rebuild the pack, then tell me what to tap on the camera. RAM-only; I run the sudo commands.
+> Read `~/Movies/Sony-A7III-10bit-Research/mods_menu_custom/HANDOFF_MENU_TOUCH.md`. Menu Touch Full works in the stock MENU tabs on my A7 III FW 4.04, but in the MODS tab I can't touch any mod or option. Do §5: compact the key logging, add a keys-only path for the loader's fake MODS-tab nodes (and mod submenus), test offline and in QEMU, rebuild the pack, then tell me what to tap on the camera. RAM-only; I run the sudo commands.

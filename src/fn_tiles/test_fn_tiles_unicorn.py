@@ -26,7 +26,7 @@ import gen_fn_tiles_data as gen  # noqa: E402
 
 MOD = HERE / "build" / "FnTiles.mod"
 SYMS = json.loads((HERE / "build" / "symbols.json").read_text())
-FW_LIB = pathlib.Path("/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/emulator/a7m3_extracted_404/usr/lib")
+FW_LIB = pathlib.Path(__import__("os").path.expanduser(__import__("os").environ.get("A7M3_WORK", "~/A7M3_WORK")) + "/emulator/a7m3_extracted_404/usr/lib")
 
 OBJ, VU2, CC, VU4 = 0x062C0000, 0x1436C000, 0x14DFA000, 0x30000000
 MOD_BASE, STACK_TOP, ANON = 0x50000000, 0x50400000, 0x52000000

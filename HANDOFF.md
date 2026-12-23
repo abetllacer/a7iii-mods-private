@@ -258,8 +258,8 @@ Safety before any camera step: stock-byte checks in every writer, read-back, rol
 # Sony A7 III (`ILCE-7M3` FW `4.04`) Custom Mod Loader v2 — Complete Handoff
 
 **Last Updated:** 2026-12-08 04:05 (movie-mode bar FIXED and camera-verified for Recipe Lab + Film Sims 3D: movie OSD plane is `/dev/mem` PA `0xfe33a000`, see §4.32. Pro 422 + RL/FS3D clips are clean in VLC; glitches are only the camera's own playback, which cannot decode 4:2:2 10-bit. Earlier: 2026-12-08 03:00 (added `Pro422Bitrate.mod` covering all 6 NTSC modes — 10/10 Unicorn + full QEMU Tab 7 ON/OFF verified; pre-change working 5-mod pack backed up in `backup_pre_pro422_20261208/`, see §4.30). Earlier: MTF stock tabs work / Tab 7 open (`HANDOFF_MENU_TOUCH.md`), guard fix, Tab 7, key IDs, banner, FS3D install checks, auto-lock, dial lock, OSD fix, stock colour on OFF (§4.18–§4.29, camera-verified).
-**Pack Directory:** `/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/mods_menu_custom/`
-**Emulator Directory:** `/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/emulator/`
+**Pack Directory:** `~/Movies/Sony-A7III-10bit-Research/mods_menu_custom/`
+**Emulator Directory:** `~/Movies/Sony-A7III-10bit-Research/emulator/`
 **Status (2026-12-09, §4.36):** pack **`MLV2.TAR` `ba116dfa…` + `libJit.so` `898ea523…`** = stability pack + photo banner back on the camera's own `/dev/stream` views + Picture Effect guard (RL skips PE recipes under an active FS3D look; FS3D holds BYPASS while RL's recipe uses a PE). Unicorn RL/FS3D/P422 pass, transport 5/5, `--check` Bundle OK. **Camera PASS 2026-12-09 10:14 (§4.36):** photo banners show for both mods, PE guard works both ways, no crash. Previous: `aaeb4a0a…` (§4.35, photo banner still missing on camera), in `backup_pre_peguard_20261209/`.
 **Status before (2026-12-08, §4.33):** pack **`MLV2.TAR` `4f1502b0…` + `libJit.so` `001cb06d…`** = `a05a8637` + Pro 422 read-only pre-state log line (not yet on camera). Previous: **`MLV2.TAR` `a05a8637…` + `libJit.so` `890e37e1…`** (6 mods; RecipeLab.mod 10,776 B, FilmSims3D.mod 157,428 B) is camera-verified: movie-mode bar works, Pro 422 records High 4:2:2 10-bit. Open: MTF touch in the MODS tab (`HANDOFF_MENU_TOUCH.md`), C0009 recorded stock 4:2:0 with Pro 422 on (§4.32). Earlier status: Custom **6-mod bundle** (`MLV2.TAR` `c1bc83b9…` + `libJit.so` `d7ab3bbe…`) verified in Unicorn + QEMU `sony-a7m3` (`A7M3_RAM_INSTALLED`, `PERSISTENT_UNCHANGED`, Tab 7 `Mods 1/1` visually verified with all 6 mods, `Pro 422 Bitrate` toggled ON→OFF with all 30 blocks verified in live QEMU RAM). Ready for physical A7 III RAM-only USB camera test.
 
@@ -345,12 +345,12 @@ Therefore `FilmSims3D.mod` uses the runtime-safe free LIRO tail (do **NOT** use 
 ## 3. Toolchain & Exact Build / Test Commands
 
 - **Python RE venv** (`ziglang`, `unicorn`, `capstone`, `pyelftools`):
-  `/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/research/tools/re_venv/bin/python`
+  `~/Movies/Sony-A7III-10bit-Research/research/tools/re_venv/bin/python`
 - **Compiler flags (Zig):** `-target thumb-linux-gnueabi -mcpu=cortex_a5` (do NOT use `-mno-movt` or `--target=thumbv7-linux-gnueabi`).
 
 ```bash
-PY=/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/research/tools/re_venv/bin/python
-BASE=/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/mods_menu_custom
+PY=~/Movies/Sony-A7III-10bit-Research/research/tools/re_venv/bin/python
+BASE=~/Movies/Sony-A7III-10bit-Research/mods_menu_custom
 
 # 1. Rebuild & test RecipeLab.mod
 $PY $BASE/src/recipe_lab/build_recipe_lab.py
@@ -369,9 +369,9 @@ $PY $BASE/build_custom_pack.py
 
 ## 4. Sony A7 III (`sony-a7m3`) QEMU Emulator Setup & Status
 
-- **Directory:** `/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/emulator/`
+- **Directory:** `~/Movies/Sony-A7III-10bit-Research/emulator/`
 - **Compiled QEMU v11.1.3 (SDL2):** `emulator/sony-a6400-qemu-11.1.3/build/qemu-system-arm`
-- **Staged A7 III `4.04` firmware inputs:** `emulator/a7m3_inputs/` (extracted from `/Users/lovewaveph/Documents/Codex/2026-11-26/my-x20-2/work/firmware_extracted/firmware.tar_unpacked`)
+- **Staged A7 III `4.04` firmware inputs:** `emulator/a7m3_inputs/` (extracted from `~/Documents/Codex/2026-11-26/my-x20-2/work/firmware_extracted/firmware.tar_unpacked`)
 - **Homebrew deps installed:** `dosfstools` (`mkfs.fat`) & `mtools` (`mcopy`); prepend `/opt/homebrew/opt/dosfstools/sbin:/opt/homebrew/sbin:/opt/homebrew/bin` to `PATH` when regenerating FAT images.
 - **Scripts:**
   - `emulator/launch_a7m3_emulator.sh` — interactive SDL launcher with serial console.
@@ -382,7 +382,7 @@ $PY $BASE/build_custom_pack.py
   - Real QEMU receipt confirmed: `A7M3_RAM_READY im_pid=158`, `card.tar: OK`, `MLV2_RESULT=0`, and all 5 `.mod` files extracted into `/tmp_bt/mods/`.
 - **Remaining 1-step QEMU UI check (Not Yet Visually Confirmed on Tab 7):**
   - During interactive SDL testing, the A7 III screen went black after ~60s idle (Auto Power Save), and pressing/holding `M` did not open the MENU.
-  - **Next session first action (if testing in QEMU):** Inspect `bionz-x-research/docs/evidence/0808-*.md` (`run145`) at `/Users/lovewaveph/.gemini/antigravity/brain/9ae097a2-c108-466b-8b59-cff87720e01c/scratch/bionz-x-research` to get the exact `sony-a7m3` MENU key / QMP input sequence and wake-from-Auto-Power-Save key, then capture a screenshot of Tab 7 `MODS` showing all 5 mods (`Arri Curves`, `Menu Touch Full`, `Mods Tab Look`, `Recipe Lab`, `Film Sims 3D`).
+  - **Next session first action (if testing in QEMU):** Inspect `bionz-x-research/docs/evidence/0808-*.md` (`run145`) at `~/.gemini/antigravity/brain/9ae097a2-c108-466b-8b59-cff87720e01c/scratch/bionz-x-research` to get the exact `sony-a7m3` MENU key / QMP input sequence and wake-from-Auto-Power-Save key, then capture a screenshot of Tab 7 `MODS` showing all 5 mods (`Arri Curves`, `Menu Touch Full`, `Mods Tab Look`, `Recipe Lab`, `Film Sims 3D`).
 
 ### 4.1 Session 2026-12-07 findings (Tab 7 check: BLOCKED by guard freeze deadlock in QEMU)
 - **Key sequence (from bionz E0793/E0794, confirmed):** QMP `send-key` qcode `ret` (1000 ms hold) through Language → Privacy → Set Area/Date/Time → Area → `Date/Time Setup`: `down`(150), `ret` (editor), `ret` (accept JAN-1-2018), `down`×2, `ret` → PlayMemories `ret` → version notice `down`, `ret` → shooting screen `P`. MENU = qcode `m`. Wake from Auto Power Save = half-press `s` (README). Mods appear from the next MENU root (press MENU twice). Then `right` ×6 for Tab 7.
@@ -758,7 +758,7 @@ $PY $BASE/build_custom_pack.py
 **Status: NOT WORKING on the camera.** With the rebuilt fix (pack `d6949826`, run 2026-12-08 00:54 PST, upload OK) the user reports touch in MENU still does nothing. The old build (component before this change) also did nothing (§4.21 note). No logs were fetched after the touch test, and MTF writes no log, so there is **no camera data on where it fails**. Everything else in the pack (RL, FS3D, auto-lock, stock-colour OFF) is camera-verified and unaffected.
 
 #### What was done
-- The user reported no touch in MENU. The porter (ivica00, bionz-x-research) said this was a known bug, fixed upstream but not in the build we shipped. With the user's OK, `mods/menu_touch_full/` and `mods/ilce_7m3/` from bionz-x-research main `76e5cd2462` were downloaded to `/private/tmp/claude-501/s/209404153869/scratchpad/mtf_upstream/` (untrusted copy; scratchpad may be cleared). The source is now kept in the repo, see below.
+- The user reported no touch in MENU. The porter (ivica00, bionz-x-research) said this was a known bug, fixed upstream but not in the build we shipped. With the user's OK, `mods/menu_touch_full/` and `mods/ilce_7m3/` from bionz-x-research main `76e5cd2462` were downloaded to `<agent-scratch>` (untrusted copy; scratchpad may be cleared). The source is now kept in the repo, see below.
 - Fix commit `c642def`:
   - `MT_VT_MENU_TAB 0x14c41498` (PAS_MenuListTab; was the popup vtable).
   - `MT_VT_VIEW_SETTING 0x14be7600`.
@@ -1117,7 +1117,7 @@ Next step 2 of §4.27 is done. MTF now writes a RAM-only log, so one camera run 
 2. Ensure host Python has `pyusb` and `libusb-package`.
 3. Run the 100% RAM-only launcher:
    ```bash
-   python3 /Users/lovewaveph/Movies/Sony-A7III-10bit-Research/mods_menu_custom/run_a7m3_ram_test.py --run
+   python3 ~/Movies/Sony-A7III-10bit-Research/mods_menu_custom/run_a7m3_ram_test.py --run
    ```
 4. Open camera **MENU → Tab 7 (`MODS`)**:
    - Verify all 5 items appear (`Arri Curves`, `Menu Touch Full`, `Mods Tab Look`, `Recipe Lab`, `Film Sims 3D`).
@@ -1138,22 +1138,22 @@ Next step 2 of §4.27 is done. MTF now writes a RAM-only log, so one camera run 
 
 ## 7. Key Reference Paths on Disk
 
-- **Custom Pack:** `/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/mods_menu_custom/`
-- **Emulator:** `/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/emulator/`
-- **Unpacked A7 III `4.04` FW (outside sandbox):** `/Users/lovewaveph/Documents/Codex/2026-11-26/my-x20-2/work/firmware_extracted/firmware.tar_unpacked/`
-- **RE Python venv:** `/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/research/tools/re_venv/bin/python`
+- **Custom Pack:** `~/Movies/Sony-A7III-10bit-Research/mods_menu_custom/`
+- **Emulator:** `~/Movies/Sony-A7III-10bit-Research/emulator/`
+- **Unpacked A7 III `4.04` FW (outside sandbox):** `~/Documents/Codex/2026-11-26/my-x20-2/work/firmware_extracted/firmware.tar_unpacked/`
+- **RE Python venv:** `~/Movies/Sony-A7III-10bit-Research/research/tools/re_venv/bin/python`
 - **Reference Repos:**
-  - `/Users/lovewaveph/.gemini/antigravity/scratch/ZVE10-Plugin`
-  - `/Users/lovewaveph/.gemini/antigravity/brain/9ae097a2-c108-466b-8b59-cff87720e01c/scratch/bionz-x-research`
-  - `/Users/lovewaveph/.gemini/antigravity/brain/9ae097a2-c108-466b-8b59-cff87720e01c/scratch/recipe-lab-sony-pmca`
+  - `~/.gemini/antigravity/scratch/ZVE10-Plugin`
+  - `~/.gemini/antigravity/brain/9ae097a2-c108-466b-8b59-cff87720e01c/scratch/bionz-x-research`
+  - `~/.gemini/antigravity/brain/9ae097a2-c108-466b-8b59-cff87720e01c/scratch/recipe-lab-sony-pmca`
 
 ---
 
 ## 8. Ready-to-Paste Prompt for Next Session
 
-> Read `/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/mods_menu_custom/HANDOFF.md` §4.31 and §4.32. Current pack is `MLV2.TAR a05a8637…` (6 mods, movie-mode bar fixed and camera-verified). Open items: (1) one clip (C0009) recorded stock 8-bit 4:2:0 while Pro 422 Bitrate was ON; find what restores the stock encoder rows; (2) Menu Touch Full cannot touch rows in the MODS tab (`HANDOFF_MENU_TOUCH.md`). Rules: RAM-only, I run all sudo commands, no `--run` without my go-ahead.
+> Read `~/Movies/Sony-A7III-10bit-Research/mods_menu_custom/HANDOFF.md` §4.31 and §4.32. Current pack is `MLV2.TAR a05a8637…` (6 mods, movie-mode bar fixed and camera-verified). Open items: (1) one clip (C0009) recorded stock 8-bit 4:2:0 while Pro 422 Bitrate was ON; find what restores the stock encoder rows; (2) Menu Touch Full cannot touch rows in the MODS tab (`HANDOFF_MENU_TOUCH.md`). Rules: RAM-only, I run all sudo commands, no `--run` without my go-ahead.
 
 (Previous prompt, kept:)
-> Read `/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/mods_menu_custom/HANDOFF.md` §4.27 and §4.28. Menu Touch Full still does nothing in MENU on my A7 III FW 4.04. The diagnostics pack (`a8de140d`) is built; I ran the camera test in §4.28 and fetched logs to `mods_menu_custom/camera_logs/<latest>/menu_touch_full.log`. Read it with the §4.28 table, find where touch is lost, and fix it. Keep everything RAM-only; I run the sudo commands.
+> Read `~/Movies/Sony-A7III-10bit-Research/mods_menu_custom/HANDOFF.md` §4.27 and §4.28. Menu Touch Full still does nothing in MENU on my A7 III FW 4.04. The diagnostics pack (`a8de140d`) is built; I ran the camera test in §4.28 and fetched logs to `mods_menu_custom/camera_logs/<latest>/menu_touch_full.log`. Read it with the §4.28 table, find where touch is lost, and fix it. Keep everything RAM-only; I run the sudo commands.
 
 (Previous prompt, kept: run the RAM-only USB test on the physical camera per §5; check RL / FS3D keys and `key_raw` log lines.)

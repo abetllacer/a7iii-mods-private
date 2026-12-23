@@ -35,7 +35,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 MOD = HERE / "build" / "FalseColor.mod"
 SYMS = json.loads((HERE / "build" / "symbols.json").read_text())
 FIX = json.loads((HERE / "stock_fixture.json").read_text())
-AVCAM = pathlib.Path("/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/emulator/a7m3_inputs/av-cam.bin")
+AVCAM = pathlib.Path(__import__("os").path.expanduser(__import__("os").environ.get("A7M3_WORK", "~/A7M3_WORK")) + "/emulator/a7m3_inputs/av-cam.bin")
 AV_BASE = 0x635C6000
 PAGE = ctypes.c_ubyte * 0x1000
 

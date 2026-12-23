@@ -431,7 +431,7 @@ class TestOpenGateA7Mods(unittest.TestCase):
 
 
 # ---------------------------------------------------------------- a6: LV desqueeze branch + 3:2 file tag hook
-FW_LIB = Path("/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/emulator/a7m3_extracted_404/usr/lib")
+FW_LIB = Path(__import__("os").path.expanduser(__import__("os").environ.get("A7M3_WORK", "~/A7M3_WORK")) + "/emulator/a7m3_extracted_404/usr/lib")
 REF = {"libObj.so": 0x062C0000, "libmpr.so": 0x075EF000}
 HOOK_LIBS = ["libObj.so", "libmpr.so"]
 COL_RESUME, TKHD_RESUME = 0x06562DB2, 0x07E06920
@@ -1094,7 +1094,7 @@ class TestOpenGateRepair(unittest.TestCase):
 
 
 # ---------------------------------------------------------------- a8: Sony's own LCD bar code, stock vs desqueeze
-AVCAM_BIN = Path("/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/emulator/a7m3_inputs/av-cam.bin")
+AVCAM_BIN = Path(__import__("os").path.expanduser(__import__("os").environ.get("A7M3_WORK", "~/A7M3_WORK")) + "/emulator/a7m3_inputs/av-cam.bin")
 AVCAM_VA = 0x635C6000
 BARS_FN = 0x63D7B354                    # bar chooser: r0 flag (1 = LCD/EVF output), r1 info, r2 margins
 BARS_INFO, BARS_OUT, BARS_STACK, BARS_STOP = 0x20000000, 0x20000100, 0x20100000, 0x20200000

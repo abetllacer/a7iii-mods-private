@@ -4,11 +4,10 @@ import pathlib
 import re
 
 RECIPES_JAVA = pathlib.Path(
-    "/Users/lovewaveph/.gemini/antigravity/brain/9ae097a2-c108-466b-8b59-cff87720e01c/"
-    "scratch/recipe-lab-sony-pmca/src/com/voxivoid/recipelab/Recipes.java"
+    __import__("os").path.expanduser(__import__("os").environ.get("RECIPE_LAB_SRC", "~/recipe-lab-sony-pmca")) + "/src/com/voxivoid/recipelab/Recipes.java"
 )
 OUT_H = pathlib.Path(
-    "/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/mods_menu_custom/src/recipe_lab/recipe_lab_data.h"
+    __import__("os").path.expanduser(__import__("os").environ.get("A7M3_WORK", "~/A7M3_WORK")) + "/mods_menu_custom/src/recipe_lab/recipe_lab_data.h"
 )
 
 GROUPS = [

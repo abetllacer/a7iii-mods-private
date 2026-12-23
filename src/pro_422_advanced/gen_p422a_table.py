@@ -18,7 +18,7 @@ import re
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-V7H_BASE = HERE.parents[2] / "research/tenbit/hd_60p_c16_fev7h_422_200m/m3c16_fev7h_base.c"
+V7H_BASE = HERE.parents[1] / "research/tenbit/hd_60p_c16_fev7h_422_200m/m3c16_fev7h_base.c"
 OUT = HERE / "p422a_table.h"
 FORBIDDEN = {0x6433ccac, 0x635d6106, 0x63957d66, 0x63957fe2, 0x63957624, 0x63689922}
 
