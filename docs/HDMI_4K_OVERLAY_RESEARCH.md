@@ -15,6 +15,18 @@ overlay** and **face detection with the tracking box**. Private research; nothin
 
 So stock: 4K + HDMI = no face detection at all, and no info overlay with a 4K sink.
 
+## Stock baseline test (owner, 2026-12-24): all three already work
+
+Stock camera (battery pull, no pack), FEELWORLD monitor (bezel "4K | High-Bright") on HDMI, recording internally:
+the monitor shows Sony's full overlay (`XAVC S 4K 24p`, `REC 0:18`, 1/50, F2.0, ISO 1000, audio meters, battery,
+DRO, WB, PP OFF) **and a face detection box** (around a skeleton's skull), with the Face/Eye AF `AF ON` icon. So
+internal 4K + full HDMI info + face box over HDMI is stock behaviour with this monitor and these settings; Sony's
+"Face/Eye Prty in AF not available with 4K + HDMI" note did not apply here.
+
+Not known yet: the HDMI Resolution setting used (Auto / 1080p) and the signal the monitor received (1080p or
+2160p). If it was 1080p, the remaining stock gap is the overlay at 2160p output (where a 4K sink forces HDMI Info.
+Display Off).
+
 ## Firmware leads (libObj.so 4.04, offline)
 
 - Exclusion-parameter name switch at libObj +0xb1ca9c (emulated for ids 0..0xffff; 301 names). Face-related:
