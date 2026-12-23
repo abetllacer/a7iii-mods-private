@@ -23,9 +23,10 @@ DRO, WB, PP OFF) **and a face detection box** (around a skeleton's skull), with 
 internal 4K + full HDMI info + face box over HDMI is stock behaviour with this monitor and these settings; Sony's
 "Face/Eye Prty in AF not available with 4K + HDMI" note did not apply here.
 
-Not known yet: the HDMI Resolution setting used (Auto / 1080p) and the signal the monitor received (1080p or
-2160p). If it was 1080p, the remaining stock gap is the overlay at 2160p output (where a 4K sink forces HDMI Info.
-Display Off).
+Owner: the monitor received **1080p**. So stock already gives internal 4K + 1080p HDMI with the full overlay and
+face box. The only stock gap left is the overlay at a 2160p HDMI feed (a 4K sink forces HDMI Info. Display Off).
+Not pursued: on a 1080p-panel monitor a 2160p feed shows nothing more, an external 4K recording should stay clean,
+and the 2160p limit may be in the display hardware (no unknown register writes). Reopen only if the owner asks.
 
 ## Firmware leads (libObj.so 4.04, offline)
 
