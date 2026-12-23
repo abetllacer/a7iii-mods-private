@@ -273,3 +273,22 @@ folding F455 into the HD mode.
   class-6 units A3rL17 uses), which are RTOS code bytes. Not worth it for 0.5% per side.
 - Next kit (a14w, built 2026-12-23 as `experimental/opengate_hd120d`, not camera-tested): +64 and +72, both with the 15:9 byte, plus a14v's +64 3:2 as a fallback. Generator: a spec flag that puts the
   variant's bit on the `0x33` class-5 unit instead of the `0x0E` one.
+
+## 3g. Camera result of a14w (2026-12-23): 15:9 fixes the width; +72 rows works
+
+Measured against 3:2 photos taken from the same tripod position (6000×4000, 18 mm), by fitting each clip's width and
+height scale to the photo (edge profiles, correlation ≥ 0.98):
+
+| Mode | Width of the 3:2 sensor | Height | Picture | Desqueeze | Frames |
+|---|---|---|---|---|---|
+| stock 120p (C0008, C0017) | 100% | 84.2-84.3% | 16:9 | 1.00 | — |
+| +64 rows 3:2 (a14v, C0005) | 89.1% (side crop) | 89% | 3:2 | 1.18 | 0 repeats |
+| +64 rows 15:9 (W64, C0010) | 99.1% | 89.1% | 1.668:1 | 1.066 | 0 repeats |
+| **+72 rows 15:9 (W72, C0014-C0016)** | **99.6%** | **89.6%** | **1.667:1 (= 15:9)** | **1.066** | **0 repeats in 3 clips** |
+| 60p Open Gate (final v3, C0007) | 99.9% | 99.7% | 3:2 | 1.183 | — |
+
+- Both 15:9 choices match the 3f prediction (W64 0.990 × 1.056, W72 0.997 × 1.063 of stock).
+- W72 logs: `st=ok`, 168 units / 180 bytes, `tbb=14->33`, restored 168 err=0; Sony's log clean (no refresh / AIF).
+- **W72 is the 120p keeper**: the most rows Sony's 455 × 1320 timing allows. Shorter lines (420, 390) failed in
+  a14u and a14v, so a near-3:2 120p would need a new route.
+- Premiere for 120p: Scale Height 106.6% (or PAR 1.0667), Width 100.

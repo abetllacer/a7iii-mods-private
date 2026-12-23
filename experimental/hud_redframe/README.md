@@ -44,3 +44,15 @@ the fingerprint does not match).
    ```bash
    sudo ../../../mods_menu_custom/.venv/bin/python run_a7m3_ram_test.py --fetch-logs --pmca-dir ~/Movies/Sony-A7III-10bit-Research/mods_menu_custom
    ```
+
+## Camera result (2026-12-23, logs `camera_logs/20261223_105314`, clips C0011-C0017, photo ZYE00048)
+
+- **Cinema HUD:** 6 recordings. The 3 with Blink off each logged `hud_clr 00000001` right after `hud_rec 0` (the
+  whole-screen repaint ran, redraw request found). The 3 with Blink on logged none: they ended in a blink-off phase,
+  whose clean-up already ran during the recording (blink phases are not logged by design). No crash, no restart.
+  Owner's visual check of the LCD: pending.
+- **Open Gate +72 rows 15:9 (W72):** `st=ok` (168 units / 180 bytes, `tbb=14->33`), 3 clips (C0014-C0016)
+  119.88 fps, 0 repeated frames, normal bottom rows; OFF restored 168 err=0; Sony's log clean. Against the 3:2
+  photo (same tripod): **99.6% width × 89.6% height of the sensor**, picture 1.667:1 (15:9), desqueeze 1.066
+  (stock C0017: 100.3% × 84.3%). See `docs/OPENGATE_HD120_PLAN.md` 3g.
+- C0011-C0013 are the red-frame test clips (a different scene, not measured).
