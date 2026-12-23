@@ -19,16 +19,27 @@
  *   4. Pro 422 Advanced coordination: inside OTHER-mode check segments only (xsegs, Mode B encoder rows), the 36
  *      bytes in og_coord.h (Pro 422 Advanced 4K 24p / 30p rows, owned and verified by that mod) are hashed as their
  *      stock value. Every other byte must still be stock; Open Gate never writes them; own segments are unchanged.
- *   5. (a4, 2026-12-20) Two options in a submenu, both On by default, both acting only while R726 is applied and
- *      the Record Setting reads XAVC S 4K 24p: "LV Desqueeze" (upstream LiveView Desqueeze 7M3 hooks, 1.185x only:
- *      live view and EVF shown at 3:2) and "3/2 File Tag" (libmpr tkhd display height 2160 -> 2560, port of the
- *      a6400 OpenGate v3 hook). Four code hooks (libBizFw, 2 x libObj, libmpr), written and removed by the loader;
- *      no av-cam byte, no Sony setting. See the og_hooks section.
- *   6. (a5, 2026-12-20) Desqueeze column 2, not upstream's column 1. Camera log 2026-12-20 19:52 (a4, R726
- *      applied, movie 4K 24p, Playback -> movie): every live-view layout message had OBJRENDERER column 2 and
- *      aspect 0, so a4 never rewrote one. Upstream's "column 1 = 16:9 pin" (aspect 2 -> column 1) was a static
- *      guess, never run on a camera. a5 rewrites only column 2 (the movie live view seen on our camera); photo
- *      columns stay stock. The log also keeps every change of column or decision (up to 32 lines).
+ *   5. (a4, 2026-12-20) Two options in a submenu, both On by default, both acting only while R726 is applied:
+ *      "LV Desqueeze" (1.185x: live view and EVF shown at 3:2) and "3/2 File Tag" (libmpr tkhd display height
+ *      2160 -> 2560, port of the a6400 OpenGate v3 hook; one loader-installed libmpr hook, no av-cam byte).
+ *   6. (a6, 2026-12-22) LV Desqueeze rebuilt. a4/a5 sent im.elf's live-view layout message to av-cam as a MAN box
+ *      (upstream LiveView Desqueeze 7M3 hooks): two camera runs, no visible change. Now one Thumb branch in av-cam's
+ *      auto aspect-bar selector (VA 0x63D7B33C; a8 found this is the HDMI output's selector, see 7):
+ *      beq 16:9-picture handler (0xD003) -> beq 3:2-picture handler (0xD007), so the 16:9 pin of R726 is shown in
+ *      Sony's own 3:2 window (LCD 640x428, EVF 1024x684) instead of 16:9 (640x360 / 1024x576). Written with R726
+ *      only when the option is 1.185x, through the same /dev/mem alias and checks as the units (12 stock context
+ *      bytes, readback), and put back at every R726 restore. Decided from the live bytes, not a flag (the loader
+ *      zeroes the bss at every ON). Takes effect at the next live-view layout (Playback -> movie).
+ *   7. (a8, 2026-12-22) LV Desqueeze moved to the LCD's bar path. Camera a14: the a6 branch changed nothing on the
+ *      LCD. Offline: the layout routine 0x635DA380 sends output 0 (HDMI, timing table 0x63DD5D58) to 0x63D7B338 and
+ *      the LCD/EVF output to 0x63D7B202. LCD Check (pack a16) measured Sony's movie window 60/60 (16:9 case
+ *      0x63A6E8E4) and photo 0/52 (3:2 case 0x63A6E918, which the HDMI path has no case for). New site VA 0x63D7B22E
+ *      (display type 0 = this LCD): beq 16:9 case (0xD003) -> beq 3:2 case (0xD005), so movie gets 26/26 bars and a
+ *      428-row window and scaler. Same checks, readback and restore as a6.
+ *   8. (a9, 2026-12-22) LV Desqueeze Top. Camera a17/a18: 26/26 works. The owner wants the photo-mode look, picture at
+ *      the top with Sony's info strip below: a second site in the 3:2 bar function (0x63A6E92A, 4 bytes) sends
+ *      placement 1 (centred) to the placement-9 (top) code: 0/52. Option LV Desqueeze: Top (default) | Centred | Off.
+ *      Both sites are checked before any store, written in a fixed order, read back, and put back at OFF.
  * Never writes 0x6433ccac, 0x635d6106, 0x63957d66, 0x63957fe2, 0x63957624, 0x63689922 (tests check the tables).
  */
 /* Open Gate 7M3 (SMOD v2 + SMNU submenu) -- ILCE-7M3 FW 4.04 only. EXPERIMENTAL, NOT TESTED ON A CAMERA.
@@ -142,8 +153,9 @@
  *     the restore (a battery pull reloads av-cam from flash).
  *   - Mode B units inside av-cam code (enc_ch_size, strip_w_imm; OG_AV_CODE) are written through the data alias
  *     without av-cam I-cache maintenance: the log reports them as "icache=unverified"; their readback proves only the data side.
- * Menu presses only record the selection (og_cfg writes nothing); the selection is applied on the next mod ON
- * (toggle the mod OFF and ON).
+ * Menu presses only record the selection; the selection is applied on the next mod ON (toggle the mod OFF and ON).
+ * a10 exception: LV Desqueeze (og_cfg_dsq) moves only the two display-layout sites at once, in a photo mode or
+ * Playback; picked in movie mode, the next Playback entry writes it (the repair tick).
  * Timing: write in stills, before entering 4K movie (T14 and the descriptor are read only at 4K entry). Restore
  * (mod OFF, or a mode change) in stills too: on hardware, turning A1 OFF in movie mode was followed by a camera
  * restart. The mod cannot see the movie/REC state, so it logs the instruction and the operator must follow it.
@@ -157,7 +169,7 @@
 #ifndef OG_DEV_MENU
 #define OG_DEV_MENU 0
 #endif
-#define OG_A7MODS_BUILD "a7mods-a5"
+#define OG_A7MODS_BUILD "a7mods-a10"
 
 #define OG_MAGIC 0x4f473733u /* "OG73" */
 
@@ -211,13 +223,27 @@ struct og_state {
     /* a7mods change 5 (2026-12-20): LV desqueeze + 3:2 file tag hooks. Read by the hooks in other threads; the
      * loader zeroes the bss at every ON (before og_on), so all of it starts at 0. */
     uint32_t lb_base;            /* libbackup.so base for the Record Setting reads (0 = not found / not 4.04) */
-    uint8_t  s4k24;              /* 1 = the last Record Setting read was XAVC S 4K 24p (the tag hook reads only this) */
-    uint8_t  ds_col;             /* last OBJRENDERER target column (0xFF unknown; 2 = movie live view, a5) */
-    uint8_t  ds_nlog;            /* layout messages logged since ON (bounded) */
+    uint8_t  s4k24;              /* 1 = the Record Setting read at ON was XAVC S 4K 24p (the tag hook reads only this) */
+    uint8_t  dsq_st;             /* a6: desqueeze site after our last look: DSQ_* (log only; decisions read the bytes) */
     uint8_t  tg_nlog;            /* tkhd calls logged since ON (bounded) */
-    uint32_t ds_seen, ds_rw, ds_skip, ds_split, ds_rerr, ds_ncol;
+    uint8_t  dsq_held;           /* a7: 1 = the apply of this ON left the desqueeze branch patched */
     uint32_t tg_seen, tg_rw;
-    uint8_t  ds_lkey;            /* a5: column | 0x80 if rewritten, of the last logged layout message */
+    uint32_t lv_seen;            /* a6: live-view layouts seen by the dispatcher hook (flag refreshes) */
+    /* a7 (2026-12-22): power-on repair (og_tick_cb, shared PRH1 postRender hub slot 6). A power switch OFF/ON
+     * puts 7 of the 209 R726 units back to stock (camera log 20261222_154748); the tick checks every unit at
+     * each Playback entry and stores the target again only where a unit holds its stock value. */
+    uint32_t ge;                 /* GraphicsEngine instance while the tick is published (0 = not published) */
+    uint32_t tick_ms;            /* time of the last throttled tick */
+    uint32_t ticks;              /* throttled ticks since ON */
+    uint16_t rp_checks;          /* Playback entries checked */
+    uint16_t rp_fixed;           /* units stored again by repairs */
+    uint8_t  lock;               /* 1 while og_run or a repair runs (ldrexb/strexb; Linux memory, not /dev/mem) */
+    uint8_t  tick_live;          /* 1 while og_tick_cb may act */
+    uint8_t  pb_prev;            /* og_playback() at the last tick */
+    uint8_t  rp_state;           /* RP_*: last repair result; RP_STOPPED ends repairs until the next ON */
+    uint8_t  rp_nlog;            /* repair log lines written since ON (bounded) */
+    uint8_t  dsq_want;           /* a9: LCD layout the apply asked for: 0 off, 1 centred (26/26), 2 top (0/52) */
+    uint8_t  spare_a9[2];
 };
 
 /* ---------------------------------------------------------------- platform layer */
@@ -924,6 +950,134 @@ static uint32_t dfe_pa(int sel) { return sel == DFE_EVERY ? OG_DFELOG_EVERY_PA :
 static uint8_t dfe_bits(int sel) { return (uint8_t)(sel == DFE_EVERY ? OG_DFELOG_EVERY_BITS : OG_DFELOG_BITS); }
 static const char *dfe_name(int sel) { return sel == DFE_EVERY ? " dfelog@243" : " dfelog"; }
 
+/* ---------------------------------------------------------------- a6/a8: LV desqueeze (one av-cam branch)
+ * a8: av-cam 0x63D7B202, the bar chooser of the LCD/EVF output (0x635DA380 calls 0x63D7B354 with flag 1; HDMI, flag
+ * 0, goes to 0x63D7B338, the a6 site). For display type 0 (getter 0x63A5E2D4; this LCD) it switches on the picture
+ * aspect (info+4: 0 = 4:3, 1 = 16:9, 2 = 3:2):
+ *   0x63D7B22A 4368  ldr r3,[r0,#4]     0x63D7B22C 012b  cmp r3,#1
+ *   0x63D7B22E 03d0  beq 0x63D7B238 (b.w 0x63A6E8E4, 16:9: centred H/8)  -> 05d0 beq 0x63D7B23C (b.w 0x63A6E918, 3:2)
+ *   0x63D7B230 06d3  blo (4:3)          0x63D7B232 022b  cmp r3,#2     0x63D7B234 0ed1  bne (return)
+ * Unicorn (stock av-cam code, test_dsq_sony_bars_*): 16:9 centred on 640x480 -> 60/60 stock, 26/26 patched (the 3:2
+ * still's bars); 3:2 top -> 0/52 either way (photo, as LCD Check measured). Window height 480 - top - bottom; the
+ * scaler size and ratio follow it (0x63A73D54, 0x63D7BDD4). */
+#define OG_DSQ_CTX_PA 0x03D7B22Au
+#define OG_DSQ_OFF    4u
+#define OG_DSQ_STOCK  0xD003u
+#define OG_DSQ_PATCH  0xD005u
+static const uint8_t OG_DSQ_CTX[12] = {0x43, 0x68, 0x01, 0x2b, 0x03, 0xd0, 0x06, 0xd3, 0x02, 0x2b, 0x0e, 0xd1};
+/* a9: "top" site, Sony's 3:2 bar function 0x63A6E918 (LCD, display type 0). It reads the placement at info+8: 9 = top
+ * (photo: bottom 2*H/18 = 52 on 640x480, top 0), 1 = centred (H/18 = 26 each), 0xa = 800x600 case, else no bars.
+ *   0x63A6E928 012b  cmp r3,#1
+ *   0x63A6E92A 3bd1  bne 0x63A6E9A4   -> 12d0 beq 0x63A6E952 (centred takes the top code)
+ *   0x63A6E92C 408a  ldrh r0,[r0,#0x12] -> 3ae0 b 0x63A6E9A4 (any other placement still leaves with no bars)
+ * Two aligned halfwords, written one at a time: each half alone is valid code (only the margins differ). Unicorn on
+ * the real code (test_top_*): only display type 0 + placement 1 change: 16:9 with the a8 site -> 0/52 (428 rows),
+ * a 3:2 centred picture -> 0/52; photo (placement 9), 4:3, display types 1/2 and placement 0xa unchanged. */
+#define OG_TOP_CTX_PA 0x03A6E928u
+#define OG_TOP_OFF    2u
+static const uint16_t OG_TOP_STOCK[2] = {0xD13Bu, 0x8A40u};
+static const uint16_t OG_TOP_PATCH[2] = {0xD012u, 0xE03Au};
+static const uint8_t OG_TOP_CTX[12] = {0x01, 0x2b, 0x3b, 0xd1, 0x40, 0x8a, 0x12, 0x21, 0x71, 0xf7, 0x06, 0xf3};
+/* Combined state of the two sites (DSQ_PATCHED = the a8 branch alone = centred). MIXED: only stock / patch values but
+ * not one of the three layouts (an interrupted write of ours): writing towards a layout is allowed from it. */
+enum { DSQ_UNSEEN = 0, DSQ_STOCK = 1, DSQ_PATCHED = 2, DSQ_FOREIGN = 3, DSQ_MAPERR = 4, DSQ_TOP = 5, DSQ_MIXED = 6 };
+enum { DSQ_W_OFF = 0, DSQ_W_CENTRED = 1, DSQ_W_TOP = 2 };
+
+/* LV Desqueeze option -> layout: 0 Top (default), 1 Centred, 2 Off. */
+static int dsq_want_of(uint8_t c) { return c == 0u ? DSQ_W_TOP : c == 1u ? DSQ_W_CENTRED : DSQ_W_OFF; }
+static int dsq_target(int want) { return want == DSQ_W_TOP ? DSQ_TOP : want == DSQ_W_CENTRED ? DSQ_PATCHED : DSQ_STOCK; }
+
+/* One site: 0 stock, 1 patched, 2 between (B only: one halfword each), -1 foreign, -2 maperr. */
+static int a_site(pg_t *g) {
+    const volatile uint8_t *p = pg_at(g, OG_DSQ_CTX_PA);
+    if (!p) return -2;
+    for (uint32_t i = 0; i < sizeof OG_DSQ_CTX; i++)
+        if ((i < OG_DSQ_OFF || i > OG_DSQ_OFF + 1u) && p[i] != OG_DSQ_CTX[i]) return -1;
+    uint32_t v = ld_w(p + OG_DSQ_OFF, 2);
+    return v == OG_DSQ_STOCK ? 0 : v == OG_DSQ_PATCH ? 1 : -1;
+}
+static int b_site(pg_t *g) {
+    const volatile uint8_t *p = pg_at(g, OG_TOP_CTX_PA);
+    if (!p) return -2;
+    for (uint32_t i = 0; i < sizeof OG_TOP_CTX; i++)
+        if ((i < OG_TOP_OFF || i > OG_TOP_OFF + 3u) && p[i] != OG_TOP_CTX[i]) return -1;
+    int np = 0;
+    for (uint32_t k = 0; k < 2u; k++) {
+        uint32_t v = ld_w(p + OG_TOP_OFF + 2u * k, 2);
+        if (v == OG_TOP_PATCH[k]) np++;
+        else if (v != OG_TOP_STOCK[k]) return -1;
+    }
+    return np == 0 ? 0 : np == 2 ? 1 : 2;
+}
+
+/* Live state of both sites (context bytes checked too), DSQ_*. */
+static int dsq_state(pg_t *g) {
+    int a = a_site(g), b = b_site(g);
+    if (a == -2 || b == -2) return DSQ_MAPERR;
+    if (a < 0 || b < 0) return DSQ_FOREIGN;
+    if (a == 0 && b == 0) return DSQ_STOCK;
+    if (a == 1 && b == 0) return DSQ_PATCHED;
+    if (a == 1 && b == 1) return DSQ_TOP;
+    return DSQ_MIXED;
+}
+
+/* Store one halfword only if it differs (the other halfwords of a site are never touched). pg_t holds ONE page, so
+ * the pointer is fetched again for every store (the two sites are on different pages). 0 ok, -1 not mapped. */
+static int dsq_store(pg_t *g, uint32_t pa, uint32_t v) {
+    volatile uint8_t *p = pg_at(g, pa);
+    if (!p) return -1;
+    if (ld_w(p, 2) == v) return 0;
+    st_w(p, 2, v);
+    dmb();
+    return 0;
+}
+
+/* Bring both sites to the layout 'want' (DSQ_W_*). Refused with nothing written when either site is foreign or
+ * unmapped. ON order: the a8 branch, then the top site; OFF order: the top site, then the a8 branch. Returns 1 written
+ * and read back, 0 already so, -1 refused or -2 readback mismatch. */
+static int dsq_put(pg_t *g, int want) {
+    int st = dsq_state(g), tg = dsq_target(want);
+    ST->dsq_st = (uint8_t)st;
+    if (st == DSQ_FOREIGN || st == DSQ_MAPERR || st == DSQ_UNSEEN) return -1;
+    if (st == tg) return 0;
+    const uint16_t *bv = want == DSQ_W_TOP ? OG_TOP_PATCH : OG_TOP_STOCK;
+    const uint32_t a_pa = OG_DSQ_CTX_PA + OG_DSQ_OFF, b_pa = OG_TOP_CTX_PA + OG_TOP_OFF;
+    int e = 0;
+    if (want != DSQ_W_OFF) {
+        e |= dsq_store(g, a_pa, OG_DSQ_PATCH);
+        if (!e) e |= dsq_store(g, b_pa, bv[0]);
+        if (!e) e |= dsq_store(g, b_pa + 2u, bv[1]);
+    } else {
+        e |= dsq_store(g, b_pa, bv[0]);
+        if (!e) e |= dsq_store(g, b_pa + 2u, bv[1]);
+        if (!e) e |= dsq_store(g, a_pa, OG_DSQ_STOCK);
+    }
+    dsb();
+    (void)e;                                   /* a page that will not map shows up in the readback below */
+    st = dsq_state(g);
+    ST->dsq_st = (uint8_t)st;
+    return st == tg ? 1 : -2;
+}
+
+/* fixed-width names in one string: no pointer table (the loader allows no absolute relocation) */
+static void lb_dsq_name(lbuf_t *l, int st) {
+    static const char nm[] = "unseen\0\0stock\0\0\0centred\0foreign\0maperr\0\0top\0\0\0\0\0mixed\0\0\0";
+    uint32_t si = st >= 0 && st <= DSQ_MIXED ? (uint32_t)st : 0u;
+    lb_str(l, nm + 8u * si);
+}
+static const char *dsq_want_name(int want) {
+    return want == DSQ_W_TOP ? "top" : want == DSQ_W_CENTRED ? "centred" : "off";
+}
+static void lb_dsq(lbuf_t *l, const char *what, int r) {
+    static const char res[] = "written\0\0\0\0\0already\0\0\0\0\0refused\0\0\0\0\0rb_mismatch";
+    uint32_t ri = r == 1 ? 0u : r == 0 ? 1u : r == -1 ? 2u : 3u;
+    lb_str(l, what);
+    lb_str(l, res + 12u * ri);
+    lb_ch(l, '(');
+    lb_dsq_name(l, ST->dsq_st);
+    lb_ch(l, ')');
+}
+
 static long open_devmem(lbuf_t *l) {
     /* mmap.debug: the O_SYNC route turns into -EINVAL (2) or a kernel BUG (other non-zero values) when it is set
      * (r3-coherent-write 1.4). Read only; never written. */
@@ -1000,6 +1154,11 @@ static int og_restore(uintptr_t mpr_base, int mpr_ident) {
             lb_str(&s, " restore skip pa="); lb_hex(&s, u->pa); lb_str(&s, " cur="); lb_hex(&s, c);
             lb_flush(&s);
         }
+    }
+    if (ST->applied == OG_MODE_R726) {   /* a6: desqueeze branch (only R726 ever writes it); foreign stays as is */
+        int r = dsq_put(&g, 0);
+        lb_dsq(&l, " dsq=", r);
+        if (r == -2) rc = -1;
     }
     pg_drop(&g);
     sc3(6, g.fd, 0, 0);
@@ -1151,6 +1310,13 @@ static int og_apply(int m, uintptr_t mpr_base, int mpr_ident) {
                 goto out;
             }
         }
+        if (m == OG_MODE_R726) {   /* a6: the desqueeze branch follows the option here too */
+            int want = dsq_want_of(ST->cfg[CFG_DSQ]);
+            int r = dsq_put(&g, want);
+            lb_str(&l, " dsq="); lb_str(&l, dsq_want_name(want)); lb_dsq(&l, ":", r);
+            ST->dsq_want = (uint8_t)want;
+            ST->dsq_held = (uint8_t)(want && r >= 0);
+        }
         lb_str(&l, " st=ok");
         rc = 0;
         goto out;
@@ -1211,6 +1377,13 @@ static int og_apply(int m, uintptr_t mpr_base, int mpr_ident) {
         lb_str(&l, r == 0 ? " mpr=applied" : r == -2 ? " mpr=not_stock" : " mpr=write_err_rb");
         if (r) goto fail;
     }
+    if (m == OG_MODE_R726) {   /* a6/a9: LV desqueeze layout from the option (Top / Centred); Off = both sites stock */
+        int want = dsq_want_of(ST->cfg[CFG_DSQ]);   /* menu byte itself (og_cfgv locks the others) */
+        int r = dsq_put(&g, want);
+        lb_str(&l, " dsq="); lb_str(&l, dsq_want_name(want)); lb_dsq(&l, ":", r);
+        ST->dsq_want = (uint8_t)want;
+        ST->dsq_held = (uint8_t)(want && r >= 0);
+    }
     lb_str(&l, " maps="); lb_dec(&l, g.maps);
     lb_str(&l, " st=ok");
     rc = 0;
@@ -1229,6 +1402,7 @@ fail:
         int32_t last = -1;
         for (uint32_t i = 0; i < OG_AV_N_UNITS; i++) if (unit_on(&OG_AV_UNITS[i], bit, sys)) last = (int32_t)i;
         if (av_rollback(&g, bit, sys, last)) left = 1;
+        if (m == OG_MODE_R726 && dsq_put(&g, 0) == -2) left = 1;   /* a6: an earlier session's branch too */
         if (left || ST->flags_set || ST->mpr_patched) {
             ST->pending = 1;                        /* keep the record of what is still held */
             lb_str(&l, " st=failed_rollback_incomplete (held; OFF retries)");
@@ -1673,28 +1847,16 @@ static int og_gate_setting(void) {
 }
 #endif
 
-/* ---------------------------------------------------------------- a7mods change 5: desqueeze + 3:2 tag hooks
- * Four hooks, written by the loader while the mod is ON (before og_on, removed after og_off). Both features act
- * only while this mod holds R726 (applied == R726, nothing pending) and the Record Setting reads XAVC S 4K 24p;
- * otherwise every hook is a pass-through. They never write av-cam memory or any Sony state the hooks did not
- * receive: desqueeze sends a rewritten COPY of a live-view layout message, the tag changes the clip's tkhd display
- * height for the length of one serializer call and puts the original value back.
- *
- * LV desqueeze (upstream LiveView Desqueeze 7M3, option "1.185x OG 3:2" only): live view is placed with one 0x28-byte
- * VDF_PRM_INPUT_SET_YUV_LAYOUT message (+0x08 sel 1 panel / 2 EVF / 4 Line, +0x09 1 AUTO / 0 MAN, +0x0C In,
- * +0x14 Out in the logical 640x480 raster, +0x1C aspect). An AUTO message for the panel / EVF while OBJRENDERER's
- * target column is 2 (movie live view on our camera, change 6; upstream assumed 1) goes out as a MAN copy with Out = (0, 27, 640, 426): the whole 16:9 pin in a 3:2
- * window, which undoes R726's 1.185x vertical squeeze on screen. Line (HDMI) bits go out unchanged in a separate copy.
- * The encoder does not read this message (display path), so recordings are unchanged [inference, upstream].
- *
- * 3:2 tag: tkhd width x height 3840 x 2160 -> 3840 x 2560 (main clip) and 1280 x 720 -> 1280 x 853.33 (proxy), so
- * players that honour tkhd show 3:2. The encoded picture stays 3840 x 2160. The tag hook runs in the recorder's
- * thread and never calls Sony code except the original serializer: it reads only the cached s4k24 flag. */
-#define DS_COL_MOVIE   2u          /* change 6: movie 4K live view column seen on the camera (aspect 0) */
-#define DS_COL_OVERRIDE 0x0Du
-#define DS_COL_UNKNOWN 0xFFu
-#define DS_LOG_FIRST   12u         /* every message up to here, then only changes of column / decision */
-#define DS_LOG_MAX     32u
+/* ---------------------------------------------------------------- a7mods change 5: 3:2 file tag hook
+ * Two hooks, written by the loader while the mod is ON (before og_on, removed after og_off). The tag hook acts only while this
+ * mod holds R726 (applied == R726, nothing pending) and the Record Setting read at ON was XAVC S 4K 24p; otherwise it
+ * is a pass-through. It changes the clip's tkhd display height for the length of one serializer call and puts the
+ * original value back: tkhd width x height 3840 x 2160 -> 3840 x 2560 (main clip) and 1280 x 720 -> 1280 x 853.33
+ * (proxy), so players that honour tkhd show 3:2. The encoded picture stays 3840 x 2160. The hook runs in the
+ * recorder's thread and never calls Sony code except the original serializer: it reads only the cached s4k24 flag.
+ * The libObj layout dispatcher hook (UI thread, every live-view layout) only refreshes that flag, as a5's layout
+ * hooks did: a 30p clip recorded while Open Gate stays ON keeps 16:9 (camera a5, C0005). It rewrites nothing.
+ * (a6: the two layout-message hooks of a4/a5 are gone; LV desqueeze is the av-cam branch, see dsq_put.) */
 #define TG_LOG_MAX     8u
 #define FP16(v)        ((uint32_t)(v) << 16)
 
@@ -1706,8 +1868,6 @@ static int og_hooks_live(void) {
 static void og_hooks_on(void) {}
 static void og_hooks_log(lbuf_t *l) { (void)l; }
 #else
-typedef int (*og_osal_snd_t)(void *self, uint32_t endpoint, const uint8_t *msg, uint32_t len);
-extern int og_ds_biz_orig(void *self, const uint8_t *prm);
 extern uint32_t og_tkhd_orig(uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3, uint32_t a4, uint32_t a5,
                              uint32_t a6);
 
@@ -1718,96 +1878,30 @@ static uint8_t og_read_s4k24(void) {
     return cset_read_u8(b, CSET_ID_FORMAT) == 6u && cset_read_u8(b, CSET_ID_FPS) == 3u ? 1u : 0u;
 }
 
-/* ON (from og_run, menu thread): cache the libbackup base and the setting, column unknown until OBJRENDERER picks. */
+/* ON (from og_run, menu thread): cache the libbackup base and the setting for the tag hook. */
 static void og_hooks_on(void) {
     ST->lb_base = cset_libbackup();
     ST->s4k24 = og_read_s4k24();
-    ST->ds_col = DS_COL_UNKNOWN;
+}
+
+/* libObj 0x2A2DA4 entry (OBJRENDERER live layout dispatcher): refresh the tag hook's flag. No rewrite. */
+__attribute__((visibility("default"))) void og_ds_col_c(uint32_t cont_mode, uint32_t target) {
+    (void)cont_mode;
+    (void)target;
+    if (ST->magic != OG_MAGIC) return;
+    ST->lv_seen++;
+    if (og_hooks_live()) ST->s4k24 = og_read_s4k24();
 }
 
 static void og_hooks_log(lbuf_t *l) {
-    lb_str(l, " dsq="); lb_str(l, ST->cfg[CFG_DSQ] ? "off" : "1.185x");
+    lb_str(l, " dsq="); lb_str(l, dsq_want_name(dsq_want_of(ST->cfg[CFG_DSQ])));
     lb_str(l, " tag="); lb_str(l, ST->cfg[CFG_TAG] ? "off" : "3:2");
     lb_str(l, " live="); lb_ch(l, (char)('0' + og_hooks_live()));
     lb_str(l, " s4k24="); lb_ch(l, (char)('0' + (ST->s4k24 & 1u)));
-    lb_str(l, " col="); lb_hex2(l, ST->ds_col);
-    lb_str(l, " ds seen/rw/skip/split/rerr/ncol="); lb_dec(l, ST->ds_seen); lb_ch(l, '/'); lb_dec(l, ST->ds_rw);
-    lb_ch(l, '/'); lb_dec(l, ST->ds_skip); lb_ch(l, '/'); lb_dec(l, ST->ds_split); lb_ch(l, '/');
-    lb_dec(l, ST->ds_rerr); lb_ch(l, '/'); lb_dec(l, ST->ds_ncol);
+    lb_str(l, " layouts="); lb_dec(l, ST->lv_seen);
     lb_str(l, " tkhd seen/rw="); lb_dec(l, ST->tg_seen); lb_ch(l, '/'); lb_dec(l, ST->tg_rw);
-}
-
-static uint16_t ds_get16(const uint8_t *m, uint32_t o) { return (uint16_t)(m[o] | (m[o + 1u] << 8)); }
-static void ds_put16(uint8_t *m, uint32_t o, uint16_t v) { m[o] = (uint8_t)v; m[o + 1u] = (uint8_t)(v >> 8); }
-
-/* kind 0: libBizFw path (ctx = VdfCh this), kind 1: libObj path (ctx = ObjAvbbcCmn this). */
-__attribute__((noinline)) static int og_ds_send(int kind, void *ctx, const uint8_t *m) {
-    if (kind == 0) return og_ds_biz_orig(ctx, m);
-    og_osal_snd_t f = (og_osal_snd_t)og_vu_api[2];
-    return f(ctx, 0x0059000Eu /* VDF endpoint, libObj literal +0x254298 */, m, 0x28u);
-}
-
-static void og_ds_log_stock(int kind, const uint8_t *m, int rw) {
-    uint8_t key = (uint8_t)((ST->ds_col & 0x7Fu) | (rw ? 0x80u : 0u));
-    if (ST->ds_nlog >= DS_LOG_MAX || (ST->ds_nlog >= DS_LOG_FIRST && key == ST->ds_lkey)) return;
-    ST->ds_nlog++;
-    ST->ds_lkey = key;
-    lbuf_t l;
-    l.n = 0;
-    lb_str(&l, kind ? "DSQ obj" : "DSQ biz");
-    lb_str(&l, " col="); lb_hex2(&l, ST->ds_col);
-    lb_str(&l, " s4k24="); lb_ch(&l, (char)('0' + (ST->s4k24 & 1u)));
-    lb_str(&l, " sel/lay/asp="); lb_hex2(&l, m[8]); lb_hex2(&l, m[9]); lb_hex2(&l, m[0x1C]);
-    lb_str(&l, " in="); lb_dec(&l, ds_get16(m, 0x0C)); lb_ch(&l, ','); lb_dec(&l, ds_get16(m, 0x0E));
-    lb_ch(&l, ','); lb_dec(&l, ds_get16(m, 0x10)); lb_ch(&l, ','); lb_dec(&l, ds_get16(m, 0x12));
-    lb_str(&l, " out="); lb_dec(&l, ds_get16(m, 0x14)); lb_ch(&l, ','); lb_dec(&l, ds_get16(m, 0x16));
-    lb_ch(&l, ','); lb_dec(&l, ds_get16(m, 0x18)); lb_ch(&l, ','); lb_dec(&l, ds_get16(m, 0x1A));
-    lb_str(&l, rw ? " -> MAN 0,27,640,426" : " -> stock");
-    lb_flush(&l);
-}
-
-static int og_ds_dispatch(int kind, void *ctx, const uint8_t *src) {
-    if (ST->magic != OG_MAGIC) return og_ds_send(kind, ctx, src);
-    ST->ds_seen++;
-    if (!og_hooks_live()) return og_ds_send(kind, ctx, src);
-    ST->s4k24 = og_read_s4k24();                       /* refresh: the tag hook reads only this flag */
-    int rw = ST->cfg[CFG_DSQ] == 0u && ST->s4k24 && src[9] == 1u /* AUTO */ && (src[8] & 3u) != 0u &&
-             ST->ds_col == DS_COL_MOVIE;
-    og_ds_log_stock(kind, src, rw);
-    if (!rw) {
-        ST->ds_skip++;
-        return og_ds_send(kind, ctx, src);
-    }
-    uint8_t a[0x28], b[0x28];
-    uint8_t rest = (uint8_t)(src[8] & ~3u);            /* Line (and any other bit): unmodified copy first */
-    if (rest) {
-        for (uint32_t i = 0; i < 0x28u; i++) b[i] = src[i];
-        b[8] = rest;
-        if (og_ds_send(kind, ctx, b) != 0) ST->ds_rerr++;
-        ST->ds_split++;
-    }
-    for (uint32_t i = 0; i < 0x28u; i++) a[i] = src[i];
-    a[8] = 3u;                                         /* panel + EVF: av-cam re-applies the stored box on a switch */
-    a[9] = 0u;                                         /* MAN */
-    ds_put16(a, 0x0C, 0u); ds_put16(a, 0x0E, 0u); ds_put16(a, 0x10, 640u); ds_put16(a, 0x12, 480u);
-    ds_put16(a, 0x14, 0u); ds_put16(a, 0x16, 27u); ds_put16(a, 0x18, 640u); ds_put16(a, 0x1A, 426u);
-    a[0x1C] = 0u;
-    ST->ds_rw++;
-    return og_ds_send(kind, ctx, a);                   /* panel/EVF status (callers check r0) */
-}
-
-__attribute__((visibility("default"))) int og_ds_biz_c(void *self, const uint8_t *prm) {
-    return og_ds_dispatch(0, self, prm);
-}
-__attribute__((visibility("default"))) int og_ds_obj_c(void *self, const uint8_t *msg) {
-    return og_ds_dispatch(1, self, msg);
-}
-/* libObj 0x2A2DA4 entry: r2 = contMode, r3 = target column (0xD = override cell, not a column). */
-__attribute__((visibility("default"))) void og_ds_col_c(uint32_t cont_mode, uint32_t target) {
-    (void)cont_mode;
-    if (ST->magic != OG_MAGIC) return;
-    ST->ds_ncol++;
-    if (target != DS_COL_OVERRIDE) ST->ds_col = (uint8_t)target;
+    lb_str(l, " ticks="); lb_dec(l, ST->ticks);
+    lb_str(l, " repair checks/stored="); lb_dec(l, ST->rp_checks); lb_ch(l, '/'); lb_dec(l, ST->rp_fixed);
 }
 
 static uint32_t tg_rd32(uint32_t a) {
@@ -1856,8 +1950,280 @@ __attribute__((visibility("default"))) uint32_t og_tkhd_c(uint32_t a0, uint32_t 
 }
 #endif
 
+/* ---------------------------------------------------------------- a7: power-on repair
+ * Camera 2026-12-22 (a13): after a power switch OFF/ON with Open Gate ON, the bottom of the 4K picture is black
+ * (in the clip too) until Mod Status OFF and ON in Playback. The OFF log found 7 of the 209 R726 units back at
+ * stock (most likely the 7 sensor reglist words 0x046F04E0..0x046F1410, the only .data block of R726, set up
+ * again when the camera core restarts); the other 202 and the desqueeze branch kept the Open Gate values.
+ * The repair: a tick in the shared PRH1 postRender hub (slot 6) reads isPlaybackOpen (one global load in
+ * viewUnified2) about 5 times a second. At each Playback entry, not recording, it reads every unit of the held
+ * mode through a read-only mapping. All target: nothing more. Some stock and none foreign: av-cam identity, TV
+ * system and lockouts are checked again, then only those units get their target, each read back, then every
+ * unit is read back through fresh mappings. Any mismatch puts stock back in the units this repair wrote and stops
+ * repairs until the next ON (no retry after a failed store). Any foreign value: nothing is written. Leaving
+ * Playback then starts 4K with the full table (the rows are read at 4K entry), as after Mod Status OFF and ON. */
+#if !defined(OG_HOST_SIM)
+#include "../cinema_common/cinema_pr_hub.h"
+#define OG_HUB_SLOT   6u    /* PRH1: 0 HUD, 1 Recipe Lab, 2 FS3D, 3 AC, 4 LV Probe, 5 False Color, 6 Open Gate */
+#define OG_TICK_MS    200u
+#define OG_RP_PA_MAX  12u   /* unit addresses listed per repair */
+#define OG_RP_REFUSE_LOG 3u /* refusal reports per ON */
+enum { RP_NONE = 0, RP_CLEAN = 1, RP_FIXED = 2, RP_REFUSED = 3, RP_STOPPED = 4 };
+/* libObj.so 4.04 (ref base 0x062C0000), relocated by RLC1 (og_trampoline.S): [0] GraphicsEngine::sys_getInstance,
+ * [1] GraphicsEngine::postRender (fingerprint only). The same words and bytes as Cinema HUD / False Color. */
+extern const uint32_t og_obj_api[] __attribute__((visibility("hidden")));
+static const uint8_t OG_GETINST_FP[16] = {0x03, 0x4b, 0x04, 0x4a, 0x7b, 0x44, 0x80, 0xb5,
+                                          0x00, 0xaf, 0x9b, 0x58, 0x18, 0x68, 0x80, 0xbd};
+static const uint8_t OG_POSTR_FP[16] = {0x90, 0xf8, 0x31, 0x32, 0xb0, 0xb5, 0x05, 0x46,
+                                        0x00, 0xaf, 0x9b, 0xb1, 0xd0, 0xf8, 0x2c, 0x32};
+static int og_fp16(uint32_t fn, const uint8_t *want) {
+    const volatile uint8_t *p = (const volatile uint8_t *)(uintptr_t)(fn & ~1u);
+    for (int i = 0; i < 16; i++) if (p[i] != want[i]) return 0;
+    return 1;
+}
+static uint32_t og_now_ms(void) {
+    long ts[2] = {0, 0};
+    sc3(263 /* clock_gettime */, 1 /* CLOCK_MONOTONIC */, (long)ts, 0);
+    return (uint32_t)ts[0] * 1000u + (uint32_t)(ts[1] / 1000000L);
+}
+static void og_nap_ms(uint32_t ms) {
+    long ts[2] = {0, (long)ms * 1000000L};
+    sc3(162 /* nanosleep */, (long)ts, 0, 0);
+}
+/* The lock byte lives in the mod's bss (Linux memory): exclusives are fine there (not on the /dev/mem alias). */
+static int og_lock_try(void) { return __atomic_exchange_n(&ST->lock, (uint8_t)1, __ATOMIC_ACQUIRE) == 0; }
+static void og_lock_give(void) { __atomic_store_n(&ST->lock, (uint8_t)0, __ATOMIC_RELEASE); }
+
+static void lb_unit(lbuf_t *l, const char *what, const og_unit_t *u, uint32_t cur) {
+    lb_str(l, what); lb_hex(l, u->pa);
+    lb_str(l, " cur="); lb_hex(l, cur);
+    lb_str(l, " stock="); lb_hex(l, u->stock);
+    lb_str(l, " og="); lb_hex(l, u->target);
+}
+
+/* Runs only from og_tick_cb, with the lock held, at a Playback entry. */
+static void og_repair(void) {
+    if (!og_hooks_live() || ST->rp_state == RP_STOPPED) return;
+    ST->rp_checks++;
+    if (og_recording() != 0) return;                /* recording, or not the 4.04 function: never store */
+    lbuf_t m;
+    m.n = 0;
+    pg_t g;
+    g.page = 0xffffffffu;
+    g.va = (volatile uint8_t *)0;
+    g.maps = 0;
+    g.prot = 1;                                     /* the check reads only */
+    g.fd = open_devmem(&m);
+    if (g.fd < 0) {
+        if (ST->rp_nlog < OG_RP_REFUSE_LOG) { ST->rp_nlog++; log1("OG_FIX" OG_BUILD_TAG " st=open_err", ""); }
+        return;
+    }
+    int sys = ST->sys;
+    uint16_t bit = run_bit(OG_MODE_R726, ST->applied_cfg[3]);
+    uint32_t n_tg = 0, n_st = 0, n_fo = 0, n_err = 0;
+    for (uint32_t i = 0; i < OG_AV_N_UNITS; i++) {
+        const og_unit_t *u = &OG_AV_UNITS[i];
+        if (!unit_on(u, bit, sys)) continue;
+        const volatile uint8_t *p = pg_at(&g, u->pa);
+        if (!p) { n_err++; continue; }
+        uint32_t c = ld_w(p, u->width);
+        if (c == u->target) n_tg++;
+        else if (c == u->stock) n_st++;
+        else n_fo++;
+    }
+    int ds = ST->dsq_held ? dsq_state(&g) : DSQ_UNSEEN;
+    pg_drop(&g);
+    int ds_bad = ds == DSQ_FOREIGN || ds == DSQ_MAPERR;
+    int ds_need = ST->dsq_held && !ds_bad && ds != dsq_target(ST->dsq_want);   /* a9: either site back at stock */
+    int refuse = n_fo || n_err || ds_bad;
+    if (!n_st && !ds_need && !refuse) {
+        ST->rp_state = RP_CLEAN;
+        sc3(6, g.fd, 0, 0);
+        return;
+    }
+    if (refuse && ST->rp_nlog >= OG_RP_REFUSE_LOG) {   /* same refusal again: stay quiet, write nothing */
+        ST->rp_state = RP_REFUSED;
+        sc3(6, g.fd, 0, 0);
+        return;
+    }
+    {
+        lbuf_t h;
+        h.n = 0;
+        lb_str(&h, "OG_FIX" OG_BUILD_TAG " playback_check="); lb_dec(&h, ST->rp_checks);
+        lb_str(&h, " mode="); lb_mode(&h, ST->applied);
+        lb_str(&h, " units target="); lb_dec(&h, n_tg);
+        lb_str(&h, " stock="); lb_dec(&h, n_st);
+        lb_str(&h, " foreign="); lb_dec(&h, n_fo);
+        lb_str(&h, " map_err="); lb_dec(&h, n_err);
+        if (ST->dsq_held) { lb_str(&h, " dsq="); lb_dsq_name(&h, ds); }
+        for (int k = 0; k < m.n && h.n < (int)sizeof(h.b) - 1; k++) lb_ch(&h, m.b[k]);
+        lb_flush(&h);
+        uint32_t listed = 0;                        /* which units: stock (power-on) and foreign ones */
+        for (uint32_t i = 0; i < OG_AV_N_UNITS && listed < OG_RP_PA_MAX; i++) {
+            const og_unit_t *u = &OG_AV_UNITS[i];
+            if (!unit_on(u, bit, sys)) continue;
+            const volatile uint8_t *p = pg_at(&g, u->pa);
+            if (!p) continue;
+            uint32_t c = ld_w(p, u->width);
+            if (c == u->target) continue;
+            lbuf_t t;
+            t.n = 0;
+            lb_unit(&t, c == u->stock ? " at_stock pa=" : " foreign pa=", u, c);
+            lb_flush(&t);
+            listed++;
+        }
+        pg_drop(&g);
+    }
+    if (refuse) {
+        ST->rp_nlog++;
+        ST->rp_state = RP_REFUSED;
+        log1(" st=refused (a value is neither stock nor Open Gate) nothing_written: Playback, MENU, Open Gate "
+             "OFF then ON, or a battery pull", "");
+        sc3(6, g.fd, 0, 0);
+        return;
+    }
+    /* Before any store: the same av-cam identity, TV system and lockouts as the apply. */
+    uint32_t h28 = 0, h27 = 0;
+    int ok_id = oril_ok(&g), tv = tv_system(&g, &h28, &h27);
+    pg_drop(&g);
+    if (!ok_id || tv != sys) {
+        ST->rp_state = RP_STOPPED;
+        log1(ok_id ? " st=refused_tv_system nothing_written" : " st=refused_avcam_id nothing_written",
+             " (repairs stopped until the next ON)");
+        sc3(6, g.fd, 0, 0);
+        return;
+    }
+    if (og_lockouts(g.fd, 0, &g.maps) < 0) {        /* logs its own line */
+        ST->rp_state = RP_STOPPED;
+        sc3(6, g.fd, 0, 0);
+        return;
+    }
+    g.prot = 3;
+    uint8_t done[(OG_AV_N_UNITS + 7u) / 8u];
+    for (uint32_t i = 0; i < sizeof done; i++) done[i] = 0;
+    uint32_t n_fix = 0;
+    int bad = 0, ds_fixed = 0;
+    for (uint32_t i = 0; i < OG_AV_N_UNITS && !bad; i++) {
+        const og_unit_t *u = &OG_AV_UNITS[i];
+        if (!unit_on(u, bit, sys)) continue;
+        volatile uint8_t *p = pg_at(&g, u->pa);
+        if (!p) { bad = 1; break; }
+        uint32_t c = ld_w(p, u->width);
+        if (c == u->target) continue;
+        if (c != u->stock) { bad = 1; break; }      /* changed since the check: store nothing more */
+        st_w(p, u->width, u->target);
+        dmb();
+        done[i >> 3] |= (uint8_t)(1u << (i & 7u));
+        if (ld_w(p, u->width) != u->target) { bad = 1; break; }
+        n_fix++;
+    }
+    int r_ds = 0;
+    if (!bad && ds_need) {
+        r_ds = dsq_put(&g, ST->dsq_want);
+        if (r_ds < 0) bad = 1;
+        else ds_fixed = r_ds == 1;
+    }
+    if (!bad && av_verify(&g, bit, sys) < 0) bad = 1;
+    lbuf_t l;
+    l.n = 0;
+    lb_str(&l, " repair stored="); lb_dec(&l, n_fix);
+    if (ds_need) lb_dsq(&l, " dsq=", r_ds);
+    if (bad) {
+        uint32_t left = 0;
+        for (int32_t i = (int32_t)OG_AV_N_UNITS - 1; i >= 0; i--) {
+            if (!(done[i >> 3] & (1u << (i & 7)))) continue;
+            const og_unit_t *u = &OG_AV_UNITS[i];
+            volatile uint8_t *p = pg_at(&g, u->pa);
+            if (!p) { left++; continue; }
+            uint32_t c = ld_w(p, u->width);
+            if (c == u->target) {
+                st_w(p, u->width, u->stock);
+                dmb();
+                if (ld_w(p, u->width) != u->stock) left++;
+            } else if (c != u->stock) {
+                left++;
+            }
+        }
+        if (ds_fixed && dsq_put(&g, 0) < 0) left++;
+        ST->rp_state = RP_STOPPED;
+        if (left) ST->pending = 1;                  /* hooks pass through; OFF restores what is still held */
+        lb_str(&l, " st=store_failed rollback=");
+        if (left) { lb_str(&l, "incomplete n="); lb_dec(&l, left); } else lb_str(&l, "ok");
+        lb_str(&l, " (repairs stopped until the next ON: Playback, MENU, Open Gate OFF then ON)");
+    } else {
+        ST->rp_fixed = (uint16_t)(ST->rp_fixed + n_fix);
+        ST->rp_state = RP_FIXED;
+        lb_str(&l, " final_rb=ok st=ok (leave Playback: 4K reads the rows at entry)");
+    }
+    lb_str(&l, " maps="); lb_dec(&l, g.maps);
+    pg_drop(&g);
+    sc3(6, g.fd, 0, 0);
+    lb_flush(&l);
+}
+
+/* Shared PRH1 postRender hub, slot 6 (render thread, every frame; throttled to OG_TICK_MS). Hidden like
+ * fc_tick_cb: its address is taken PC-relative. A default-visibility symbol goes through a GOT word that nothing
+ * relocates (the emulator caught the slot holding the function's first instruction word). */
+__attribute__((used)) void og_tick_cb(void) {
+    if (ST->magic != OG_MAGIC || !ST->tick_live) return;
+    uint32_t now = og_now_ms();
+    if (ST->tick_ms && now - ST->tick_ms < OG_TICK_MS) return;
+    ST->tick_ms = now ? now : 1u;
+    ST->ticks++;
+    int pb = og_playback();                         /* 2 = not the 4.04 function: counts as not open */
+    if (pb != 1 || ST->pb_prev == 1) {
+        ST->pb_prev = (uint8_t)pb;
+        return;
+    }
+    if (!og_lock_try()) return;                     /* og_run is busy: the entry is seen again next tick */
+    ST->pb_prev = 1u;
+    if (ST->tick_live) og_repair();
+    og_lock_give();
+}
+
+/* From og_run (menu thread, lock held) after an ON that leaves R726 held. */
+static void og_tick_in(void) {
+    lbuf_t l;
+    l.n = 0;
+    lb_str(&l, " repair_tick=");
+    if (!og_fp16(og_obj_api[1], OG_POSTR_FP) || !og_fp16(og_obj_api[0], OG_GETINST_FP)) {
+        lb_str(&l, "off (libObj is not the 4.04 one)");
+        lb_flush(&l);
+        return;
+    }
+    uint8_t *ge = ((uint8_t *(*)(void))og_obj_api[0])();
+    if (!ge) {
+        lb_str(&l, "off (no GraphicsEngine)");
+        lb_flush(&l);
+        return;
+    }
+    ST->ge = (uint32_t)(uintptr_t)ge;
+    ST->pb_prev = (uint8_t)og_playback();           /* ON happens in Playback or a photo mode */
+    ST->tick_ms = 0;
+    ST->rp_state = RP_NONE;
+    ST->tick_live = 1u;
+    dmb();
+    if (!pr_hub_register(ge, OG_HUB_SLOT, (uint32_t)(uintptr_t)&og_tick_cb)) {
+        ST->tick_live = 0;
+        ST->ge = 0;
+        lb_str(&l, "off (hub)");
+    } else {
+        lb_str(&l, "on (slot 6: checks the R726 units at each Playback entry)");
+    }
+    lb_flush(&l);
+}
+
+/* From og_run (lock held) before any store: the tick stops acting, then the slot is cleared (20 ms drain). */
+static void og_tick_out(void) {
+    ST->tick_live = 0;
+    dmb();
+    if (ST->ge) pr_hub_unregister((uint8_t *)(uintptr_t)ST->ge, OG_HUB_SLOT);
+    ST->ge = 0;
+}
+#endif
+
 /* ---------------------------------------------------------------- lifecycle */
-static void og_run(int on, int reason) {
+static void og_run_body(int on, int reason) {
     lbuf_t l;
     l.n = 0;
     if (ST->magic != OG_MAGIC) {
@@ -1958,11 +2324,114 @@ static void og_run(int on, int reason) {
         log1(" NEXT: toggle to stills, then to movie 4K (boot-built rows are read at 4K entry)", "");
 }
 
+/* a7: one store path at a time. og_run waits up to 0.5 s for a running power-on repair, clears the tick before
+ * anything else, and publishes it again after an ON that leaves R726 held. */
+static void og_run(int on, int reason) {
+#if !defined(OG_HOST_SIM)
+    int got = og_lock_try();
+    for (int i = 0; !got && i < 50; i++) {
+        og_nap_ms(10);
+        got = og_lock_try();
+    }
+    if (!got) {
+        log1(on ? "OG_ON" : "OG_OFF", " busy (the power-on check did not finish in 0.5 s) nothing_done: toggle again");
+        return;
+    }
+    og_tick_out();
+#endif
+    og_run_body(on, reason);
+#if !defined(OG_HOST_SIM)
+    if (on && og_hooks_live()) og_tick_in();
+    og_lock_give();
+#endif
+}
+
 __attribute__((visibility("default"))) void og_on(int reason) { og_run(1, reason); }
 __attribute__((visibility("default"))) void og_off(int reason) { og_run(0, reason); }
-/* Menu press on a submenu item: record and log the selection only. Every press of the cycling Mode item calls this,
- * so writing here would apply each intermediate mode in turn; the selection is applied on the next og_on
- * (toggle the mod OFF and ON). */
+/* a10: LV Desqueeze takes effect without Open Gate OFF/ON. Only while R726 is held and nothing is pending; only the
+ * two av-cam layout sites (display code, each intermediate state valid, see dsq_put) and only through dsq_put
+ * (context bytes checked, read back). Same rules as ON/OFF: a photo mode or Playback, not recording, the av-cam
+ * identity, one store path at a time (repair lock). Picked anywhere else (movie mode with MENU open): the choice is
+ * kept and the Playback-entry check (og_repair, ds_need) writes it at the next Playback press. A readback mismatch
+ * puts the previous layout back; if that fails too, the mode stays held as pending and OFF restores it. */
+static void og_cfg_dsq(void) {
+    if (!og_hooks_live()) return;                   /* not held: the next ON applies the selection */
+    int want = dsq_want_of(ST->cfg[CFG_DSQ]);
+    int cur = ST->dsq_want;
+    if (want == cur && (ST->dsq_held || want == DSQ_W_OFF)) return;
+    lbuf_t l;
+    l.n = 0;
+    lb_str(&l, "OG_DSQ" OG_BUILD_TAG " change="); lb_str(&l, dsq_want_name(cur));
+    lb_str(&l, "->"); lb_str(&l, dsq_want_name(want));
+#if !defined(OG_HOST_SIM)
+    int got = og_lock_try();
+    for (int i = 0; !got && i < 50; i++) {
+        og_nap_ms(10);
+        got = og_lock_try();
+    }
+    if (!got) {
+        lb_str(&l, " busy (the power-on check did not finish in 0.5 s) nothing_written: pick it again");
+        lb_flush(&l);
+        return;
+    }
+#endif
+    lb_flush(&l);
+    if (og_gate_state() < 0) {                      /* logs its gate line */
+        ST->dsq_want = (uint8_t)want;
+        ST->dsq_held = 1u;                          /* the Playback-entry check brings the sites to dsq_want */
+#if !defined(OG_HOST_SIM)
+        if (ST->rp_state == RP_STOPPED)
+            log1(" dsq=kept (repairs are stopped: Playback, then Open Gate OFF and ON)", "");
+        else
+#endif
+            log1(" dsq=deferred (written at the next Playback entry: press Playback once)", "");
+    } else {
+        lbuf_t m;
+        m.n = 0;
+        pg_t g;
+        g.page = 0xffffffffu;
+        g.va = (volatile uint8_t *)0;
+        g.maps = 0;
+        g.prot = 1;
+        g.fd = open_devmem(&m);
+        if (g.fd < 0) {
+            lb_str(&m, " st=open_err nothing_written");
+            lb_flush(&m);
+        } else if (!oril_ok(&g)) {
+            pg_drop(&g);
+            lb_str(&m, " st=refused_avcam_id nothing_written");
+            lb_flush(&m);
+            sc3(6, g.fd, 0, 0);
+        } else {
+            pg_drop(&g);
+            g.prot = 3;
+            int r = dsq_put(&g, want);
+            lb_dsq(&m, " dsq=", r);
+            if (r >= 0) {
+                ST->dsq_want = (uint8_t)want;
+                ST->dsq_held = 1u;
+            } else if (r == -2) {
+                int b = dsq_put(&g, cur);
+                lb_dsq(&m, " back=", b);
+                if (b < 0) {
+                    ST->pending = 1;                /* hooks pass through; OFF restores what is still held */
+                    lb_str(&m, " st=held_pending (Playback, then Open Gate OFF)");
+                }
+            }
+            lb_str(&m, " maps="); lb_dec(&m, g.maps);
+            pg_drop(&g);
+            sc3(6, g.fd, 0, 0);
+            lb_flush(&m);
+        }
+    }
+#if !defined(OG_HOST_SIM)
+    og_lock_give();
+#endif
+}
+
+/* Menu press on a submenu item: record and log the selection. Every press of the cycling Mode item calls this,
+ * so writing the mode here would apply each intermediate mode in turn; the mode options are applied on the next
+ * og_on (toggle the mod OFF and ON). a10: LV Desqueeze is the exception (og_cfg_dsq). */
 __attribute__((visibility("default"))) void og_cfg(int reason) {
     lbuf_t l;
     l.n = 0;
@@ -1976,10 +2445,11 @@ __attribute__((visibility("default"))) void og_cfg(int reason) {
     lb_str(&l, " pal="); lb_str(&l, og_cfgv(CFG_PAL) == 1 ? "allow" : "refuse");
     lb_str(&l, " rcfit="); lb_rcfit(&l, og_cfgv(CFG_RCFIT));
     lb_str(&l, " held="); lb_mode(&l, ST->magic == OG_MAGIC ? ST->applied : 0);
-    lb_str(&l, " nothing_written (apply: toggle the mod OFF and ON)");
+    lb_str(&l, " (mode options: toggle the mod OFF and ON)");
     lb_flush(&l);
     lb_str(&l, " hooks(cfg)");
     og_hooks_log(&l);
-    lb_str(&l, " (desqueeze: next live-view layout; tag: next clip)");
+    lb_str(&l, " (tag: next clip; desqueeze: now in Playback or a photo mode, else at the next Playback entry)");
     lb_flush(&l);
+    og_cfg_dsq();
 }

@@ -22,15 +22,16 @@ BIONZ_ROOT = pathlib.Path(
 )
 MOD_LD = BIONZ_ROOT / "tools/native_camera/mlv2/mod_v2.ld"
 REF_LAYOUT = BIONZ_ROOT / "tools/native_camera/mlv2/reference_layout_ilce7m3.txt"
-BAD_RELOCS = {2, 24, 25, 26, 27, 21, 22, 38}
+BAD_RELOCS = {2, 24, 25, 26, 27, 21, 22, 38, 96}   # 96 R_ARM_GOT_PREL: an address through an unrelocated GOT word
 BSS = 16 + 256   # 8 option bytes (+pad) then struct hud_state
 
 SUBMENU = [
     "Red Frame:2:Off|Thin|Medium|Thick",
     "Frame Blink:0:Off|On",
-    "Social Guide:0:Off|1:1|4:5|9:16",
+    "Social Guide:0:Off|1:1|4:5|9:16",          # the loader allows 6 options: combos are on the Fn tile only
+    "Guide Area:0:Auto|16:9 video|Open Gate 3:2",
 ]
-EXPORTS = ["hud_life", "hud_cfg", "hud_step", "hud_post_render_cb", "hud_vu_api", "hud_obj_api", "__smod_bss"]
+EXPORTS = ["hud_life", "hud_cfg", "hud_tile_get", "hud_tile_set", "hud_grid_get", "hud_grid_set", "hud_step", "hud_post_render_cb", "hud_vu_api", "hud_obj_api", "__smod_bss"]
 
 
 def run(cmd, cwd=None):
@@ -89,14 +90,14 @@ def main():
     run([RE_PYTHON, "-m", "ziglang", "ld.lld", "--build-id=none", "-T", str(MOD_LD), str(obj_c), str(obj_s),
          str(obj_d), "-o", str(elf_out)])
     cmd = [RE_PYTHON, "-m", "tools.research.pack_mod_v2", "--elf", str(elf_out), "--name", "Cinema HUD",
-           "--on", "hud_life", "--off", "hud_life", "--bss", str(BSS),
+           "--on", "hud_life", "--off", "hud_life", "--bss", str(BSS), "--auto-on",
            "--submenu-bss-off", "0", "--submenu-cfg", "hud_cfg",
            "--reloc-layout", str(REF_LAYOUT), "--out", str(mod_out)]
     for item in SUBMENU:
         cmd += ["--submenu-item", item]
     meta = json.loads(run(cmd, cwd=BIONZ_ROOT))
     relocs = meta.get("reloc_words", [])
-    assert len(relocs) == 8, f"expected 8 relocated words (1 viewUnified2 + 7 libObj), got {relocs}"
+    assert len(relocs) == 9, f"expected 9 relocated words (1 viewUnified2 + 8 libObj), got {relocs}"
     syms = symbols(elf_out)
     missing = [e for e in EXPORTS if e not in syms]
     assert not missing, f"symbols missing: {missing}"

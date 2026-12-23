@@ -1,0 +1,19 @@
+EXPERIMENTAL Fn Tiles test pack (final build + Fn Tiles; False Color and Cinema HUD with the Fn tile mailbox). Not a release.
+camera: Fn Tiles a11 icons and picks OK; a12 combined guides not reported; a13 loaded (desqueeze not checked; power switch OFF/ON left a black bottom bar, 7 R726 units at stock); a14 = Open Gate a7 power-on repair at each Playback entry; a15 = 14 Guides + Grid tile (not reported); a16 = a15 + LCD Check (camera OK: movie LCD bars 60/60, photo 0/52); a17 = Open Gate a8 LV Desqueeze on the LCD bar chooser 0x63D7B22E (a6 site was HDMI; camera: bars 26/26, one restart on the Guides tile, a17b no restart); a18 = Cinema HUD solid thirds + no /dev/mem in tile presses (camera OK, no restart, grid fills, no blinking); a19 = Open Gate a9 LV Desqueeze Top (0x63A6E92A, 0/52) + HUD top geometry, not camera-tested
+left out for this test only: NoTvNag.mod, Sixk2430.mod (loader limit 12 mods)
+base: experimental/final_update/MLV2.TAR eab022e2c911c4cfce109585407108c1d3bc2b2e14a6b7c5fec1350bbc1f5cdc
+MLV2.TAR  399360 B  53a0f19a2c20e7f168967c59e46c25abcfaa177979beb6dd1ba455747f00d8e0
+libJit.so 17116 B  14049734d0f6a97a58b30c8c40fe16c8b12a410c56456ad7ae0d5cf56f33f1fc
+mods: 12
+  Pro422Advanced.mod     Pro 422 Advanced          6220 B  39aac775fcbbf110  hooks []
+  CinemaHUD.mod          Cinema HUD                8332 B  e21eaffef816f824  hooks []
+  Face120p.mod           Face Track 120p           2848 B  9af3f91dc91a818c  hooks []
+  FilmSims3D.mod         Film Sims 3D            158844 B  f7e604d12a7a22e1  hooks ['0x06b23f9c']
+  RecipeLab.mod          Recipe Lab               10348 B  9896e093e3cd3047  hooks ['0x06b23f88']
+  ArriCurves.mod         Arri Curves               1972 B  d3382cd1c978c03e  hooks []
+  MenuTouchFull.mod      Full Touch Menu           5104 B  24ec76dc39f1908a  hooks ['0x068a6dd8', '0x068a6ee4']
+  ModsTabLook.mod        Mods Tab Look             1996 B  d3c6cf786da79235  hooks ['0x06ad59fe']
+  OpenGate7M3.mod        Open Gate 3:2            55184 B  3ad4f7f128dc65e6  hooks ['0x06562da4', '0x07e06914']
+  FalseColor.mod         False Color              13452 B  00bf3ad32ca0aa9f  hooks []
+  FnTiles.mod            Fn Tiles                 24296 B  3b665e15b9b68531  hooks ['0x063cdcc4', '0x06ad5a7c']
+  LcdCheck.mod           LCD Check                 5192 B  1a670fcb5e864108  hooks []

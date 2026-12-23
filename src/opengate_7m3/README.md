@@ -3,8 +3,11 @@
 Status (2026-12-20): **R726 camera-confirmed** (Camera results below: P → Movie route, Playback route, with Pro 422
 Advanced 4K24 200M). **a4 added LV Desqueeze and the 3/2 File Tag**: on the camera the tag fired, the desqueeze did
 not (wrong layout column). **a5 (pack a9) on the camera: the desqueeze now rewrites the movie live view, the tag
-is confirmed in the clips, OFF restores cleanly** (section "a4 / a5" below; how the screen looked is still to be
-reported). Branch `experimental/opengate-r726`.
+is confirmed in the clips, OFF restores cleanly**, but the screen stayed squashed. **a6 (2026-12-22, pack a13,
+not camera-tested): LV Desqueeze rebuilt as one av-cam display branch** (section "a6" below). **a7 (2026-12-22,
+pack a14, not camera-tested): power-on repair** for the black bottom bar after a power switch OFF/ON (section "a7"
+below). **a8 (2026-12-22, pack a17, not camera-tested): LV Desqueeze moved to the LCD's own bar chooser**
+(section "a8" below; the a6 site was the HDMI path). Branch `experimental/opengate-r726`.
 
 What it does: RAM-only port of upstream **OpenGate7M3 v27** (AlexAzarcoya97, prism-mods `baf5237`, research
 bionz-x-research `d4d4581`, MIT). R726 reads the full 3:2 sensor area at 4K 23.976p and squeezes it into the stock
@@ -22,7 +25,310 @@ bionz-x-research `d4d4581`, MIT). R726 reads the full 3:2 sensor area at 4K 23.9
   a 2026-12-09 clip recorded before this Open Gate mod existed, so Open Gate is not the trigger. The exact
   bitstream feature it refuses is not identified.
 
-## a4 / a5: LV Desqueeze and 3/2 File Tag (2026-12-20)
+## Movie LCD bars: what is ruled out (offline, 2026-12-22)
+
+Goal: show the Open Gate picture taller on the LCD in movie mode (no 16:9 bars), like photo mode. This is the same job
+as LV Desqueeze. Not solved; nothing in pack a15 changes it.
+
+- **Sony's layout messages do not drive the movie LCD picture.** Every movie-mode layout message logged in a4/a5
+  (`opengate_update/camera_logs/20261220_195213`, `_200919`) says aspect 0 (4:3, i.e. no bars from that path), with an
+  empty manual window: `sel/lay/asp=010100 / 020100 / 040100 / 070100 in=0,0,640,480 out=0,0,0,0`. a5 rewrote them to a
+  manual 3:2 window (`MAN 0,27,640,426`, 8 rewrites logged) and a6 changed the aspect branch at `0x63D7B33C`: the LCD
+  did not change in either test. So the 16:9 window is set somewhere else.
+- **`VDF::set_vph_input_info_qfhd` (`0x6373f228`) is the HDMI path**, not the LCD: its size table at `0x646e70c4`
+  (via `[0x647538b4 + 0x42fc]`) holds 3840x2160, 1920x1080 and 1280x720 entries (20 bytes each: w, h, w, h, flag).
+- **The live picture buffer is compressed** (LV probe run 2: VPH ch0, 64-byte blocks), so the earlier snapshots
+  cannot show whether the bars are inside the picture Sony sends to the screen.
+- Still open: the bars are either inside the source picture (made upstream, by the resize step that feeds the
+  screen) or set by VPH registers that no layout message touches. The quickest way to tell is a read-only
+  register snapshot of the screen-output page in photo mode and in movie mode, then a search of av-cam for the
+  code that writes the registers that differ (the movie window is 640x360 at row 60; photo is about 640x427 at row 26).
+- **That snapshot is LCD Check** (`src/lcd_check/`, pack a16, read-only, not camera-tested yet): 388 display
+  registers that av-cam's own driver reads and writes back (input pages and the LCD panel page; not the viewfinder
+  page), logged whenever they settle on new values. Camera steps in `src/lcd_check/README.md`.
+
+### LCD Check result (camera, 2026-12-22 16:58, log `experimental/fntiles_update/camera_logs/20261222_165836`)
+
+Run: Open Gate ON in photo mode, then photo live view → movie live view (one clip) → menu. 5 snapshots, no errors.
+The LCD picture window is set by these registers (photo → movie):
+
+| Register | Photo | Movie | Meaning |
+|---|---|---|---|
+| `0xF3445008` | `00000034` | `003c003c` | margins, top << 16 \| bottom: photo 0 / 52, movie 60 / 60 |
+| `0xF3445014` | `00260026` | `00620062` | first picture row (38 + top margin) |
+| `0xF3445018` | `01d201d2` | `01ca01ca` | last row (518 − bottom margin): photo 428 rows, movie 360 rows |
+| `0xF3445040/44` | `01d20027` | `01ca0063` | the same window again (last, first + 1) |
+| `0xF3440430` | `01ac0280` | `01680140` | scaler output height: photo 428, movie 360 |
+| `0xF3440420`, AIF ch0 `+0x2c` | 570 lines | 540 lines | live picture coming in: photo 3:2, movie 16:9 |
+| `0xF3445168/70` | `000101ac` | `003d01a4` | an overlay area in panel rows: photo 1..428, movie 61..420 |
+
+- The photo picture sits at the **top** of the LCD (rows 0..427) with Sony's 52-row info strip below it, not at
+  row 26 as the HUD geometry assumed. Movie is centred: rows 60..419.
+- The movie live picture is 16:9 (540 lines) and is scaled into 360 rows. A desqueezed Open Gate view needs Sony
+  to program a 428-row window (margins 26 / 26) and scaler height 428 for movie. These are hardware registers:
+  they are not written directly (rule). The way in is the value Sony starts from.
+- Writers (offline): `0x63d7ebd6` writes `0x5008/0x5014/0x5018` from a struct (`+0xc/+0xe` margins,
+  `+0x10..+0x16` rows); it is filled by `0x63a741a0` (first row = margin + base, base table copied by
+  `0x63a7a8b0`), called from `0x63d7cb46` ← `0x63d7ce9c` (layout top level), whose margin struct (`sp+0x10c`)
+  is filled by the layout routine `0x635da380`. `0x63a4d258` writes `0xF3440430` (caller `0x63d7d9e8`). Where the
+  movie margin of 60 is chosen: see the next section.
+
+### Where Sony picks the movie LCD window (offline trace, 2026-12-22, av-cam 4.04)
+
+- The layout routine `0x635DA380` has two outputs. **Output 0 is HDMI**: it searches the 26-entry HDMI timing table
+  at `0x63DD5D58` (27 / 74.25 / 148.5 MHz) and calls the bar chooser `0x63D7B354` with flag 0, which goes to
+  `0x63D7B338`, **the site a6 patched**. The other output (LCD/EVF; it goes on to `0x63D7CB46` → `0x63A741A0`, which
+  writes the `0xF3445xxx` window registers) calls `0x63D7B354` with flag 1, which goes to **`0x63D7B202`**. So a6
+  changed the HDMI bars, and that is why the LCD never moved. (The earlier note "HDMI goes to `0x63D7B202`" was
+  wrong.)
+- `0x63D7B202` picks the bars from three inputs: a display-type global (getter `0x63A5E2D4`; 0 on this LCD), the
+  picture aspect code at info +4 (layout context +0x34, from `VDF::set_vph_aspect_info`: 0 = 4:3, 1 = 16:9,
+  2 = 3:2) and a placement global (getter `0x63A5E2C8`; 1 = centred, 9 = top with info strip). For display type 0:
+  - 16:9 → `0x63A6E8E4`: centred = H / 8 top and bottom = **60 / 60** on the 480-row raster (movie, as measured).
+  - 3:2 → `0x63A6E918`: centred = H / 18 = **26 / 26**; top = 0 / 52 for 640 × 480 (photo, exactly as measured;
+    the a6 path has no 0 / 52 case).
+- The rest follows the margins by itself: `0x63D7B16E` sets the window height to 480 − top − bottom, `0x63A73D54`
+  writes that height to the scaler output `0xF3440430`, and `0x63D7BDD4` computes the scale ratio by division
+  (input × 4096 / output), not from a per-mode table.
+- The layout records are filled at run time (all zero in the binary), so a data patch would have to follow every
+  rebuild. A code patch is steadier.
+- **Proposed site (not built yet):** VA `0x63D7B22E` (PA `0x03D7B22E`), Thumb `beq` `03 d0` → `05 d0`: a 16:9
+  picture on display type 0 takes the 3:2 case. 12-byte context at `0x63D7B22A`: `43 68 01 2b 03 d0 06 d3 02 2b 0e
+  d1` (only one match in av-cam). Expected in movie: margins 26 / 26 (`0x5008` = `001a001a`, `0x5014` =
+  `00400040`, `0x5018` = `01ec01ec`), window and scaler 428 rows. The
+  540-line picture is scaled into 428 rows instead of 360, a ×1.189 stretch; R726 squeezes by ×1.185.
+- Same scope as a6, now on the LCD: while held, **every 16:9 picture on the LCD** uses the 3:2 window (16:9 photo
+  aspect, 16:9 playback, other Record Settings). HDMI is untouched. The EVF probably follows too (same chooser, same
+  display-type global; its registers were not read). `0x63D79D00` → `0x63D7B3A4` uses the same chooser with a
+  640 × 480 raster (probably on-screen coordinate mapping), so it sees the same window as the picture.
+- To build: move the desqueeze site in `opengate_7m3.c` (`OG_DSQ_*`) and in Cinema HUD's `dsq_read` (`DSQ_*`) to
+  the new address and bytes, and check HUD's desqueezed geometry against rows 26..453 of the 480-row raster.
+
+## a8: LV Desqueeze on the LCD bar chooser (2026-12-22, pack a17, not camera-tested)
+
+- Site moved from `0x63D7B33C` (HDMI path) to **`0x63D7B22E`**, the LCD's bar chooser (see "Where Sony picks the
+  movie LCD window"): `03 d0` → `05 d0`, so a 16:9 picture on the LCD gets Sony's 3:2 centred bars. Expected in movie
+  with Open Gate ON and LV Desqueeze = 1.185x: bars 26 rows top and bottom instead of 60, the picture taller and no
+  longer squashed. Same checks as a6: the 12 bytes around it must be Sony's, read back after the write, put back at
+  every Open Gate OFF, refused if anything else is there. Build `a7mods-a8`, `OpenGate7M3.mod` `bdebbac6…`.
+- Cinema HUD (`22992ebf…`) reads the new site; its desqueezed guide geometry (row 26, 428 rows) already matches.
+- New Unicorn test `TestSonyBars` runs av-cam's own bar code (4.04 binary) with the stock and the patched byte:
+  16:9 centred 640 × 480 → 60 / 60 stock, 26 / 26 patched (640 × 428); 3:2 top → 0 / 52 either way (photo, as LCD
+  Check measured); 4:3 unchanged; display types 1 and 2 never reach the byte. Open Gate 56 / 56, Cinema HUD 23 / 23.
+- Still true: while Open Gate is ON, **every 16:9 picture on the LCD** uses the taller window (16:9 photo aspect,
+  16:9 playback, other Record Settings). HDMI is untouched.
+
+**Camera a17 (2026-12-22 17:22, log `experimental/fntiles_update/camera_logs/20261222_172237`): the bars got
+thinner, then the camera restarted.** LCD Check: movie stock `0xF3445008 = 003c003c` (60/60) → after Open Gate ON
+`001a001a` (26/26), rows `0x40..0x1ec`, scaler `01ac0140` (428 rows), exactly as predicted. It held after the power
+switch OFF/ON and the Playback repair (`OG_FIX … repair stored=7 final_rb=ok`). After the fetch, the camera
+**restarted by itself while the owner pressed the Guides tile** in the Fn menu (movie mode, Open Gate ON, desqueeze
+on); the MODS tab was gone afterwards (full restart), so no log of the moment exists. This was the first run ever
+of "Open Gate desqueeze on" together with "Guides tile picks": a15 used the guides with Open Gate off (`hud_og`
+class 1), a16 had Open Gate on but never opened the Fn menu. Offline: every guide rectangle stays inside the
+640 × 480 screen with the desqueezed geometry, and the tile code is unchanged since a15. The taller window also
+reaches Sony's own OSD drawing in av-cam (`VDF::VdfSrvcDrawOsdUtility`, through `0x63D79D00` → `0x63D7B3A4`), so a
+Sony-side cause is possible too. **Not found yet.** Isolation test: see the a17b steps below.
+
+**Camera test a17b (isolation, same pack, LCD only):**
+1. Battery out and in. Camera on, XAVC S 4K 24p, dial on **Movie**. Load the pack, press MENU once and close it.
+2. MENU → MODS → **Cinema HUD → Guide Area → 16:9 video**. Close MENU.
+3. Playback → MODS → **Open Gate 3:2 → ON** (LV Desqueeze 1.185x). Leave Playback: thin bars.
+4. Fn → Guides tile: press through all choices, then Grid on/off. **If it restarts here**, the cause is not the HUD's
+   desqueezed drawing (this setting uses the old, tested drawing).
+5. No restart: fetch the logs. Then MENU → MODS → Cinema HUD → Guide Area → **Auto**, close MENU, and press the
+   Guides tile again. **A restart only here** points at the HUD's desqueezed drawing.
+
+**Camera a17b (2026-12-22, log `camera_logs/20261222_174225`): no restart.** Guide Area was set to 16:9 video
+(`hud_cfg 00021200`) and never back to Auto, so the HUD drew the old 640 × 360 geometry (rows 60..420) over the
+taller picture (rows 26..454); the photos measure exactly that. All 14 Guides choices and the Grid tile were pressed
+twice through, plus a recording, with desqueeze on. So desqueeze + Sony's Fn menu + tile presses did not restart the
+camera; step 5 (Auto) was not run. The grid **blinked**: the HUD drew on every Sony frame (`hud_pr` e.g. `00da00da` =
+218 calls / 218 drawn in 10 s), so the lines were never switched off. The grid was the only see-through drawing
+(alpha 0xcc); Sony's offscreen buffer is not cleared every frame, so a see-through line is blended onto itself and
+changes after each Sony repaint. **a18:** solid white thirds, and Guides / Grid tile presses no longer read /dev/mem
+inside Sony's Fn menu (in Auto they did, twice per press; a17's restart was in Auto).
+
+**Camera test a18** (pack `fntiles-test-a18`, LCD only): as a17 steps 1–5 with Cinema HUD → Guide Area → **Auto**;
+then Fn → Guides and Grid tiles, all choices. Check: the grid reaches the top and bottom of the taller picture and
+does not blink; no restart. Fetch the logs.
+
+**Camera a18 (2026-12-22 17:49, log `camera_logs/20261222_174952`): no restart, no errors.** Guide Area Auto: after
+Open Gate ON the HUD switched to the desqueezed geometry (`hud_og 02d20c60`, `hud_area 00000002`). Grid on, all 14
+Guides choices back and forth, Grid on/off, two recordings (3 files tagged 3:2 by tkhd). The HUD drew on every Sony
+frame (`hud_pr 00f200f2` = 242 / 242 in 10 s). So the a17 restart did not come back with the same Auto + desqueeze +
+tile presses; the only code change on that path was dropping the two /dev/mem reads from each tile press. Owner
+confirmed on the LCD: the grid fills the taller picture and no longer blinks.
+
+### Picture at the top, like photo mode (a9, pack a19, not camera-tested)
+
+Sony's 3:2 bar function `0x63A6E918` (LCD, display type 0) reads the placement at info +8: 9 = top (photo mode:
+bottom = 2 × H/18 = 52 on 640 × 480, top 0), 1 = centred (top = bottom = H/18 = 26), 0xa = a special 800 × 600 case,
+anything else = no bars. Movie mode is placement 1, so with the a8 site it gets 26/26. A second 4-byte change makes
+placement 1 take the placement-9 path:
+
+    0x63A6E92A  3b d1  bne 0x63A6E9A4   ->  12 d0  beq 0x63A6E952   (centred -> the top code)
+    0x63A6E92C  40 8a  ldrh r0,[r0,#0x12] -> 3a e0  b   0x63A6E9A4   (other placements still leave with no bars)
+
+8-byte context `012b3bd1408a1221` from 0x63A6E928 is unique in av-cam. Either half written alone is valid code (only
+margins differ), so the write order cannot leave a broken instruction. Unicorn on the real 4.04 code, every display
+type 0–2 × aspect 0–3 × placement 0–11 × 4 rasters: the change touches **only display type 0, placement 1**:
+16:9 with a8 → 0/52, 428 rows (was 26/26); a 3:2 centred picture → 0/52 too (stock 26/26). Photo mode (placement 9),
+4:3, the other display types and placement 0xa are unchanged. Cinema HUD would need a top variant of the desqueezed
+geometry (picture rows 0..427).
+
+**a9 (build `a7mods-a9`):** option **LV Desqueeze: Top (default) | Centred | Off**. At ON (Playback or a photo mode)
+both sites are checked first (12-byte contexts; anything that is not Sony's or ours = refused, nothing written), then
+written halfword by halfword (ON: branch, then top site; OFF: top site, then branch), read back, and put back at OFF.
+The power-on repair brings both back to the chosen layout. The tests also caught a bug before any camera run: Open Gate
+maps one /dev/mem page at a time, so the writer fetches the page again for every store. Cinema HUD (pack a19) reads
+the top site only while the branch is patched and then draws over rows 0..427 (`hud_area ...03`). Emulator: Open Gate
+62 tests (Sony's real bar code for every display type × aspect × placement × raster), Cinema HUD 24 tests.
+
+**Camera test a19** (pack `fntiles-test-a19`, LCD only):
+1. Battery out and in. Camera on, XAVC S 4K 24p, dial on **Movie**. Load the pack; press MENU once and close it.
+2. MENU → MODS → Cinema HUD → Guide Area → **Auto**.
+3. Playback → MENU → MODS → Open Gate 3:2: check **LV Desqueeze = Top**, turn Open Gate **ON**. Leave Playback.
+4. Movie live view: no black bar above the picture; Sony's shutter / aperture / ISO in the black strip below.
+   Fn → Grid on and a few Guides: they start at the very top of the picture.
+5. Record about 5 seconds. Playback → Open Gate **OFF** → leave Playback: normal 16:9 bars back. Fetch the logs.
+
+**a10 (a7mods-a10, test pack fntiles-test-a20, 2026-12-22): LV Desqueeze changes from the menu.** Owner: "Centered
+is not changing when selected". Log `camera_logs/20261222_183908`: each pick logged `OG_CFG ... nothing_written` — up to
+a9 a menu press only stored the choice until Open Gate OFF/ON. Now a pick of Top / Centred / Off moves the two layout
+sites at once when MENU is open in a photo mode or in Playback (same gate as ON/OFF, repair lock, av-cam identity,
+context bytes, read-back; a mismatch puts the previous layout back). Picked in movie mode, it is kept and written at
+the next Playback entry (the power-on check). Log line `OG_DSQ change=top->centred ... dsq=written(centred)` or
+`dsq=deferred`. 70 Unicorn tests (8 new).
+**Camera a20 (2026-12-22 18:47, log `camera_logs/20261222_184735`): owner confirmed.** Picks in a photo mode /
+Playback written at once (`centred`, `stock`, `top`), a movie-mode pick `deferred` and written by the next Playback
+check (`OG_FIX … dsq=written(centred)`). Cosmetic: a full `hooks(cfg)` line (200-byte buffer) loses its newline, so
+`OG_DSQ change=…` is glued to it in the log.
+
+**Camera result a19 (2026-12-22, log `camera_logs/20261222_180608`):** owner: "looks good". `dsq=top:written(top)`,
+`final_rb=ok st=ok`, Cinema HUD `hud_area 00000003` (top geometry), no errors in any log, no restart. Clips C0038 /
+C0039: H.264 3840×2160 23.976p, tkhd 3840×2560 (3:2), full frame. Open Gate was not turned OFF in this run.
+
+**Removing the bottom strip too:** the LCD is 4:3 (640×480) and the picture is 3:2, so a correct 3:2 picture at full
+width is 427 rows and 53 rows are left over; Sony's photo mode has the same strip for the same reason. Sony's layout
+code only describes black bars above and below (emulator, every placement): with no bars the picture is scaled into
+the whole 640×480 screen, which is 12.5% too tall. Filling the screen without distortion would mean showing a 720×480
+picture with 40 px cut off each side, which needs a crop in the display scaler; no such crop is known in this code.
+
+**Camera test a17** (test pack `experimental/fntiles_update`, LCD only):
+1. Battery out and in. Camera on, Record Setting XAVC S 4K 24p, dial on **Movie**.
+2. Load the pack, then press **MENU** once and close it.
+3. Press **Playback**. MENU → MODS → **Open Gate 3:2 → ON**; check LV Desqueeze reads 1.185x. Close MENU.
+4. Leave Playback (half-press the shutter). Look at the movie live view: thinner bars top and bottom, the picture
+   taller than before?
+5. If nothing changed: power switch OFF, wait 5 s, ON, press Playback once, leave it, and look again.
+6. Record about 5 s. Then Playback → Open Gate **OFF** → leave Playback: the normal 16:9 bars should be back.
+7. Fetch the logs (LCD Check records the new window values on its own).
+
+## a7: power-on repair (2026-12-22, pack a14, camera-confirmed)
+
+**Camera run a14 (2026-12-22 16:11, log `camera_logs/20261222_161118`, clips C0028–C0031): works.** ON from
+Playback, `final_rb=ok units=209`, `repair_tick=on`. After the power switch OFF/ON the first Playback entry logged
+`OG_FIX playback_check=1 units target=202 stock=7 foreign=0` and named the 7 units: exactly the sensor
+register-list words `0x046F04E0 / 0660 / 0678 / 13C8 / 13E0 / 13F8 / 1410`, all at Sony's value. `repair stored=7
+final_rb=ok st=ok`. Clips: C0029 (before the power cycle) and C0031 (after Playback) have the same full frame;
+C0030 (after the power cycle, before Playback) has a black band of about 324 of 2160 rows at the bottom and
+different framing. The desqueeze branch was still patched after the power cycle (`dsq=patched`).
+
+**Camera run a13 (2026-12-22, logs `20261222_154528` and `20261222_154748`):** after a power switch OFF/ON with
+Open Gate ON, the live view had a black bar at the bottom, and it was in the clips too. Open Gate OFF and ON in
+Playback fixed it. The OFF log shows why: `units restored=202 stock=7`. 7 of the 209 R726 values were back at
+Sony's values before the OFF, so the camera ran a half-applied mode. The log doesn't name the 7. Most likely they
+are the 7 sensor register-list words `0x046F04E0`–`0x046F1410`: the only block of exactly 7, and the only R726
+block in av-cam's writable data, which the camera core sets up again when it restarts. The desqueeze branch kept
+its value (`dsq=written(stock)` at OFF). The desqueeze has nothing to do with the bar: the bar is in the file, and
+the desqueeze only changes the screen bars.
+
+**a7:** while R726 is held, Open Gate gets slot 6 in the shared screen-callback hub (the same hub as Cinema HUD /
+False Color; slots 0–5 are theirs). About 5 times a second it asks Sony whether Playback is open (one flag read).
+**At each Playback entry**, if not recording:
+1. It reads all 209 units through read-only mappings. All Open Gate values: nothing more, nothing logged.
+2. Some at Sony's value and none different from both: it checks av-cam's identity, the TV system and the 6K /
+   Face Track 120p / G+0x3c lockouts again, then writes the Open Gate value **only into those units**, reads each
+   back, then reads all 209 back through fresh mappings. The desqueeze branch is put back the same way if this ON
+   set it.
+3. Any unit with a third value: nothing is written (`st=refused`; Open Gate OFF/ON or a battery pull).
+4. A failed write or readback: the units this repair wrote get Sony's value back, and repairs stop until the next
+   ON (no retry after a failed store).
+
+Leaving Playback then starts 4K with the full table, as after Open Gate OFF/ON. Never in movie shooting, never while
+recording. A menu ON/OFF waits for a running check (lock) and clears the slot first (20 ms drain). OFF clears the
+slot; the hub itself stays installed (never NULL).
+
+- Log: `OG_FIX playback_check=N mode=R726 units target=… stock=… foreign=…`, one `at_stock pa=… cur=… stock=… og=…`
+  line per unit found at Sony's value (up to 12), then `repair stored=N final_rb=ok st=ok`. ON logs
+  `repair_tick=on (slot 6 …)`; the `hooks(…)` line adds `ticks=` and `repair checks/stored=`.
+- Bug caught in Unicorn before any camera run: the first build exported the tick function, so its address went
+  through an unrelocated GOT word and slot 6 held the function's first instruction word (the camera would have
+  jumped to garbage). The tick is now hidden like False Color's, and the build refuses GOT relocations (type 96).
+- Offline: Unicorn 50 tests (36 earlier + 14 repair: slot 6 published; the 7 units repaired at a Playback entry,
+  writes only inside R726 bytes; the two 1-byte units too; a clean entry maps read-only and logs nothing; 200 ms
+  throttle; a foreign unit refuses and goes quiet after 3 reports; recording / movie / unknown isPlaybackOpen never
+  check; the desqueeze branch is put back only when this ON set it; OFF clears the slot and the tick goes quiet;
+  lock held → the tick waits and a menu OFF reports busy after 0.5 s; a unit changing during the repair rolls back
+  and stops repairs; 6K lockout rechecked before any store). Host simulator builds with and without the developer
+  menu.
+
+## a6: LV Desqueeze as one av-cam branch (2026-12-22, pack a13; camera: no visible change)
+
+**Camera a14 (2026-12-22):** the branch was written (`dsq=on:written(patched)`) and Cinema HUD saw it
+(`hud_area 2`), but the movie live view on the LCD never changed, before or after a power switch OFF/ON. The power
+cycle restarts the camera core, so this is not stale I-cache. **Later trace (2026-12-22): `0x63D7B338` is the HDMI
+path; the LCD uses `0x63D7B202`. See "Where Sony picks the movie LCD window".** Offline after the run: the branch's only caller
+(`0x63D7B354`) takes the aspect route only when the layout's manual window (info+0x14 / +0x18, copied from the
+layout context +0x58..+0x5E) is zero; otherwise it goes to `0x63D7B12E`, and HDMI goes to `0x63D7B202`. a5 forced
+the manual window and a6 changed the aspect route: neither moved the picture, so the movie live view on the LCD is
+probably placed by another stage. **Until that is found, set LV Desqueeze to Off**: Cinema HUD draws its guides for
+the desqueezed window whenever the branch is patched, so with it on the guides sit in the wrong place.
+
+**Offline trace after a14 (2026-12-22, static, av-cam 4.04):**
+- `0x6373D884` (`VDF::set_vph_aspect_info`) turns the picture's aspect byte (pin info +0x2E) into the screen
+  hardware's aspect code: 0 → 0 (4:3), 1 → 2 (3:2), 2/3/4 → 1 (16:9); switch table bytes `03 05 1f 1f 1f` at
+  `0x6373D8C8`. `VDF::set_vph_input_info_common` stores it at +0x34 of the `VPH_CMD_UPDATE_YUV` it builds, with the
+  panel layout at +0x50 (manual window +0x58..+0x5E) and the EVF layout at +0x60.
+- The layout function `0x635DA380` (4 callers) takes that same struct: +0x34 goes to the bar step, the manual
+  window decides the route, and the bar result moves the window's y / height (+0x08 / +0x0C).
+- a5's log shows Sony's movie layout messages are AUTO with an empty manual window, so the movie LCD should take the
+  aspect route that a6 changes. It didn't change the picture, so the visible movie window is most likely set at
+  another stage: the screen hardware sizing it from the aspect code itself, or a movie picture with its bars built in.
+  Not settled offline.
+
+**Why a4/a5 did nothing on screen:** they rewrote im.elf's live-view layout message to av-cam as a manual box
+(upstream's method). av-cam queues that message and applies a manual box only past several state gates; the screen
+never changed. Upstream never ran that method on a camera either.
+
+**a6:** the LCD/EVF black bars come from av-cam's aspect-bar calculator (VA `0x63D7B338`, used for the panel and
+EVF; HDMI has its own path). It picks the bars from the picture aspect (4:3 / 16:9 / 3:2) and the panel type. a6
+changes one Thumb branch there, `0x63D7B33C`: `03 d0` → `07 d0`, so a 16:9 picture gets the bars Sony uses for a
+3:2 still. In Unicorn (stock av-cam code): 16:9 on the 4:3 LCD is 640 × 360 (60-row bars) stock, 640 × 428
+(26-row bars) patched; EVF 1024 × 576 → 1024 × 684. 4:3 and 3:2 pictures and HDMI are unchanged. This is the same
+idea as upstream's a6400 desqueeze spec (also not camera-tested there).
+
+- Written only with R726 and LV Desqueeze = 1.185x, from a photo mode or Playback, through the same `/dev/mem`
+  route and checks as the R726 bytes: the 12 bytes around it must be Sony's, read back after the write. Anything
+  else (another value, an unmappable page) is never written and is logged `dsq=…refused(foreign)`.
+- Put back at every Open Gate OFF (photo mode or Playback). Decided from the bytes in memory, so a branch left
+  from an earlier ON is found and put back too. A failed apply puts it back as well.
+- Takes effect at the next live-view layout: leave Playback to movie, or switch photo ↔ movie.
+- **While Open Gate is ON, every 16:9 picture on the LCD/EVF uses the 3:2 window**, not only R726: a 30p or HD
+  Record Setting, a 16:9 photo aspect, and maybe 16:9 playback would look stretched. Turn Open Gate OFF before
+  using those. Sony's focus frames and icons are placed for the 16:9 picture and may sit slightly off.
+- The 3:2 File Tag is unchanged. Its "4K 24p" check is still refreshed at every live-view layout by the libObj
+  layout dispatcher hook, kept as a pass-through (it reads the setting, rewrites nothing); the two layout-message
+  hooks are gone (2 hooks now, was 4).
+- Cinema HUD (pack a13) reads the branch read-only and draws the guides in the 3:2 window when it is on. It also
+  uses the measured 4:3 screen now (16:9 picture 640 × 360 from row 60; before: 640 × 405 from row 37).
+- Log: the apply line ends `dsq=on:written(patched)`; OFF shows `dsq=written(stock)`; `hooks(...) layouts=N`.
+- Offline: build checks the 12 context bytes are unique in av-cam; Unicorn 36 tests (apply / OFF / adopt / option
+  Off / foreign value / movie and REC refusals / OFF in movie keeps it / layout hook replay and flag refresh / tag);
+  upstream writer tests 68 run, 14 skipped, all OK.
+
+## a4 / a5: LV Desqueeze and 3/2 File Tag (2026-12-20, replaced by a6)
 
 **Camera run a4 (2026-12-20 19:52, pack a8, log `camera_logs/20261220_195213`):** applied from Playback (R726,
 `final_rb=ok`), `hooks(on) dsq=1.185x tag=3:2 s4k24=1`.
@@ -160,6 +466,8 @@ while Open Gate is ON, so **don't turn 6K on while Open Gate is on.**
 - Record **only XAVC S 4K 24p**. Don't switch to HD, 30p or 120p while it is ON. Don't turn on 6K 24p/30p or Face
   Track 120p.
 - Pulling the battery always returns the camera to stock.
+- After a power switch OFF/ON (a7, pack a14): press Playback once, then go back to movie, before recording. The mod
+  puts back the values the power cycle reset (log `OG_FIX`). Older packs: Open Gate OFF and ON in Playback.
 
 ## Camera test 1 (Open Gate only; the owner runs every step)
 

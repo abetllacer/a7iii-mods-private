@@ -181,9 +181,10 @@ class TestArriCurves(unittest.TestCase):
         lvl = lambda k: (c[k] - 64) / 876 * 100
         self.assertTrue(all(c[i] <= c[i + 1] for i in range(95)))
         self.assertAlmostEqual(lvl(0), 1.5, delta=0.3)          # Sony: black 1.5 %
-        self.assertAlmostEqual(lvl(32), 43.6, delta=1.0)        # knot 32 = 17.7 % reflectance
-        self.assertEqual(c[95], 940)                            # top 100 %, legal range
-        self.assertTrue(all(x == 940 for x in c[84:]))          # flat from ~500 % reflectance
+        self.assertAlmostEqual(lvl(32), 40.5, delta=0.5)        # knot 32 = 17.7 %: Sony graph 40.5 %
+        self.assertAlmostEqual(lvl(56), 80.7, delta=0.5)        # knot 56 = 77 %: Sony graph ~80.7 %
+        self.assertEqual(c[95], 1019)                           # top 109 % (Sony graph end), 10-bit max
+        self.assertTrue(all(x == 1019 for x in c[81:]))         # flat from ~460 % (Sony's 460 % range)
 
     def test_04_on_writes_arri_only_192_bytes(self):
         p = page_with(1)

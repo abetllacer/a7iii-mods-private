@@ -18,7 +18,8 @@ hud_vu_api:
  *   [3] +0x611fb5 Thumb  ux_set_scissor(int16_t x, int16_t y, uint16_t w, uint16_t h)
  *   [4] +0x6120e9 Thumb  ux_begin_scene(const void *clear_color_or_null)
  *   [5] +0x61211f Thumb  ux_end_scene()
- *   [6] +0x812345 Thumb  GraphicsContext3DOGL::fillRect(canvas, const CColor *, const Rect16 *) */
+ *   [6] +0x812345 Thumb  GraphicsContext3DOGL::fillRect(canvas, const CColor *, const Rect16 *)
+ *   [7] +0x5e1321 Thumb  GraphicsEngine full-redraw request (no symbol; called by updateResource) */
 .balign 4
 .global hud_obj_api
 .hidden hud_obj_api
@@ -30,6 +31,7 @@ hud_obj_api:
     .word 0x068d20e9
     .word 0x068d211f
     .word 0x06ad2345
+    .word 0x068a1321
 
 .balign 4
 .global hud_trampoline_end

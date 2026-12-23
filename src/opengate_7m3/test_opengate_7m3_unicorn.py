@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Unicorn tests of the ARM build/OpenGate7M3.mod (public menu) -- the a7mods changes on top of upstream v27.
+a6/a8: LV desqueeze is one av-cam branch (a8: 0x63D7B22E 03d0 -> 05d0, the LCD bar chooser; written with R726,
+put back first at restore). TestSonyBars runs Sony's own bar code from av-cam with the stock and the patched byte.
 
 Reuses the upstream test helpers (stock 4.04 image with the boot-built rows, unit tables, ArmMachine syscall
 emulation) from bionz-x-research d4d4581 tests/test_opengate_7m3_mod.py. Set:
@@ -73,12 +75,20 @@ SIXK_PA, G3C_PA = 0x03957624, 0x0433CCAC
 F120 = [(0x03B2F67E, bytes([0x4F, 0xF0, 0x01, 0x00]))]
 FORBIDDEN = [0x6433CCAC, 0x635D6106, 0x63957D66, 0x63957FE2, 0x63957624, 0x63689922]
 MODES = {"R726": 0, "R731": 1, "R739": 2, "A3rL17": 3, "P": 4}
+# a7: libObj GraphicsEngine API (reference base: the RLC1 words need no bias), the instance and anonymous pages
+GETINST, POSTR = 0x068A1078, 0x068A1426
+GETINST_FP = bytes.fromhex("034b044a7b4480b500af9b58186880bd")
+POSTR_FP = bytes.fromhex("90f83132b0b5054600af9bb1d0f82c32")
+GE = 0x21900000
+ANON_BASE = 0x31000000
+HUB_SLOT = 6
 # Pro 422 Advanced 4K 24p 200M row (avc 6 B) -- a non-stock value inside the coordinated bytes
 P4A_4K24_AVC = (0x03E34209, bytes.fromhex("7a3302010406"))
 
 
 class Cam(up.ArmMachine):
-    def __init__(self, img, stills=True, rec=0, isrec_fp=True, fmt=6, fps=3, backup=True, pb=0, ispb_fp=True):
+    def __init__(self, img, stills=True, rec=0, isrec_fp=True, fmt=6, fps=3, backup=True, pb=0, ispb_fp=True,
+                 obj_fp=True):
         super().__init__(MOD.read_bytes(), img, None)
         assert SYMS["symbols"]["__smod_bss"] == len(self.m["code"]), "bss must follow code"
         self.stills, self.rec, self.fmt, self.fps, self.backup, self.pb = stills, rec, fmt, fps, backup, pb
@@ -93,9 +103,19 @@ class Cam(up.ArmMachine):
         mu.hook_add(UC_HOOK_CODE, self._isrec, begin=ISREC, end=ISREC + 1)
         mu.hook_add(UC_HOOK_CODE, self._ispb, begin=ISPB, end=ISPB + 1)
         mu.hook_add(UC_HOOK_CODE, self._bread, begin=LB_BASE + LB_READ, end=LB_BASE + LB_READ + 1)
+        mu.mem_map(GETINST & ~0xFFF, 0x1000)                 # a7: getInstance + postRender fingerprints
+        mu.mem_write(GETINST, GETINST_FP if obj_fp else b"\x70\x47" * 8)
+        mu.mem_write(POSTR, POSTR_FP)
+        mu.mem_map(GE, 0x1000)
+        mu.hook_add(UC_HOOK_CODE, self._getinst, begin=GETINST, end=GETINST + 1)
         self.isrec_calls = 0
         self.ispb_calls = 0
+        self.getinst_calls = 0
         self.bread = []
+        self.now_ms = 5000
+        self.naps = []
+        self.anon = []
+        self.map3_hook = None
 
     def _ret(self, mu, r0):
         mu.reg_write(A.UC_ARM_REG_R0, r0)
@@ -109,6 +129,10 @@ class Cam(up.ArmMachine):
         self.ispb_calls += 1
         self._ret(mu, self.pb)
 
+    def _getinst(self, mu, addr, size, ud):
+        self.getinst_calls += 1
+        self._ret(mu, GE)
+
     def _bread(self, mu, addr, size, ud):
         bid, buf = mu.reg_read(A.UC_ARM_REG_R0), mu.reg_read(A.UC_ARM_REG_R1)
         self.bread.append(bid)
@@ -121,6 +145,27 @@ class Cam(up.ArmMachine):
 
     def _svc(self, mu, i, ud):
         nr = mu.reg_read(A.UC_ARM_REG_R7)
+        r = [mu.reg_read(x) for x in (A.UC_ARM_REG_R0, A.UC_ARM_REG_R1, A.UC_ARM_REG_R2, A.UC_ARM_REG_R3,
+                                      A.UC_ARM_REG_R4, A.UC_ARM_REG_R5)]
+        if nr == 192 and r[4] == 0xFFFFFFFF:                 # a7: the shared hub page (anonymous RWX)
+            assert r[1] == 4096 and r[2] == 7 and r[3] == 0x22, r
+            va = ANON_BASE + 0x1000 * len(self.anon)
+            mu.mem_map(va, 0x1000)
+            self.anon.append(va)
+            mu.reg_write(A.UC_ARM_REG_R0, va)
+            return
+        if nr == 162:                                        # nanosleep: record, no time passes
+            sec, nsec = struct.unpack("<ii", mu.mem_read(r[0], 8))
+            self.naps.append(sec * 1000 + nsec // 1000000)
+            mu.reg_write(A.UC_ARM_REG_R0, 0)
+            return
+        if nr == 192 and r[2] == 3 and self.map3_hook:       # a test changes memory as a page is mapped for stores
+            self.map3_hook(r[5] << 12)
+        if nr == 263:                                        # clock_gettime(CLOCK_MONOTONIC)
+            assert r[0] == 1
+            mu.mem_write(r[1], struct.pack("<ii", self.now_ms // 1000, (self.now_ms % 1000) * 1000000))
+            mu.reg_write(A.UC_ARM_REG_R0, 0)
+            return
         if nr == 5:
             path = bytes(mu.mem_read(mu.reg_read(A.UC_ARM_REG_R0), 64)).split(b"\0", 1)[0].decode()
             if path == "/proc/self/maps":
@@ -138,6 +183,36 @@ class Cam(up.ArmMachine):
                 return
         super()._svc(mu, i, ud)
 
+    @property
+    def bss_va(self):
+        return up.MOD_BASE + len(self.m["code"])
+
+    def tick(self, dt=250):
+        """One postRender call of the hub slot (render thread): og_tick_cb, dt ms after the last one."""
+        self.now_ms += dt
+        mu = self.mu
+        mu.reg_write(A.UC_ARM_REG_SP, up.STACK)
+        mu.reg_write(A.UC_ARM_REG_LR, up.STOP | 1)
+        self.log = b""
+        mu.emu_start((up.MOD_BASE + (SYMS["symbols"]["og_tick_cb"] & ~1)) | 1, up.STOP, count=400_000_000)
+        return self.log.decode()
+
+    def rp(self):
+        raw = bytes(self.mu.mem_read(self.bss_va, 256))
+        ge, tick_ms, ticks, checks, fixed = struct.unpack_from("<IIIHH", raw, 200)
+        lock, live, pb_prev, rp_state, nlog = raw[216:221]
+        return {"ge": ge, "ticks": ticks, "checks": checks, "fixed": fixed, "lock": lock, "live": live,
+                "pb_prev": pb_prev, "state": rp_state, "nlog": nlog, "dsq_held": raw[187], "dsq_want": raw[221],
+                "applied": raw[16],
+                "pending": raw[25]}
+
+    def hub(self):
+        cur = struct.unpack("<I", self.mu.mem_read(GE + 0x22C, 4))[0]
+        if not cur:
+            return None, []
+        page = cur & ~0xFFF
+        return cur, list(struct.unpack("<8I", self.mu.mem_read(page + 8, 32)))
+
 
 def cfg(mode):
     return (MODES[mode], 0, 0, 0)
@@ -147,18 +222,34 @@ def writes_outside(img_before, img_after, allowed):
     return [PA0 + i for i in range(len(img_before)) if img_before[i] != img_after[i] and PA0 + i not in allowed]
 
 
-def unit_bytes(mode):
+DSQ_PA = 0x03D7B22E                     # a8: av-cam 0x63D7B22E beq (03d0 stock, 05d0 desqueeze)
+DSQ_STOCK, DSQ_PATCH = b"\x03\xd0", b"\x05\xd0"
+TOP_PA = 0x03A6E92A                     # a9: av-cam 0x63A6E92A, 3:2 centred -> top code (two halfwords)
+TOP_STOCK, TOP_PATCH = bytes.fromhex("3bd1408a"), bytes.fromhex("12d03ae0")
+
+
+def unit_bytes(mode, dsq=False):
     s = set()
     for u in up.units_of(mode, NTSC):
         s.update(range(u["pa"], u["pa"] + u["width"]))
+    if dsq:
+        s.update((DSQ_PA, DSQ_PA + 1))
+        s.update(range(TOP_PA, TOP_PA + 4))
     return s
 
 
-def expected(mode):
+def expected(mode, dsq=None):
+    """Image after apply. dsq: None = the public default for R726 (menu byte 0 = LV Desqueeze Top), True = top
+    (both sites), "centred" = the a8 branch alone, False = both stock."""
     img = up.stock_image()
     for u in up.units_of(mode, NTSC):
         o = u["pa"] - PA0
         img[o:o + u["width"]] = u["target"].to_bytes(u["width"], "little")
+    lay = ("top" if mode == "R726" else None) if dsq is None else ("top" if dsq is True else (dsq or None))
+    if lay:
+        img[DSQ_PA - PA0:DSQ_PA - PA0 + 2] = DSQ_PATCH
+    if lay == "top":
+        img[TOP_PA - PA0:TOP_PA - PA0 + 4] = TOP_PATCH
     return img
 
 
@@ -167,7 +258,7 @@ class TestOpenGateA7Mods(unittest.TestCase):
         blob = MOD.read_bytes()
         m = up.parse_mod(blob)
         # a4: R726 only (no Mode item); two options, both On by default; cfg[0] / cfg[1] at bss + 4
-        self.assertEqual(m["items"], [("LV Desqueeze", 0, ["1.185x 3:2", "Off"]), ("3/2 File Tag", 0, ["On", "Off"])])
+        self.assertEqual(m["items"], [("LV Desqueeze", 0, ["Top", "Centred", "Off"]), ("3/2 File Tag", 0, ["On", "Off"])])
         self.assertEqual(m["bss_off"], 4)
         self.assertEqual(m["cfg"], SYMS["symbols"]["og_cfg"])
         self.assertTrue(struct.unpack_from("<I", blob, 8)[0] & 32)       # FLAG_SUBMENU
@@ -196,11 +287,16 @@ class TestOpenGateA7Mods(unittest.TestCase):
                 self.assertIn(f"final_rb=ok units={len(up.units_of(mode, NTSC))} bytes={nbytes}", log)
                 self.assertIn(" st=ok", log)
                 self.assertNotIn(" guard=", log.split("final_rb")[0].split("apply mode")[1])
-                self.assertTrue(img == expected(mode), up.first_diff(bytes(img), bytes(expected(mode))))
+                lay = {0: True, 1: "centred"}.get(sel, False)   # public build: cfg[0] = LV Desqueeze Top|Centred|Off
+                want = expected(mode, dsq=lay)
+                self.assertIn({0: " dsq=top:written(top)", 1: " dsq=centred:written(centred)"}.get(
+                    sel, " dsq=off:already(stock)"), log)
+                self.assertTrue(img == want, up.first_diff(bytes(img), bytes(want)))
                 self.assertEqual(img[GUARD_PA - PA0], up.stock_image()[GUARD_PA - PA0])
                 self.assertEqual(vm.max_live, 1)
                 log = vm.run(vm.m["off"], cfg(mode), reason=0)
                 self.assertIn(f"units restored={len(up.units_of(mode, NTSC))} stock=0 skipped=0 err=0", log)
+                self.assertIn(" dsq=written(stock)" if sel in (0, 1) else " dsq=already(stock)", log)
                 self.assertIn(" st=off", log)
                 self.assertTrue(img == up.stock_image())
 
@@ -256,7 +352,7 @@ class TestOpenGateA7Mods(unittest.TestCase):
         self.assertNotIn("nonstock=0", log)
         self.assertIn("xdirty=0", log)
         self.assertIn(" st=ok", log)
-        self.assertEqual(writes_outside(before, img, unit_bytes("R726")), [])
+        self.assertEqual(writes_outside(before, img, unit_bytes("R726", dsq=True)), [])
         self.assertEqual(bytes(img[pa - PA0:pa - PA0 + len(b)]), b)
         log = vm.run(vm.m["off"], cfg("R726"), reason=0)
         self.assertIn(" st=off", log)
@@ -294,7 +390,9 @@ class TestOpenGateA7Mods(unittest.TestCase):
         self.assertEqual(vm.write_faults, [])
         self.assertEqual(bytes(img), snap)
         log = vm.run(SYMS["symbols"]["og_cfg"], cfg("R731"), reason=2)
-        self.assertIn("nothing_written", log)
+        self.assertIn(" held=0 ", log)
+        self.assertNotIn("OG_DSQ", log)                          # nothing held: a pick writes nothing
+        self.assertEqual(vm.write_faults, [])
         self.assertEqual(bytes(img), snap)
 
     def test_playback_apply_and_restore(self):
@@ -332,71 +430,34 @@ class TestOpenGateA7Mods(unittest.TestCase):
 
 
 
-# ---------------------------------------------------------------- a4: LV desqueeze + 3:2 file tag hooks
+# ---------------------------------------------------------------- a6: LV desqueeze branch + 3:2 file tag hook
 FW_LIB = Path("/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/emulator/a7m3_extracted_404/usr/lib")
-REF = {"libBizFw.so": 0x05596000, "libObj.so": 0x062C0000, "libmpr.so": 0x075EF000}
-HOOK_LIBS = ["libBizFw.so", "libObj.so", "libObj.so", "libmpr.so"]
-OSAL, GETPRINT = 0x063C1F3C, 0x055C2A50
-OBJ_RESUME, COL_RESUME, BIZ_RESUME, TKHD_RESUME = 0x06514108, 0x06562DB2, 0x055CF472, 0x07E06920
-FRAME, PRM, OBJ_THIS, BIZ_THIS, DESC = 0x21000000, 0x21100000, 0x21200000, 0x21300000, 0x21500000
+REF = {"libObj.so": 0x062C0000, "libmpr.so": 0x075EF000}
+HOOK_LIBS = ["libObj.so", "libmpr.so"]
+COL_RESUME, TKHD_RESUME = 0x06562DB2, 0x07E06920
+DESC = 0x21500000
 TK_STACK = 0x20800000
 STACK, STOP = up.STACK, up.STOP
-
-
-def lv_msg(sel, layout, out=(0, 60, 640, 360)):
-    m = bytearray(0x28)
-    struct.pack_into("<HHHH", m, 0, 0x2001, 0x0305, 0x28, 1)
-    m[8], m[9], m[0xA] = sel, layout, 0x5A
-    struct.pack_into("<4H", m, 0x0C, 0, 0, 640, 480)
-    struct.pack_into("<4H", m, 0x14, *out)
-    m[0x1C], m[0x1D] = 3, 7
-    struct.pack_into("<I", m, 0x24, 0x11223344)
-    return bytes(m)
+DSQ_CTX = bytes.fromhex("4368012b03d006d3022b0ed1")      # av-cam 0x63D7B22A, branch at +4
 
 
 class HookCam(Cam):
-    """Cam plus stand-ins for the Sony code the hooks call or return to (reference-layout addresses)."""
+    """Cam plus a stand-in for the libmpr serializer body the tag hook returns to (reference-layout address)."""
 
     def __init__(self, img, **kw):
         super().__init__(img, **kw)
         mu = self.mu
-        for page in {a & ~0xFFF for a in (OSAL, GETPRINT, OBJ_RESUME, COL_RESUME, BIZ_RESUME, TKHD_RESUME)}:
-            mu.mem_map(page, 0x1000)
-        for page in (FRAME, PRM, OBJ_THIS, BIZ_THIS, DESC):
-            mu.mem_map(page, 0x1000)
+        mu.mem_map(TKHD_RESUME & ~0xFFF, 0x1000)
+        mu.mem_map(COL_RESUME & ~0xFFF, 0x1000)
+        mu.mem_map(DESC, 0x1000)
         mu.mem_map(TK_STACK - 0x8000, 0x10000)
-        mu.hook_add(UC_HOOK_CODE, self._osal, begin=OSAL, end=OSAL)
-        mu.hook_add(UC_HOOK_CODE, self._getprint, begin=GETPRINT, end=GETPRINT)
-        mu.hook_add(UC_HOOK_CODE, self._biz_body, begin=BIZ_RESUME, end=BIZ_RESUME)
         mu.hook_add(UC_HOOK_CODE, self._tkhd_body, begin=TKHD_RESUME, end=TKHD_RESUME)
-        self.sent, self.getprint, self.tk_seen = [], 0, []
+        self.tk_seen = []
         self.hk = {h["target"]: h for h in self.m["hooks"]}
 
     @property
     def bss(self):
         return up.MOD_BASE + len(self.m["code"])
-
-    def _osal(self, mu, addr, size, ud):
-        r = [mu.reg_read(getattr(A, f"UC_ARM_REG_R{i}")) for i in range(4)]
-        self.sent.append(("obj", r[0], r[1], r[2], bytes(mu.mem_read(r[2], r[3]))))
-        self._ret(mu, 0)
-
-    def _getprint(self, mu, addr, size, ud):
-        self.getprint += 1
-        self._ret(mu, 0)
-
-    def _biz_body(self, mu, addr, size, ud):
-        """setYUVLayout after its prologue: record (this=r5, prm=r4), then its epilogue."""
-        r4, r5, r7 = (mu.reg_read(x) for x in (A.UC_ARM_REG_R4, A.UC_ARM_REG_R5, A.UC_ARM_REG_R7))
-        self.sent.append(("biz", r5, 0, r4, bytes(mu.mem_read(r4, 0x28))))
-        sp = r7 - 0x10 + 0x48
-        regs = struct.unpack("<4I", mu.mem_read(sp, 16))
-        mu.reg_write(A.UC_ARM_REG_R4, regs[0])
-        mu.reg_write(A.UC_ARM_REG_R5, regs[1])
-        mu.reg_write(A.UC_ARM_REG_R7, regs[2])
-        mu.reg_write(A.UC_ARM_REG_SP, sp + 16)
-        mu.reg_write(A.UC_ARM_REG_R0, 0)
-        mu.reg_write(A.UC_ARM_REG_PC, regs[3])
 
     def _tkhd_body(self, mu, addr, size, ud):
         """The tkhd serializer after its 12-byte prologue: read desc = [r7+0xf0] (first stack argument), w/h at
@@ -421,10 +482,8 @@ class HookCam(Cam):
         mu.reg_write(A.UC_ARM_REG_SP, sp)
         mu.emu_start((up.MOD_BASE + (entry & ~1)) | 1, stop, count=2_000_000)
 
-    def set_opts(self, dsq, tag):
-        self.mu.mem_write(self.bss + 4, bytes([dsq, tag]))
-
     def col(self, target):
+        """Call the layout dispatcher hook and stop at its resume address; return the replayed registers."""
         entry_sp = STACK - 8
         self.mu.mem_write(entry_sp, struct.pack("<II", 0xCAFE5A5A, 0))
         self._go(self.hk[0x06562DA4]["entry"], COL_RESUME, entry_sp,
@@ -433,25 +492,6 @@ class HookCam(Cam):
                   A.UC_ARM_REG_LR: 0x06563361})
         names = ("R0", "R1", "R2", "R3", "R4", "R5", "R7", "R8", "SP")
         return {n: self.mu.reg_read(getattr(A, f"UC_ARM_REG_{n}")) for n in names}
-
-    def obj_send(self, m):
-        self.sent = []
-        self.mu.mem_write(FRAME + 0x14, m)
-        callee = {A.UC_ARM_REG_R4: 0x55, A.UC_ARM_REG_R5: 0x66, A.UC_ARM_REG_R8: 0x77, A.UC_ARM_REG_R10: 0x88,
-                  A.UC_ARM_REG_R6: OBJ_THIS, A.UC_ARM_REG_R7: FRAME}
-        self._go(self.hk[0x065140FA]["entry"], OBJ_RESUME, STACK, callee)
-        got = {k: self.mu.reg_read(k) for k in callee}
-        assert got == callee, f"callee-saved registers changed: {got}"
-        assert self.mu.reg_read(A.UC_ARM_REG_SP) == STACK, "stack not balanced at the resume address"
-        return self.mu.reg_read(A.UC_ARM_REG_R0)
-
-    def biz_send(self, m):
-        self.sent = []
-        self.mu.mem_write(PRM, m)
-        self._go(self.hk[0x055CF464]["entry"], STOP, STACK,
-                 {A.UC_ARM_REG_R0: BIZ_THIS, A.UC_ARM_REG_R1: PRM, A.UC_ARM_REG_LR: STOP | 1})
-        assert self.mu.reg_read(A.UC_ARM_REG_SP) == STACK
-        return self.mu.reg_read(A.UC_ARM_REG_R0)
 
     def tkhd(self, w, h, ver=0):
         d = bytearray(0x68)
@@ -477,9 +517,18 @@ class HookCam(Cam):
     def state(self):
         raw = bytes(self.mu.mem_read(self.bss, 256))
         o = 180                                         # after saved[18][8] (struct og_state)
-        lb, s4k24, col, dnlog, tnlog = struct.unpack_from("<IBBBB", raw, o)
-        cnt = struct.unpack_from("<8I", raw, o + 8)
-        return {"applied": raw[16], "lb": lb, "s4k24": s4k24, "col": col, "ds": cnt[:6], "tg": cnt[6:]}
+        lb, s4k24, dsq_st, tnlog, _sp = struct.unpack_from("<IBBBB", raw, o)
+        tg = struct.unpack_from("<2I", raw, o + 8)
+        lv = struct.unpack_from("<I", raw, o + 16)[0]
+        return {"applied": raw[16], "lb": lb, "s4k24": s4k24, "dsq_st": dsq_st, "tg": tg, "lv": lv}
+
+
+def dsq_bytes(img):
+    return bytes(img[DSQ_PA - PA0:DSQ_PA - PA0 + 2])
+
+
+def top_bytes(img):
+    return bytes(img[TOP_PA - PA0:TOP_PA - PA0 + 4])
 
 
 class TestOpenGateHooks(unittest.TestCase):
@@ -492,11 +541,10 @@ class TestOpenGateHooks(unittest.TestCase):
     def test_hook_records_and_firmware_sites(self):
         blob = MOD.read_bytes()
         m = up.parse_mod(blob)
-        want = {0x055CF464: ("og_ds_biz_hook", "b0b592b004af05460c46f3f7f0ea"),
-                0x065140FA: ("og_ds_obj_hook", "3046664907f114022823adf61aef"),
-                0x06562DA4: ("og_ds_col_hook", "2de9f04784b004af054688463c6a"),
+        want = {0x06562DA4: ("og_ds_col_hook", "2de9f04784b004af054688463c6a"),
                 0x07E06914: ("og_tkhd_c", "2de9f04fb7b004af4ff00008")}
         self.assertEqual([h["target"] for h in m["hooks"]], list(want))
+        from elftools.elf.elffile import ELFFile
         for h, lib in zip(m["hooks"], HOOK_LIBS):
             sym, orig = want[h["target"]]
             self.assertEqual(h["orig"].hex(), orig)
@@ -505,101 +553,160 @@ class TestOpenGateHooks(unittest.TestCase):
             off = h["target"] - REF[lib]
             self.assertEqual(data[off:off + h["size"]], h["orig"], f"{sym} {lib}+{off:#x}")
             self.assertEqual(data.count(h["orig"]), 1)
-            # the jump fits inside the replaced bytes and the replay resumes right after them
             self.assertLessEqual(12 if h["target"] % 4 == 0 else 10, h["size"])
-        # no load-time relocation of the TEXTREL libraries lands in a hook window
-        from elftools.elf.elffile import ELFFile
-        for h, lib in zip(m["hooks"], HOOK_LIBS):
-            off = h["target"] - REF[lib]
             with (FW_LIB / lib).open("rb") as f:
                 for sec in ELFFile(f).iter_sections():
                     if sec["sh_type"] == "SHT_REL":
                         for r in sec.iter_relocations():
                             self.assertFalse(off - 4 < r["r_offset"] < off + h["size"], f"{lib} reloc {r['r_offset']:#x}")
+        for gone in ("og_ds_biz_hook", "og_ds_obj_hook"):
+            self.assertNotIn(gone, SYMS["symbols"])
 
-    def test_before_on_everything_passes_through(self):
-        vm = HookCam(up.stock_image())
-        vm.col(2)
-        self.assertEqual(vm.obj_send(lv_msg(1, 1)), 0)
-        self.assertEqual(vm.sent[0][3], FRAME + 0x14)            # the caller's own message, unmodified
-        self.assertEqual(vm.tkhd(3840, 2160)[1], 2160 << 16)
-
-    def test_column_hook_replays_prologue(self):
+    def test_layout_hook_replays_prologue_and_refreshes_flag(self):
         vm, img, log = self.on()
+        self.assertEqual(vm.state()["s4k24"], 1)
         r = vm.col(2)
         self.assertEqual((r["R2"], r["R3"]), (0, 2))
         self.assertEqual((r["R5"], r["R8"]), (0x21400000, 0x1234))
         self.assertEqual(r["R4"], 0xCAFE5A5A)                    # 5th argument through the replayed frame
         self.assertEqual(r["R7"], r["SP"] + 0x10)
-        self.assertEqual(vm.state()["col"], 2)
-        vm.col(0x0D)                                             # override cell: ignored
-        self.assertEqual(vm.state()["col"], 2)
-
-    def test_desqueeze_rewrites_auto_16_9_when_r726_held(self):
-        vm, img, log = self.on()
-        self.assertIn(" apply mode=R726 ", log)
-        self.assertIn(" hooks(on) dsq=1.185x tag=3:2 live=0 s4k24=1", log)   # live becomes 1 after the apply
-        st = vm.state()
-        self.assertEqual((st["applied"], st["s4k24"], st["col"]), (13, 1, 0xFF))
+        self.assertEqual(vm.state()["lv"], 1)
         before = bytes(img)
+        vm.fps = 2                                               # Record Setting changed to 30p while ON
         vm.col(2)
-        for send in (vm.obj_send, vm.biz_send):
-            with self.subTest(path=send.__name__):
-                src = lv_msg(1, 1)
-                self.assertEqual(send(src), 0)
-                self.assertEqual(len(vm.sent), 1)
-                kind, _ctx, _ep, ptr, out = vm.sent[0]
-                self.assertNotIn(ptr, (FRAME + 0x14, PRM))       # a copy; the caller's struct is untouched
-                self.assertEqual(out[8], 3)                       # panel + EVF
-                self.assertEqual(out[9], 0)                       # MAN
-                self.assertEqual(struct.unpack_from("<4H", out, 0x0C), (0, 0, 640, 480))
-                self.assertEqual(struct.unpack_from("<4H", out, 0x14), (0, 27, 640, 426))
-                self.assertEqual(out[0x1C], 0)
-                self.assertEqual(out[:8] + out[0xA:0xC] + out[0x1D:], src[:8] + src[0xA:0xC] + src[0x1D:])
-        self.assertEqual(vm.getprint, 1)
-        self.assertEqual(bytes(img), before)                     # hooks never write av-cam memory
-        self.assertIn("DSQ obj col=02 s4k24=1 sel/lay/asp=010103 in=0,0,640,480 out=0,60,640,360 -> MAN", vm.log.decode())
+        self.assertEqual(vm.state()["s4k24"], 0)
+        self.assertEqual(vm.tkhd(3840, 2160)[1], 2160 << 16)     # 30p clip keeps 16:9
+        vm.fps = 3
+        vm.col(0x0D)
+        self.assertEqual(vm.state()["s4k24"], 1)
+        self.assertEqual(vm.tkhd(3840, 2160)[1], 2560 << 16)
+        self.assertEqual(bytes(img), before)                     # the hook writes no camera memory
 
-    def test_desqueeze_passes_through_otherwise(self):
-        cases = {"option off": dict(dsq=1), "man": dict(msg=lv_msg(1, 0)), "line only": dict(msg=lv_msg(4, 1)),
-                 "column 0": dict(col=0), "column 1 (upstream's guess)": dict(col=1), "30p now": dict(fps=2), "not held (refused)": dict(stills=False)}
-        for name, c in cases.items():
+    def test_layout_hook_before_on_and_when_not_held(self):
+        vm = HookCam(up.stock_image())
+        vm.col(2)                                                # before ON: pass-through, no state
+        self.assertEqual(vm.state()["lv"], 0)
+        vm, img, log = self.on(stills=False)                     # ON refused: not live -> no Backup_read
+        n = len(vm.bread)
+        vm.col(2)
+        self.assertEqual(len(vm.bread), n)
+
+    def test_dsq_site_is_stock_av_cam_and_not_forbidden(self):
+        img = up.stock_image()
+        o = DSQ_PA - 4 - PA0
+        self.assertEqual(bytes(img[o:o + 12]), DSQ_CTX)
+        self.assertEqual(bytes(img).count(DSQ_CTX), 1)
+        for f in FORBIDDEN:
+            self.assertFalse(f - 0x60000000 <= DSQ_PA + 1 and DSQ_PA <= f - 0x60000000 + 3, hex(f))
+
+    def test_dsq_on_written_with_r726_and_off_restores(self):
+        vm, img, log = self.on()
+        self.assertIn(" dsq=top:written(top)", log)
+        self.assertEqual((dsq_bytes(img), top_bytes(img)), (DSQ_PATCH, TOP_PATCH))
+        self.assertTrue(img == expected("R726", dsq=True))
+        self.assertEqual(vm.state()["dsq_st"], 5)
+        log = vm.run(vm.m["off"], (0, 0, 0, 0), reason=0)
+        self.assertIn(" dsq=written(stock)", log)
+        self.assertLess(log.index(" dsq=written(stock)"), log.index("units restored="))   # same restore line
+        self.assertTrue(img == up.stock_image())
+
+    def test_dsq_centred_writes_the_branch_only(self):
+        vm, img, log = self.on(dsq=1)
+        self.assertIn(" dsq=centred:written(centred)", log)
+        self.assertEqual((dsq_bytes(img), top_bytes(img)), (DSQ_PATCH, TOP_STOCK))
+        self.assertTrue(img == expected("R726", dsq="centred"))
+        self.assertEqual(vm.state()["dsq_st"], 2)
+        log = vm.run(vm.m["off"], (1, 0, 0, 0), reason=0)
+        self.assertIn(" dsq=written(stock)", log)
+        self.assertTrue(img == up.stock_image())
+
+    def test_dsq_top_from_an_earlier_centred_branch(self):
+        """An earlier session left the a8 branch alone (centred); option Top adds the top site only."""
+        img = expected("R726", dsq="centred")
+        vm = HookCam(img)
+        log = vm.run(vm.m["on"], (0, 0, 0, 0))
+        self.assertIn(" dsq=top:written(top)", log)
+        self.assertTrue(img == expected("R726", dsq=True))
+
+    def test_dsq_half_written_top_site_is_ours(self):
+        """Only one halfword of the top site patched (an interrupted write): mixed, brought to the layout asked."""
+        for half in (0, 2):
+            with self.subTest(half=half):
+                img = up.stock_image()
+                img[TOP_PA + half - PA0:TOP_PA + half - PA0 + 2] = TOP_PATCH[half:half + 2]
+                vm = HookCam(img)
+                log = vm.run(vm.m["on"], (2, 0, 0, 0))
+                self.assertIn(" dsq=off:written(stock)", log)
+                self.assertEqual(top_bytes(img), TOP_STOCK)
+
+    def test_dsq_option_off_leaves_branch_stock(self):
+        vm, img, log = self.on(dsq=2)
+        self.assertIn(" dsq=off:already(stock)", log)
+        self.assertEqual((dsq_bytes(img), top_bytes(img)), (DSQ_STOCK, TOP_STOCK))
+        self.assertTrue(img == expected("R726", dsq=False))
+        log = vm.run(vm.m["off"], (2, 0, 0, 0), reason=0)
+        self.assertIn(" dsq=already(stock)", log)
+        self.assertTrue(img == up.stock_image())
+
+    def test_dsq_option_off_puts_back_an_earlier_branch(self):
+        """An earlier session left units and branch applied (bss zeroed by the loader): adopt + option Off -> stock."""
+        img = expected("R726", dsq=True)
+        vm = HookCam(img)
+        log = vm.run(vm.m["on"], (2, 0, 0, 0))
+        self.assertIn(" adopted_already_applied", log)
+        self.assertIn(" dsq=off:written(stock)", log)
+        self.assertTrue(img == expected("R726", dsq=False))
+
+    def test_dsq_adopted_when_already_patched(self):
+        img = expected("R726", dsq=True)
+        vm = HookCam(img)
+        log = vm.run(vm.m["on"], (0, 0, 0, 0))
+        self.assertIn(" adopted_already_applied", log)
+        self.assertIn(" dsq=top:already(top)", log)
+        log = vm.run(vm.m["off"], (0, 0, 0, 0), reason=0)
+        self.assertIn(" dsq=written(stock)", log)
+        self.assertTrue(img == up.stock_image())
+
+    def test_dsq_foreign_context_never_written(self):
+        for name, poke in {"other branch": (DSQ_PA, b"\x07\xd0"), "context": (DSQ_PA - 2, b"\x02\x2b"),
+                           "top site other": (TOP_PA, b"\x00\xbf"), "top context": (TOP_PA - 2, b"\x02\x2b")}.items():
             with self.subTest(case=name):
-                vm, img, log = self.on(dsq=c.get("dsq", 0), stills=c.get("stills", True))
-                vm.col(c.get("col", 2))
-                if "fps" in c:
-                    vm.fps = c["fps"]
-                vm.obj_send(c.get("msg", lv_msg(1, 1)))
-                self.assertEqual(len(vm.sent), 1)
-                self.assertEqual(vm.sent[0][3], FRAME + 0x14, "the caller's own message must go out")
-                if "fps" in c:
-                    self.assertEqual(vm.state()["s4k24"], 0)     # refreshed: the tag hook now stays off
+                img = up.stock_image()
+                img[poke[0] - PA0:poke[0] - PA0 + 2] = poke[1]
+                vm = HookCam(img)
+                log = vm.run(vm.m["on"], (0, 0, 0, 0))
+                self.assertIn(" dsq=top:refused(foreign)", log)
+                self.assertTrue(dsq_bytes(img) in (DSQ_STOCK, b"\x07\xd0") and top_bytes(img)[2:] == TOP_STOCK[2:],
+                                "refused: neither site written")
+                self.assertIn(" st=ok", log)                              # Open Gate itself is not refused
+                self.assertEqual(bytes(img[poke[0] - PA0:poke[0] - PA0 + 2]), poke[1])
+                log = vm.run(vm.m["off"], (0, 0, 0, 0), reason=0)
+                self.assertIn(" dsq=refused(foreign)", log)
+                self.assertIn(" st=off", log)
+                self.assertEqual(bytes(img[poke[0] - PA0:poke[0] - PA0 + 2]), poke[1])
 
-    def test_desqueeze_hdmi_bit_goes_out_unchanged_first(self):
-        vm, img, log = self.on()
-        vm.col(2)
-        src = lv_msg(5, 1)
-        vm.obj_send(src)
-        self.assertEqual(len(vm.sent), 2)
-        self.assertEqual(vm.sent[0][4], src[:8] + bytes([4]) + src[9:])
-        self.assertEqual(vm.sent[1][4][8:10], bytes([3, 0]))
-        self.assertEqual(vm.state()["ds"][3], 1)                 # split counted
+    def test_dsq_nothing_written_in_movie_or_recording(self):
+        for kw in (dict(stills=False), dict(rec=1), dict(stills=False, pb=1, rec=1)):
+            with self.subTest(**kw):
+                vm, img, log = self.on(**kw)
+                for w in (" dsq=top:", " dsq=centred:", " dsq=off:"):
+                    self.assertNotIn(w, log)
+                self.assertTrue(img == up.stock_image())
 
-    def test_desqueeze_log_first_12_then_changes(self):
+    def test_dsq_off_in_movie_keeps_branch_until_photo(self):
         vm, img, log = self.on()
-        vm.col(2)
-        for _ in range(14):
-            vm.obj_send(lv_msg(1, 1))
-        vm.col(0)                                                # photo column: stock, logged as a change
-        vm.obj_send(lv_msg(1, 1))
-        vm.obj_send(lv_msg(1, 1))
-        vm.col(2)
-        vm.obj_send(lv_msg(1, 1))
-        lines = [x for x in vm.log.decode().splitlines() if x.startswith("DSQ ")]
-        self.assertEqual(len(lines), 14)
-        self.assertTrue(lines[12].startswith("DSQ obj col=00") and lines[12].endswith("-> stock"))
-        self.assertTrue(lines[13].startswith("DSQ obj col=02") and "-> MAN" in lines[13])
-        self.assertEqual(vm.state()["ds"][:3], (17, 15, 2))   # 15 rewritten, 2 photo-column skips
+        vm.stills = False
+        log = vm.run(vm.m["off"], (0, 0, 0, 0), reason=0)
+        self.assertIn("st=refused_not_stills", log)
+        self.assertEqual(dsq_bytes(img), DSQ_PATCH)
+        vm.stills = True
+        log = vm.run(vm.m["off"], (0, 0, 0, 0), reason=0)
+        self.assertIn(" dsq=written(stock)", log)
+        self.assertTrue(img == up.stock_image())
+
+    def test_before_on_tag_passes_through(self):
+        vm = HookCam(up.stock_image())
+        self.assertEqual(vm.tkhd(3840, 2160)[1], 2160 << 16)
 
     def test_tag_main_and_proxy_when_r726_held(self):
         vm, img, log = self.on()
@@ -617,34 +724,473 @@ class TestOpenGateHooks(unittest.TestCase):
             with self.subTest(case=name):
                 vm, img, log = self.on(**kw)
                 self.assertEqual(vm.tkhd(3840, 2160)[1], 2160 << 16)
-        vm, img, log = self.on()                                 # 30p seen by a later layout message
-        vm.col(2)
-        vm.fps = 2
-        vm.obj_send(lv_msg(1, 1))
-        self.assertEqual(vm.tkhd(3840, 2160)[1], 2160 << 16)
 
-    def test_off_restores_and_hooks_go_quiet(self):
+    def test_off_restores_and_tag_goes_quiet(self):
         vm, img, log = self.on()
-        vm.col(2)
         log = vm.run(vm.m["off"], (0, 0, 0, 0), reason=0)
-        self.assertIn(" hooks(off) dsq=1.185x tag=3:2 live=1", log)   # logged before the restore
+        self.assertIn(" hooks(off) dsq=top tag=3:2 live=1", log)   # logged before the restore
         self.assertEqual(vm.state()["applied"], 0)
         self.assertEqual(bytes(img), bytes(up.stock_image()))
-        vm.obj_send(lv_msg(1, 1))
-        self.assertEqual(vm.sent[0][3], FRAME + 0x14)
         self.assertEqual(vm.tkhd(3840, 2160)[1], 2160 << 16)
 
-    def test_cfg_logs_options_and_writes_nothing(self):
+    def test_cfg_logs_options_and_tag_needs_no_write(self):
         vm, img, log = self.on()
         before = bytes(img)
-        log = vm.run(SYMS["symbols"]["og_cfg"], (1, 1, 0, 0), reason=2)
-        self.assertIn(" hooks(cfg) dsq=off tag=off live=1", log)
+        log = vm.run(SYMS["symbols"]["og_cfg"], (0, 1, 0, 0), reason=2)   # tag Off only
+        self.assertIn(" hooks(cfg) dsq=top tag=off live=1", log)
+        self.assertIn("desqueeze: now in Playback or a photo mode", log)
+        self.assertNotIn("OG_DSQ", log)                          # the layout did not change: nothing to do
         self.assertEqual(bytes(img), before)
-        vm.col(2)
-        vm.obj_send(lv_msg(1, 1))
-        self.assertEqual(vm.sent[0][3], FRAME + 0x14)            # desqueeze Off now
         self.assertEqual(vm.tkhd(3840, 2160)[1], 2160 << 16)     # tag Off now
 
+    def test_a10_dsq_pick_applies_at_once_in_stills(self):
+        """a10: Top -> Centred -> Off -> Top from the menu, in a photo mode: only the two layout sites move."""
+        vm, img, log = self.on()
+        snap = bytes(img)
+        steps = [(1, "top->centred", "written(centred)", "centred"), (2, "centred->off", "written(stock)", False),
+                 (0, "off->top", "written(top)", True)]
+        for b, chg, res, lay in steps:
+            with self.subTest(pick=chg):
+                log = vm.run(SYMS["symbols"]["og_cfg"], (b, 0, 0, 0), reason=2)
+                self.assertIn("OG_DSQ change=" + chg, log)
+                self.assertIn(" gate=ok (photo)", log)
+                self.assertIn(" dsq=" + res, log)
+                self.assertTrue(img == expected("R726", dsq=lay))
+                self.assertEqual(writes_outside(bytearray(snap), img, unit_bytes("R726", dsq=True)), [])
+        log = vm.run(SYMS["symbols"]["og_cfg"], (0, 0, 0, 0), reason=2)    # same pick again: nothing
+        self.assertNotIn("OG_DSQ", log)
+        log = vm.run(vm.m["off"], (0, 0, 0, 0), reason=0)
+        self.assertIn(" dsq=written(stock)", log)
+        self.assertTrue(img == up.stock_image())
+
+    def test_a10_dsq_pick_from_option_off_at_on(self):
+        vm, img, log = self.on(dsq=2)
+        log = vm.run(SYMS["symbols"]["og_cfg"], (1, 0, 0, 0), reason=2)
+        self.assertIn("OG_DSQ change=off->centred", log)
+        self.assertTrue(img == expected("R726", dsq="centred"))
+
+    def test_a10_dsq_pick_in_movie_is_deferred(self):
+        vm, img, log = self.on()
+        vm.stills = False                                        # MENU opened in movie mode
+        snap = bytes(img)
+        log = vm.run(SYMS["symbols"]["og_cfg"], (1, 0, 0, 0), reason=2)
+        self.assertIn("OG_DSQ change=top->centred", log)
+        self.assertIn(" st=refused_not_stills", log)
+        self.assertIn(" dsq=deferred (written at the next Playback entry", log)
+        self.assertEqual(bytes(img), snap)
+        vm.rec = 1                                               # recording: deferred too, nothing written
+        vm.stills = True
+        log = vm.run(SYMS["symbols"]["og_cfg"], (2, 0, 0, 0), reason=2)
+        self.assertIn(" st=refused_recording", log)
+        self.assertEqual(bytes(img), snap)
+
+    def test_a10_dsq_pick_not_held_writes_nothing(self):
+        img = up.stock_image()
+        vm = HookCam(img, stills=False)
+        log = vm.run(vm.m["on"], (0, 0, 0, 0))                   # refused in movie mode: nothing held
+        log = vm.run(SYMS["symbols"]["og_cfg"], (1, 0, 0, 0), reason=2)
+        self.assertNotIn("OG_DSQ", log)
+        self.assertTrue(img == up.stock_image())
+
+    def test_a10_dsq_pick_foreign_site_refused(self):
+        vm, img, log = self.on()
+        img[TOP_PA - PA0 + 4] ^= 0xFF                            # a context byte next to the top site changed
+        snap = bytes(img)
+        log = vm.run(SYMS["symbols"]["og_cfg"], (1, 0, 0, 0), reason=2)
+        self.assertIn(" dsq=refused(foreign)", log)
+        self.assertEqual(bytes(img), snap)
+        self.assertEqual(vm.rp()["dsq_want"], 2)                  # still top: the next Playback check sees top
+
+    def test_a10_dsq_pick_waits_for_the_repair_lock(self):
+        vm, img, log = self.on()
+        snap = bytes(img)
+        vm.mu.mem_write(vm.bss_va + 216, b"\x01")             # a Playback-entry check holds the lock
+        n = len(vm.naps)
+        log = vm.run(SYMS["symbols"]["og_cfg"], (1, 0, 0, 0), reason=2)
+        self.assertIn(" busy (the power-on check did not finish in 0.5 s) nothing_written: pick it again", log)
+        self.assertEqual(vm.naps[n:], [10] * 50)
+        self.assertEqual(bytes(img), snap)
+        vm.mu.mem_write(vm.bss_va + 216, b"\x00")
+        log = vm.run(SYMS["symbols"]["og_cfg"], (1, 0, 0, 0), reason=2)
+        self.assertIn(" dsq=written(centred)", log)
+        self.assertEqual(vm.rp()["lock"], 0)
+
+
+REGLIST = [u for u in up.units_of("R726", NTSC) if 0x046F0000 <= u["pa"] < 0x046F2000]
+
+
+def put(img, u, val):
+    img[u["pa"] - PA0:u["pa"] - PA0 + u["width"]] = val.to_bytes(u["width"], "little")
+
+
+def power_cycle(img, units=REGLIST):
+    """What the camera log of 2026-12-22 shows after a power switch OFF/ON: these units back at stock."""
+    for u in units:
+        put(img, u, u["stock"])
+
+
+class TestOpenGateRepair(unittest.TestCase):
+    """a7: power-on repair in the PRH1 hub slot 6 (og_tick_cb), at each Playback entry."""
+
+    def on(self, dsq=0, **kw):
+        kw.setdefault("stills", False)
+        kw.setdefault("pb", 1)                               # ON from Playback, as on the camera
+        img = up.stock_image()
+        vm = Cam(img, **kw)
+        log = vm.run(vm.m["on"], (dsq, 0, 0, 0))
+        self.assertIn(" st=ok", log)
+        return vm, img, log
+
+    def enter_playback(self, vm):
+        vm.pb = 0
+        self.assertEqual(vm.tick(), "")                      # back in movie: nothing
+        vm.pb = 1
+        return vm.tick()
+
+    def test_reglist_is_the_seven_data_units(self):
+        self.assertEqual(len(REGLIST), 7)
+        self.assertEqual(sorted(u["cls"] for u in REGLIST), [1] * 7)
+        self.assertEqual(len(up.units_of("R726", NTSC)), 209)
+
+    def test_on_publishes_tick_in_slot6(self):
+        vm, img, log = self.on()
+        self.assertIn(" repair_tick=on (slot 6", log)
+        self.assertLess(log.index(" st=ok"), log.index(" repair_tick=on"))
+        cur, slots = vm.hub()
+        self.assertEqual(cur & 0xFFF, 0x41)
+        self.assertEqual(slots[HUB_SLOT], (up.MOD_BASE + SYMS["symbols"]["og_tick_cb"]) | 1)
+        self.assertEqual([x for i, x in enumerate(slots) if i != HUB_SLOT], [0] * 7)
+        self.assertEqual(vm.mu.mem_read(GE + 0x231, 1), b"\x01")
+        st = vm.rp()
+        self.assertEqual((st["ge"], st["live"], st["pb_prev"], st["lock"], st["dsq_held"]), (GE, 1, 1, 0, 1))
+
+    def test_no_tick_when_on_is_refused_or_libobj_differs(self):
+        img = up.stock_image()
+        vm = Cam(img, stills=False, pb=0)                    # movie mode: refused
+        log = vm.run(vm.m["on"], (0, 0, 0, 0))
+        self.assertIn("st=refused_not_stills", log)
+        self.assertNotIn("repair_tick", log)
+        self.assertEqual(vm.hub(), (None, []))
+        vm, img, log = self.on(obj_fp=False)
+        self.assertIn(" repair_tick=off (libObj is not the 4.04 one)", log)
+        self.assertEqual(vm.getinst_calls, 0)
+        self.assertEqual(vm.hub(), (None, []))
+
+    def test_power_cycle_units_repaired_at_playback_entry(self):
+        vm, img, log = self.on()
+        power_cycle(img)
+        mixed = bytes(img)
+        log = self.enter_playback(vm)
+        self.assertIn("OG_FIX playback_check=1 mode=R726 units target=202 stock=7 foreign=0 map_err=0 "
+                      "dsq=top mmdbg=0", log)
+        self.assertEqual(log.count(" at_stock pa="), 7)
+        for u in REGLIST:
+            self.assertIn(f" at_stock pa={u['pa']:08x} cur={u['stock']:08x}", log)
+        self.assertIn(" lockout sixk=stock f120=stock g3c=00", log)
+        self.assertIn(" repair stored=7 final_rb=ok st=ok", log)
+        self.assertTrue(img == expected("R726", dsq=True), up.first_diff(bytes(img), bytes(expected("R726", True))))
+        changed = {PA0 + i for i in range(len(img)) if img[i] != mixed[i]}
+        self.assertTrue(changed <= unit_bytes("R726"))
+        self.assertTrue(all(f - 0x60000000 not in changed for f in FORBIDDEN))
+        st = vm.rp()
+        self.assertEqual((st["checks"], st["fixed"], st["state"], st["lock"]), (1, 7, 2, 0))
+        log = vm.run(vm.m["off"], (0, 0, 0, 0), reason=0)
+        self.assertIn(" repair checks/stored=1/7", log)
+        self.assertIn("units restored=209 stock=0 skipped=0 err=0", log)
+        self.assertTrue(img == up.stock_image())
+
+    def test_byte_units_and_code_byte_repaired_too(self):
+        vm, img, log = self.on()
+        small = [u for u in up.units_of("R726", NTSC) if u["width"] == 1]
+        self.assertEqual(sorted(u["pa"] for u in small), [0x035D6432, 0x04201B6C])   # CalcRC tbb, derived byte
+        power_cycle(img, REGLIST + small)
+        log = self.enter_playback(vm)
+        self.assertIn("units target=200 stock=9 foreign=0", log)
+        self.assertIn(" at_stock pa=04201b6c cur=00000026 stock=00000026 og=00000021", log)
+        self.assertIn(" at_stock pa=035d6432 cur=00000014 stock=00000014 og=0000000e", log)
+        self.assertIn(" repair stored=9 final_rb=ok st=ok", log)
+        self.assertTrue(img == expected("R726", dsq=True))
+
+    def test_clean_entry_writes_and_logs_nothing(self):
+        vm, img, log = self.on()
+        before = bytes(img)
+        maps0 = len(vm.prots)
+        self.assertEqual(self.enter_playback(vm), "")
+        self.assertEqual(bytes(img), before)
+        self.assertTrue(all(p == 1 for p in vm.prots[maps0:]))   # the check maps read-only
+        self.assertEqual(vm.rp()["checks"], 1)
+        self.assertEqual(vm.rp()["state"], 1)
+        self.assertEqual(vm.tick(), "")                      # still in Playback: no new entry, no check
+        self.assertEqual(vm.rp()["checks"], 1)
+
+    def test_throttle_200ms(self):
+        vm, img, log = self.on()
+        n = vm.ispb_calls
+        vm.tick(250)
+        vm.tick(50)
+        vm.tick(100)
+        self.assertEqual(vm.ispb_calls, n + 1)
+        vm.tick(60)
+        self.assertEqual(vm.ispb_calls, n + 2)
+
+    def test_foreign_value_refuses_nothing_written(self):
+        vm, img, log = self.on()
+        power_cycle(img)
+        other = [u for u in up.units_of("R726", NTSC) if u not in REGLIST][5]
+        put(img, other, other["target"] ^ 0x1)
+        snap = bytes(img)
+        for k in range(5):
+            log = self.enter_playback(vm)
+            if k < 3:
+                self.assertIn("stock=7 foreign=1", log)
+                self.assertIn(f" foreign pa={other['pa']:08x}", log)
+                self.assertIn(" st=refused (a value is neither stock nor Open Gate) nothing_written", log)
+            else:
+                self.assertEqual(log, "")                    # same refusal: quiet
+            self.assertEqual(bytes(img), snap)
+        self.assertEqual(vm.rp()["state"], 3)
+
+    def test_recording_movie_or_unknown_playback_never_check(self):
+        for kw in (dict(rec=1), dict(isrec_fp=False)):
+            with self.subTest(**kw):
+                vm, img, log = self.on()
+                vm.rec = kw.get("rec", 0)
+                if "isrec_fp" in kw:
+                    vm.mu.mem_write(ISREC, b"\x70\x47" * 8)
+                power_cycle(img)
+                snap = bytes(img)
+                self.assertEqual(self.enter_playback(vm), "")
+                self.assertEqual(bytes(img), snap)
+        vm, img, log = self.on()
+        power_cycle(img)
+        snap = bytes(img)
+        vm.pb = 0
+        for _ in range(5):
+            self.assertEqual(vm.tick(), "")                  # movie shooting: never a check
+        vm.mu.mem_write(ISPB, b"\x70\x47" * 8)               # not the 4.04 isPlaybackOpen: counts as closed
+        vm.pb = 1
+        self.assertEqual(vm.tick(), "")
+        self.assertEqual(bytes(img), snap)
+        self.assertEqual(vm.rp()["checks"], 0)
+
+    def test_desqueeze_branch_put_back_only_when_held(self):
+        vm, img, log = self.on()
+        img[DSQ_PA - PA0:DSQ_PA - PA0 + 2] = DSQ_STOCK
+        img[TOP_PA - PA0:TOP_PA - PA0 + 4] = TOP_STOCK
+        log = self.enter_playback(vm)
+        self.assertIn("units target=209 stock=0 foreign=0 map_err=0 dsq=stock", log)
+        self.assertIn(" repair stored=0 dsq=written(top) final_rb=ok st=ok", log)
+        self.assertEqual((dsq_bytes(img), top_bytes(img)), (DSQ_PATCH, TOP_PATCH))
+        img[TOP_PA - PA0:TOP_PA - PA0 + 4] = TOP_STOCK       # only the top site back at stock: mixed -> top again
+        log = self.enter_playback(vm)
+        self.assertIn(" dsq=centred", log)
+        self.assertIn(" dsq=written(top)", log)
+        self.assertEqual(top_bytes(img), TOP_PATCH)
+        vm, img, log = self.on(dsq=2)                        # option Off: the branch is not ours to put back
+        self.assertEqual(vm.rp()["dsq_held"], 0)
+        power_cycle(img)
+        log = self.enter_playback(vm)
+        self.assertNotIn(" dsq=", log)
+        self.assertEqual(dsq_bytes(img), DSQ_STOCK)
+        self.assertTrue(img == expected("R726", dsq=False))
+
+    def test_a10_deferred_pick_written_at_playback_entry(self):
+        """a10: picked in movie mode (MENU), written by the next Playback-entry check; Off too."""
+        vm, img, log = self.on()
+        vm.pb = 0
+        log = vm.run(SYMS["symbols"]["og_cfg"], (1, 0, 0, 0), reason=2)
+        self.assertIn(" dsq=deferred", log)
+        self.assertTrue(img == expected("R726", dsq=True))       # still top
+        log = self.enter_playback(vm)
+        self.assertIn(" dsq=top", log)                           # what the check saw
+        self.assertIn(" repair stored=0 dsq=written(centred) final_rb=ok st=ok", log)
+        self.assertTrue(img == expected("R726", dsq="centred"))
+        vm.pb = 0
+        log = vm.run(SYMS["symbols"]["og_cfg"], (2, 0, 0, 0), reason=2)
+        log = self.enter_playback(vm)
+        self.assertIn(" dsq=written(stock)", log)
+        self.assertTrue(img == expected("R726", dsq=False))
+        self.assertEqual(self.enter_playback(vm), "")            # done: quiet afterwards
+        power_cycle(img)                                         # power-on: units repaired, sites stay stock
+        log = self.enter_playback(vm)
+        self.assertIn(" repair stored=7 final_rb=ok st=ok", log)
+        self.assertTrue(img == expected("R726", dsq=False))
+
+    def test_a10_pick_in_playback_writes_now(self):
+        vm, img, log = self.on()                                 # Playback open (pb=1), not a photo mode
+        log = vm.run(SYMS["symbols"]["og_cfg"], (1, 0, 0, 0), reason=2)
+        self.assertIn(" gate=ok (playback)", log)
+        self.assertIn(" dsq=written(centred)", log)
+        self.assertTrue(img == expected("R726", dsq="centred"))
+        self.assertEqual(vm.rp()["lock"], 0)
+
+    def test_off_clears_slot_then_tick_is_quiet(self):
+        vm, img, log = self.on()
+        log = vm.run(vm.m["off"], (0, 0, 0, 0), reason=0)
+        self.assertIn(" st=off", log)
+        cur, slots = vm.hub()
+        self.assertEqual(cur & 0xFFF, 0x41)                  # the hub stays at [ge+0x22c] (never NULL)
+        self.assertEqual(slots[HUB_SLOT], 0)
+        self.assertIn(20, vm.naps)                           # the 20 ms drain
+        self.assertEqual(vm.rp()["live"], 0)
+        power_cycle(img)
+        snap = bytes(img)
+        self.assertEqual(self.enter_playback(vm), "")
+        self.assertEqual(bytes(img), snap)
+
+    def test_lock_held_tick_waits_and_menu_reports_busy(self):
+        vm, img, log = self.on()
+        power_cycle(img)
+        snap = bytes(img)
+        vm.mu.mem_write(vm.bss_va + 216, b"\x01")             # a repair (or og_run) holds the lock
+        vm.pb = 0
+        vm.tick()
+        vm.pb = 1
+        self.assertEqual(vm.tick(), "")
+        self.assertEqual(vm.rp()["pb_prev"], 0)              # the entry is kept for the next tick
+        self.assertEqual(bytes(img), snap)
+        n = len(vm.naps)
+        log = vm.run(vm.m["off"], (0, 0, 0, 0), reason=0)
+        self.assertIn("OG_OFF busy (the power-on check did not finish in 0.5 s) nothing_done", log)
+        self.assertEqual(vm.naps[n:], [10] * 50)
+        self.assertEqual(bytes(img), snap)
+        vm.mu.mem_write(vm.bss_va + 216, b"\x00")
+        log = vm.tick()
+        self.assertIn(" repair stored=7 final_rb=ok st=ok", log)
+        self.assertEqual(vm.rp()["lock"], 0)
+
+    def test_value_changing_during_repair_rolls_back_and_stops(self):
+        vm, img, log = self.on()
+        power_cycle(img)
+        last = REGLIST[-1]
+
+        def on_map3(pa):                                     # the store pass maps its pages read-write
+            if pa == last["pa"] & ~0xFFF:
+                put(img, last, last["stock"] ^ 0x100)        # changed after the check
+
+        vm.map3_hook = on_map3
+        log = self.enter_playback(vm)
+        self.assertIn(" repair stored=6 st=store_failed rollback=ok (repairs stopped until the next ON", log)
+        for u in REGLIST[:-1]:
+            self.assertEqual(bytes(img[u["pa"] - PA0:u["pa"] - PA0 + u["width"]]),
+                             u["stock"].to_bytes(u["width"], "little"))
+        st = vm.rp()
+        self.assertEqual((st["state"], st["pending"], st["lock"]), (4, 0, 0))
+        snap = bytes(img)
+        self.assertEqual(self.enter_playback(vm), "")        # stopped: no retry
+        self.assertEqual(bytes(img), snap)
+
+    def test_lockout_rechecked_before_store(self):
+        vm, img, log = self.on()
+        power_cycle(img)
+        img[SIXK_PA - PA0] ^= 0xFF                           # 6K mod turned on after Open Gate
+        snap = bytes(img)
+        log = self.enter_playback(vm)
+        self.assertIn("refused_6k_on", log)
+        self.assertNotIn(" repair stored=", log)
+        self.assertEqual(bytes(img), snap)
+        self.assertEqual(vm.rp()["state"], 4)
+
+
+
+# ---------------------------------------------------------------- a8: Sony's own LCD bar code, stock vs desqueeze
+AVCAM_BIN = Path("/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/emulator/a7m3_inputs/av-cam.bin")
+AVCAM_VA = 0x635C6000
+BARS_FN = 0x63D7B354                    # bar chooser: r0 flag (1 = LCD/EVF output), r1 info, r2 margins
+BARS_INFO, BARS_OUT, BARS_STACK, BARS_STOP = 0x20000000, 0x20000100, 0x20100000, 0x20200000
+
+
+class TestSonyBars(unittest.TestCase):
+    """Runs av-cam 0x63D7B354 (flag 1, as 0x635DA380 calls it for the LCD/EVF) in Unicorn on the real 4.04 code."""
+
+    @classmethod
+    def setUpClass(cls):
+        from unicorn import Uc, UC_ARCH_ARM, UC_MODE_THUMB
+        cls.Uc, cls.arch, cls.mode = Uc, UC_ARCH_ARM, UC_MODE_THUMB
+        cls.code = AVCAM_BIN.read_bytes()
+
+    def bars(self, disp, aspect, place, w, h, patched, top=False):
+        mu = self.Uc(self.arch, self.mode)
+        size = (len(self.code) + 0xFFF) & ~0xFFF
+        mu.mem_map(AVCAM_VA, size)
+        code = bytearray(self.code)
+        o = DSQ_PA + 0x60000000 - AVCAM_VA
+        self.assertEqual(bytes(code[o:o + 2]), DSQ_STOCK)
+        if patched:
+            code[o:o + 2] = DSQ_PATCH
+        t = TOP_PA + 0x60000000 - AVCAM_VA
+        self.assertEqual(bytes(code[t:t + 4]), TOP_STOCK)
+        if top:
+            code[t:t + 4] = TOP_PATCH
+        mu.mem_write(AVCAM_VA, bytes(code))
+        mu.mem_map(BARS_INFO, 0x1000)
+        mu.mem_map(BARS_STACK - 0x10000, 0x10000)
+        mu.mem_map(BARS_STOP, 0x1000)
+        info = struct.pack("<III", disp, aspect, place) + b"\0" * 4 + struct.pack("<HH", w, h) + b"\0" * 12
+        mu.mem_write(BARS_INFO, info)
+        mu.mem_write(BARS_OUT, b"\0" * 16)
+        mu.reg_write(A.UC_ARM_REG_R0, 1)
+        mu.reg_write(A.UC_ARM_REG_R1, BARS_INFO)
+        mu.reg_write(A.UC_ARM_REG_R2, BARS_OUT)
+        mu.reg_write(A.UC_ARM_REG_SP, BARS_STACK - 0x100)
+        mu.reg_write(A.UC_ARM_REG_LR, BARS_STOP | 1)
+        mu.emu_start(BARS_FN | 1, BARS_STOP, count=20000)
+        self.assertEqual(mu.reg_read(A.UC_ARM_REG_PC) & ~1, BARS_STOP)
+        m = struct.unpack("<8H", bytes(mu.mem_read(BARS_OUT, 16)))
+        return {"left": m[2], "right": m[3], "top": m[4], "bottom": m[5], "w": m[6], "h": m[7]}
+
+    def test_movie_16_9_centred_stock_is_60_60(self):
+        r = self.bars(0, 1, 1, 640, 480, patched=False)
+        self.assertEqual((r["top"], r["bottom"], r["w"], r["h"]), (60, 60, 640, 360))   # LCD Check movie: 003c003c
+
+    def test_movie_16_9_centred_patched_is_26_26(self):
+        r = self.bars(0, 1, 1, 640, 480, patched=True)
+        self.assertEqual((r["top"], r["bottom"], r["w"], r["h"]), (26, 26, 640, 428))
+
+    def test_photo_3_2_top_is_0_52_either_way(self):
+        for patched in (False, True):
+            r = self.bars(0, 2, 9, 640, 480, patched=patched)
+            self.assertEqual((r["top"], r["bottom"], r["h"]), (0, 52, 428))          # LCD Check photo: 00000034
+
+    def test_4_3_picture_unchanged(self):
+        for patched in (False, True):
+            r = self.bars(0, 0, 1, 640, 480, patched=patched)
+            self.assertEqual((r["top"], r["bottom"], r["h"]), (0, 0, 480))
+
+    def test_1024x768_raster_patched_gets_3_2_bars(self):
+        self.assertEqual(self.bars(0, 1, 1, 1024, 768, patched=False)["h"], 576)
+        r = self.bars(0, 1, 1, 1024, 768, patched=True)
+        self.assertEqual((r["top"], r["bottom"], r["h"]), (43, 43, 682))   # 0x63A6E94E: both 0x2b at 1024 x 768
+
+    def test_top_movie_16_9_is_0_52(self):
+        r = self.bars(0, 1, 1, 640, 480, patched=True, top=True)
+        self.assertEqual((r["top"], r["bottom"], r["w"], r["h"]), (0, 52, 640, 428))   # photo-mode look
+
+    def test_top_photo_3_2_unchanged(self):
+        r = self.bars(0, 2, 9, 640, 480, patched=True, top=True)
+        self.assertEqual((r["top"], r["bottom"], r["h"]), (0, 52, 428))
+
+    def test_top_changes_only_display0_placement1(self):
+        """Every display type 0-2 x aspect 0-3 x placement 0-11 x 4 rasters: the top site changes the result only for
+        display type 0 with placement 1 (centred), and there only into Sony's own top (placement 9) bars."""
+        for disp in (0, 1, 2):
+            for aspect in range(4):
+                for place in range(12):
+                    for w, h in ((640, 480), (1024, 768), (720, 480), (800, 600)):
+                        for a8 in (False, True):
+                            a = self.bars(disp, aspect, place, w, h, patched=a8)
+                            b = self.bars(disp, aspect, place, w, h, patched=a8, top=True)
+                            if disp == 0 and place == 1 and (aspect == 2 or (aspect == 1 and a8)):
+                                c = self.bars(disp, 2, 9, w, h, patched=a8)      # what photo mode gets
+                                self.assertEqual(b, c, (disp, aspect, place, w, h, a8))
+                            else:
+                                self.assertEqual(a, b, (disp, aspect, place, w, h, a8))
+
+    def test_other_display_types_never_reach_the_site(self):
+        for disp in (1, 2):
+            for aspect in (0, 1, 2):
+                self.assertEqual(self.bars(disp, aspect, 1, 640, 480, False),
+                                 self.bars(disp, aspect, 1, 640, 480, True), (disp, aspect))
 
 if __name__ == "__main__":
     unittest.main()
