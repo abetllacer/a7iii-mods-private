@@ -360,12 +360,12 @@ if "--hudpend" in sys.argv[1:]:
 if "--expo" in sys.argv[1:]:
     # Owner 2026-12-23: design D ("micro line") picked for our own shutter / ISO / aperture readout. Private.
     OUT = ROOT / "experimental" / "expo_info"
-    VERSION = "expo-info-h6-on-v5"
+    VERSION = "expo-info-h7-on-v5"
     BASE = ROOT / "experimental" / "final_update_v5"
     BASE_TAR_SHA = "03abe2cbae3dd8e9b42f07ebbee8a16cd2c7261ccb65d3e59472d71e2d5a956b"
     NAME = "CinemaHUD.mod"
     NEW = ROOT / "src" / "cinema_hud" / "build" / NAME
-    NEW_SHA = "9486514367609e730ea03dab45886d3caf462c3980430fa75e5a7c878b76653d"     # Exposure Info H g + Sony Info h6
+    NEW_SHA = "2304fe793ee37799c068d46bcc18a48511a03d4e37aecc56f3d53ce46a618714"     # Exposure Info H g + Sony Info h7 + rec timer
     SCAN_LOGS = True
     SHIPPED_SHA = "2eda7b20a772aee3442808fbbedeac6db0a537d4ce0b4c4273b584f443245769"  # Cinema HUD in v4/v5
     KEEP = KEEP + ["opengate_hdfront", "opengate_hd60", "opengate_hd", "final_update_v3", "opengate_hd120",
@@ -481,6 +481,17 @@ if "--expo" in sys.argv[1:]:
             " only when a walk found nothing new (6 at most, 500 ms apart), followed by up to 16 items still on screen"
             " that are not containers: hud_sv (vtable), hud_svw (widget ID), hud_svp / hud_svpw (parent), hud_svq"
             " (grandparent).",
+            "Test h7 (camera test h6, 12-24: DISP now hides almost at once; only a 0:00 stayed, bottom left in Open Gate"
+            " Top and Centred, gone while recording; owner asked for our own recording time). The 0:00 is hidden by its"
+            " place: a PAS_LabelFixedFont right on a libObj LayoutMaster under a WidgetNode (the one item still drawn in"
+            " every h6 census), only when it is the only such label on screen, has stayed 2 walks and 250 ms, and no"
+            " Sony menu was on the plane meanwhile (the Fn menu uses the same label kind); Sony's setMode keeps it"
+            " hidden, Show / OFF give it back (hud_si_l, hud_si_lp / hud_si_lq = its parent's children, hud_si_l2 = more"
+            " than one candidate). Our own timer in the top bar (owner's pick: top bar centre, STBY 0:00:00 grey): a red"
+            " dot and H:MM:SS white while recording, counted from when the HUD sees the recording start; in Open Gate"
+            " LV Top right after the record label. With Hide on, Sony's setMode asks for a whole-screen repaint once the"
+            " second on screen is stale (at most every 400 ms); hud_tm / hud_tm_d / hud_tm_s log requests, setMode calls,"
+            " timer draws, the longest gap and our count at each recording's end. ':' added to our font.",
             "Cinema HUD also has hud_pendfix's clean-up through Sony's 'full redraws pending' count and the"
             " render-paced blink (same code; not camera-tested yet).",
             "Every other entry is v5's own bytes."]
