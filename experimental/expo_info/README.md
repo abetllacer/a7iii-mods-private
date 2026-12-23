@@ -1,58 +1,61 @@
-# Exposure Info test pack (2026-12-24): test h7 (the 0:00 hidden, our own recording timer). Private
+# Exposure Info test pack (2026-12-24): test h8 (our drawing reaches the LCD; the other 0:00 hidden). Private
 
 This is final pack v5 (`experimental/final_update_v5`, owner-verified) with one mod replaced:
 
-- `CinemaHUD.mod` `2eda7b20…` → `2304fe79…` (test h7). It is the hud_pendfix build (`experimental/hud_pendfix`) plus
-  the **Exposure Info** option (layout H, tests a–g), the **Sony Info** option (tests h–h7) and our own **rec timer**.
+- `CinemaHUD.mod` `2eda7b20…` → `76967393…` (test h8). It is the hud_pendfix build (`experimental/hud_pendfix`) plus
+  the **Exposure Info** option (layout H, tests a–g), the **Sony Info** option (tests h–h8) and our own **rec timer**.
 - `run_a7m3_ram_test.py` has the hud_pendfix receipt fix (`--run` shows the camera's receipt), and `--fetch-logs` also
   fetches the scan files `cinema_sc0.log` … `cinema_sc15.log`.
 
-Pack hashes: MLV2.TAR `a2d2aaa934f6d66d0cbb9d3a9ec1489b0b29cc41ec4832c6bc2184a3b898e515`, libJit: see `SHA256SUMS`.
+Pack hashes: MLV2.TAR `4b068a6579f156b4c8d600659a8403e919f1861f6b9da35f579e7504b21d9ee3`, libJit: see `SHA256SUMS`.
 See also `BUILD_INFO.txt`. Built by `tools/cinema/build_ogrowtest_pack.py --expo`. The other 11 mods are v5's bytes.
 This is a private build only and nothing in it is pushed.
 
-## What test h7 changes
+## What test h8 changes
 
 The menu is the same: **MENU → MODS → Cinema HUD → Sony Info: Show / Hide** (default **Show** = nothing changes).
 **Hide** works only while **Exposure Info is On**, in the **movie live view** only.
 
-What test h6 showed: after DISP, Sony's screen went away almost at once. Only a **0:00** stayed (bottom left in Open
-Gate Top and Centred, gone while recording). The log showed exactly what it is: one Sony label sitting directly on
-Sony's movie layout, the only item of Sony's still drawn.
+What test h7 showed (log of 12-24 01:50):
 
-What h7 does:
+- **Our timer did count** (11 draws in an 11 s recording), but you saw `STBY 0:00:00` the whole time. Sony puts on
+  the LCD only the parts of its own screen that changed. With all of Sony's items hidden, almost nothing of Sony's
+  changes, so Sony skipped most frames: twice it went 9 s and 29 s without showing anything new. Our drawing went
+  to the screen only on those rare frames.
+- **The 0:00:** h7 hid the label it aimed at (it sits in Sony's STBY / recording-time group), but a 0:00 stayed.
+  The one Sony label still drawn after that is a different kind of label (PAS_LabelCustom), in the same kind of place.
 
-- **Hides the 0:00.** The Fn menu uses the same kind of label, so the 0:00 is hidden only when it is the only such
-  label on screen, has stayed about a quarter of a second, and no Sony menu is open. So after DISP the 0:00 may show
-  for a moment before it goes.
-- **Our own timer** in the top bar (your pick: centre of the top bar):
-  - standby: grey `STBY 0:00:00`;
-  - recording: a red dot and the running time in white, e.g. `● 0:00:12`;
-  - Open Gate **Top**: in the row above the shutter, right after `HD 24P` (the EV value has the middle);
-  - Open Gate **Centred** and normal video: centred in the black band above the picture.
-- The time is **our own count**, from when the HUD sees the recording start. It can be up to about half a second
-  behind Sony's own count.
+What h8 does:
 
-The one thing I'm not sure of yet:
-
-- **Does the timer tick every second?** With all of Sony's items hidden, Sony redraws the screen only about every
-  2 s while recording (h6 log), and we can only draw when Sony draws. h7 asks Sony for a redraw when the second
-  changes, but only from a spot that may not run every second. If the timer jumps by 2 s at a time, tell me: the log
-  then shows exactly how often it drew, and I'll fix the timing next.
+- **A third hook, on Sony's screen drawing routine** (RAM only; its 12 original bytes are checked before the jump is
+  written and run unchanged afterwards, like the other two hooks). Before each frame it tells Sony to redraw the
+  whole screen when:
+  - what the HUD draws has changed (a new value, the timer's second, the red frame on or off, a blink step);
+  - the recording timer's second has changed;
+  - Hide is on and Sony hasn't drawn anything for half a second (so the HUD keeps up with recording start and stop,
+    values and battery).
+  At most one such redraw every 0.15 s. Sony's own "redraw everything" counter is the same one the red-frame
+  clean-up already uses.
+- **Our timer only with Hide.** With **Sony Info: Show**, Sony's own STBY / time is on screen, so ours is not drawn.
+- **The other 0:00 is hidden** with the same rules as h7's (only when it is the only one, after about a quarter of a
+  second, never while a Sony menu is open).
+- **Positions in the log:** each item of Sony's still on screen, and each 0:00 we hide, is logged with where it is
+  on the screen and its size. If something is still left, the log and a photo together tell me exactly which item.
 
 Things to know:
 
-- If an icon is still there after this, tell me which one (a photo is best).
+- The new redraws might also fix the **Frame Blink** problem (it blinked 3 times, then stayed on). Step 12 checks it.
 - If anything hangs, restarts or goes black: pull the battery. Everything goes back to stock (RAM only).
 
-## Camera steps (test h7)
+## Camera steps (test h8)
 
 Use the **buttons named here** (DISP = top of the control wheel, MENU, Fn, Playback, MOVIE). If you use one of your
-own custom keys instead, that's fine, just tell me which.
+own custom keys instead (for example for Picture Profile), that's fine, just tell me which.
 
 1. **Full Cold Reset:** power OFF → **battery out** → power switch ON 5 s → OFF → wait 10 s → battery in.
    The battery must come out: the power switch alone keeps the old mods running.
-2. Power ON. Press **MENU**: there must be **no MODS tab** (if there is one, do step 1 again). Set **MENU → Setup → USB Connection → Mass Storage**. Plug in USB.
+2. Power ON. Press **MENU**: there must be **no MODS tab** (if there is one, do step 1 again). Set **MENU → Setup →
+   USB Connection → Mass Storage**. Plug in USB.
 3. Load the pack:
    ```bash
    cd ~/Movies/Sony-A7III-10bit-Research/mods_menu_custom_opengate/experimental/expo_info
@@ -60,75 +63,98 @@ own custom keys instead, that's fine, just tell me which.
    ```bash
    sudo ../../../mods_menu_custom/.venv/bin/python run_a7m3_ram_test.py --run --pmca-dir ~/Movies/Sony-A7III-10bit-Research/mods_menu_custom
    ```
-   The first lines should say `MLV2.TAR: 440320 B sha256=a2d2aaa9…`. At the end it prints `--- Camera receipt ---`
+   The first lines should say `MLV2.TAR: 440320 B sha256=4b068a65…`. At the end it prints `--- Camera receipt ---`
    with two lines; that's normal. If it says `CAMERA REFUSED`, stop and send me the output.
 4. Unplug USB. Mode dial to **Movie**. Press **MENU** once, then close it (the mods start after the first MENU).
 5. In live view: **MENU → Camera Settings2 (red camera tab 2) → File Format → XAVC S HD**, then **Record Setting →
    24p 50M**. Check that **Open Gate 3:2 is OFF** and **6K 24p/30p is OFF** (MENU → MODS). Close the menu.
 6. Press **DISP** until Sony shows **Display All Info.** (the busiest screen).
 7. **MENU → MODS → Cinema HUD → Exposure Info: On**, then **Sony Info: Hide**. Close the menu (MENU button).
-   - **Check:** wait 3 s without pressing anything. Is **anything** of Sony's still there (the 0:00 should be gone)?
+   - **Check:** wait 3 s without pressing anything. Is **anything** of Sony's still there? If yes, take a photo
+     that shows where it is.
    - **Check:** the top bar shows `HD 24P` left, grey **`STBY 0:00:00`** in the middle, PP, battery and % right.
-   - Photo of the LCD.
-8. **Fn menu:** press **Fn**. Wait 2 s.
-   - **Check:** every tile shows its name and value as usual (nothing missing, including your False Color, Guides
-     and Grid tiles). Photo of the Fn menu.
+8. **Values follow at once:** turn the **exposure compensation dial** (top right of the camera) to **+1**, then back
+   to **0**. Then turn the dial that changes your **shutter speed** two clicks, and back.
+   - **Check:** our EV value and its marker on the scale, and our shutter value, change **right away** (within half
+     a second) at each click.
+9. **Fn menu:** press **Fn**. Wait 2 s.
+   - **Check:** every tile shows its name and value as usual (including your False Color, Guides and Grid tiles).
    - Press **Fn** again to close it. Wait 3 s. **Check:** Sony's items still hidden.
-9. Press **DISP** once at a time through all four screens (Display All Info., No Disp. Info., Histogram, Level),
-   waiting 3 s on each.
-   - **Check on each:** after 3 s, anything of Sony's still there? Does the 0:00 flash up for a moment after a DISP
-     press (expected, short), or stay?
-   - Go back to **Display All Info.**
-10. **Record about 20 s:** press **MOVIE**. Watch our timer. Press **MOVIE** again after about 20 s.
-    - **Check:** a red dot and `0:00:00`, counting up. Does it go up **one second at a time**, or **jump** (by 2 s
-      or more)? Does it end near 20 s?
+10. Press **DISP** once at a time through all four screens (Display All Info., No Disp. Info., Histogram, Level),
+    waiting 3 s on each.
+    - **Check on each:** after 3 s, anything of Sony's still there? If yes, a photo of that screen.
+    - Go back to **Display All Info.**
+11. **Record about 20 s:** press **MOVIE**. Watch our timer. Press **MOVIE** again after about 20 s.
+    - **Check:** a red dot and `0:00:00`, then **one second at a time** (0:00:01, 0:00:02, …), ending near 20 s.
+      If it jumps or freezes, note at which second.
     - **Check:** our red frame shows while recording and clears when you stop; the timer goes back to grey
       `STBY 0:00:00`.
-11. **Viewfinder:** look through the EVF for a few seconds, then take your eye away. **Check:** still clean on the LCD.
-12. **Photo mode:** mode dial to **P**, wait 2 s. **Check:** Sony's normal photo screen with all its info.
-    Dial back to **Movie**, wait 3 s. **Check:** hidden again, by themselves, no 0:00.
-13. **Playback:** press **Playback**, play the clip from step 10 (centre button).
+12. **Frame Blink:** **MENU → MODS → Cinema HUD → Frame Blink: On.** Close the menu. **Record about 15 s.**
+    - **Check:** does the red frame keep blinking **the whole recording**, or blink a few times and then stay on?
+    - Stop recording. **MENU → MODS → Cinema HUD → Frame Blink: Off.** Close the menu.
+13. **Viewfinder:** look through the EVF for a few seconds, then take your eye away. **Check:** still clean on the
+    LCD.
+14. **Photo mode:** mode dial to **P**, wait 2 s. **Check:** Sony's normal photo screen with all its info.
+    Dial back to **Movie**, wait 3 s. **Check:** hidden again by themselves.
+15. **Playback:** press **Playback**, play the clip from step 11 (centre button).
     **Check:** Playback looks normal, none of ours while the clip plays. Press **Playback** again to leave.
-14. **Open Gate Top:** **Playback → MENU → MODS → Open Gate 3:2 → ON** (LV Desqueeze **Top**) → close the menu →
+16. **Open Gate Top:** **Playback → MENU → MODS → Open Gate 3:2 → ON** (LV Desqueeze **Top**) → close the menu →
     wait 2 s → press **Playback** to leave.
-    - **Check:** picture at the top, our strip under it. In the strip's top row: `HD 24P`, then `STBY 0:00:00`,
-      the EV value, PP, battery. No 0:00 of Sony's bottom left. Photo.
-    - **Record about 10 s** (MOVIE … MOVIE). **Check:** the red dot and time right after `HD 24P`, counting up.
-15. **Open Gate Centred:** **Playback → MENU → MODS → Open Gate 3:2 → LV Desqueeze → Centred** → close the menu →
+    - **Check:** picture at the top, our strip under it; in the strip's top row: `HD 24P`, `STBY 0:00:00`, the EV
+      value, PP, battery. **Anything of Sony's bottom left?** If yes, a photo.
+    - **Record about 10 s** (MOVIE … MOVIE). **Check:** the red dot and time right after `HD 24P`, one second at a
+      time.
+17. **Open Gate Centred:** **Playback → MENU → MODS → Open Gate 3:2 → LV Desqueeze → Centred** → close the menu →
     wait 2 s → leave Playback.
-    - **Check:** thin black bands above and below the picture; `STBY 0:00:00` centred in the band above. No 0:00 of
-      Sony's bottom left. Photo.
-    - **Record about 10 s.** **Check:** red dot and time centred in the top band.
+    - **Check:** thin black bands above and below the picture; `STBY 0:00:00` centred in the band above. Anything of
+      Sony's bottom left? If yes, a photo.
+    - **Record about 10 s.** **Check:** red dot and time centred in the top band, one second at a time.
     - **Playback → MENU → MODS → Open Gate 3:2 → LV Desqueeze → Top**, then **Open Gate 3:2 → OFF** → close the
       menu → wait 2 s → leave Playback.
-16. **Show again:** **MENU → MODS → Cinema HUD → Sony Info: Show.** Close the menu.
-    **Check:** all of Sony's items come back right away, including the 0:00.
-17. **MENU → MODS → Cinema HUD → Exposure Info: Off.** Close the menu. Everything of ours is gone, Sony's items are
+18. **Show again:** **MENU → MODS → Cinema HUD → Sony Info: Show.** Close the menu.
+    **Check:** all of Sony's items come back right away (STBY, 0:00, shutter, ISO, …). Our timer is **gone** from
+    the top bar (Sony's own shows instead); the rest of our top bar stays.
+19. **MENU → MODS → Cinema HUD → Exposure Info: Off.** Close the menu. Everything of ours is gone, Sony's items are
     all there.
-18. Plug in USB and fetch the logs:
+20. Plug in USB and fetch the logs:
     ```bash
     sudo ../../../mods_menu_custom/.venv/bin/python run_a7m3_ram_test.py --fetch-logs --pmca-dir ~/Movies/Sony-A7III-10bit-Research/mods_menu_custom
     ```
 
-Send me: the photos (steps 7, 8, 14, 15), whether the timer went up one second at a time or jumped, whether the Fn
-menu looked complete, and anything that looked wrong. If the Fn menu is missing a value, close it, set **Sony Info:
-Show**, and fetch the logs straight away.
+Send me: any photos of something of Sony's still on screen, whether the timer went up one second at a time, whether
+the values followed the dials at once (step 8), what Frame Blink did (step 12), whether the Fn menu looked complete,
+and anything that looked wrong. If something hangs or goes black, pull the battery, then tell me at which step.
 
 ### What I'll look for
 
 - `cinema_hud.log` starts fresh (`hud_qfp`, `hud_prfp`, `hud_si_fp` first); `hud_si_fp 00000007`; `hud_si_ob`.
-- The 0:00: `hud_si_l` = walks it was seen in << 16 | its widget ID (one line per 0:00 hidden, e.g. after each DISP
-  screen); `hud_si_lp` / `hud_si_lq` = the kinds of its parent's children, the 0:00 itself as `hud_si_lq` (first one
-  only); `hud_si_l2` = more than one candidate seen in one walk (none hidden then). Censuses as in h6: the 0:00 no
-  longer in the `hud_sv` lists.
-- The timer, one set per recording: `hud_tm` = repaint requests << 16 | Sony setMode calls while recording,
-  `hud_tm_d` = timer draws << 16 | longest gap between two draws (ms), `hud_tm_s` = seconds by our count. A longest
-  gap near 2000 means it jumped by 2 s; under 1000 means it ticked every second.
-- `hud_pr_rec` = renders in the first 10 s of a recording (h6: 5).
-- As before: `hud_st*` censuses, `hud_sv*` items still on screen, `hud_si_cs3` / `hud_si_ch3` (bit 6 of word 3 = the
-  0:00), `hud_allow`, `hud_si_n`, `hud_si_t`, `hud_si_r` / `hud_si_rv`; `opengate_7m3.log` for the Open Gate switches.
+- The render hook, every 10 s: `hud_rh` = hook calls << 16 | whole-screen redraws it asked << 8 | why (bit 0 our
+  drawing changed, bit 1 the timer's second, bit 2 the half-second heartbeat). The calls show how often Sony's
+  drawing routine runs (every frame or only on changes).
+- The timer, per recording: `hud_tm`, `hud_tm_d` (draws << 16 | longest gap in ms, now expected about 1000 or less),
+  `hud_tm_s` (seconds), `hud_tm_f` (redraws asked for the timer, about one per second).
+- The labels: `hud_si_l` (h7 kind) / `hud_si_m` (PAS_LabelCustom) = walks << 16 | widget ID, each followed by `_lx` /
+  `_mx` = x << 16 | y on screen and `_ls` / `_lt` / `_ms` / `_mt` = its width and height words; `hud_si_mp` /
+  `hud_si_mq` = its parent's children (first one only); `hud_si_m2` = more than one candidate (none hidden then).
+- Items still on screen after each census: `hud_sv` … `hud_svq` as before, plus `hud_svx` (x << 16 | y), `hud_svs`
+  / `hud_svt` (width / height words).
+- `hud_si_cs3` / `hud_si_ch3`: bit 6 of word 3 = the h7 label, bit 7 = PAS_LabelCustom.
 
 ## Earlier results
+
+### Camera test h7 (build `2304fe79…`, 2026-12-24 01:50, after a battery pull): timer stuck on STBY, a 0:00 left
+
+- Log `camera_logs/20261224_015053/cinema_hud.log` (1099 lines, fresh, `hud_si_fp 00000007`). Owner: a 0:00 still
+  there; our timer stayed `STBY 0:00:00`, not counting; the rest stayed hidden through DISP. Steps not completed.
+- The h7 label (`hud_si_l 00033eab`) was found and hidden: a PAS_LabelFixedFont in Sony's TC/UB group (its siblings:
+  PAS_TcubCtrl, ACT_LabelMovieStanbyWithTCUB, ACT_LabelMovieRecTimeWithTCUB). After that, the censuses show no
+  PAS_LabelFixedFont on screen, but one **PAS_LabelCustom** (3e09, later 4288 / 46bb) right on a libObj LayoutMaster
+  under a WidgetNode, next to PAS_Icon / PAS_TouchPosition items. That label is now the likeliest 0:00.
+- The timer counted: recording 1 `hud_tm_d 000b2452` (11 draws, longest gap 9298 ms), `hud_tm_s 0b`; recording 2
+  `hud_tm_d 0008720d` (8 draws, longest gap 29197 ms), `hud_tm_s 1f`. But Sony rendered only 5–7 times in the first
+  10 s (`hud_pr_rec`), and libObj's render (+0x5e8490) presents only its dirty area, or the whole screen when its
+  "full redraws pending" count is set; with nothing of Sony's changing it presents nothing. The setMode-hook
+  requests of h7 only set an unrelated ResourceUpdater state. → test h8: a hook on render's entry sets that count.
 
 ### Camera test h6 (build `94865143…`, 2026-12-24 01:16, after a battery pull): DISP fast, only the 0:00 left
 

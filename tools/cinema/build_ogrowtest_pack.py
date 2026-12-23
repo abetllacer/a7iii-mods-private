@@ -360,12 +360,12 @@ if "--hudpend" in sys.argv[1:]:
 if "--expo" in sys.argv[1:]:
     # Owner 2026-12-23: design D ("micro line") picked for our own shutter / ISO / aperture readout. Private.
     OUT = ROOT / "experimental" / "expo_info"
-    VERSION = "expo-info-h7-on-v5"
+    VERSION = "expo-info-h8-on-v5"
     BASE = ROOT / "experimental" / "final_update_v5"
     BASE_TAR_SHA = "03abe2cbae3dd8e9b42f07ebbee8a16cd2c7261ccb65d3e59472d71e2d5a956b"
     NAME = "CinemaHUD.mod"
     NEW = ROOT / "src" / "cinema_hud" / "build" / NAME
-    NEW_SHA = "2304fe793ee37799c068d46bcc18a48511a03d4e37aecc56f3d53ce46a618714"     # Exposure Info H g + Sony Info h7 + rec timer
+    NEW_SHA = "769673935fb29c9c060ea37915a8f3131253cca358bb79e3dc84f7558331cb31"     # Exposure Info H g + Sony Info h8 + render hook
     SCAN_LOGS = True
     SHIPPED_SHA = "2eda7b20a772aee3442808fbbedeac6db0a537d4ce0b4c4273b584f443245769"  # Cinema HUD in v4/v5
     KEEP = KEEP + ["opengate_hdfront", "opengate_hd60", "opengate_hd", "final_update_v3", "opengate_hd120",
@@ -492,6 +492,19 @@ if "--expo" in sys.argv[1:]:
             " LV Top right after the record label. With Hide on, Sony's setMode asks for a whole-screen repaint once the"
             " second on screen is stale (at most every 400 ms); hud_tm / hud_tm_d / hud_tm_s log requests, setMode calls,"
             " timer draws, the longest gap and our count at each recording's end. ':' added to our font.",
+            "Test h8 (camera test h7, 12-24: a 0:00 still stayed; our timer stayed 'STBY 0:00:00'). The log showed the"
+            " timer counted (11 draws in 11 s) but Sony put on the LCD only what changed on its own screen: its render"
+            " repaints its dirty area and skips the frame when nothing is dirty, so with Hide on our drawing showed"
+            " only now and then (renders up to 29 s apart). A third loader hook, on Sony's GraphicsEngine render entry"
+            " (libObj +0x5e8490, 12 stock bytes checked and replayed), sets Sony's 'full redraws pending' count (the"
+            " issue #12 method) when our drawing changed since the last whole-screen repaint, when the timer's second"
+            " changed, or when Hide applies and Sony has not rendered for 500 ms; at most one every 150 ms; no log or"
+            " file inside the hook (hud_rh = calls << 16 | repaints << 8 | reasons per 10 s window, hud_tm_f = repaints"
+            " for the timer per recording). Our timer is drawn only with Sony Info: Hide (with Show, Sony's own shows)."
+            " The 0:00 rule also covers PAS_LabelCustom (the one label still drawn after h7's hide), same place and"
+            " rules, own log lines hud_si_m / _mx / _ms / _mt / _mp / _mq / _m2. Each hidden label and each item still"
+            " on screen is logged with its place (x << 16 | y) and size words (hud_si_lx / _ls / _lt, hud_svx / _svs /"
+            " _svt); 13 such items per census.",
             "Cinema HUD also has hud_pendfix's clean-up through Sony's 'full redraws pending' count and the"
             " render-paced blink (same code; not camera-tested yet).",
             "Every other entry is v5's own bytes."]

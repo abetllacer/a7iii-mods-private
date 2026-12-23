@@ -1,17 +1,17 @@
 {
   "target": "ILCE-7M3",
   "firmware": "4.04",
-  "version": "expo-info-h7-on-v5",
+  "version": "expo-info-h8-on-v5",
   "stable": false,
   "base": "final_update_v5 MLV2.TAR 03abe2cbae3dd8e9b42f07ebbee8a16cd2c7261ccb65d3e59472d71e2d5a956b",
   "files": {
     "MLV2.TAR": {
       "bytes": 440320,
-      "sha256": "a2d2aaa934f6d66d0cbb9d3a9ec1489b0b29cc41ec4832c6bc2184a3b898e515"
+      "sha256": "4b068a6579f156b4c8d600659a8403e919f1861f6b9da35f579e7504b21d9ee3"
     },
     "libJit.so": {
       "bytes": 17116,
-      "sha256": "e3527dbed76b4660f04404925119013e1dee773985823d8e4a3ddfd25966e012"
+      "sha256": "693a3feafa54c2bd8ed0378d629b5f25fc725cb255864897349c634baf644c5d"
     },
     "Pro422Advanced.mod": {
       "display_name": "Pro 422 Advanced",
@@ -20,8 +20,8 @@
     },
     "CinemaHUD.mod": {
       "display_name": "Cinema HUD",
-      "bytes": 37324,
-      "sha256": "2304fe793ee37799c068d46bcc18a48511a03d4e37aecc56f3d53ce46a618714"
+      "bytes": 40300,
+      "sha256": "769673935fb29c9c060ea37915a8f3131253cca358bb79e3dc84f7558331cb31"
     },
     "Face120p.mod": {
       "display_name": "Face Track 120p",
