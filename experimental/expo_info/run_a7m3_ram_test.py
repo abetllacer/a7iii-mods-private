@@ -28,11 +28,11 @@ import time
 PINNED_FILES = {
     "MLV2.TAR": (
         419840,
-        "5a01e3efe7b536486f12fdc0e3df54da706421f5113cfe17b7734fc953e4717f",
+        "0da51d7620719f551aa3c183bf10c5ec6e0684b53b0b605ce8028bd8676a2f93",
     ),
     "libJit.so": (
         17116,
-        "f8ecd7db0510c78d5520208b4421fd22011ab45162a96c699bf2d0dd5f55eca5",
+        "cc20101ba4a44460ea433e650ae21ce44b8d1b6847219e71be213225c4416132",
     ),
 }
 
@@ -332,6 +332,22 @@ FETCH_LOG_PATHS = (
     "/tmp_bt/mods/og_camlog.txt",
     "/tmp_bt/mods/false_color.log",
     "/tmp_bt/mods/cinema_hud.log",
+    "/tmp_bt/mods/cinema_sc0.log",
+    "/tmp_bt/mods/cinema_sc1.log",
+    "/tmp_bt/mods/cinema_sc2.log",
+    "/tmp_bt/mods/cinema_sc3.log",
+    "/tmp_bt/mods/cinema_sc4.log",
+    "/tmp_bt/mods/cinema_sc5.log",
+    "/tmp_bt/mods/cinema_sc6.log",
+    "/tmp_bt/mods/cinema_sc7.log",
+    "/tmp_bt/mods/cinema_sc8.log",
+    "/tmp_bt/mods/cinema_sc9.log",
+    "/tmp_bt/mods/cinema_sc10.log",
+    "/tmp_bt/mods/cinema_sc11.log",
+    "/tmp_bt/mods/cinema_sc12.log",
+    "/tmp_bt/mods/cinema_sc13.log",
+    "/tmp_bt/mods/cinema_sc14.log",
+    "/tmp_bt/mods/cinema_sc15.log",
     "/tmp_bt/mods/pro_422_advanced.log",
     "/tmp_bt/mods/face_120p.log",
 )

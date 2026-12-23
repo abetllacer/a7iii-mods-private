@@ -18,7 +18,7 @@ gd = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gd)
 
 SIZES = ((14, 2.4), (16, 2.6))
-CHARS = "0123456789/.+-\"FISOAUT *"          # '*' = middle dot
+CHARS = "0123456789/.+-\"FISOAUT *WBDYHECLNGK"   # '*' = middle dot; W..K: white balance labels (test c)
 ORG = 8                                       # rasterise away from the 640x480 edges
 
 

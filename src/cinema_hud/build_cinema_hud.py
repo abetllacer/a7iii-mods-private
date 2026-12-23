@@ -23,7 +23,7 @@ BIONZ_ROOT = pathlib.Path(
 MOD_LD = BIONZ_ROOT / "tools/native_camera/mlv2/mod_v2.ld"
 REF_LAYOUT = BIONZ_ROOT / "tools/native_camera/mlv2/reference_layout_ilce7m3.txt"
 BAD_RELOCS = {2, 24, 25, 26, 27, 21, 22, 38, 96}   # 96 R_ARM_GOT_PREL: an address through an unrelocated GOT word
-BSS = 16 + 256   # 8 option bytes (+pad) then struct hud_state
+BSS = 16 + 256 + 1120   # 8 option bytes (+pad), struct hud_state, Exposure Info scan state (EX_SC_BYTES)
 
 SUBMENU = [
     "Red Frame:2:Off|Thin|Medium|Thick",
@@ -98,7 +98,7 @@ def main():
         cmd += ["--submenu-item", item]
     meta = json.loads(run(cmd, cwd=BIONZ_ROOT))
     relocs = meta.get("reloc_words", [])
-    assert len(relocs) == 24, f"expected 24 relocated words (15 viewUnified2 + 9 libObj), got {relocs}"
+    assert len(relocs) == 28, f"expected 28 relocated words (16 viewUnified2 + 12 libObj), got {relocs}"
     syms = symbols(elf_out)
     missing = [e for e in EXPORTS if e not in syms]
     assert not missing, f"symbols missing: {missing}"

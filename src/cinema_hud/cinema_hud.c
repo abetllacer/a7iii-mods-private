@@ -156,11 +156,12 @@ struct hud_state {
     uint32_t blink_vis;     /* blink phase while recording: 1 = frame shown */
     uint32_t blink_ms;      /* when the blink phase last flipped (0 = not recording) */
 #endif
-    uint32_t ex_fp;         /* Exposure Info: bit i = hud_vu_api[i] holds the 4.04 bytes (i = 1..7) */
+    uint32_t ex_fp;         /* Exposure Info: bit i = hud_vu_api[i] (1..15), bit 16+j = hud_obj_api[9+j] match 4.04 */
     uint32_t ex_ms;         /* last getter read (0 = none yet) */
     uint32_t ex_shown;      /* 1 = the strip was drawn in an earlier render */
     uint32_t ex_logs, ex_pn;        /* value log lines this ON, getter reads this ON */
-    uint16_t ex_plv[5];             /* probe values' 16-bit fingerprints (cinema_expo.inc.h ex_fold) */
+    int16_t  ex_wb_mode;            /* WB mode code ("@M00B" 0x13 id 0x138), -1 = not read */
+    uint16_t ex_wb_t;               /* id 0x141: colour temperature / 100 K */
     int32_t  ex_ss_num, ex_ss_den, ex_iso_code, ex_iso, ex_ap[3], ex_ev, ex_ev_step;
     uint16_t ex_rects, ex_max_ms;   /* rectangles in the last strip, slowest strip draw (ms) this log window */
     uint32_t ex_draws;
@@ -705,7 +706,10 @@ __attribute__((used)) void hud_life(int on)
     s->ex_fp = ex_check_fp();
     s->ex_ms = s->ex_shown = s->ex_logs = s->ex_draws = s->ex_pn = 0u;
     s->ex_rects = s->ex_max_ms = 0u;
-    cs_log(HUD_LOG, "hud_exp_fp", s->ex_fp);   /* 0x7ffe = all 14 getters hold the 4.04 bytes (0xfe: the 7 drawn) */
+    s->ex_wb_mode = -1;
+    s->ex_wb_t = 0u;
+    ex_scan_on();
+    cs_log(HUD_LOG, "hud_exp_fp", s->ex_fp);   /* 0x7fffe = all 18 parts hold the 4.04 bytes (0xfe: the 7 getters) */
     og_update(s, cs_now_ms());
     if (!s->redraw_ok) {
         s->redraw_ok = fp_match_n(hud_obj_api[7], REDRAW_FP, 32);

@@ -85,15 +85,22 @@ EX_FN = {
                             "064648b3381d40f2b7110bf5cffa"),
     6: (LIVE_VU + 0x2ccf9c, "90b587b000af0021381d90f644e90f4833213a1d7844002391f61ce840b1381d4ff4d77194f6"),
     7: (LIVE_VU + 0x2cd074, "90b587b000af0021381d90f6d8e80f4833213a1d7844002390f6b0ef40b1381d40f2b11194f6"),
-    # probes (logged, not drawn)
-    8: (LIVE_VU + 0x2b1db0, "90b587b000af381d0021abf63aeaa7f62eeaadf64aea30213a1d0023acf610e940b1381d40f2bd11aff61cfd044610b1aff614fd"),
-    9: (LIVE_VU + 0x2b1d60, "90b587b000af381d0021abf662eaa7f656eaadf672ea30213a1d0023acf638e940b1381d4ff4de71aff644fd044610b1aff63cfd"),
-    10: (LIVE_VU + 0x2b1904, "90b587b000af381d0021abf690eca7f684ecadf6a0ec16213a1d0023acf666eb48b1381d4ff4ac71aff672ff18b1aff66bff"),
-    11: (LIVE_VU + 0x2b1810, "90b587b000af381d0021abf60aeda7f6feecadf61aed16213a1d0023acf6e0eb48b1381d4ff4aa71aff6ecff18b1aff6e5ff"),
-    12: (LIVE_VU + 0x2b1862, "90b587b000af381d0021abf6e0eca7f6d4ecadf6f0ec16213a1d0023acf6b8eb48b1381d40f25511aff6c3ff18b1aff6bcff"),
-    13: (LIVE_VU + 0x2ae388, "90b587b000af0021381daef64eef0f486f213a1d78440023aff626ee40b1381d40f2fd21b3f632fa044610b1b3f62afa"),
-    14: (LIVE_VU + 0x2c86ac, "90b587b000af0c46381d002194f6baed114813213a1d7844002395f694ec50b1381d40f2411199f69ff830b199f698f8"),
+    # model reader (test c): getModelInfo, CmnModelAndTreeId::getInstance / movie / still model names
+    8: (LIVE_VU + 0x2db39a, "2de9f04182b00d461446064602af98467df6eeef31462a462346cdf80080c0f0dafcbd46"),
+    9: (LIVE_VU + 0x3de0d0, "b0b500af0c4d0d4c7d447c442b6813f0010f0ed128467bf56eee50b1284681f5"),
+    10: (LIVE_VU + 0x3de2c8, "b0b5054600af074c16f786fb28467c44fff7e2ff10b104487844b0bd034be058b0bd"),
+    11: (LIVE_VU + 0x3de328, "90b583b000af0446381d7cf532e97ff5c2ea78b1381d002111f7b0f910b32046fff7d6fff0b92046fff7a6ff40b10f4c"),
 }
+# model names in viewUnified2 .rodata (data words, no Thumb bit) and libObj ParamList ctor / dtor / get
+EX_STR = {12: (LIVE_VU + 0x63fc55, b"@M00B\0"), 13: (LIVE_VU + 0x641a1d, b"@M007\0"),
+          14: (LIVE_VU + 0x652b94, b"model/POWER\0"), 15: (LIVE_VU + 0x63fcaa, b"model/CAMERA\0")}
+MR_OBJ = {
+    16: (LIVE_OBJ + 0x863aaa, "2de9f041044600af0c200e469cf4cee74ff000080546fff76cf9256004209cf4"),
+    17: (LIVE_OBJ + 0x862e4c, "4268b0b50446136800af013b1360abb9fff749ff25682db12846fff7baff2846"),
+    18: (LIVE_OBJ + 0x863894, "2de9f04389b0dff80c8100af04460369f8440e4615461b78002b50d083681b78002b43d000213846a5f4c0f138463146"),
+}
+HEAP_VA, INST_VA, NAME_VA = 0x56000000, 0x56ff0000, 0x56ff1000   # Sony heap stand-in, model-tree instance, names
+SLOT_KINDS = "BMS7PC"
 EX_BLACK, EX_WHITE, EX_GREY = (0, 0, 0, 255), (0xec, 0xec, 0xec, 255), (0x8c, 0x8c, 0x8c, 255)
 EX_DIM, EX_AMBER = (0x3a, 0x3a, 0x3a, 255), (0xff, 0xb2, 0x28, 255)
 
@@ -115,6 +122,15 @@ def _load_expo_fonts():
 EXF_CHARS, EXF_FONTS = _load_expo_fonts()
 
 
+def _load_scan_slots():
+    t = (HERE / "expo_scan_slots.h").read_text()
+    body = re.search(r"EX_SC_SLOT\[EX_SC_N\] = \{(.*?)\};", t, re.S).group(1)
+    return [int(x, 16) for x in re.findall(r"0x[0-9a-f]+", body)]
+
+
+SCAN_SLOTS = _load_scan_slots()
+
+
 def ex_w(t, cap):
     adv = EXF_FONTS[cap][0]
     w = sum(adv[EXF_CHARS.index(ch)] for ch in t)
@@ -132,13 +148,15 @@ def ex_text(x, y, t, cap, col, dot=EX_GREY):
     return out
 
 
-def expo_rects(line, y0, ev=None):
+def expo_rects(line, y0, ev=None, wb=None):
     """The strip exactly as cinema_expo.inc.h draws it. line = the micro line ("A  *  B  *  C[  *  D]"); a strip of 52+
     rows gets layout H (EV scale) from the same values, a shorter one the micro line itself. ev = EV steps for the
-    marker (default: from the line's last value)."""
+    marker (default: from the line's last value). wb = white balance label (right of ISO / end of the micro line)."""
     h = 480 - y0
     out = [("rect", EX_BLACK, (0, y0, 640, h))]
     if h < 52:
+        if wb:
+            line = line + "  *  " + wb
         return out + ex_text(320 - ex_w(line, 14) // 2, y0 + (h - 14) // 2, line, 14, EX_WHITE)
     parts = line.split("  *  ")
     sh, ir, iso = parts[:3]
@@ -147,7 +165,12 @@ def expo_rects(line, y0, ev=None):
     yv, ly, cx = y0 + b + 22, y0 + b + 30, 320
     out += ex_text(18, yv, sh, 16, EX_WHITE)
     out += ex_text(18 + ex_w(sh, 16) + 20, yv, ir, 16, EX_WHITE)
-    out += ex_text(640 - 18 - ex_w(iso, 16), yv, iso, 16, EX_WHITE)
+    xr = 640 - 18
+    if wb:
+        xr -= ex_w(wb, 16)
+        out += ex_text(xr, yv, wb, 16, EX_WHITE)
+        xr -= 20
+    out += ex_text(xr - ex_w(iso, 16), yv, iso, 16, EX_WHITE)
     out.append(("rect", EX_GREY, (cx - 90, ly, 181, 1)))
     for k in range(-6, 7):                         # -2..+2 EV, 15 px per 1/3 EV
         if k % 3 == 0:
@@ -263,23 +286,37 @@ class Cam:
         uc.mem_map(GFXENG_VA, 0x1000, UC_PROT_ALL)
         uc.mem_map(CANVAS_VA, 0x1000, UC_PROT_ALL)
         uc.mem_map(LIVE_VU + 0x2ed000, 0x2000, UC_PROT_READ | UC_PROT_EXEC)
-        for pg in (0x5e1000, 0x5e8000, 0x60d000, 0x611000, 0x612000, 0x614000, 0x812000):
+        for pg in (0x5e1000, 0x5e8000, 0x60d000, 0x611000, 0x612000, 0x614000, 0x812000, 0x862000, 0x863000):
             uc.mem_map(LIVE_OBJ + pg, 0x1000, UC_PROT_READ | UC_PROT_EXEC)
         uc.mem_map(PEND_BYTE & ~0xfff, 0x1000, UC_PROT_READ | UC_PROT_WRITE)   # libObj .bss page of the count
         for pg, sz in ((0x2cc000, 0x2000), (0x2dc000, 0x1000), (0x2e6000, 0x1000), (0x456000, 0x1000),
-                       (0x2ae000, 0x1000), (0x2b1000, 0x1000), (0x2c8000, 0x1000)):
+                       (0x2db000, 0x1000), (0x3de000, 0x1000), (0x63f000, 0x1000), (0x641000, 0x1000),
+                       (0x652000, 0x1000)):
             uc.mem_map(LIVE_VU + pg, sz, UC_PROT_READ | UC_PROT_EXEC)   # Exposure Info getters
 
+        uc.mem_map(HEAP_VA, 0x1000000, UC_PROT_READ | UC_PROT_WRITE)   # Sony's heap: lists, elements, names
         uc.mem_write(MOD_BASE, bytes(code))
         uc.mem_write(ISREC, ISREC_FP if isrec_fp else b"\x70\x47" * 8)
         for i, (a, fp) in EX_FN.items():
             b = bytes.fromhex(fp)
             uc.mem_write(a, b if i not in ex_bad else b"\x70\x47" * (len(b) // 2))
+        for i, (a, fp) in MR_OBJ.items():
+            b = bytes.fromhex(fp)
+            uc.mem_write(a, b if i not in ex_bad else b"\x70\x47" * (len(b) // 2))
+        for i, (a, st) in EX_STR.items():
+            uc.mem_write(a, st if i not in ex_bad else b"#" * len(st))
         # emulated camera values: shutter 1/50, ISO code 0x2e -> 800, aperture F2.8 (x100), EV +1/3
-        self.ex = {"ss": 1, "ssd": 50, "iso_code": 0x2e, "ap": (280, 180, 2200), "ap_ok": 1, "ev": 1, "evs": 3,
-                   8: 8, 9: 1, 10: 3, 11: 2, 12: 5, 13: 77, "wb": 0x1234, "wb_ok": 1}
+        self.ex = {"ss": 1, "ssd": 50, "iso_code": 0x2e, "ap": (280, 180, 2200), "ap_ok": 1, "ev": 1, "evs": 3}
+        # Sony's settings model: (model name, group) -> [(id, type, value)]; absent = getModelInfo returns false
+        self.model = {}
+        self.movie_name, self.still_name = "@M0D4", "@M00F"
+        self.gmi_calls = []       # (model, group) of every getModelInfo call
+        self.pl_live = []         # lists constructed and not yet destructed
+        self.heap_next = HEAP_VA
+        self.get_lie = False      # ParamList::get returns an element outside the list's array (layout check test)
+        self.fs = {}              # every file the mod wrote: path -> bytes
         self.iso_table = {0x2e: 800, 0x30: 1250, 0x26: 100}
-        self.ex_calls = {i: 0 for i in EX_FN}
+        self.ex_calls = {i: 0 for i in list(EX_FN) + list(MR_OBJ)}
         uc.mem_write(OBJ_POSTRENDER, POSTRENDER_FP if postrender_fp else b"\x70\x47" * 8)
         uc.mem_write(OBJ_REDRAW, REDRAW_FP if redraw_fp else b"\x70\x47" * 16)
         self.redraws = 0
@@ -322,6 +359,8 @@ class Cam:
         uc.hook_add(UC_HOOK_INTR, self._svc)
         for i, (a, _) in EX_FN.items():
             uc.hook_add(UC_HOOK_CODE, self._ex_get, begin=a, end=a + 1, user_data=i)
+        for i, (a, _) in MR_OBJ.items():
+            uc.hook_add(UC_HOOK_CODE, self._mr_obj, begin=a, end=a + 1, user_data=i)
         uc.hook_add(UC_HOOK_CODE, self._isrec, begin=ISREC, end=ISREC + 1)
         for fn_addr in (OBJ_GET_INST, OBJ_GET_CANVAS, OBJ_SET_SCISS, OBJ_BEGIN_SC, OBJ_END_SC, OBJ_FILL_RECT):
             uc.hook_add(UC_HOOK_CODE, self._obj_api, begin=fn_addr, end=fn_addr + 1)
@@ -348,13 +387,84 @@ class Cam:
             ret = e["ap_ok"]
         elif i == 6: ret = e["ev"]
         elif i == 7: ret = e["evs"]
-        elif i == 14:
-            assert r0 == 0, "WB probe: r0 unused, the mod passes 0"
-            uc.mem_write(uc.reg_read(UC_ARM_REG_R1), struct.pack("<i", e["wb"] if e["wb_ok"] else 0))
-            ret = e["wb_ok"]
-        else: ret = e[i]
+        elif i == 8:     # CmnViewModelIfWrapper::getModelInfo(model, group, ParamList *, request)
+            name = self._cstr(r0)
+            grp, pl, req = (uc.reg_read(x) for x in (UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3))
+            assert req == 0, "always without a request list, as the Sony call sites it copies"
+            assert pl in self.pl_live, "only on a list the mod constructed"
+            self.gmi_calls.append((name, grp))
+            ents = self.model.get((name, grp))
+            ret = 0
+            if ents is not None:
+                arr = self._alloc(4 * max(1, len(ents)))
+                for k, (eid, ty, val) in enumerate(ents):
+                    el = self._alloc(0x18)
+                    for off, v in ((0, 0x0bad0001), (4, ty), (8, eid), (0x10, val)):
+                        self._wr32(el + off, v)
+                    self._wr32(arr + 4 * k, el)
+                cont = self._rd32(pl)
+                self._wr32(cont, arr)
+                self._wr32(cont + 4, arr + 4 * len(ents))
+                self._wr32(cont + 8, arr + 4 * len(ents))
+                ret = 1
+        elif i == 9: ret = INST_VA
+        elif i in (10, 11):
+            assert r0 == INST_VA, "a member call on getInstance()'s object"
+            ret = NAME_VA + (0 if i == 10 else 0x40)
+            uc.mem_write(ret, (self.movie_name if i == 10 else self.still_name).encode() + b"\0")
         uc.reg_write(UC_ARM_REG_R0, ret & 0xffffffff)
         uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
+
+    def _rd32(self, a):
+        return struct.unpack("<I", self.uc.mem_read(a, 4))[0]
+
+    def _wr32(self, a, v):
+        self.uc.mem_write(a, struct.pack("<I", v & 0xffffffff))
+
+    def _cstr(self, a):
+        return bytes(self.uc.mem_read(a, 40)).split(b"\0")[0].decode()
+
+    def _alloc(self, n):
+        a = self.heap_next
+        self.heap_next += (n + 7) & ~7
+        assert self.heap_next < HEAP_VA + 0xf00000
+        self.uc.mem_write(a, b"\0" * n)
+        return a
+
+    def _mr_obj(self, uc, addr, size, i):
+        """libObj ParamList as 4.04 lays it out: +0 -> {begin, end, cap}, elements {vtable, type, id, 0, value}."""
+        self.ex_calls[i] += 1
+        r0, r1, r2 = (uc.reg_read(x) for x in (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2))
+        if i == 16:      # ParamList::ParamList(unsigned)
+            assert r1 == 0
+            self._wr32(r0, self._alloc(12))
+            for k in range(1, 5):
+                self._wr32(r0 + 4 * k, self._alloc(4))
+            self.pl_live.append(r0)
+            ret = r0
+        elif i == 17:    # ParamList::~ParamList()
+            assert r0 in self.pl_live, "destructs only what it constructed"
+            self.pl_live.remove(r0)
+            ret = r0
+        else:            # ParamList::get(id, type) const: the last element with that id and type
+            assert r0 in self.pl_live
+            cont = self._rd32(r0)
+            b, e = self._rd32(cont), self._rd32(cont + 4)
+            ret = 0
+            for q in range(e - 4, b - 4, -4):
+                el = self._rd32(q)
+                if self._rd32(el + 8) == r1 and self._rd32(el + 4) == r2:
+                    ret = el
+                    break
+            if ret and self.get_lie:
+                cp = self._alloc(0x18)
+                self.uc.mem_write(cp, bytes(self.uc.mem_read(ret, 0x18)))
+                ret = cp
+        uc.reg_write(UC_ARM_REG_R0, ret & 0xffffffff)
+        uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
+
+    def scan_text(self, n=0):
+        return self.fs.get(f"/tmp_bt/mods/cinema_sc{n}.log", b"").decode()
 
     def _pend_wr(self, uc, access, addr, size, value, ud):
         self.pend_writes.append((addr, value, size))
@@ -478,6 +588,10 @@ class Cam:
             ret = len(chunk)
         elif n == 4:  # write
             data = bytes(uc.mem_read(r[1], r[2]))
+            path = self.files[r[0]][0]
+            self.fs[path] = self.fs.get(path, b"") + data
+            if path.startswith("/tmp_bt/mods/cinema_sc"):
+                assert self.files[r[0]][3] == 0x441, "scan files: O_WRONLY | O_CREAT | O_APPEND"
             if self.files[r[0]][0].endswith("cinema_hud.log"):
                 self.log.append(data.decode().strip())
             ret = len(data)
@@ -567,12 +681,17 @@ class TestCinemaHudGpu(unittest.TestCase):
         self.assertEqual(c.name, "Cinema HUD")
         self.assertEqual(c.nh, 0)  # zero .text hooks!
         self.assertTrue(c.flags & 8, "auto-on: the loader switches it ON when the pack loads")
-        self.assertEqual(len(c.relocs), 24)
+        self.assertEqual(len(c.relocs), 28)
         libs = [lib for _, lib, _ in c.relocs]
-        self.assertEqual(libs.count("viewUnified2.so"), 15)
+        self.assertEqual(libs.count("viewUnified2.so"), 16)
+        olds = [old for _, _, old in c.relocs]
         for a, _ in EX_FN.values():
-            self.assertIn((a - LIVE_VU + REF_VU) | 1, [old for _, _, old in c.relocs], f"getter {a - LIVE_VU:#x}")
-        self.assertEqual(libs.count("libObj.so"), 9)
+            self.assertIn((a - LIVE_VU + REF_VU) | 1, olds, f"getter {a - LIVE_VU:#x}")
+        for a, _ in EX_STR.values():
+            self.assertIn(a - LIVE_VU + REF_VU, olds, f"model name {a - LIVE_VU:#x} (data: no Thumb bit)")
+        self.assertEqual(libs.count("libObj.so"), 12)
+        for a, _ in MR_OBJ.values():
+            self.assertIn((a - LIVE_OBJ + REF_OBJ) | 1, olds, f"ParamList {a - LIVE_OBJ:#x}")
         self.assertIn(0x068a1321, [old for _, _, old in c.relocs], "full-redraw request")
         self.assertIn(0x068d4ca9, [old for _, _, old in c.relocs], "full redraws pending reader")
         m, cfg_off, cfg_call, items = c.submenu()
@@ -1328,7 +1447,7 @@ class TestExposureInfo(unittest.TestCase):
 
     def test_30_default_off_reads_nothing(self):
         c = self.on(cfg=(0, 0, 0, 0))
-        self.assertTrue(any("hud_exp_fp 00007ffe" in x for x in c.log), c.log)
+        self.assertTrue(any("hud_exp_fp 0007fffe" in x for x in c.log), c.log)
         self.assertEqual(self.draw(c), [])
         self.assertEqual(sum(c.ex_calls.values()), 0, "Exposure Info off: Sony's getters are never called")
 
@@ -1338,12 +1457,13 @@ class TestExposureInfo(unittest.TestCase):
         self.assertEqual(c.gfx_events[0], ("scissor", 0, 0, 640, 480))
         self.assertEqual(c.gfx_events[1], ("begin", 0))
         self.assertEqual(c.gfx_events[-1], ("end",))
-        self.assertTrue(all(c.ex_calls[i] == 1 for i in EX_FN), c.ex_calls)   # probes on the first read too
+        self.assertTrue(all(c.ex_calls[i] == 1 for i in range(1, 8)), c.ex_calls)
+        self.assertEqual((c.ex_calls[8], c.ex_calls[16], c.ex_calls[17]), (1, 1, 1), "one WB query, list freed")
+        self.assertEqual((c.ex_calls[9], c.ex_calls[10], c.ex_calls[11]), (0, 0, 0), "no scan: layout not checked")
+        self.assertEqual(c.gmi_calls, [("@M00B", 0x13)])
+        self.assertEqual(c.pl_live, [])
         for tag, val in (("hud_exp_ss", 0x00010032), ("hud_exp_iso", 0x002e0320), ("hud_exp_ap", 0x011800b4),
-                         ("hud_exp_ap3", 2200), ("hud_exp_ev", 0x00010003)):
-            self.assertIn(f"{tag} {val:08x}", c.log)
-        for tag, val in (("hud_exp_pp", 0x00080001), ("hud_exp_fr", 3), ("hud_exp_rs", 0x00020005), ("hud_exp_g6f", 77),
-                         ("hud_exp_wb", 0x01001234)):
+                         ("hud_exp_ap3", 2200), ("hud_exp_ev", 0x00010003), ("hud_exp_wb", 0xffff0000)):
             self.assertIn(f"{tag} {val:08x}", c.log)
         n = len(expo_rects(self.LINE, 420))
         self.assertLess(n, 260, f"layout H: {n} rectangles")
@@ -1377,17 +1497,17 @@ class TestExposureInfo(unittest.TestCase):
 
     def test_33_fingerprints_fail_closed(self):
         c = self.on(ex_bad=(1,))
-        self.assertTrue(any("hud_exp_fp 00007ffc" in x for x in c.log), c.log)
+        self.assertTrue(any("hud_exp_fp 0007fffc" in x for x in c.log), c.log)
         self.assertEqual(self.draw(c), [], "shutter getter not 4.04: no strip at all")
         self.assertEqual(sum(c.ex_calls.values()), 0)
         c = self.on(ex_bad=(5, 6))
         self.assertEqual(self.draw(c), expo_rects("1/50  *  F--  *  ISO 800", 420), "no aperture, no EV marker")
         self.assertEqual((c.ex_calls[5], c.ex_calls[6], c.ex_calls[7]), (0, 0, 1))
         c = self.on(ex_bad=(8, 10, 14))
-        self.assertTrue(any("hud_exp_fp 00003afe" in x for x in c.log), c.log)
-        self.assertEqual(self.draw(c), expo_rects(self.LINE, 420), "a probe mismatch never changes the strip")
-        self.assertEqual((c.ex_calls[8], c.ex_calls[9], c.ex_calls[10], c.ex_calls[14]), (0, 1, 0, 0))
-        self.assertIn("hud_exp_pp 00000001", c.log)
+        self.assertTrue(any("hud_exp_fp 0007bafe" in x for x in c.log), c.log)
+        c.model[("@M00B", 0x13)] = [(0x138, 1, 1), (0x141, 1, 52)]
+        self.assertEqual(self.draw(c), expo_rects(self.LINE, 420), "no model reader: the strip without WB")
+        self.assertEqual((c.ex_calls[8], c.ex_calls[16]), (0, 0), "getModelInfo / ParamList never called")
 
     def test_34_open_gate_layouts(self):
         c = Cam(cfg=[0, 0, 0, 0, 1], in_scene=0)
@@ -1454,16 +1574,15 @@ class TestExposureInfo(unittest.TestCase):
         self.assertIn("hud_exp_ss 00010064", c.log)
         self.assertEqual(sum(1 for x in c.log if x.startswith(("hud_exp_iso", "hud_exp_ev"))), 2,
                          "a shutter change logs only the shutter")
-        tags = ("hud_exp_ss ", "hud_exp_iso ", "hud_exp_ap ", "hud_exp_ap3 ", "hud_exp_ev ",
-                "hud_exp_pp ", "hud_exp_fr ", "hud_exp_rs ", "hud_exp_g6f ", "hud_exp_wb ")
+        tags = ("hud_exp_ss ", "hud_exp_iso ", "hud_exp_ap ", "hud_exp_ap3 ", "hud_exp_ev ", "hud_exp_wb ")
         before = sum(1 for x in c.log if x.startswith(tags))
-        self.assertEqual(before, 11, "first read: 5 values + 5 probes, then 1 line for the shutter change")
+        self.assertEqual(before, 7, "first read: 5 values + WB, then 1 line for the shutter change")
         for k in range(450):                      # the value log stops at 400 lines per ON
             c.ex["ssd"] = 200 + k
             self.draw(c, dt=120)
-        self.assertEqual(sum(1 for x in c.log if x.startswith(tags)), 400, "values + probes share 400 lines")
-        self.assertIn("hud_exp_ss 0001024c", c.log, "389 more shutter changes fit (1/200 .. 1/588)")
-        self.assertNotIn("hud_exp_ss 0001024d", c.log)
+        self.assertEqual(sum(1 for x in c.log if x.startswith(tags)), 400, "values + WB share 400 lines")
+        self.assertIn("hud_exp_ss 00010250", c.log, "393 more shutter changes fit (1/200 .. 1/592)")
+        self.assertNotIn("hud_exp_ss 00010251", c.log)
 
     def test_38_red_frame_stays_on_top(self):
         c = self.on(cfg=(2, 0, 0, 0, 1))
@@ -1500,20 +1619,174 @@ class TestExposureInfo(unittest.TestCase):
                 tri = [e for e in got if e[1] == EX_AMBER and e[2][3] == 1 and e[2][1] > 450]
                 self.assertEqual(tri[0][2][0], 320 + 15 * max(-6, min(6, ev)), "marker tip on the scale")
 
-    def test_41_probes_once_a_second(self):
+    WB = [(0x138, 1, 1), (0x141, 1, 52)]
+
+    def test_41_white_balance_label(self):
+        for mode, t, lbl in ((1, 52, "AWB"), (2, 52, "DAY"), (4, 70, "SHADE"), (3, 60, "CLOUD"), (9, 32, "TUNG"),
+                             (8, 0, "FL-1"), (5, 0, "FL0"), (6, 0, "FL+1"), (7, 0, "FL+2"), (0x0a, 0, "FLASH"),
+                             (0x12, 0, "UW"), (0x0e, 56, "5600K"), (0x0e, 0, "K--"), (0x0b, 0, "C1"),
+                             (0x0c, 0, "C2"), (0x0d, 0, "C3"), (0x30, 0, "WB--")):
+            with self.subTest(lbl=lbl):
+                c = self.on()
+                c.model[("@M00B", 0x13)] = [(0x138, 1, mode), (0x141, 1, t)]
+                self.assertEqual(self.draw(c), expo_rects(self.LINE, 420, wb=lbl))
+                self.assertIn(f"hud_exp_wb {mode << 16 | t:08x}", c.log)
+                self.assertEqual(c.pl_live, [])
+        c = Cam(cfg=[0, 0, 0, 0, 1], in_scene=0)          # centred Open Gate bar: the micro line ends with WB
+        c.set_og(OG_R726)
+        c.set_dsq(DSQ_CTX_ON)
+        c.call("hud_life", 1)
+        c.call("hud_step", 100)
+        c.model[("@M00B", 0x13)] = self.WB
+        self.assertEqual(self.draw(c), expo_rects(self.LINE, 454, wb="AWB"))
+
+    def test_42_white_balance_every_third_read(self):
         c = self.on()
-        for _ in range(10):
+        c.model[("@M00B", 0x13)] = self.WB
+        self.assertEqual(self.draw(c, dt=110), expo_rects(self.LINE, 420, wb="AWB"))
+        c.model[("@M00B", 0x13)] = [(0x138, 1, 0x0e), (0x141, 1, 32)]
+        for _ in range(2):
+            self.assertEqual(self.draw(c, dt=110), expo_rects(self.LINE, 420, wb="AWB"))
+        self.assertEqual(self.draw(c, dt=110), expo_rects(self.LINE, 420, wb="3200K"))
+        self.assertIn("hud_exp_wb 000e0020", c.log)
+        del c.model[("@M00B", 0x13)]
+        for _ in range(3):
+            got = self.draw(c, dt=110)
+        self.assertEqual(got, expo_rects(self.LINE, 420), "group gone: no WB label")
+        self.assertEqual(c.pl_live, [])
+
+    def test_43_model_reader_fails_closed(self):
+        for bad, why in (((8,), "getModelInfo"), ((16,), "ParamList ctor"), ((17,), "ParamList dtor"),
+                         ((18,), "ParamList get"), ((12,), '"@M00B" string')):
+            with self.subTest(why=why):
+                c = self.on(ex_bad=bad)
+                c.model[("@M00B", 0x13)] = self.WB
+                for _ in range(40):
+                    got = self.draw(c, dt=110)
+                self.assertEqual(got, expo_rects(self.LINE, 420), "no WB label")
+                self.assertEqual((c.ex_calls[8], c.ex_calls[16]), (0, 0), "nothing of the reader is called")
+                self.assertEqual(c.fs.get("/tmp_bt/mods/cinema_sc0.log"), None, "no scan")
+        c = self.on(ex_bad=(10, 13))                       # movie name getter / "@M007" not 4.04: those groups skipped
+        c.model[("@M00B", 0x13)] = self.WB
+        for _ in range(40):
             self.draw(c, dt=110)
-        self.assertEqual((c.ex_calls[1], c.ex_calls[8]), (10, 1))
-        self.draw(c, dt=110)
-        self.assertEqual((c.ex_calls[1], c.ex_calls[8], c.ex_calls[14]), (11, 2, 2))
-        self.assertEqual(sum(1 for x in c.log if x.startswith("hud_exp_pp")), 1, "unchanged: logged once")
-        c.ex[8] = 3
-        c.ex["wb_ok"] = 0
-        for _ in range(10):
+        self.assertIn("== on fp 0007dbfe movie - still @M00F", c.scan_text())
+        self.assertEqual(c.ex_calls[10], 0)
+        self.assertFalse([m for m, g in c.gmi_calls if m in ("@M0D4", "@M007")])
+        self.assertTrue([m for m, g in c.gmi_calls if m == "@M00F"])
+
+    def scan_model(self, c):
+        c.model.update({("@M00B", 0x13): self.WB,
+                        ("@M00B", 0x18): [(0x154, 1, 3), (0x155, 1, 7)],
+                        ("@M0D4", 0x0a): [(0x200, 1, 0), (0x202, 6, 0x12345678)],
+                        ("@M00F", 0x30): [(0x1bc, 1, 8), (0x1bd, 1, 2)],
+                        ("@M007", 0x05): [(0x110, 5, 1)],
+                        ("model/POWER", 0x04): [],
+                        ("model/CAMERA", 0x18): [(0x157, 1, 0x60)]})
+
+    def test_44_settings_scan_first_pass(self):
+        c = self.on()
+        self.scan_model(c)
+        for _ in range(38):                                # 217 groups, 6 per read: one pass in 37 reads
             self.draw(c, dt=110)
-        self.assertIn("hud_exp_pp 00030001", c.log)
-        self.assertIn("hud_exp_wb 00000000", c.log)
+        self.assertIn("hud_sc_walk 00010002", c.log, "Sony's get() returned an element of the walked array")
+        lines = c.scan_text().splitlines()
+        self.assertEqual(lines[0], "== on fp 0007fffe movie @M0D4 still @M00F")
+        hdr = [x for x in lines if " ok" in x]
+        self.assertEqual(len(hdr), 217, "every group written once")
+        kinds = {"B": "@M00B", "M": "@M0D4", "S": "@M00F", "7": "@M007", "P": "model/POWER", "C": "model/CAMERA"}
+        exp_hdr = [f"sc{SLOT_KINDS[e >> 8]}{e & 0xff:02x}" for e in SCAN_SLOTS]
+        self.assertEqual([x[:5] for x in hdr], exp_hdr, "in the slot order")
+        for want in ("scB18 0154/01 00000003", "scB18 0155/01 00000007", "scM0a 0200/01 00000000",
+                     "scM0a 0202/06 12345678", "scS30 01bc/01 00000008", "scS30 01bd/01 00000002",
+                     "sc705 0110/05 00000001", "scC18 0157/01 00000060", "scB13 0138/01 00000001"):
+            self.assertIn(want, lines)
+        self.assertTrue(any(x.startswith("scB18 n02 ok1 d0 t") for x in lines))
+        self.assertTrue(any(x.startswith("scP04 n00 ok1 d0 t") for x in lines), "empty group")
+        self.assertTrue(any(x.startswith("scB04 n00 ok0 d0 t") for x in lines), "group missing: getModelInfo false")
+        self.assertIn("pass 0000 ms 0000 dumped 00d9", lines)
+        order = [SLOT_KINDS[e >> 8] for e in SCAN_SLOTS]
+        self.assertEqual("".join(dict.fromkeys(order)), "MS7PBC", "movie, still, power models first")
+        allowed = {(kinds[SLOT_KINDS[e >> 8]], e & 0xff) for e in SCAN_SLOTS}
+        self.assertTrue(set(c.gmi_calls) <= allowed, set(c.gmi_calls) - allowed)
+        self.assertEqual(c.pl_live, [], "every list destructed")
+        self.assertEqual(c.ex_calls[16], c.ex_calls[17])
+
+    def test_45_settings_scan_changes_only(self):
+        c = self.on()
+        self.scan_model(c)
+        for _ in range(38):
+            self.draw(c, dt=110)
+        n0 = len(c.scan_text().splitlines())
+        for _ in range(37):
+            self.draw(c, dt=110)
+        new = c.scan_text().splitlines()[n0:]
+        self.assertEqual([x for x in new if " ok" in x], [], "nothing changed: nothing written")
+        c.model[("@M00F", 0x30)] = [(0x1bc, 1, 9), (0x1bd, 1, 2)]      # a picture profile change, say
+        for _ in range(37):
+            self.draw(c, dt=110)
+        new = c.scan_text().splitlines()[n0:]
+        self.assertEqual([x[:9] for x in new if " ok" in x], ["scS30 n02"], "only the changed group")
+        self.assertIn("scS30 01bc/01 00000009", new)
+        for k in range(10):                                # changing on every pass (a live value): muted after 3
+            c.model[("@M007", 0x05)] = [(0x110, 1, 100 + k)]
+            for _ in range(37):
+                self.draw(c, dt=110)
+        hdr = [x for x in c.scan_text().splitlines() if x.startswith("sc705 n")]
+        self.assertEqual([x[14:16] for x in hdr], ["d0", "d1", "d2", "df"])
+        self.assertTrue(hdr[-1].endswith(" zz"), hdr[-1])
+        self.assertEqual([x for x in c.scan_text().splitlines() if x.startswith("sc705 0110/01 000000")][-1],
+                         "sc705 0110/01 00000065", "elements up to the 2nd change (101); muted at the 3rd")
+        for k in range(14):                                # the owner's changes, a quiet pass between: never muted
+            c.model[("model/CAMERA", 0x18)] = [(0x157, 1, 0x70 + k)]
+            for _ in range(74):
+                self.draw(c, dt=110)
+        hdr = [x for x in c.scan_text().splitlines() if x.startswith("scC18 n")]
+        self.assertEqual([x[14:16] for x in hdr], ["d0"] + [f"d{k:x}" for k in range(1, 12)], "first + 11 changes")
+        c.rec = 1                                          # recording: no scan (WB and the strip still update)
+        c.call("hud_step", c.now_ms + 10)
+        t0 = c.scan_text()
+        c.model[("@M00F", 0x30)] = [(0x1bc, 1, 3), (0x1bd, 1, 2)]
+        for _ in range(40):
+            self.draw(c, dt=110)
+        self.assertEqual(c.scan_text(), t0)
+        c.rec = 0
+        c.call("hud_step", c.now_ms + 10)
+        for _ in range(40):
+            self.draw(c, dt=110)
+        self.assertIn("scS30 01bc/01 00000003", c.scan_text())
+        c.call("hud_life", 0)                              # OFF / ON: a fresh pass in the same file
+        c.call("hud_life", 1)
+        c.call("hud_step", c.now_ms + 10)
+        for _ in range(40):
+            self.draw(c, dt=110)
+        t = c.scan_text()
+        self.assertEqual(t.count("== on fp"), 2)
+        self.assertEqual(t.count("scB18 n02 ok1 d0"), 2)
+        self.assertEqual(c.pl_live, [])
+
+    def test_46_scan_limits_and_layout_check(self):
+        c = self.on()
+        c.model[("@M00B", 0x13)] = self.WB
+        c.model[("@M00B", 0x04)] = [(0x100 + k, 1, k) for k in range(97)]        # more than 96: not walked
+        for g in (0x07, 0x0b, 0x0c, 0x0e, 0x0f, 0x12, 0x18, 0x19):
+            c.model[("@M00B", g)] = [(0x200 + k, 1, k) for k in range(90)]
+        for _ in range(38):
+            self.draw(c, dt=110)
+        t0, t1 = c.scan_text(0), c.scan_text(1)
+        self.assertTrue(any(x.startswith("scB04 nff ok3 d0") for x in t0.splitlines()))
+        self.assertFalse([x for x in t0.splitlines() if x.startswith("scB04 01")], "no element of it written")
+        self.assertTrue(t1, "the second file after about 15 kB")
+        self.assertLess(len(t0), 15000 + 2300)
+        c = self.on()                                      # get() answers with an element not in the array: no scan
+        c.model[("@M00B", 0x13)] = self.WB
+        c.get_lie = True
+        for _ in range(40):
+            got = self.draw(c, dt=110)
+        self.assertIn("hud_sc_walk 00020002", c.log)
+        self.assertEqual(c.scan_text(), "")
+        self.assertEqual(got, expo_rects(self.LINE, 420, wb="AWB"), "WB itself still reads through get()")
+        self.assertEqual(set(c.gmi_calls), {("@M00B", 0x13)})
 
 
 if __name__ == "__main__":

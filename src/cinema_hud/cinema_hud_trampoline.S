@@ -18,14 +18,15 @@ hud_vu_api:
     .word 0x147c2211   /* [5] +0x456211 aperture triple (no symbol) */
     .word 0x14638f9d   /* [6] +0x2ccf9d CmnViewModelWrpCameraExposureBias::getExposureBias() */
     .word 0x14639075   /* [7] +0x2cd075 CmnViewModelWrpCameraExposureBias::getExposureBiasStep() */
-    /* Exposure Info probes (no symbol; one model value each), cinema_expo.inc.h */
-    .word 0x1461ddb1   /* [8]  +0x2b1db1 group 0x30 id 0x1bd */
-    .word 0x1461dd61   /* [9]  +0x2b1d61 group 0x30 id 0x1bc */
-    .word 0x1461d905   /* [10] +0x2b1905 group 0x16 id 0x158 */
-    .word 0x1461d811   /* [11] +0x2b1811 group 0x16 id 0x154 */
-    .word 0x1461d863   /* [12] +0x2b1863 group 0x16 id 0x155 */
-    .word 0x1461a389   /* [13] +0x2ae389 group 0x6f id 0x2fd */
-    .word 0x146346ad   /* [14] +0x2c86ad group 0x13 id 0x141 */
+    /* Exposure Info model reader (test c): Sony's own settings query, the call its widgets make, cinema_expo.inc.h */
+    .word 0x1464739b   /* [8]  +0x2db39b CmnViewModelIfWrapper::getModelInfo(name, group, ParamList*, NULL) */
+    .word 0x1474a0d1   /* [9]  +0x3de0d1 CmnModelAndTreeId::getInstance() */
+    .word 0x1474a2c9   /* [10] +0x3de2c9 CmnModelAndTreeId::getCurrentMovieModelId() */
+    .word 0x1474a329   /* [11] +0x3de329 CmnModelAndTreeId::getCurrentStillRecModelId() */
+    .word 0x149abc55   /* [12] +0x63fc55 "@M00B" (data) */
+    .word 0x149ada1d   /* [13] +0x641a1d "@M007" (data) */
+    .word 0x149beb94   /* [14] +0x652b94 "model/POWER" (data) */
+    .word 0x149abcaa   /* [15] +0x63fcaa "model/CAMERA" (data) */
 
 /* libObj.so (ILCE-7M3 4.04, ref base 0x062c0000) GPU / GraphicsEngine API table, relocated by RLC1.
  *   [0] +0x5e1079 Thumb  ux::gfxeng::GraphicsEngine::sys_getInstance()
@@ -36,7 +37,10 @@ hud_vu_api:
  *   [5] +0x61211f Thumb  ux_end_scene()
  *   [6] +0x812345 Thumb  GraphicsContext3DOGL::fillRect(canvas, const CColor *, const Rect16 *)
  *   [7] +0x5e1321 Thumb  GraphicsEngine full-redraw request (no symbol; called by updateResource)
- *   [8] +0x614ca9 Thumb  "full redraws pending" reader (no symbol; fingerprint only, never called) */
+ *   [8] +0x614ca9 Thumb  "full redraws pending" reader (no symbol; fingerprint only, never called)
+ *   [9] +0x863aab Thumb  ParamList::ParamList(unsigned)          (Exposure Info model reader)
+ *  [10] +0x862e4d Thumb  ParamList::~ParamList()
+ *  [11] +0x863895 Thumb  ParamList::get(unsigned long id, unsigned long type) const */
 .balign 4
 .global hud_obj_api
 .hidden hud_obj_api
@@ -50,6 +54,9 @@ hud_obj_api:
     .word 0x06ad2345
     .word 0x068a1321
     .word 0x068d4ca9
+    .word 0x06b23aab
+    .word 0x06b22e4d
+    .word 0x06b23895
 
 .balign 4
 .global hud_trampoline_end

@@ -152,3 +152,33 @@ Owner-run, logs local (`experimental/expo_info/camera_logs/20261223_191322/`). O
   getModelInfo(name, group, &list, 0)` (PLT `0x15dff0`), a find-by-ID (`+0x161815`) and a value read (`+0x16180d`,
   `node[0x10]`), then the destructor (PLT `0x15cb30`). A mod-side reader making these calls could read `0x138` and
   search the groups for the IDs that follow Picture Profile and Record Setting.
+
+## Test c: model reader, WB label, settings scan (2026-12-23, not camera-tested)
+
+Pack `experimental/expo_info/` (MLV2.TAR `0da51d76…`, CinemaHUD `5875fae7…`, 21664 B). Offline findings it relies on
+(libObj ref base 0x062c0000, viewUnified2 ref base 0x1436c000, FW 4.04):
+
+- **The settings query.** `CmnViewModelIfWrapper::getModelInfo(model, group, ParamList *, request)` at
+  viewUnified2 +0x2db39b calls `CmnMRUtil::getInstance` and fills the list. It returns 0/1, and every Sony call site
+  passes request = NULL. Model names: the string literals `"@M00B"` (camera settings: shutter, EV, aperture, ISO, WB),
+  `"@M007"` (power state), `"model/POWER"`, `"model/CAMERA"`, plus two runtime names from
+  `CmnModelAndTreeId::getInstance()` (+0x3de0d1): `getCurrentMovieModelId` (+0x3de2c9) and
+  `getCurrentStillRecModelId` (+0x3de329).
+- **libObj `ParamList`.** The ctor (+0x863aab) makes 5 words; word 0 → {begin, end, cap} of element pointers.
+  `get(id, type)` (+0x863895) scans from the end, or uses lower_bound when the sorted byte (word 4 → byte) is set.
+  Element: vtable, type +4, id +8, 0, value +0x10. Type 1 = int, 5 = byte, 6 = word. The dtor is +0x862e4d.
+- **White balance.** `WrapperWhiteBalance::getWhiteBalance` reads `"@M00B"` group 0x13: id 0x138 = mode, id 0x141 =
+  temperature / 100 K. It maps raw codes 1, 2, 4, 3, 9, 8, 5, 6, 7, 0x0a, 0x12 to its values 1–11, 0x0e to C.Temp.
+  and 0x0b–0x0d to Custom 1–3. The labels assume its value order is the menu order; test c checks that.
+- **Scan list.** 217 (model, group) pairs that viewUnified2 itself reads with request = NULL
+  (`src/cinema_hud/expo_scan_slots.h`).
+- **What test b's probes really read.** `WrapperImageSize` reads the still model's group 0x16, ids 0x151–0x158.
+  So test b's "frame rate / record setting" probes were image size.
+
+Safety design:
+- All 18 parts are fingerprinted (`hud_exp_fp 0007fffe`).
+- Every list is constructed and destructed by the mod.
+- Elements are walked only after the camera confirms Sony's own `get()` returns an element of the walked array.
+- No scan while recording.
+- At most 12 writes per group per ON. Groups that change on 3 passes in a row are muted.
+- The files are 16 × ~15 kB in `/tmp_bt/mods/`.
