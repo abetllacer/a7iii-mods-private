@@ -668,3 +668,27 @@ Test h8 (`CinemaHUD.mod` `769673935fb29c9c…`, 40300 B, 3 hooks; pack MLV2.TAR 
   there. PAS_LabelCustom (489, 120) 90 x 36 is hidden too.
 - Census items still flagged visible but blank on screen: PAS_Icon (491, 86) 12 x 24 and (444, 36) 75 x 40.
 - Left: the brief DISP flash (Sony draws its new layout before our setMode hook hides it), Frame Blink check.
+
+## Test h9: hide before Sony draws (2026-12-24)
+
+- **Why the DISP flash (h8 log):** each DISP press rebuilds the screen. `hud_si_t` drops to 0–3 (the destructor hook
+  forgets the old items) and climbs back to ~0x25 mostly through the setMode hook; the walk adds only 2 per screen
+  (`hud_st_a` +2: the two 0:00 labels). So the hook saw the new items in time, but `hud_step` runs from postRender,
+  i.e. after the render that drew them (and at most every 50 ms). The labels waited 2 walks + 250 ms on each screen.
+- **Render order (libObj +0x5e8490):** hook → +0x60de5c → +0x6121b8 (a GraphicsSystem virtual, no widget work) →
+  [this+0x232] / pending count → dirty test (+0x805820(this+0x74) → +0x8297c6) → draw (+0x60e050, postRender) →
+  present. Sony's widget changes come from its event handling before render, so at the hook the new screen is built.
+- **si_pre (render entry):** runs only when `si->fresh` (set by the setMode hook when it records a new item, and by the
+  destructor hook when it forgets a tracked one; cleared by si_pre and by hud_step, which handles the same items).
+  Then, if `si_wanted` (Sony Info Hide, Exposure Info On, 4.04 getters, movie rec view, no playback): `si_walk(quiet)`
+  (no census, no log line, labels only through `st_lbl_fast`) and `si_apply` (Sony's own setMode(3), then the
+  pending count). No new hook or Sony address (118 relocations, 28 libObj).
+- **st_lbl_fast:** a label of kind kd at exactly `lbl_pos` / `lbl_sw` / `lbl_sh` (remembered when the full rule hid one)
+  and still the only candidate with `busy` 0 is tracked at once. Also used by hud_step's walk.
+- **Re-hide:** an item we hid that is visible again with mode still 3 gets setMode(asked) then setMode(3) (Sony's
+  setMode returns at once on 3 -> 3), once per item; `hud_si_rh`.
+- Census: 12 items (was 13) so the new label fields fit ST_BYTES. `hud_rh_p` = passes << 16 | items hidden per 10 s.
+- Emulator: 80 tests. New test_84 (a rebuilt screen hidden at the render entry with hud_step not run, one quiet walk,
+  nothing when nothing is new, Show, no count reader) and test_85 (the 0:00 at its place at once; another place by
+  the full rule, which then remembers it; never with a menu on the plane). test_71 / test_81 updated.
+- Build: `CinemaHUD.mod` `8ebde067d02e5892…` (41236 B, 3 hooks); pack MLV2.TAR `feb16a0f358111e3…`. Not camera-tested.

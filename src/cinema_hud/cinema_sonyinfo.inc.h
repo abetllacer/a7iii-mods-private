@@ -1,4 +1,4 @@
-/* Sony Info: Hide (test h6, 2026-12-24, EXPERIMENTAL, not camera-tested).
+/* Sony Info: Hide (test h9, 2026-12-24, EXPERIMENTAL; h8 camera-tested).
  *
  * With MODS -> Cinema HUD -> Sony Info = Hide and Exposure Info = On, Sony's own exposure / status items in the movie
  * live view are hidden, so only our Exposure Info readout shows. Sony's UI does the hiding itself, the way it hides an
@@ -71,6 +71,16 @@
  * or the element's visible bit back on while the mode is still 3 (low half: something showed it without setMode; the
  * first SI_RV_LOG of these are logged as hud_si_rv = class << 24 | mode << 16 | visible bit).
  *
+ * Camera test h8 (12-24): Sony's own items all off the LCD, our timer counting; but after DISP Sony's new screen
+ * still showed for a moment: the setMode hook records the new screen's items, yet hud_step hides them only after the
+ * render that drew them (postRender). h9: a hook that records a new item, or sees a tracked one destroyed, sets
+ * si->fresh; the next render entry (hud_render_hook, before Sony reads its dirty area) runs si_pre: a quiet walk (no
+ * census, no log) and si_apply, then Sony's "full redraws pending" count, so Sony never draws them. The 0:00 label
+ * of the same kind at the very place and size of the last one the full rule hid is tracked at once (st_lbl_fast; no
+ * Sony menu on the plane, still the only candidate). An item we hid that is back on screen in mode 3 gets Sony's own
+ * setMode(the mode Sony asked) then setMode(3), once per item (hud_si_rh). Logged: hud_rh_p = passes << 16 | items
+ * hidden (10 s window), hud_si_lf = labels hidden at once (PAS_LabelCustom << 16 | PAS_LabelFixedFont).
+ *
  * No system call inside either hook. Log (hud_step, after the render): each hide with the mode and the element's
  * visible bit before / after (hud_si), Sony's widget ID and up to SI_ANC parent IDs (hud_si_w / hud_si_a, through
  * Sony's Widget::getParent, si_ok bit 1), totals hud_si_n (hidden << 16 | shown again), hud_si_t (items tracked
@@ -109,7 +119,7 @@
 #define ST_ROOT_MAX 4u
 #define ST_DUMPS    6u                            /* census dumps logged per ON */
 #define ST_DUMP_GAP 500u                          /* ms between two census dumps */
-#define ST_SV       13u                           /* items still on screen logged with a census (h7 saw at most 12) */
+#define ST_SV       12u                           /* items still on screen logged with a census (h7 saw at most 12) */
 #define ST_DUMP_N   24u                           /* census lines per hud_step */
 #define ST_SLOW_MS  4u                            /* a walk this long (ms) or longer ... */
 #define ST_BACK_MS  200u                          /* ... makes the next one wait this long */
@@ -201,6 +211,8 @@ struct si_state {
     uint32_t rv[SI_RV_LOG];       /* class << 24 | mode << 16 | visible bit */
     uint32_t seen[3], hid[3];     /* classes tracked / hidden this ON (bit = class index) */
     uint32_t log_seen[3], log_hid[3];
+    uint32_t fresh;               /* h9: set by the hooks (an item recorded, a tracked one destroyed): si_pre at render */
+    uint32_t rehide, log_rehide;  /* h9: items we hid that came back on screen in mode 3, hidden again */
     struct si_ev ev[SI_EV_MAX];
     struct si_trk trk[SI_TRK_MAX];
 };
@@ -226,6 +238,9 @@ struct si_tree {
     uint32_t lbl_w[SI_NL], lbl_ms[SI_NL];   /* per label kind: the candidate's widget (0 = none), when first seen */
     uint32_t lbl_walks[SI_NL];    /* walks it has been seen in, in a row */
     uint32_t lbl_n[SI_NL], lbl_multi[SI_NL];   /* labels tracked this ON; candidates in one walk if > 1 (logged once) */
+    uint32_t lbl_pos[SI_NL];      /* h9: place (st_pos) and size words of the last label the full rule hid (0 = none) */
+    uint32_t lbl_sw[SI_NL], lbl_sh[SI_NL];
+    uint32_t lbl_fast[SI_NL], log_fast;   /* h9: labels hidden at once at that place / the value last logged */
     uint32_t vlo, vhi;            /* lowest / highest of the SI_N class vtables (cheap first test) */
     uint32_t cvt[ST_CH];          /* class hash: SI_N vtables (0 = free slot) ... */
     uint8_t  cix[ST_CH];          /* ... and their class index */
@@ -341,6 +356,7 @@ __attribute__((used)) uint32_t hud_setmode(uint32_t w, uint32_t mode)
     free_t->st = SI_SHOWN;
     si->trk_n++;
     si->seen[ci >> 5] |= 1u << (ci & 31u);
+    si->fresh = 1u;                                              /* h9: hidden before Sony's next draw (si_pre) */
     return mode;                                                 /* the build is left as Sony made it */
 }
 
@@ -351,7 +367,7 @@ __attribute__((used)) void hud_wdtor(uint32_t w)
     volatile struct si_state *si = SI;
     if (!si->trk_n) return;
     for (uint32_t i = 0; i < SI_TRK_MAX; i++)
-        if (si->trk[i].st && si->trk[i].w == w) { si_drop(si, &si->trk[i]); return; }
+        if (si->trk[i].st && si->trk[i].w == w) { si_drop(si, &si->trk[i]); si->fresh = 1u; return; }
 }
 
 static int si_wanted(volatile struct hud_state *s)
@@ -500,6 +516,12 @@ static void st_label(volatile struct hud_state *s, volatile struct si_state *si,
     st->lbl_w[kd] = 0u;
     if (!st_track(si, st, lw, SI_LBL + kd)) return;
     st->lbl_n[kd]++;
+    uint32_t pos = st_pos(lw);
+    if (pos) {                                                   /* h9: the same label on the next screen: at once */
+        st->lbl_pos[kd] = pos;
+        st->lbl_sw[kd] = *(const volatile uint32_t *)(uintptr_t)(lw + 0x88u);
+        st->lbl_sh[kd] = *(const volatile uint32_t *)(uintptr_t)(lw + 0x8cu);
+    }
     cs_log(HUD_LOG, kd ? "hud_si_m" : "hud_si_l",
            (k << 16) | (*(const volatile uint32_t *)(uintptr_t)(lw + 0x24u) & 0xffffu));
     cs_log(HUD_LOG, kd ? "hud_si_mx" : "hud_si_lx", st_pos(lw));
@@ -515,7 +537,22 @@ static void st_label(volatile struct hud_state *s, volatile struct si_state *si,
                st_vtname(*(const volatile uint32_t *)(uintptr_t)c, vu));
 }
 
-static void si_walk(volatile struct hud_state *s, uint32_t now)
+/* h9: on a new screen (DISP), a label of kind kd at the very place and size of the last one the full rule hid
+ * (st_label: 2 walks, 250 ms, no Sony menu) is that 0:00 again: tracked at once, so si_apply hides it before Sony
+ * draws it. Still only the only candidate, with no Sony menu on the plane. 1 = tracked now. No log (render entry). */
+static int st_lbl_fast(volatile struct hud_state *s, volatile struct si_state *si, volatile struct si_tree *st,
+                       uint32_t kd, uint32_t lw, uint32_t ln)
+{
+    if (s->busy || ln != 1u || !st->lbl_pos[kd] || st_pos(lw) != st->lbl_pos[kd]) return 0;
+    if (*(const volatile uint32_t *)(uintptr_t)(lw + 0x88u) != st->lbl_sw[kd] ||
+        *(const volatile uint32_t *)(uintptr_t)(lw + 0x8cu) != st->lbl_sh[kd]) return 0;
+    if (!st_track(si, st, lw, SI_LBL + kd)) return 0;
+    st->lbl_fast[kd]++;
+    return 1;
+}
+
+/* quiet (h9, si_pre at render entry): no census, no log line, labels only by st_lbl_fast. */
+static void si_walk(volatile struct hud_state *s, uint32_t now, int quiet)
 {
     volatile struct si_state *si = SI;
     volatile struct si_tree *st = ST;
@@ -523,7 +560,7 @@ static void si_walk(volatile struct hud_state *s, uint32_t now)
     if (st->last_ms && st->last_dt >= ST_SLOW_MS && now - st->last_ms < ST_BACK_MS) return;   /* a slow walk: wait */
     if (!si_wanted(s)) return;
     st->last_ms = now ? now : 1u;
-    int census = !st->dump_i && !st->sv_i;                       /* a census still being logged: don't count */
+    int census = !quiet && !st->dump_i && !st->sv_i;             /* a census still being logged: don't count */
     uint32_t (*gp)(uint32_t) = (uint32_t (*)(uint32_t))hud_si_api[2];
     uint32_t (*ps)(uint32_t) = (uint32_t (*)(uint32_t))hud_si_api[4];
     uint32_t (*ns)(uint32_t) = (uint32_t (*)(uint32_t))hud_si_api[5];
@@ -600,8 +637,10 @@ static void si_walk(volatile struct hud_state *s, uint32_t now)
     st->nodes = nodes;
     st->nroot = nroot;
     st->pruned = pruned;
-    st_label(s, si, st, 0u, lw[0], ln[0], now);
-    st_label(s, si, st, 1u, lw[1], ln[1], now);
+    for (uint32_t kd = 0; kd < SI_NL; kd++) {
+        if (lw[kd] && st_lbl_fast(s, si, st, kd, lw[kd], ln[kd])) st->lbl_w[kd] = 0u;
+        else if (!quiet) st_label(s, si, st, kd, lw[kd], ln[kd], now);
+    }
     if (!census || st->added != added0) return;                  /* not counted, or the screen is still changing */
     if (st->dump_ms && now - st->dump_ms < ST_DUMP_GAP) return;
     uint32_t sig = nodes * 0x9e3779b1u ^ st->nvt;
@@ -680,6 +719,12 @@ static void si_apply(volatile struct hud_state *s, int force_show)
                 t->rv = 1u;
                 si->revis++;
                 if (si->rv_n < SI_RV_LOG) si->rv[si->rv_n++] = ((uint32_t)t->cls << 24) | (m << 16) | 1u;
+                if (want && t->asked != 3u) {                    /* h9: Sony's mode, then 3 again (setMode skips 3 -> 3) */
+                    hud_setmode_orig(t->w, t->asked);
+                    hud_setmode_orig(t->w, 3u);
+                    si->rehide++;
+                    changed = 1u;
+                }
             }
         }
         if (want && t->st == SI_SHOWN && t->asked != 3u && hid < SI_STEP_MAX) {
@@ -704,6 +749,21 @@ static void si_apply(volatile struct hud_state *s, int force_show)
         volatile uint8_t *pend = (volatile uint8_t *)(uintptr_t)s->pend;
         if (*pend == 0u) *pend = 1u;
     }
+}
+
+/* h9: render entry (hud_render_hook, Sony's UI thread, before Sony reads its dirty area): when a hook saw a new item
+ * (a new screen: DISP, a mode change) and Hide applies, walk quietly and hide now, so Sony never draws the new screen's
+ * items (camera h8: they showed for a moment, until hud_step after that draw). Returns the items hidden. No log. */
+static uint32_t si_pre(volatile struct hud_state *s)
+{
+    volatile struct si_state *si = SI;
+    if (!si->fresh) return 0u;
+    si->fresh = 0u;
+    if (!(s->si_ok & 1u) || !si->trk_n || !si_wanted(s)) return 0u;
+    uint32_t h0 = si->hides;
+    si_walk(s, cs_now_ms(), 1);
+    si_apply(s, 0);
+    return si->hides - h0;
 }
 
 /* Log what happened (hud_step, after si_apply). */
@@ -745,6 +805,16 @@ static void si_flush(uint32_t now)
             si->log_ms = now ? now : 1u;
             cs_log(HUD_LOG, k2 == 0u ? "hud_si_ch" : k2 == 1u ? "hud_si_ch2" : "hud_si_ch3", si->hid[k2]);
         }
+    }
+    if (si->rehide != si->log_rehide) {
+        si->log_rehide = si->rehide;
+        si->log_ms = now ? now : 1u;
+        cs_log(HUD_LOG, "hud_si_rh", si->rehide);
+    }
+    {   /* h9: labels hidden at once at the 0:00's place, PAS_LabelCustom << 16 | PAS_LabelFixedFont */
+        volatile struct si_tree *st = ST;
+        uint32_t f = (st->lbl_fast[1] << 16) | (st->lbl_fast[0] & 0xffffu);
+        if (f != st->log_fast) { st->log_fast = f; cs_log(HUD_LOG, "hud_si_lf", f); }
     }
     if (si->remode + si->revis != si->log_re) {
         si->log_re = si->remode + si->revis;

@@ -361,13 +361,13 @@ if "--hudpend" in sys.argv[1:]:
 if "--expo" in sys.argv[1:]:
     # Owner 2026-12-23: design D ("micro line") picked for our own shutter / ISO / aperture readout. Private.
     OUT = ROOT / "experimental" / "expo_info"
-    VERSION = "expo-info-h8-on-v5"
+    VERSION = "expo-info-h9-on-v5"
     STALE_CHECK = True        # --run stops if the camera still runs an earlier pack (no battery pull)
     BASE = ROOT / "experimental" / "final_update_v5"
     BASE_TAR_SHA = "03abe2cbae3dd8e9b42f07ebbee8a16cd2c7261ccb65d3e59472d71e2d5a956b"
     NAME = "CinemaHUD.mod"
     NEW = ROOT / "src" / "cinema_hud" / "build" / NAME
-    NEW_SHA = "769673935fb29c9c060ea37915a8f3131253cca358bb79e3dc84f7558331cb31"     # Exposure Info H g + Sony Info h8 + render hook
+    NEW_SHA = "8ebde067d02e5892533f8851b5e759df5d9d98a7f000336df315dafaf9b741f9"     # Exposure Info H g + Sony Info h9 (hide before draw)
     SCAN_LOGS = True
     SHIPPED_SHA = "2eda7b20a772aee3442808fbbedeac6db0a537d4ce0b4c4273b584f443245769"  # Cinema HUD in v4/v5
     KEEP = KEEP + ["opengate_hdfront", "opengate_hd60", "opengate_hd", "final_update_v3", "opengate_hd120",
@@ -507,6 +507,15 @@ if "--expo" in sys.argv[1:]:
             " rules, own log lines hud_si_m / _mx / _ms / _mt / _mp / _mq / _m2. Each hidden label and each item still"
             " on screen is logged with its place (x << 16 | y) and size words (hud_si_lx / _ls / _lt, hud_svx / _svs /"
             " _svt); 13 such items per census.",
+            "Test h9 (camera test h8, 12-24: Sony's own items all gone, our timer counting each second; but DISP"
+            " still showed Sony's screen for a moment): the setMode hook records the new screen's items, but hud_step"
+            " hid them only after the render that drew them. Now a hook that records a new item (or sees a tracked one"
+            " destroyed) flags it, and the next render entry (the h8 hook, before Sony reads its dirty area) walks"
+            " quietly and hides them with Sony's own setMode(3), then sets the 'full redraws pending' count, so Sony"
+            " never draws them. The 0:00 label at the very place and size of the last one hidden by the 2-walk / 250 ms"
+            " rule is hidden at once (no Sony menu on the plane). An item we hid that comes back on screen in mode 3 gets"
+            " Sony's setMode(its mode) then setMode(3), once per item. No new hook or address; no log inside the hook"
+            " (hud_rh_p = passes << 16 | items hidden per 10 s window, hud_si_lf, hud_si_rh).",
             "Launcher: --run first reads the camera's receipt once, before uploading anything; if it is there, a pack"
             " is still running since the last battery pull (the 02:26 h8 run and the 22:52 h2 run never took), so it"
             " uploads nothing and says to do the Full Cold Reset (exit code 3). tools/cinema/launcher_stale_check.py.",

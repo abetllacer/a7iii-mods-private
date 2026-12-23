@@ -135,6 +135,7 @@ struct rh_state {
     uint32_t live;                     /* 1 = Hide applies right now (hud_step): the heartbeat may run */
     uint32_t total;                    /* render hook calls this ON */
     uint32_t full_now;                 /* 1 = this render repaints the whole screen (Sony's count was not 0 after the hook) */
+    uint32_t pre, pre_hid;             /* h9: hide passes before Sony draws / items they hid, this log window */
 };
 _Static_assert(sizeof(struct rh_state) <= RH_BYTES, "render hook state must fit its BSS part");
 #define RH ((volatile struct rh_state *)(__smod_bss + RH_OFF))

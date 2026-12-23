@@ -505,6 +505,11 @@ __attribute__((used)) void hud_render_hook(void)
     volatile uint8_t *pend = (volatile uint8_t *)(uintptr_t)s->pend;
     rh->calls++;
     rh->total++;
+    if (SI->fresh) {                                            /* h9: a new screen: hidden before Sony draws it */
+        uint32_t h = si_pre(s);
+        rh->pre++;
+        rh->pre_hid += h;
+    }
     uint32_t tmr = tm->t0 && rh->tvis;
     if (rh->want || tmr || rh->live) {                          /* else nothing changes by itself: no clock read */
         uint32_t now = cs_now_ms(), why = rh->want ? 1u : 0u;
@@ -585,6 +590,11 @@ static void pr_log(volatile struct hud_state *s, uint32_t now)
         uint32_t rc = rh->calls > 0xffffu ? 0xffffu : rh->calls, rf = rh->forced > 0xffu ? 0xffu : rh->forced;
         cs_log(HUD_LOG, "hud_rh", (rc << 16) | (rf << 8) | (rh->why & 0xffu));
         rh->calls = rh->forced = rh->why = 0u;
+        if (rh->pre) {   /* h9: hide passes before Sony draws << 16 | items they hid */
+            uint32_t pp = rh->pre > 0xffffu ? 0xffffu : rh->pre, ph = rh->pre_hid > 0xffffu ? 0xffffu : rh->pre_hid;
+            cs_log(HUD_LOG, "hud_rh_p", (pp << 16) | ph);
+            rh->pre = rh->pre_hid = 0u;
+        }
     }
     if (s->ex_draws) {   /* Exposure Info cost: rectangles per strip, slowest strip (ms), strips drawn */
         uint32_t dn = s->ex_draws > 0xffu ? 0xffu : s->ex_draws;
@@ -629,7 +639,8 @@ __attribute__((used)) void hud_step(uint32_t now)
         }
     }
     pr_log(s, now);
-    si_walk(s, now);                    /* h4: find Sony's items that never pass through setMode */
+    SI->fresh = 0u;                     /* h9: what the hooks recorded is handled right here */
+    si_walk(s, now, 0);                 /* h4: find Sony's items that never pass through setMode */
     si_apply(s, 0);
     si_flush(now);
     if (!fb) { RH->live = 0u; return; }

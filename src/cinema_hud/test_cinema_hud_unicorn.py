@@ -2821,12 +2821,18 @@ class TestSonyInfo(unittest.TestCase):
         c._wr32(b + 0x38, 2)                            # element shown again, mode still 3
         self.step(c)
         self.assertEqual((c.wmode(a), c.wvis(a)), (3, 0), "hidden again with Sony's setMode")
-        self.assertEqual((c.wmode(b), c.wvis(b)), (3, 1), "only logged: setMode(3) on a mode-3 item does nothing")
+        self.assertEqual((c.wmode(b), c.wvis(b)), (3, 0),
+                         "h9: setMode(3) on a mode-3 item does nothing, so Sony's mode first, then 3")
+        self.assertEqual([m for w, m, _, _ in c.setmode_seen[-2:]], [2, 3], "Sony's own setMode, the mode it asked")
+        c._wr32(b + 0x38, 2)                            # shown again a second time: left alone (once per item)
+        n = len(c.setmode_seen)
         self.step(c, 40)
+        self.assertEqual((len(c.setmode_seen), c.wvis(b)), (n, 1))
         si = self.si_lines(c)
         self.assertIn(f"hud_si_rv {(self.IRIS << 24) | (3 << 16) | 1:08x}", si)
         self.assertEqual(sum(x.startswith("hud_si_rv") for x in si), 1, "once per item")
         self.assertIn("hud_si_r 00010001", si)
+        self.assertIn("hud_si_rh 00000001", si)
 
     def test_72_h3_status_classes_hidden_and_shown(self):
         """test h3: WB, record format, card remaining, creative style / PP, DRO, focus, STBY label, EcoMode."""
@@ -3192,9 +3198,12 @@ class TestSonyInfo(unittest.TestCase):
         self.assertEqual(c.wmode(lab), 3)
         c.destroy(lab)
         (lab2,), _ = scene(c, base=0x8000)
+        self.step(c, 1)
+        self.assertEqual(c.wmode(lab2), 3, "h9: at the hidden one's place and size: at the first walk")
+        c.now_ms += 2000                                           # Sony Info lines: at most every 2 s
         self.step(c, 6)
-        self.assertEqual(c.wmode(lab2), 3)
-        self.assertEqual(sum(1 for x in c.log if x.startswith("hud_si_l ")), 2)
+        self.assertEqual(sum(1 for x in c.log if x.startswith("hud_si_l ")), 1, "the full rule ran once")
+        self.assertIn("hud_si_lf 00000001", c.log)
         self.assertEqual(sum(1 for x in c.log if x.startswith("hud_si_lp")), 1, "parent's children: first one only")
 
     def test_83_second_0_00_label_kind(self):
@@ -3267,6 +3276,127 @@ class TestSonyInfo(unittest.TestCase):
         (lab,), _ = scene(c)
         c.set_osd_opaque(True)
         self.step(c, 10)
+        self.assertEqual(c.wmode(lab), 1)
+
+    ST_OFF = 16 + 256 + 1120 + 2304                            # struct si_tree in the BSS (cinema_sonyinfo.inc.h)
+
+    def walks(self, c):
+        return struct.unpack("<I", c.uc.mem_read(c.bss + self.ST_OFF, 4))[0]
+
+    def test_84_new_screen_hidden_before_sony_draws(self):
+        """h9: camera h8: after DISP Sony's new screen showed for a moment: its items were hidden by hud_step, after the
+        render that drew them. Now the render entry hides what the hooks just recorded, before Sony reads its dirty
+        area, and asks a whole-screen repaint. Only when a hook saw something new; never with Show or without the
+        count."""
+        c = self.on()
+        old = self.built(c, cis=[self.SHUTTER, self.IRIS])
+        self.step(c, 2)
+        self.assertEqual([c.wmode(w) for w in old], [3, 3])
+        c.now_ms += 1000
+        c.render(dirty=True)                                    # postRender: hud_step at this time
+        w0, sm0 = self.walks(c), len(c.setmode_seen)
+        for t in (5, 10, 15):                                   # nothing new: no walk, no setMode, no repaint
+            c.now_ms += 5
+            self.assertFalse(c.render())
+        self.assertEqual((self.walks(c), len(c.setmode_seen)), (w0, sm0))
+        # DISP: Sony destroys the old screen and builds the new one (setMode 2 on each new item)
+        for w in old:
+            c.destroy(w)
+        new = self.built(c, cis=[self.SHUTTER, self.IRIS, self.ISO], wid=0x2000)
+        evf = c.widget(0x8b7310, 0x2100)                        # their top (ManageShootingInfo)
+        c.tree(evf, new)
+        c.tree(0, [evf])
+        self.assertEqual([c.wmode(w) for w in new], [2, 2, 2], "the build is left as Sony makes it")
+        c.now_ms += 10                                          # our hud_step ran 25 ms ago: not in this postRender
+        n = c.full_repaints
+        self.assertTrue(c.render(), "the hook set Sony's count: the whole screen is drawn this render")
+        self.assertEqual(([c.wmode(w) for w in new], [c.wvis(w) for w in new]), ([3, 3, 3], [0, 0, 0]),
+                         "hidden at the render entry, before Sony drew them")
+        self.assertEqual(c.full_repaints, n + 1)
+        self.assertEqual(self.walks(c), w0 + 1, "one quiet walk")
+        c.now_ms += 5
+        self.assertFalse(c.render(), "done: nothing more asked")
+        self.step(c)
+        self.assertIn("hud_si", " ".join(c.log))
+        c.now_ms += 11000                                       # the 10 s log window: passes << 16 | items hidden
+        c.render(dirty=True)
+        self.assertIn(f"hud_rh_p {(1 << 16) | 3:08x}", c.log)
+        # Show: recorded, not hidden
+        c = self.on(cfg=(0, 0, 0, 0, 1, 0))
+        ws = self.built(c, cis=[self.SHUTTER, self.ISO])
+        c.now_ms += 10
+        c.render()
+        self.assertEqual([c.wmode(w) for w in ws], [2, 2])
+        # without Sony's count (its reader not matched): the render hook does nothing, hud_step hides as before
+        c = self.on(pend_fp=False)
+        ws = self.built(c, cis=[self.SHUTTER, self.ISO])
+        c.now_ms += 10
+        self.assertFalse(c.render(), "no count set, nothing of Sony's dirty: no draw")
+        self.assertEqual([c.wmode(w) for w in ws], [2, 2])
+        self.step(c)
+        self.assertEqual([c.wmode(w) for w in ws], [3, 3])
+
+    def test_85_0_00_hidden_at_once_at_its_place(self):
+        """h9: on a new screen the 0:00 label (same kind, same place and size as the one the full rule hid) is tracked
+        by the render entry's quiet walk and hidden before Sony draws it. Another place: the full rule (2 walks,
+        250 ms), which then remembers the new place. A Sony menu on the plane: never at once."""
+        def scene(c, base, x=30.0, y=-2.5):
+            evf = self.w(c, self.SHUTTER, wid=base + 0x100)
+            wn = c.widget(0, base)
+            c._wr32(wn, LIVE_OBJ + 0x121d200)
+            lm = c.widget(0, base + 0x10)
+            c._wr32(lm, LIVE_OBJ + 0x1248268)
+            ico = c.widget(0x8cded0, base + 0x20)
+            lab = c.widget(0x8d0eb0, base + 0x30)
+            c.place(lab, x, y, 48.0, 18.0)
+            c.tree(lm, [ico, lab])
+            c.tree(wn, [lm])
+            c.tree(0, [evf, wn])
+            c.set_mode(evf, 2)
+            return evf, lab
+
+        c = self.on()
+        evf, lab = scene(c, 0x7000)
+        self.step(c, 6)
+        self.assertEqual(c.wmode(lab), 3, "the first one: by the full rule")
+        c.now_ms += 1000
+        c.render(dirty=True)
+        for i, base in enumerate((0x8000, 0x9000)):            # DISP twice: hidden at the render entry each time
+            c.destroy(evf)
+            c.destroy(lab)
+            evf, lab = scene(c, base)
+            c.now_ms += 10
+            self.assertTrue(c.render())
+            self.assertEqual((c.wmode(evf), c.wmode(lab), c.wvis(lab)), (3, 3, 0), f"screen {i + 2}")
+            c.now_ms += 1000
+            c.render(dirty=True)
+        c.now_ms += 2000
+        self.step(c)
+        self.assertIn("hud_si_lf 00000002", c.log)
+        self.assertEqual(sum(1 for x in c.log if x.startswith("hud_si_l ")), 1)
+        c.destroy(evf)                                          # another place: not at once
+        c.destroy(lab)
+        evf, lab = scene(c, 0xa000, x=400.0, y=60.0)
+        c.now_ms += 10
+        c.render()
+        self.assertEqual((c.wmode(evf), c.wmode(lab)), (3, 1), "the item hidden, the label not yet")
+        self.step(c, 6)
+        self.assertEqual(c.wmode(lab), 3, "then by the full rule")
+        self.assertEqual(sum(1 for x in c.log if x.startswith("hud_si_l ")), 2)
+        c.destroy(evf)                                          # ... which remembers the new place
+        c.destroy(lab)
+        evf, lab = scene(c, 0xb000, x=400.0, y=60.0)
+        c.now_ms += 1000
+        c.render(dirty=True)
+        self.assertEqual(c.wmode(lab), 3)
+        c.set_osd_opaque(True)                                  # a Sony menu on the plane: never at once
+        self.step(c, 2)
+        c.destroy(evf)
+        c.destroy(lab)
+        evf, lab = scene(c, 0xc000, x=400.0, y=60.0)
+        c.now_ms += 10
+        c.render(dirty=True)
+        self.step(c, 3)
         self.assertEqual(c.wmode(lab), 1)
 
 
