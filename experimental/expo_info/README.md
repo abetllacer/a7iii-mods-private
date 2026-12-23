@@ -1,37 +1,41 @@
-# Exposure Info test pack (2026-12-23): test h4 (Sony Info: Hide finds the LCD's items). Private
+# Exposure Info test pack (2026-12-24): test h5 (Sony Info: Hide, 70 kinds, whole visible screen). Private
 
 This is final pack v5 (`experimental/final_update_v5`, owner-verified) with one mod replaced:
 
-- `CinemaHUD.mod` `2eda7b20…` → `a1c22053…` (test h4). It is the hud_pendfix build (`experimental/hud_pendfix`) plus
-  the **Exposure Info** option (layout H, tests a–g) and the **Sony Info** option (tests h, h2, h3, h4).
+- `CinemaHUD.mod` `2eda7b20…` → `1ec5d88b…` (test h5). It is the hud_pendfix build (`experimental/hud_pendfix`) plus
+  the **Exposure Info** option (layout H, tests a–g) and the **Sony Info** option (tests h–h5).
 - `run_a7m3_ram_test.py` has the hud_pendfix receipt fix (`--run` shows the camera's receipt), and `--fetch-logs` also
   fetches the scan files `cinema_sc0.log` … `cinema_sc15.log`.
 
-Pack hashes: MLV2.TAR `427fa1b0c6396ebb0a58bad516c2170621044f7bb12e0a0b72d481ac5a7604bd`, libJit: see `SHA256SUMS`.
+Pack hashes: MLV2.TAR `84962d4dc4b0956c1a8dea6701c9b551de96bd512767dc3ec9febfdb676d1c96`, libJit: see `SHA256SUMS`.
 See also `BUILD_INFO.txt`. Built by `tools/cinema/build_ogrowtest_pack.py --expo`. The other 11 mods are v5's bytes.
 This is a private build only and nothing in it is pushed.
 
-## What test h4 changes
+## What test h5 changes
 
 The menu is the same: **MENU → MODS → Cinema HUD → Sony Info: Show / Hide** (default **Show** = nothing changes).
 **Hide** works only while **Exposure Info is On**, in the **movie live view** only.
 
-What test h3 showed: the EVF went clean, but on the LCD only the audio meters went, and Sony's own shutter value
-still followed the dial. The log says why: Hide only knew the items Sony "set up" after the mod loaded (18–19 per
-screen). The LCD's shooting screen was set up before the mod loaded, so most of its items (shutter, WB, focus, PP,
-DRO, card, `XAVC S`) never reached Hide at all. Hide wasn't failing on them: it never knew they existed.
+What test h4 showed: the walk through Sony's list of screen items works and is quick (1–2 ms). Every item it found of
+the 48 kinds went off the LCD: Sony's shutter, F, ISO, EV, WB, STBY and the format text. Two things were left:
 
-What h4 does:
+- Kinds that weren't on the list: **Picture Profile (PP8)**, **Picture Effect (brush OFF)**, the **remote** icon, the
+  **card** icon, the **AF** icon and the **SteadyShot** icon at the top.
+- The walk stopped at 1,024 items: Sony's list also holds the screens that aren't showing. The **0:00** you saw is a
+  second copy of the timer the walk didn't reach.
 
-- **Finds the items that already exist.** Once a second while Hide applies, the HUD walks Sony's own list of screen
-  items, read only, using Sony's own "parent / next / first child" functions. It starts from the items it already
-  knows, goes up to the top, then visits every item below (at most 1024 items, 24 levels deep).
-- Every item it finds of the same 48 kinds is **hidden the same way h2/h3 hid them** (Sony's own hide), and comes back
-  with its own setting on **Show**, in photo mode, in Playback, or when Exposure Info is Off.
-- The walk only reads. It changes nothing in Sony's list, and each of Sony's functions is used only if its bytes are
-  exactly firmware 4.04's.
-- **A full list for the log:** the first few walks write down every kind of item found, how many, and how many were
-  on screen. If an icon still stays, this tells me which kind it is without guessing.
+What h5 does:
+
+- **22 more kinds hidden (70 in all):** Picture Profile, Picture Effect, remote, card icon, card remaining, AF icon,
+  SteadyShot icon, file format, smile shutter, Bluetooth / NFC / airplane mode, location, copyright, transfer
+  status, smartphone control, gamma display assist, the two S&Q items and the card-writing animations. All 22 use
+  the same Sony functions as the 48 that already hide correctly.
+- **The walk skips what Sony isn't drawing:** it doesn't go inside an item that is switched off (a screen that isn't
+  showing), so it covers the whole visible screen and should reach the 0:00 too. Limit raised to 2,048 items.
+- **Better log:** an item counts as on screen only if everything above it is drawn too, so the log lists exactly
+  what is still visible.
+- **Still kept on purpose:** the overheating and card warnings, SteadyShot errors, focus frames and face boxes, the
+  MF / zoom bars, histogram, grid lines and markers.
 
 Things to know:
 
@@ -40,7 +44,7 @@ Things to know:
 - If an icon is still there after this, tell me which one (a photo is best).
 - If anything hangs, restarts or goes black: pull the battery. Everything goes back to stock (RAM only).
 
-## Camera steps (test h4)
+## Camera steps (test h5)
 
 Use the **buttons named here** (DISP = top of the control wheel, MENU, Playback, MOVIE). If you use one of your own
 custom keys instead, that's fine, just tell me which.
@@ -55,15 +59,15 @@ custom keys instead, that's fine, just tell me which.
    ```bash
    sudo ../../../mods_menu_custom/.venv/bin/python run_a7m3_ram_test.py --run --pmca-dir ~/Movies/Sony-A7III-10bit-Research/mods_menu_custom
    ```
-   The first lines should say `MLV2.TAR: 430080 B sha256=427fa1b0…`. At the end it prints `--- Camera receipt ---`
+   The first lines should say `MLV2.TAR: 430080 B sha256=84962d4d…`. At the end it prints `--- Camera receipt ---`
    with two lines; that's normal. If it says `CAMERA REFUSED`, stop and send me the output.
 4. Unplug USB. Mode dial to **Movie**. Press **MENU** once, then close it (the mods start after the first MENU).
 5. In live view: **MENU → Camera Settings2 (red camera tab 2) → File Format → XAVC S HD**, then **Record Setting →
    24p 50M**. Check that **Open Gate 3:2 is OFF** and **6K 24p/30p is OFF** (MENU → MODS). Close the menu.
 6. Press **DISP** until Sony shows **Display All Info.** (the busiest screen).
 7. **MENU → MODS → Cinema HUD → Exposure Info: On**, then **Sony Info: Hide**. Close the menu (MENU button).
-   - **Check:** wait 3 s without pressing anything. Which Sony icons are still on the **LCD** (shutter, F, ISO, WB,
-     AF-C, focus area, PP, DRO, card, `XAVC S`, STBY, battery, anything else)?
+   - **Check:** wait 3 s without pressing anything. Which Sony icons are still on the **LCD**? Look especially at
+     **PP8**, the brush **OFF**, the remote, card, AF and SteadyShot icons, and **0:00**.
    - **Check:** our strip is there (shutter, F, ISO, EV scale, WB, and the top bar `HD 24P`, PP, battery, %).
    - Photo of the LCD.
 8. Turn the **rear dial** (shutter) a few clicks.
@@ -101,19 +105,31 @@ logs (step 17): the full list in the log tells me why.
 ### What I'll look for
 
 - `cinema_hud.log`: the log starts fresh (`hud_qfp`, `hud_prfp`, `hud_si_fp` first); `hud_si_fp 00000007` (bit 2 =
-  the walk's Sony functions are 4.04's).
+  the walk's Sony functions are 4.04's); `hud_si_ob` = Sony's getParent address this boot (names libObj item kinds).
 - The walk: `hud_st_w` = walk number << 16 | items visited, `hud_st_r` = top lists, `hud_st_ms` = that walk's time
-  in ms; then one line per kind of item: `hud_st` = viewUnified2 vtable offset << 8 | items (max 15) << 4 | on
-  screen (max 15), or `hud_stx` (vtable elsewhere) + `hud_stn` (items << 16 | on screen); `hud_st_a` = items the
-  walk added to Hide, `hud_st_b` = walk cut short (1 = 1024 items, 2 = 24 levels, 4 = more than 96 kinds),
+  in ms, `hud_st_p` = switched-off items not entered; then one line per kind of item: `hud_st` = viewUnified2 vtable
+  offset << 8 | items (max 15) << 4 | on screen (max 15, counting only items whose parents are drawn too), or `hud_stx` (vtable elsewhere) + `hud_stn` (items << 16 | on screen); `hud_st_a` = items the
+  walk added to Hide, `hud_st_b` = walk cut short (1 = 2048 items, 2 = 32 levels, 4 = more than 160 kinds),
   `hud_st_mx` = longest walk.
-- As before: `hud_si_cs` / `hud_si_cs2` = kinds seen, `hud_si_ch` / `hud_si_ch2` = kinds hidden (bit = class
-  number, `cinema_hud_trampoline.S` `hud_si_vt`); `hud_allow` 3 / 1 / 0; `hud_si` hide events; `hud_si_n` =
+- As before: `hud_si_cs` / `cs2` / `cs3` = kinds seen, `hud_si_ch` / `ch2` / `ch3` = kinds hidden (bit = class
+  number, `cinema_hud_trampoline.S` `hud_si_vt` 0–47 and `hud_si_vt2` 48–69); `hud_allow` 3 / 1 / 0; `hud_si` hide events; `hud_si_n` =
   hidden << 16 | shown again; `hud_si_t` = items noted << 16 | table full; `hud_si_r` / `hud_si_rv` = items that
   came back by themselves.
 - `opengate_7m3.log`: the Open Gate switches.
 
 ## Earlier results
+
+### Camera test h4 (build `a1c22053…`, 2026-12-23 23:50, after a battery pull): most of the LCD hidden
+
+- Log `camera_logs/20261223_235053/cinema_hud.log` (617 lines, fresh). `hud_si_fp 00000007`: the walk ran, 1–2 ms
+  each (`hud_st_ms`, `hud_st_mx 2`), always 1024 items (`hud_st_b 5`: item limit and more than 96 kinds).
+- Every item of the 48 kinds it met went off screen (census after the hide: none of them visible). Added by the
+  walk: 27 items. Owner photo: Sony's shutter, F, ISO, EV, WB, STBY and the format text gone from the LCD.
+- Still on the LCD: PP8 (`ACT_PictureProfile`), brush OFF (`ACT_IconArtFilter`), remote (`ACT_IconRemoteControl`),
+  card icon (`ACT_IconMediaMovieDualRec`), `[face] AF ON` (likely `ACT_IconAfPoint`), SteadyShot icon (likely
+  `ACT_IconCautionSteady`), a 0:00 (a second timer the walk didn't reach). The owner stopped after step 7.
+- 572 of the 1024 items are one libObj class (address not nameable without this boot's libObj place → `hud_si_ob`).
+  → test h5.
 
 ### Camera test h3 (build `104e3907…`, 2026-12-23 23:26, after a battery pull): EVF clean, LCD not
 

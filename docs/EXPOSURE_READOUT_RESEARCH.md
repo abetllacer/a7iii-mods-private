@@ -537,3 +537,25 @@ the mode or the visible bit back afterwards.
   back) and hidden by si_apply. Census: an open-addressing table of 128 slots (vtable → items, visible), up to 96
   classes, logged the first 4 times it changes (`hud_st_w/r/ms`, `hud_st` or `hud_stx`/`hud_stn`, `hud_st_a/b/mx`).
   Emulator cost: about 150–260 Thumb instructions per item plus Sony's accessors; 1024 items ≈ 0.3 M instructions.
+
+## Camera test h4 result and test h5 (2026-12-24)
+
+- **h4 (build `a1c22053…`, log `experimental/expo_info/camera_logs/20261223_235053`):** `hud_si_fp 7`, walks of
+  1–2 ms, always stopped at 1024 items with the census full (96 kinds). The walk added 27 items; every item of the 48
+  classes it met went off screen. Still drawn per the census after the hide: `ACT_PictureProfile`,
+  `ACT_IconArtFilter`, `ACT_IconRemoteControl`, `ACT_IconMediaMovieDualRec`, `ACT_LabelMovieRemainRelayRec`,
+  `ACT_IconAfPoint`, `ACT_IconSmileShutter`, `ACT_IconMovieFileFormat`, `ACT_IconCautionSteady` (one item each), plus
+  `PAS_` parts (children of `ACT_` items: their own visible bit says nothing when a parent is hidden). Owner photo:
+  PP8, brush OFF, remote, card, `[face] AF ON`, a SteadyShot icon and a 0:00 left. 572 items are one class outside
+  viewUnified2 (libObj; this boot's libObj place unknown, so unnamed).
+- **Slots:** all 24 candidates checked have viewUnified2 relocations `Widget::setMode` at +0x18, `Widget::reset` at
+  +0x48 and `LayoutableWidgetBase::getDefWidgetMode` at +0x10c, like the 48. `ACT_IconSelfCheck` and
+  `PAS_IconRosarioEx` left out (meaning unknown / a part).
+- **Pruning:** the only WidgetBase constructor callers are in libObj (Widget's, and one unexported class), so every
+  viewUnified2 class in the tree is a Widget (Element at +0x30, flags at +0x38, bit 1 = visible). Its vtable lies
+  in viewUnified2's rw segment (4.04 offsets 0x851000..0xa62000). h5 does not enter such an item when its visible
+  bit is 0; items of other libraries are always entered.
+- **h5:** 70 classes (`hud_si_vt` 48 + `hud_si_vt2` 22, two data runs under the packer's 256-byte limit), a class
+  hash (128 slots) built in `si_on` and used by the setMode hook and the walk, three-word masks, census by effective
+  visibility in a 256-slot hash (≤ 160 kinds), 2048 items / 32 levels, `hud_st_p`, `hud_si_ob`. 116 relocated words
+  (90 viewUnified2, 26 libObj). 73 emulator tests.

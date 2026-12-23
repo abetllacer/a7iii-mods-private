@@ -360,12 +360,12 @@ if "--hudpend" in sys.argv[1:]:
 if "--expo" in sys.argv[1:]:
     # Owner 2026-12-23: design D ("micro line") picked for our own shutter / ISO / aperture readout. Private.
     OUT = ROOT / "experimental" / "expo_info"
-    VERSION = "expo-info-h4-on-v5"
+    VERSION = "expo-info-h5-on-v5"
     BASE = ROOT / "experimental" / "final_update_v5"
     BASE_TAR_SHA = "03abe2cbae3dd8e9b42f07ebbee8a16cd2c7261ccb65d3e59472d71e2d5a956b"
     NAME = "CinemaHUD.mod"
     NEW = ROOT / "src" / "cinema_hud" / "build" / NAME
-    NEW_SHA = "a1c22053c7de74bbf9c30b66bd63d53d719f0140ba0577fea3d93896e84b594b"     # Exposure Info H g + Sony Info h4
+    NEW_SHA = "1ec5d88baa2cfb8882ffb99482fec7d02579c0d7e99f540ef286e4b90db38262"     # Exposure Info H g + Sony Info h5
     SCAN_LOGS = True
     SHIPPED_SHA = "2eda7b20a772aee3442808fbbedeac6db0a537d4ce0b4c4273b584f443245769"  # Cinema HUD in v4/v5
     KEEP = KEEP + ["opengate_hdfront", "opengate_hd60", "opengate_hd", "final_update_v3", "opengate_hd120",
@@ -464,6 +464,17 @@ if "--expo" in sys.argv[1:]:
             " over 0x13c bytes; the node's child-list virtual only returns node + 0x10). Log: hud_st_w (walk, items),"
             " hud_st_r (tops), hud_st_ms (walk ms), hud_st / hud_stx + hud_stn (census per class: vtable, items,"
             " visible; the first 4 different ones), hud_st_a (items added), hud_st_b (walk cut short), hud_st_mx.",
+            "Test h5 (camera test h4, 12-23: the walk ran in 1-2 ms and every item of the 48 classes it met went off the"
+            " LCD, but it stopped at 1024 items and Picture Profile, Picture Effect, the remote / card / AF / SteadyShot"
+            " icons and a 0:00 stayed). 22 more classes (70 in all, a second list hud_si_vt2): PictureProfile,"
+            " ArtFilter, RemoteControl, MediaMovieDualRec, LabelMovieRemainRelayRec, AfPoint, SmileShutter,"
+            " MovieFileFormat, CautionSteady, Bluetooth, NFC, Airplane, LocationInfo, Copyright, transfer status,"
+            " smartphone control, SLog display assist, SteadyShotBody, the two S&Q items and the two card-writing"
+            " animations, each with the same setMode / reset / default-mode slots. The walk no longer goes below a"
+            " viewUnified2 item whose visible bit is 0 (Sony doesn't draw it or its children), up to 2048 items and 32"
+            " levels; its census counts an item as on screen only if every item above it is (hud_st_p = subtrees"
+            " skipped). Class lookup by a hash built at ON (hook and walk); class masks in three words"
+            " (hud_si_cs3 / hud_si_ch3); hud_si_ob = Sony's getParent address this boot.",
             "Cinema HUD also has hud_pendfix's clean-up through Sony's 'full redraws pending' count and the"
             " render-paced blink (same code; not camera-tested yet).",
             "Every other entry is v5's own bytes."]
