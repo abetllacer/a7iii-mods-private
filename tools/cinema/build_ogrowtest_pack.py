@@ -12,6 +12,7 @@ opengate_rowtest, opengate_hdbisect and opengate_hdmargin folders are checked un
 Outputs: MLV2.TAR, libJit.so, manifest.json, run_a7m3_ram_test.py, BUILD_INFO.txt, SHA256SUMS.
 With --hd60: the HD 60p test pack (a13t) into experimental/opengate_hd60/ (a12u's folder then protected too).
 With --hd: the HD Open Gate test pack (a13u, the public build) into experimental/opengate_hd/ (a12u, a13t protected).
+With --hd120: the HD 120p test pack (a14t) into experimental/opengate_hd120/ (every earlier pack protected).
 With --final: the same bytes as the new final build 2026-12-23 into experimental/final_update_v3/ (all packs protected).
 (Earlier packs built by this script: a12r row test at commit d1a435f, a12s bisect at commit 6ff87c6, a12t margin
 test at commit 991028d.)
@@ -70,6 +71,20 @@ if "--hd" in sys.argv[1:]:
             " transfer pace 800 on timing rows 18 + 19); XAVC S HD 24p with 6K ON = R726 through the 6K path (a12).",
             "a13t on the camera (HD 60p, tripod): Full P800 squeeze 1.182, 0 repeated frames, clean bottom rows. HD 24p"
             " and 30p at pace 800: not yet camera-tested (this pack's test)."]
+if "--hd120" in sys.argv[1:]:
+    # a14t HD 120p test pack (build_opengate_7m3.py --hd120): same base, OpenGate7M3.mod a10 -> a14t
+    OUT = ROOT / "experimental" / "opengate_hd120"
+    VERSION = "opengate-hd120-a14t"
+    NEW = ROOT / "src" / "opengate_7m3" / "build_hd120" / NAME
+    NEW_SHA = "128b82978c186bf3659b4c7ac5839a27b8ca792bfffd4cfd09812d7304afe671"  # a7mods-a14t HD 120p test
+    KEEP = KEEP + ["opengate_hdfront", "opengate_hd60", "opengate_hd", "final_update_v3"]
+    INFO = ["Open Gate HD 120p test pack (a14t) = final pack 2026-12-22b with OpenGate7M3.mod a10 -> a14t (= final"
+            " build 2026-12-23 with Open Gate a13u -> a14t). NOT camera-tested.",
+            "Menu: Open Gate 3:2 -> HD120 Test A +64 rows | L +148 rows | N +180 rows. XAVC S HD 120p at ON (6K OFF,"
+            " Face Track 120p OFF): the a13u front-end recipe on the 120p stripes (FE records 6 + 1) and DFE lists;"
+            " A = Sony's 120p timing 455 x 1320 (1.684:1); L = timing row 20 at 429 x 1400 (1.574:1); N = 420 x 1430"
+            " (1.536:1). No 3:2 file tag. 4K 24p = R726. HD 24p / 30p / 60p Open Gate is not in this build.",
+            "a13u on the camera: HD 24p / 30p / 60p 3:2 owner-verified 2026-12-23 (final build v3)."]
 if "--final" in sys.argv[1:]:
     # Final pack 2026-12-23 (v3): the a13u test pack's exact bytes (owner: "i tested it and its all working"),
     # written as the new final build; every earlier pack is protected.

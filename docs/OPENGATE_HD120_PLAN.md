@@ -1,6 +1,7 @@
 # Open Gate 3:2 at XAVC S HD 120p (drive 0x46): offline research and test-kit design
 
-Date: 2026-12-23. Status: **desk research only. Nothing built, nothing run on the camera.**
+Date: 2026-12-23. Status: **test pack built (a14t, `experimental/opengate_hd120`), emulator-tested, NOT camera-tested.**
+The built kit uses choices A / L / N (section 3); F 411 from the first draft was replaced by N 420.
 Firmware: ILCE-7M3 4.04, av-cam.bin VA base `0x635C6000` (PA = VA - `0x60000000`). NTSC only.
 
 ## 1. Result in one paragraph
@@ -9,7 +10,7 @@ Every piece of a full-height 120p frame is already proven, either by Sony or by 
 sensor line time. At 119.88 fps a frame is 600,600 clocks (72 MHz). The HD sensor line is 455 clocks, so only
 1320 lines fit, while full 3:2 needs 1437 received lines plus about 16 blank ones. Full 3:2 therefore needs a
 line of 413 clocks or less. Sony never runs the HD readout's timing class below 455. Hence a one-session test
-pack with three choices: a control at Sony's timing, a mid step and full 3:2.
+pack with three choices: a control at Sony's timing, a mid step and the tallest exact-rate step (1.536:1).
 
 ## 2. Findings
 
@@ -87,28 +88,47 @@ record. The kit still writes the HD record `0x63E1579C` at +X (no effect if 120p
   v7h kit on row 24: `{0x4C, 3, 455}`); `rt_t18[20]` at `0x641FF0F8` and `rt_t40[20]` at `0x641FFA84` (base
   `0x641FECE8` / `0x641FF674`, stride `0x34`, `+0x10` V-1, `+0x18` V pair; same layout as v7h's row 24 writes).
   Frame period fields stay (same frame rate).
+- Build-time refinement (a14t):
+  - The capture block is filled by `0x63CED432` from per-mode RAM tables: `+0x30..+0xA7` is the T14 row, so
+    T14 `+0x08`/`+0x0C` become block `+0x38`/`+0x3C`, the SGC0 source. T14 is built from ROM at boot, so a ROM
+    write alone would not reach SGC0 until the next boot: the kit writes **both** ROM row 20 and T14 row 20 (pair 1
+    and pair 2, each checked at 455 / 1320 first).
+  - `rt_t10[20]` is at `0x642019C8` (`+0x12` from H, `+0x18` multiplier, `+0x24` derived byte at `0x642019EC`);
+    the first draft's `0x64201A6C` was wrong. `rt_t10`, `rt_t18[20]` and `rt_t40[20]` are **logged read-only, never
+    written**: their stock values cannot be predicted with certainty (`rt_t18`/`rt_t40` keep V x multiplier / 2).
+    The ON log prints them, so a second step can write them if the camera shows they matter.
+  - `0x635C9CE8` sends H x V x multiplier to SyncSeq `0xFC080038`; that product is unchanged for L and N.
+- Every stock frame clock in ROM is exact (H x V = 600600 for 119.88 fps). Full 3:2 (+208, 1437 received lines +
+  17 blank) has no exact pair with H between 391 and 419, so F 411 x 1461 (0.02% fast, odd V) was dropped. The
+  exact pair 420 x 1430 is Sony's own 119.88 live-view timing (ROM rows 1 and 7, family V); it fits +180 rows with
+  21 blank lines.
+- DFE descriptors are 0xC8 bytes; the mode tables point at `D+0xC8`, a second part neither R726 nor a13u changes.
+  The 60p descriptor (`0x646EF960`) and the 120p one (`0x646EFDD4`) differ only at `+0x48` (transfer list),
+  `+0x5C`/`+0x6C` (ports), all 0 for 120p. The 120p lists are rcv0 `0x63E1E87C` (1229 lines), lnk0, img0, of0,
+  mux0 and the two link-wait lists; the kit writes them all except D14, which stays at stock (a13t precedent).
 
 ## 3. The test pack (one camera session, three choices picked in Playback)
 
 | choice | line | frame lines | rows | picture | blank | frame rate | what it proves |
 |---|---|---|---|---|---|---|---|
-| A (control) | 455 (Sony) | 1320 (Sony) | +64 | 1.68:1 | 27 | 119.880 | stripe edits + window at 120p, no timing change |
-| L | 429 (-5.7%) | 1400 | +148 | 1.58:1 | 23 | 119.880 | family C below 455 |
-| F | 411 (-9.7%) | 1461 | +208 | 1.50:1 (full 3:2) | 24 | 119.906 (+0.02%) | full 3:2 |
+| A (control) | 455 (Sony) | 1320 (Sony) | +64 | 1.684:1 | 27 | 119.880 | stripe edits + window at 120p, no timing change |
+| L | 429 (-5.7%) | 1400 | +148 | 1.574:1 | 23 | 119.880 (exact) | family C below 455 |
+| N | 420 (-7.7%) | 1430 | +180 | 1.536:1 | 21 | 119.880 (exact) | Sony's LV 120p timing on the HD readout |
 
-- Blank = frame lines - received lines; Sony's smallest is 16 (LV 252 fps). F runs 0.02% fast; Sony's PAL 100p
-  runs 0.1% fast.
-- A writes no timing unit. L and F write ROM row 20 (H, V, H2, V2), T14 row 20, `rt_t18[20]`, `rt_t40[20]`; each
-  runtime value must equal the prediction, or nothing is written and the actual values are logged.
-- Sensor window: A start 275 / count 601 (triple `0x002C` 2, `0x002E` 19, `0x0012` 24); L 149 / 643; F 59 / 673
-  (= Open Gate HD 60p, camera-verified); L and F triple 0 / 21 / 26.
+- Blank = frame lines - received lines; Sony's smallest is 16 (LV 252 fps).
+- A writes no timing unit (115 units). L and N (124 units) write ROM row 20 (H, V, H2, V2) and T14 row 20 pair 1
+  and pair 2. Every boot-built T14 word is checked at 455 / 1320 before any store, by every choice (also A, whose
+  check covers the other choices' segments): if one differs, nothing is written and the ON log shows the values.
+- Sensor window: A start 275 / count 601 (triple `0x002C` 2, `0x002E` 19, `0x0012` 24); L 149 / 643; N 101 / 659;
+  L and N triple 0 / 21 / 26. Full 3:2 would be 59 / 673 (= Open Gate HD 60p, camera-verified).
+- V step: A 4327, L 4630, N 4745 (stock 4096).
 - No 3:2 file tag in the test (aspect differs per choice); squeeze measured from clips.
 - Face Track 120p OFF. Pro 422 Advanced HD 120p overlap to be checked by `og_footprints.py` at build time.
 
 Reading the results:
 
-- A, L, F all clean: ship F.
-- A and L clean, F not: the limit lies between 411 and 429; next try 420 or a family-V timing set.
+- A, L, N all clean: N ships (1.536:1); full 3:2 would then need an inexact pair below 420 or the family-V set.
+- A and L clean, N not: the limit lies between 420 and 429.
 - A clean, L not: family C cannot go much below 455; next route is the family-V timing set (Sony runs it at 420).
 - A not clean: fix the stripe/window edits before any timing work.
 

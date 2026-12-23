@@ -73,7 +73,23 @@ ROM18 = 0x63E20F58 + 0x18 * 18
 T14_18 = 0x64200008 + 0x78 * 18 + 0x60
 DERIVED = {18: 0x64201B6C - 10 * 0x30, 19: 0x64201B6C - 9 * 0x30}
 HMAX_HD, VMAX_60, P_HD = 455, 2640, 910
-REGLIST = {0x0012: 0x646F04D0, 0x002C: 0x646F0650, 0x002E: 0x646F0668,
+# HD 120p test (a14t, drive 0x46): timing row 20 {455, 1320, 0, 455, 1320, 0} (row -> drive table 0x63E20978:
+# row 20 = 0x46, 18 = 0x05, 19 = 0x07). DFE descriptor 0x646EFDD4 = the 60p one (0x646EF960) without the transfer
+# list (+0x48) and ports 5 / 9 (+0x5C / +0x6C); the link-wait lists come through the same sync sub-objects
+# (+0xBC / +0xC4). Front end: records 6 (sub 10) and 1 (sub 25), two 1248-wide stripes like R726's 4K pair 10 / 26;
+# they equal record 12 at all 65 R726 offsets except +0x1E4 / +0x1EC (half height, R726 delta 312 = 624 / 2).
+# SGC0 (sensor H/V) is programmed from the capture block 0x64326DC4 +0x38 / +0x3C, which 0x63ced432 copies from the
+# boot-built T14 row (+0x30 = T14 +0x00: drive, +0x38 / +0x3C = T14 +0x08 / +0x0C; pair 2 +0x68 / +0x6C reaches
+# +0x98 / +0x9C), so a timing variant writes T14 row 20 pair 1 and pair 2 and, for any rebuild, ROM row 20.
+DESC_60, DESC_120 = 0x646EF960, 0x646EFDD4
+FE_120 = ((0x63E0C298, "rec6"), (0x63E0A858, "rec1"))
+ROWDRV = 0x63E20978
+ROM20 = 0x63E20F58 + 0x18 * 20
+T14_20 = 0x64200000 + 0x78 * 20                 # 0x64200960: +0x00 drive 0x46, +0x08 H, +0x0C V, +0x68 H2, +0x6C V2
+RT10_20 = 0x64201B6C - 0x24 - 8 * 0x30           # 0x642019C8: +0x12 round(H / 72 * f), +0x18 V multiplier, +0x24 derived
+RT18_20, RT40_20 = 0x641FECE8 + 20 * 0x34, 0x641FF674 + 20 * 0x34   # logged only (formula fields not all known)
+RCV_HD, BLANK_MIN = 1229, 16                     # stock receiver lines (0xFC0A1224); Sony's smallest V - rcv (LV 252 fps)
+REGLIST ={0x0012: 0x646F04D0, 0x002C: 0x646F0650, 0x002E: 0x646F0668,
            0x0728: 0x646F13B8, 0x0729: 0x646F13D0, 0x072A: 0x646F13E8, 0x072B: 0x646F1400, 0x0717: None}
 COL = 17
 REG_SPECIAL = {0xFC0AD314, 0xFC0A7018, 0xFC0A1D14, 0xFC0A1520}
@@ -327,6 +343,138 @@ def plan_fhd(fw, units, x, keep_d14=False, test=False, vpad=0, fe_mode="r726", p
     return p
 
 
+def plan_hd120(fw, units, x, timing=None):
+    """HD 120p test variant (a14t): +x rows on drive 0x46 with the a13u recipe (FE fields before the vertical scaler,
+    D14 origin kept at stock), on the 120p front-end stripes (records 6 + 1) and the 120p DFE lists; no transfer list, no
+    ports. timing = (H, V) for timing row 20 (exact 119.88 Hz frame, H2 = H, V2 = V: Sony's 120p row has pair 2 =
+    pair 1, so the derived byte round(24 * H2 / H) stays 24); None = Sony's 455 / 1320."""
+    p = Plan(fw, x)
+    if x % 4 or not 4 <= x <= 208:
+        raise SystemExit("FAIL: 120p rows must be a multiple of 4 in 4..208")
+    assert [fw.u32(ROWDRV + 4 * r) for r in (18, 19, 20)] == [0x05, 0x07, 0x46], "row -> drive table"
+    assert [fw.u32(ROM20 + 4 * i) for i in range(6)] == [455, 1320, 0, 455, 1320, 0]
+    h, v = timing or (455, 1320)
+    if h * v != 455 * 1320 or v % 2 or not 400 <= h <= 455:
+        raise SystemExit(f"FAIL: 120p timing {h} x {v}: not an exact 119.88 Hz frame with even V and H 400..455")
+    blank = v - (RCV_HD + x)
+    if blank < BLANK_MIN + 1:
+        raise SystemExit(f"FAIL: 120p +{x} rows at V {v}: {blank} blank lines (Sony's smallest is {BLANK_MIN})")
+    # descriptors are 0xC8 bytes: the mode tables 0x646EF3C8 / 0x646F0250 point at D + 0xC8, a second part that R726
+    # (4K) and a13u (60p) never change
+    assert [fw.u32(t + 4) for t in (0x646EF3C8, 0x646F0250)] == [DESC_60 + 0xC8] * 2
+    assert [fw.u32(t + 8) for t in (0x646EF3C8, 0x646F0250)] == [DESC_120 + 0xC8] * 2
+    w60 = [fw.u32(DESC_60 + 4 * i) for i in range(0xC8 // 4)]
+    w120 = [fw.u32(DESC_120 + 4 * i) for i in range(0xC8 // 4)]
+    assert [i for i in range(0xC8 // 4) if w60[i] != w120[i]] == [0x48 // 4, 0x5C // 4, 0x6C // 4], "120p descriptor"
+    assert w120[0x48 // 4] == w120[0x5C // 4] == w120[0x6C // 4] == 0
+
+    # --- front-end stripes: record 12's before-scaler fields (a13u "fix"), half-height fields +x/2
+    fe = r726_words(units, FE_4K - PA_DELTA, FE_4K - PA_DELTA + 0x540)
+    step_new = round(4096 * (1136 + x) / 1136)
+    n_in = 0
+    for rec, rname in FE_120:
+        assert fw.u16(rec + 0x20A) == 1136 and fw.u16(rec + 0x20C) == 4096 and fw.u16(rec) == 1248, rname
+        for va, (st, tg, wd) in sorted(fe.items()):
+            off = va - FE_4K
+            for sh, s, t in halves(st, tg):
+                if s == t:
+                    continue
+                o = off + sh // 8
+                vs, v12, d = fw.u16(rec + o), fw.u16(FE_HD + o), t - s
+                if o == 0x20E:
+                    assert (s, t, vs) == (5818, 6888, 4096), (rname, s, t, vs)
+                    new = step_new
+                else:
+                    if fe_class(fw, o, d == 156) == "out":
+                        assert vs == v12, (rname, hex(o))   # same stage meaning as record 12: output keeps 1136
+                        continue
+                    if d == 312:                             # two-stripe half-height field (R726: 624 / 2)
+                        assert 2 * vs - v12 in range(-2, 32) and vs != v12, (rname, hex(o), vs, v12)
+                        new = vs + x // 2
+                    elif d == 624:
+                        assert vs == v12, (rname, hex(o), vs, v12)
+                        new = p.line(vs, f"{rname}+{o:#x}")
+                    else:
+                        raise SystemExit(f"FAIL: {rname}+{o:#x}: R726 delta {d} before the scaler")
+                    n_in += 1
+                p.set_half(rec + (o & ~3), 8 * (o & 3), new, f"fhd_fe_{rname}")
+    assert n_in == 2 * 38, n_in
+
+    # --- HD driver record (60p / 24p, resource 0x3b): 120p (resource 0x39) has no driver record; kept in step
+    drv = r726_words(units, DRV_4K - PA_DELTA, DRV_4K - PA_DELTA + DRV_LEN)
+    for va, (st, tg, _w) in sorted(drv.items()):
+        off = va - DRV_4K
+        hv = fw.u32(DRV_HD + off)
+        if hv == 0:
+            continue
+        for sh, s, t in halves(st, tg):
+            if s != t:
+                p.set_half(DRV_HD + off, sh, p.line((hv >> sh) & 0xFFFF, f"drv+{off:#x}"), "fhd_dfe_drv")
+
+    # --- DFE lists of the 120p descriptor (the transfer list is 60p-only)
+    for k4, (khd, name) in LISTS.items():
+        if khd is None or name == "trs":
+            continue
+        lw = r726_words(units, k4 - PA_DELTA, k4 - PA_DELTA + 0x400)
+        e4 = {va: r for r, va in fw.entries(k4)}
+        for va, (st, tg, wd) in sorted(lw.items()):
+            if va not in e4:
+                continue
+            reg = e4[va]
+            hits = [hva for r, hva in fw.entries(khd) if r == reg]
+            if len(hits) != 1:
+                raise SystemExit(f"FAIL: {name}: register {reg:#x} found {len(hits)} times in the HD list")
+            hva, hv, nm = hits[0], fw.u32(hits[0]), f"fhd_dfe_{name}"
+            if reg == 0xFC0AD314:
+                assert hv == 65 * 1149 - 1, hv
+                p.words[hva] = [hv, 65 * (1149 + x) - 1, 4, 0, 0, nm]
+            elif reg == 0xFC0A7018:
+                assert hv == 520 * 1146, hv
+                p.words[hva] = [hv, 520 * (1146 + x), 4, 0, 0, nm]
+            elif reg == 0xFC0A1D14:                # defect-mask origin: kept at stock (a13t +128 precedent)
+                assert hv == 0x006A0101, hex(hv)
+            else:
+                assert reg not in (0xFC0A1520, 0xFC0A1564), hex(reg)
+                for sh, s, t in halves(st, tg):
+                    if s == t:
+                        continue
+                    if t - s not in (624, 312):
+                        raise SystemExit(f"FAIL: {name} {reg:#x}: R726 delta {t - s}")
+                    w = p.words.get(hva)
+                    cur = (w[1] if w else hv) >> sh & 0xFFFF
+                    p.set_half(hva, sh, p.line(cur, f"{name} {reg:#x}"), nm)
+    rcv = [p.words[va][1] & 0xFFFF for r, va in fw.entries(0x63E1E87C) if r == 0xFC0A1224 and va in p.words]
+    assert rcv == [RCV_HD + x], rcv
+
+    # --- timing row 20 (timing variants only): ROM + boot-built T14 pair 1 (SGC0) and pair 2
+    if timing:
+        for i, val in ((0, h), (1, v), (3, h), (4, v)):
+            p.words[ROM20 + 4 * i] = [fw.u32(ROM20 + 4 * i), val, 4, 0, NTSC, "fhd_timing_rom20"]
+        for o, st, val in ((0x08, 455, h), (0x0C, 1320, v), (0x68, 455, h), (0x6C, 1320, v)):
+            p.words[T14_20 + o] = [st, val, 4, 2, NTSC, "fhd_timing_rt20"]
+
+    # --- sensor register list, column 17 (shared with HD 24p / 30p / 60p): the a13u window rule
+    def col(reg):
+        return REGLIST[reg] + 4 + COL
+    stock = {r: fw.u8(col(r)) for r in REGLIST if REGLIST[r]}
+    a0, b0 = stock[0x0728] | stock[0x0729] << 8, stock[0x072A] | stock[0x072B] << 8
+    assert (a0, b0, stock[0x0012], stock[0x002C], stock[0x002E]) == (371, 569, 22, 4, 17)
+    b1 = b0 + x // 2
+    a1 = 2078 - 3 * b1
+    assert a1 >= 59, a1
+    c = 2 * (a1 // 164)
+    want = {0x0012: 26 - c, 0x002C: c, 0x002E: 21 - c, 0x0728: a1 & 0xFF, 0x0729: a1 >> 8,
+            0x072A: b1 & 0xFF, 0x072B: b1 >> 8}
+    for r, val in want.items():
+        if val != stock[r]:
+            p.set_byte(col(r), val, "fhd_reglist", 1)
+    aspect = 16 / 9 * 1146 / (1146 + x)
+    p.notes.append(f"HD 120p rows +{x} ({aspect:.3f}:1) timing {h}x{v} blank {blank}; sensor window A {a0}->{a1} "
+                   f"B {b0}->{b1} c 4->{c}; FE stripes step 4096->{step_new}")
+    p.hd60, p.hd120, p.timing = False, True, (h, v)
+    return p
+
+
 class TbbOnly:
     """HD bisect test: the shared CalcRC 3:2 byte alone, no own unit."""
     def __init__(self):
@@ -350,9 +498,14 @@ def build(fw, units, segs, variants):
     for bit, spec, label in variants:
         assert bit in (0x40, 0x400, 0x1000) and not bit & all_bits, hex(bit)   # v27 frees bits 6, 10, 12 only
         all_bits |= bit
+        m120 = re.fullmatch(r"(\d+)q(?:h(\d+)v(\d+))?", spec)
         if spec == "tbb":
             assert test
             pv = TbbOnly()
+        elif m120:                                         # a14t: HD 120p test variant (test builds only)
+            assert test
+            pv = plan_hd120(fw, base_units, int(m120.group(1)),
+                            (int(m120.group(2)), int(m120.group(3))) if m120.group(2) else None)
         else:
             m = re.fullmatch(r"(\d+)(d?)([fs]?)(?:v(\d+))?(?:p(\d+))?", spec)
             assert m, spec
@@ -388,28 +541,40 @@ def build(fw, units, segs, variants):
         for u in units:                                  # new units and the shared CalcRC unit
             if u["modes"] & all_bits and s["pa"] <= u["pa"] < s["pa"] + s["len"]:
                 s["modes"] |= u["modes"] & all_bits
-    blocks = [(FE_HD, 0x540, "fhd_fe_rec12", 0), (DRV_HD, DRV_LEN, "fhd_dfe_drv", 0)]
-    for k4, (khd, name) in LISTS.items():
-        if khd is not None:
-            blocks.append((khd, 8 * len(fw.entries(khd)), f"fhd_dfe_{name}", NTSC if name == "trs" else 0))
-    for k4, (khd, name) in PORTS.items():
-        if khd is not None:
-            blocks.append((khd, 12, f"fhd_dfe_{name}", 0))
-    blocks.append((ROM19 + 0xC, 8, "fhd_timing_rom19", NTSC))
-    blocks.append((T14_19, 8, "fhd_timing_rt19 (boot-built)", NTSC))
+    hd120 = any(getattr(v, "hd120", False) for v in variants_plans)
+    if hd120:                                                     # a14t HD 120p test builds: 120p sites only
+        assert all(getattr(v, "hd120", False) for v in variants_plans), "a 120p test build holds 120p variants only"
+        blocks = [(rec, 0x540, f"fhd_fe_{rn}", 0) for rec, rn in FE_120] + [(DRV_HD, DRV_LEN, "fhd_dfe_drv", 0)]
+        for k4, (khd, name) in LISTS.items():
+            if khd is not None and name != "trs":
+                blocks.append((khd, 8 * len(fw.entries(khd)), f"fhd_dfe_{name}", 0))
+        blocks.append((ROM20, 0x14, "fhd_timing_rom20", NTSC))
+        blocks.append((T14_20 + 0x08, 8, "fhd_timing_rt20 pair 1 (boot-built)", NTSC, struct.pack("<II", 455, 1320)))
+        blocks.append((T14_20 + 0x68, 8, "fhd_timing_rt20 pair 2 (boot-built)", NTSC, struct.pack("<II", 455, 1320)))
+    else:
+        blocks = [(FE_HD, 0x540, "fhd_fe_rec12", 0), (DRV_HD, DRV_LEN, "fhd_dfe_drv", 0)]
+        for k4, (khd, name) in LISTS.items():
+            if khd is not None:
+                blocks.append((khd, 8 * len(fw.entries(khd)), f"fhd_dfe_{name}", NTSC if name == "trs" else 0))
+        for k4, (khd, name) in PORTS.items():
+            if khd is not None:
+                blocks.append((khd, 12, f"fhd_dfe_{name}", 0))
+        blocks.append((ROM19 + 0xC, 8, "fhd_timing_rom19", NTSC))
+        blocks.append((T14_19, 8, "fhd_timing_rt19 (boot-built)", NTSC, struct.pack("<II", P_HD, 1154)))
     hd60 = any(getattr(v, "hd60", False) for v in variants_plans)
     if hd60:                                                      # HD 60p test builds only
         blocks.append((ROM18 + 0xC, 8, "fhd_timing_rom18", NTSC))
-        blocks.append((T14_18, 8, "fhd_timing_rt18 (boot-built)", NTSC))
+        blocks.append((T14_18, 8, "fhd_timing_rt18 (boot-built)", NTSC, struct.pack("<II", P_HD, 1154)))
         for r in (18, 19):
-            blocks.append((DERIVED[r], 1, f"fhd_timing_derived{r} (boot-built)", NTSC))
-    for va, ln, name, sys_ in blocks:
+            blocks.append((DERIVED[r], 1, f"fhd_timing_derived{r} (boot-built)", NTSC,
+                           bytes([round(24 * P_HD / HMAX_HD)])))
+    for va, ln, name, sys_, *boot in blocks:
         pa = va - PA_DELTA
         while ln:
             part = min(ln, 0x1000 - (pa & 0xFFF))
-            if "boot-built" in name:
-                data = struct.pack("<II", P_HD, 1154) if ln == 8 else bytes([round(24 * P_HD / HMAX_HD)])
-                assert part == ln
+            if boot:                                              # boot-built: the predicted stock bytes
+                data = boot[0]
+                assert part == ln == len(data) and "boot-built" in name
             else:
                 data = fw.raw(pa + PA_DELTA, part)
             segs.append(dict(pa=pa, fnv=fnv(data), len=part, sys=sys_, modes=BIT_ALL, name=name))
@@ -449,7 +614,9 @@ def render(base_text, units, segs, new_units, p, x, out_name="og_avcam_sites.h")
                   " * Do not edit by hand: change the generator and run it. */\n")
     else:
         banner = (f"/* {out_name}: generated by tools/opengate/gen_og_fhd.py --variants from og_avcam_sites_up.h\n"
-                  + (" * (upstream planner output, unchanged) + HD 60p TEST variants (XAVC S HD 60p, 59.94 Hz only,\n"
+                  + (" * (upstream planner output, unchanged) + HD 120p TEST variants (XAVC S HD 120p, 59.94 Hz only,\n"
+                     if any(getattr(v, "hd120", False) for v in variants_plans) else
+                     " * (upstream planner output, unchanged) + HD 60p TEST variants (XAVC S HD 60p, 59.94 Hz only,\n"
                      if any(getattr(v, "hd60", False) for v in variants_plans) else
                      " * (upstream planner output, unchanged) + HD 24p row-size TEST variants (XAVC S HD 24p, 59.94 Hz only,\n")
                   + " * EXPERIMENTAL, row-test build only): "
@@ -466,6 +633,11 @@ def render(base_text, units, segs, new_units, p, x, out_name="og_avcam_sites.h")
         extra += (f"#define OG_HD60_TABLES 1\n#define OG_T14_ROW18_PA {T14_18 - PA_DELTA:#010x}u\n"
                   f"#define OG_DERIVED18_PA {DERIVED[18] - PA_DELTA:#010x}u\n")
         assert DERIVED[19] - DERIVED[18] == 0x30 and DERIVED[18] >> 12 == DERIVED[19] >> 12   # one page (mod log)
+    if any(getattr(v, "hd120", False) for v in variants_plans):   # a14t: row-20 addresses for the read-only log
+        extra += (f"#define OG_HD120_TABLES 1\n#define OG_T14_ROW20_PA {T14_20 - PA_DELTA:#010x}u\n"
+                  f"#define OG_RT10_ROW20_PA {RT10_20 - PA_DELTA:#010x}u\n#define OG_RT18_ROW20_PA {RT18_20 - PA_DELTA:#010x}u\n"
+                  f"#define OG_RT40_ROW20_PA {RT40_20 - PA_DELTA:#010x}u\n")
+        assert RT18_20 >> 12 == RT40_20 >> 12 and (T14_20 + 0x6C) >> 12 == T14_20 >> 12 and (RT10_20 + 0x24) >> 12 == RT10_20 >> 12
     if len(variants_plans) > 1:                  # test builds: log names (lb_mode), at most 6 characters
         for v, k in ((v, {0x40: "", 0x400: "2", 0x1000: "3"}[v.bit]) for v in variants_plans):
             assert v.label and len(v.label) <= 6 and v.label.isascii(), v.label

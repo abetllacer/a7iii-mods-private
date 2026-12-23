@@ -1,0 +1,19 @@
+Open Gate HD 120p test pack (a14t) = final pack 2026-12-22b with OpenGate7M3.mod a10 -> a14t (= final build 2026-12-23 with Open Gate a13u -> a14t). NOT camera-tested.
+Menu: Open Gate 3:2 -> HD120 Test A +64 rows | L +148 rows | N +180 rows. XAVC S HD 120p at ON (6K OFF, Face Track 120p OFF): the a13u front-end recipe on the 120p stripes (FE records 6 + 1) and DFE lists; A = Sony's 120p timing 455 x 1320 (1.684:1); L = timing row 20 at 429 x 1400 (1.574:1); N = 420 x 1430 (1.536:1). No 3:2 file tag. 4K 24p = R726. HD 24p / 30p / 60p Open Gate is not in this build.
+a13u on the camera: HD 24p / 30p / 60p 3:2 owner-verified 2026-12-23 (final build v3).
+base: experimental/final_update_v2/MLV2.TAR 86d2715f3efd6ccf465101c3d7dd47c860bbeb8d3ae8a3a7dc9e8297dec99e14
+MLV2.TAR  399360 B  472222c3f9796a4455f616e2455a9d5dd24f206a6f6c19572ac176ac73b9911d
+libJit.so 17116 B  32b76c69f96a09ecf0119e2abd6dcc3781ea6898ed6341594aa19f71d615bcab
+mods: 12
+  Pro422Advanced.mod     Pro 422 Advanced          6220 B  39aac775fcbbf110  hooks []
+  CinemaHUD.mod          Cinema HUD                8332 B  e21eaffef816f824  hooks []
+  Face120p.mod           Face Track 120p           2848 B  9af3f91dc91a818c  hooks []
+  FilmSims3D.mod         Film Sims 3D            158844 B  f7e604d12a7a22e1  hooks ['0x06b23f9c']
+  RecipeLab.mod          Recipe Lab               10348 B  9896e093e3cd3047  hooks ['0x06b23f88']
+  ArriCurves.mod         Arri Curves               1972 B  9996a4d1d4e4f00d  hooks []
+  MenuTouchFull.mod      Full Touch Menu           5104 B  24ec76dc39f1908a  hooks ['0x068a6dd8', '0x068a6ee4']
+  Sixk2430.mod           6K 24p/30p                2200 B  462a18e66b3aaadb  hooks []
+  ModsTabLook.mod        Mods Tab Look             1996 B  d3c6cf786da79235  hooks ['0x06ad59fe']
+  OpenGate7M3.mod        Open Gate 3:2            66352 B  128b82978c186bf3  hooks ['0x06562da4', '0x07e06914']
+  FalseColor.mod         False Color              13452 B  00bf3ad32ca0aa9f  hooks []
+  FnTiles.mod            Fn Tiles                 24296 B  3b665e15b9b68531  hooks ['0x063cdcc4', '0x06ad5a7c']

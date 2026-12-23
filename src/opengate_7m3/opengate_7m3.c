@@ -182,7 +182,15 @@
 #if OG_HD60 && !OG_ROWTEST
 #error "OG_HD60 needs OG_ROWTEST"
 #endif
-#if OG_HD60
+#ifndef OG_HD120
+#define OG_HD120 0     /* a14t: HD 120p test build (build_opengate_7m3.py --hd120, implies OG_ROWTEST) */
+#endif
+#if OG_HD120 && (!OG_ROWTEST || OG_HD60)
+#error "OG_HD120 needs OG_ROWTEST and excludes OG_HD60"
+#endif
+#if OG_HD120
+#include "og_avcam_sites_hd120.h"     /* HD 120p test: +64 Sony timing / +148 at 429 x 1400 / +180 at 420 x 1430 */
+#elif OG_HD60
 #include "og_avcam_sites_hd60.h"      /* HD 60p test: +128 stock pace / full pace 860 / full pace 800 (--variants) */
 #elif OG_ROWTEST
 #include "og_avcam_sites_rowtest.h"   /* HD 24p row-size test: FHD +16 / +64 / +128 (generator --variants) */
@@ -194,7 +202,9 @@
 #ifndef OG_DEV_MENU
 #define OG_DEV_MENU 0
 #endif
-#if OG_HD60
+#if OG_HD120
+#define OG_A7MODS_BUILD "a7mods-a14t"
+#elif OG_HD60
 #define OG_A7MODS_BUILD "a7mods-a13t"
 #elif OG_ROWTEST
 #define OG_A7MODS_BUILD "a7mods-a12u"
@@ -1332,10 +1342,36 @@ static int og_apply(int m, uintptr_t mpr_base, int mpr_ident) {
     if (og_is_fhd(m)) {
         /* a11: the boot-built T14 slot 19 (H2, V2) that FHD24 changes; stock is a copy of ROM row 19 (910, 1154) and is
          * checked with its segment below, like every other unit. Logged for the camera test. */
+#ifdef OG_HD120_TABLES
+        /* a14t: timing row 20 (HD 120p, drive 0x46), read only. T14: drive, +0x04, H, V (SGC0 source), H2, V2 (the
+         * timing variants' segments check H, V, H2, V2 = 455, 1320 before any store). rt_t10: +0x12 (from H at boot),
+         * +0x18 V multiplier, +0x24 derived byte. rt_t18 / rt_t40: +0x04, +0x10, +0x18, +0x24. Never written. */
+        const volatile uint8_t *t = pg_at(&g, OG_T14_ROW20_PA);
+        lb_str(&l, " row20 t14=");
+        if (t) {
+            lb_hex2(&l, t[0]); lb_ch(&l, ','); lb_dec(&l, ld_w(t + 4, 4));
+            for (int k = 0; k < 4; k++) { lb_ch(&l, ','); lb_dec(&l, ld_w(t + (k < 2 ? 8 + 4 * k : 0x60 + 4 * k), 4)); }
+        } else lb_str(&l, "map_err");
+        pg_drop(&g);
+        t = pg_at(&g, OG_RT10_ROW20_PA);
+        lb_str(&l, " rt10=");
+        if (t) { lb_dec(&l, ld_w(t + 0x12, 2)); lb_ch(&l, ','); lb_dec(&l, ld_w(t + 0x18, 2)); lb_ch(&l, ',');
+                 lb_dec(&l, t[0x24]); } else lb_str(&l, "map_err");
+        pg_drop(&g);
+        for (int k = 0; k < 2; k++) {
+            t = pg_at(&g, k ? OG_RT40_ROW20_PA : OG_RT18_ROW20_PA);
+            lb_str(&l, k ? " rt40=" : " rt18=");
+            if (t) { lb_dec(&l, ld_w(t + 4, 4)); lb_ch(&l, ','); lb_hex(&l, ld_w(t + 0x10, 4)); lb_ch(&l, ',');
+                     lb_hex(&l, ld_w(t + 0x18, 4)); lb_ch(&l, ','); lb_dec(&l, ld_w(t + 0x24, 4)); }
+            else lb_str(&l, "map_err");
+            pg_drop(&g);
+        }
+#else
         const volatile uint8_t *r19 = pg_at(&g, OG_T14_ROW19_PA);
         lb_str(&l, " fhd row19=");
         if (r19) { lb_dec(&l, ld_w(r19, 4)); lb_ch(&l, ','); lb_dec(&l, ld_w(r19 + 4, 4)); } else lb_str(&l, "map_err");
         pg_drop(&g);
+#endif
 #ifdef OG_HD60_TABLES
         /* a13t: row 18 (HD 60p / 30p) twin and the two derived bytes the pace variants change (read only; their
          * segments check the same stock values before any store) */
@@ -1957,12 +1993,19 @@ static int og_rec_setting(uint32_t *fmt, uint32_t *fps) {
 #if !OG_ROWTEST
     if (*fps == 2u && *fmt == 1u) return 4;       /* a13u: XAVC S HD 30p (drive 0x05, the same tables as 60p) */
 #endif
+#if OG_HD120
+    if (*fps == 4u && *fmt == 1u) return 5;       /* a14t: XAVC S HD 120p (drive 0x46; HD 120p test build only) */
+#endif
     return *fps != 3u ? 0 : *fmt == 6u ? 1 : *fmt == 1u ? 2 : 0;
 }
 
 /* og_rec_setting values the FHD modes of this build accept: 2 = XAVC S HD 24p, 3 = HD 60p, 4 = HD 30p.
  * a12u test build: HD 24p; a13t test build: HD 60p; a13u public: all three (one table, timing rows 18 + 19). */
-#if OG_HD60
+#if OG_HD120
+#define OG_FHD_SET 5
+#define OG_FHD_OK(s) ((s) == 5)
+#define OG_FHD_REFUSE " st=refused_record_setting (HD 120p test: set XAVC S HD, Record Setting 120p) nothing_written"
+#elif OG_HD60
 #define OG_FHD_SET 3
 #define OG_FHD_OK(s) ((s) == 3)
 #define OG_FHD_REFUSE " st=refused_record_setting (HD 60p test: set XAVC S HD, Record Setting 60p) nothing_written"
@@ -2041,6 +2084,9 @@ static int og_gate_setting(int m) {
 #if !OG_ROWTEST
     else if (s == 4) { lb_str(&l, " setting=hd30"); rc = 0; }
 #endif
+#if OG_HD120
+    else if (s == 5) { lb_str(&l, " setting=hd120"); rc = 0; }
+#endif
     else { lb_str(&l, s == 2 ? (og_is_fhd(m) ? " setting=hd24" : " setting=hd24 via=6k") : " setting=4k24"); rc = 0; }
     lb_flush(&l);
     return rc;
@@ -2081,7 +2127,10 @@ static uint8_t og_read_s4k24(void) {
     if (og_is_fhd(ST->applied) && ST->six_lost) return 0u;   /* a13u: 6K seen ON: HD 24p left Sony's HD drive */
 #endif
     uint32_t want = og_is_fhd(ST->applied) || ST->via6k ? 1u : 6u;
-#if OG_HD60
+#if OG_HD120
+    if (og_is_fhd(ST->applied)) return 0u;                          /* a14t: the 120p test variants are not 3:2 */
+    uint32_t fps = 3u;
+#elif OG_HD60
     uint32_t fps = og_is_fhd(ST->applied) ? 0u : 3u;               /* a13t: the HD 60p variants tag 60p clips */
 #elif !OG_ROWTEST
     if (og_is_fhd(ST->applied)) {                                   /* a13u: HD 24p / 30p / 60p */
@@ -2642,7 +2691,11 @@ static void og_run_body(int on, int reason) {
         if (ST->via6k)
             log1(" NEXT: movie mode in XAVC S HD 24p only (6K path). Keep 6K 24p/30p ON while Open Gate is ON: Playback, "
                  "then Open Gate OFF before 6K OFF or any Record Setting change", "");
-#if OG_HD60
+#if OG_HD120
+        else if (og_is_fhd(mode))
+            log1(" NEXT: movie mode in XAVC S HD 120p only (Face Track 120p OFF). HD 24p / 30p / 60p share the receiver "
+                 "tables: before changing the Record Setting, Playback, then Open Gate OFF", "");
+#elif OG_HD60
         else if (og_is_fhd(mode))
             log1(" NEXT: movie mode in XAVC S HD 60p only. HD 24p / 30p share these tables: before changing "
                  "the Record Setting, Playback, then Open Gate OFF", "");

@@ -23,3 +23,4 @@ share/*.zip
 *.XML
 src/*/build_rowtest/
 src/*/build_hd60/
+src/*/build_hd120/
