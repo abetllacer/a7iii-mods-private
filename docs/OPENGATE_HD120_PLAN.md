@@ -132,6 +132,17 @@ Reading the results:
 - A clean, L not: family C cannot go much below 455; next route is the family-V timing set (Sony runs it at 420).
 - A not clean: fix the stripe/window edits before any timing work.
 
+## 3b. Camera result of a14t (2026-12-23): all three choices fail
+
+A +64 stuttered, L and N wrecked the live view, recording hung. Sony's log loops every ~48 ms through
+`S-Ele Refresh!`, `AIF5/AIF1 pbl_aif_set_func error[-3]` and `CamCore ParamSetError 0x2206` (VPH AIF busy, as in
+upstream E9317). Cause read from the numbers: Sony's 120p leaves 0.575 ms between the last received line and the
+next frame; the kit left 0.12-0.17 ms. The binding limit at 120p is that end-of-frame time, not the blank-line count.
+Side tables now known from the log: `rt_t10[20]` +0x12 = 923, +0x18 = 1, +0x24 = 24; `rt_t18[20]`/`rt_t40[20]`
++0x04 = 3236 (round(H x 64/9)), +0x10 = 659 (V/2 - 1), +0x18 = 660/660, +0x24 = 2135467 (frame clocks x 32/9).
+A follow-up kit must keep (1229 + rows) x H <= 559,195 clocks: 429 x 1400 +74, 420 x 1430 +102, 390 x 1540 +204,
+with `rt_t18`/`rt_t40` written to match.
+
 ## 4. Also found: Pro 422 Advanced v7h vs Open Gate HD 60p
 
 Pro 422 Advanced's HD 60p default "194M+v7h" moves HD 60p onto the S35 4K drive (`0x63D42274` `movs r0,#0x32`

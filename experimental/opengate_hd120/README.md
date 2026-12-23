@@ -1,5 +1,24 @@
 # Open Gate HD 120p test — TEST pack (Open Gate a14t, NOT camera-tested)
 
+## Camera result (2026-12-23, logs `camera_logs/20261223_092027` and `_092152`) — ALL THREE FAIL
+
+- Owner: A +64 showed a picture but stuttered; L and N wrecked the live view; recording hung the camera.
+  No clip was recorded.
+- Log: every ON was `setting=hd120 ... final_rb=ok ... st=ok` (N, then OFF `restored=125 ... err=0`, then A). The
+  boot values were as predicted where the kit checks them: `row20 t14=46,0,455,1320,455,1320`. The read-only side
+  tables: `rt10=923,1,24`, `rt18`/`rt40` = `3236, 0x293, 0x02940294, 2135467` (= round(455 x 64/9), V/2 - 1,
+  V/2 pair, frame period x 32/9).
+  LV Desqueeze was on (`dsq=top`).
+- Sony's camera log, both copies: the last 1.6 s (the whole ring) is a loop every ~48 ms of `S-Ele Refresh!`,
+  `AIF5`/`AIF1 pbl_aif_set_func error[-3]` (busy) and `CamCore ParamSetError 0x2206`. The A copy's timestamps all
+  follow the N copy, so A produced the loop itself. The 60p tests had none of these lines.
+- Reading: at 120p Sony leaves 91 line times (41,405 clocks, 0.575 ms) between the last sensor line and the next
+  frame. A +64 at Sony's timing leaves 0.171 ms, L 0.137 ms, N 0.122 ms. The engine is then still busy when the
+  next frame's parameters load (error -3), and the camera restarts the sensor each time. The "blank >= 16 lines"
+  rule used for the kit came from the live-view pipeline and does not hold for recording at 120p.
+- Next kit idea: keep the readout end at or before Sony's (rows x line <= 1229 x 455) with a faster line, and
+  write the side tables to match: 429 x 1400 +74 (1.669:1), 420 x 1430 +102 (1.631:1), 390 x 1540 +204 (1.507:1).
+
 Never the final pack. Base: final pack 2026-12-22b (`experimental/final_update_v2`) with one change:
 `OpenGate7M3.mod` a10 → a7mods-a14t. The other 11 mods are byte-identical to the final build 2026-12-23
 (`experimental/final_update_v3`).
