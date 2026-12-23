@@ -130,3 +130,25 @@ Owner-run, logs kept local (`experimental/expo_info/camera_logs/20261223_185802/
 
 Build b (`5bb5f06d…`): scale −2..+2 (owner's choice), one log line per changed value (compared with the previous
 read; probes by a 16-bit fingerprint, since the state block had 4 bytes free). 42 emulator tests OK.
+
+## Camera test b (2026-12-23 19:13)
+
+Owner-run, logs local (`experimental/expo_info/camera_logs/20261223_191322/`). One line per changed value worked:
+78 lines in all, nothing lost.
+
+- Aperture `0x1b5` follows the lens: 280, 320, 350, 400, 450, 560, 630, 800, 900, 1000, 1100 (F2.8 … F11). Units
+  F × 100 confirmed.
+- Exposure comp.: −6 … +6 at the dial's ends; ±2.0 movie limit confirmed.
+- WB probe `0x13/0x141` went 0x20 → 0x29 → 0x31 → 0x39. `WrapperWhiteBalance::getWhiteBalance` (`+0x406149`) shows
+  what it is: the C.Temp setting in 100 K steps (it multiplies it by 100 for C.Temp mode). The WB **mode** is
+  `0x13/0x138`; the same function maps it to Sony's 15-entry WB list: raw 1→1, 2→2, 4→3, 3→4, 9→5, 8→6, 5→7, 6→8,
+  7→9, 0xa→10, 0x12→11, 0xe→12 (C.Temp, uses 0x141), 0xb/0xc/0xd→13/14/15 (Custom 1–3, temperature from
+  `0x15/0x150`). That the 1–15 order is the menu order (AWB, Daylight, Shade, Cloudy, Incandescent, 4 × Fluor., Flash,
+  Underwater, C.Temp, Custom 1–3) is an inference to confirm on the camera. Every reader of `0x138` in viewUnified2
+  is a larger function that needs a Sony object, so there is no simple getter for it.
+- Picture profile (`0x30/0x1bd`, `0x1bc`), frame rate (`0x16/0x158`), record setting (`0x16/0x154`, `0x155`) and
+  `0x6f/0x2fd` stayed 0 although the owner changed Picture Profile and Record Setting: wrong IDs for this purpose.
+- The getters all make the same calls: a `ParamList` constructor (PLT `0x15d230`), `CmnViewModelIfWrapper::
+  getModelInfo(name, group, &list, 0)` (PLT `0x15dff0`), a find-by-ID (`+0x161815`) and a value read (`+0x16180d`,
+  `node[0x10]`), then the destructor (PLT `0x15cb30`). A mod-side reader making these calls could read `0x138` and
+  search the groups for the IDs that follow Picture Profile and Record Setting.
