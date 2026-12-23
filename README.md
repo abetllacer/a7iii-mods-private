@@ -17,7 +17,7 @@ Experimental, RAM-only Mod Loader v2 (`MLV2`) pack for the **Sony A7 III (`ILCE-
 > [**Download the latest Android APK v0.9.2**](https://github.com/abetllacer/a7iii-mods-private/raw/refs/heads/main/downloads/A7IIIModsInstaller-Final-v0.9.2.apk) — includes the latest hotfix, a required safety acknowledgment screen, and the simplified installer. Perform a **Full Cold Reset** before installing a new pack.
 
 > [!IMPORTANT]
-> **New to the recording mods?** Follow the [4K 24p Open Gate activation steps](#open-gate-32--how-to-use) and the [Pro 422 Advanced setup and playback troubleshooting guide](#pro-422-advanced--how-to-use) before recording. Open Gate must be activated from Playback or photo mode, and 4:2:2 10-bit clips may glitch in the camera's own playback. Do not combine Open Gate with the separate 6K 24p/30p mod.
+> **New to the project?** Start with the [beginner recording-mode guide](#beginner-guide--which-recording-mod-should-i-use), [4K 24p Open Gate activation steps](#open-gate-32--how-to-use), [Pro 422 Advanced setup](#pro-422-advanced--how-to-use) and [v7h HD 60p oversampling instructions](#v7h--sharper-1080p-60fps-aps-c). If installation stops at service mode on Windows or Android, see [USB service-mode troubleshooting](#usb-service-mode-troubleshooting). Open Gate must be activated from Playback or photo mode, and 4:2:2 10-bit clips may glitch in the camera's own playback. Do not combine Open Gate with the separate 6K 24p/30p mod.
 
 > [!IMPORTANT]
 > **Open Gate live-view desqueeze now works on the rear LCD only.** The EVF and HDMI remain squeezed. After power OFF/ON with Open Gate enabled, enter Playback once and half-press the shutter before recording to restore the Open Gate sensor settings. Test a short clip if you see a black strip. The S-Cinetone curve is camera-tested, but its full exposure response has not been measured. The Android v0.9.2 build and payload checks passed; physical USB-OTG testing of this exact APK is still pending.
@@ -137,6 +137,41 @@ For the latest pack-specific test details and limitations, see the [Final Update
 - **Cinema HUD**, **Film Sims 3D**, and **Recipe Lab** share a reload-safe GPU `GraphicsEngine::postRender` hub (`PRH1`) for zero-blink rendering in both Photo and Movie modes with zero background threads.
 - **Diagnostics:** Run `sudo .venv/bin/python fetch_camera_logs.py` (macOS) or `.\.venv\Scripts\python.exe fetch_camera_logs.py` (Admin PowerShell) while the camera is still powered on to pull read-only RAM logs and auto-decode `ERR 25`.
 
+## Beginner Guide — Which Recording Mod Should I Use?
+
+If you are new to Sony camera settings, start with **one recording mod at a time**. The latest public pack described here is Final Update v2 (APK v0.9.2). First follow the [installation guide](#installation-macos-windows-android) for your device. After installation, the normal Sony menu still selects the **resolution and frame rate**; the MODS tab selects what changes about that recording. Enabling a mod does not automatically select the correct Sony recording mode.
+
+| What you want | Set the normal Sony menu to (NTSC) | Enable in MODS |
+|---|---|---|
+| Ordinary 4K video, widest compatibility | XAVC S 4K / 24p 100M or 30p 100M | Recording mods OFF (stock 4:2:0 8-bit) |
+| 4K with higher bitrate and 4:2:2 | XAVC S 4K / 24p 100M or 30p 100M | Pro 422 Advanced; choose the corresponding 4K row, e.g. 422 200M |
+| 3:2 Open Gate for horizontal and vertical reframing | XAVC S 4K / 24p 100M | Open Gate 3:2; optional Pro 422 Advanced 4K 24p after testing separately |
+| Sharper Full HD at 60p with APS-C/Super 35 crop | XAVC S HD / 60p 50M; APS-C/Super 35mm On | Pro 422 Advanced / HD 60p: 194M+v7h; power-cycle |
+| Full-frame HD 60p with higher bitrate and 4:2:2 (without v7h oversampling) | XAVC S HD / 60p 50M; APS-C/Super 35mm Off | Pro 422 Advanced / HD 60p: 422 194M |
+| Oversampled Full HD at 24p/30p | XAVC S HD / 24p 50M or 30p 50M | 6K 24p/30p only (no Pro 422 or Open Gate); power-cycle |
+| Full HD 120p slow motion | XAVC S HD / 120p 100M | Pro 422 Advanced / HD 120p: 422 200M; optional Face Track 120p |
+
+### What do these settings mean?
+
+- **4K / HD:** 4K XAVC S records 3840 × 2160 pixels; HD records 1920 × 1080 (Full HD).
+- **24p / 30p / 60p / 120p:** how many frames are captured per second; NTSC actually uses approximately 23.976 / 29.97 / 59.94 / 119.88 fps. 60p can be played at 40% speed on a 23.976p timeline for 2.5× slow motion without generating additional frames.
+- **100M / 150M / 194M / 200M:** bitrate limits in megabits per second (Mbps). A higher bitrate can reduce compression artifacts, but uses more card space and increases processing/storage demands. It does not change resolution, frame rate or the sensor's native bit depth.
+- **4:2:0 vs 4:2:2:** 4:2:2 stores more colour detail, which can be useful when grading. The mod encodes a real 10-bit H.264 stream from the camera's 8-bit sensor/ISP image path; it does not unlock genuine 10-bit sensor capture.
+- **Oversampling:** the camera reads a higher-resolution image and downsamples it internally to a smaller recorded image. The v7h and 6K mods use different readout/scaling methods. A sharper HD file is still HD, not a 4K or 6K recording.
+- **APS-C / Super 35mm:** uses a smaller, central region of the sensor (roughly 1.5× crop), giving a tighter field of view at the same focal length. v7h's oversampling requires this crop. It is not Open Gate.
+- **Open Gate:** the current public 4K24 mode reads a near-full 3:2 sensor image and fits it into a squeezed 3840 × 2160 recording. The LCD preview and file tag can correct the displayed shape, but do not increase the encoded pixel dimensions.
+
+### Power switch vs Full Cold Reset
+
+These are two different procedures. Do not confuse them:
+
+| Procedure | When to use it |
+|---|---|
+| **Normal power cycle:** switch OFF, wait 5 seconds, switch ON; leave the battery inside | Required after enabling/disabling 6K 24p/30p or changing the active v7h option. The RAM mods normally remain loaded. If Open Gate is ON, enter Playback once and half-press the shutter after powering ON. |
+| **Full Cold Reset:** stop recording/finish USB transfer, power OFF, remove battery, switch ON for 5 seconds, switch OFF, wait 10 seconds, reinsert battery and power ON | Required for a fresh pack/update or documented recovery after a failed/uncertain install. Clears RAM mods and returns to stock; reinstall if you want the mods back. |
+
+Removing the battery or an unexpected camera restart can remove the RAM mods; a very quick battery pull is not a reliable Full Cold Reset. If the MODS tab disappears, do not assume your settings are still active. Confirm stock operation, follow the documented reset and installation steps, then verify a short recording. Do not use experimental features on irreplaceable footage.
+
 ## Open Gate 3:2 — How to Use
 
 > [!WARNING]
@@ -220,6 +255,31 @@ The 4:2:2 mod changes the encoder settings of specific **NTSC XAVC S** recording
 
 Other stock bitrate options and PAL modes are not covered by this mod. The menu choices are bitrate caps, not a guarantee of the exact measured bitrate; not every combination has been physically tested. **4K 24p/30p at 200M** has previously passed camera recording tests. The encoder writes H.264 High 4:2:2 10-bit, but the underlying sensor/ISP source remains 8-bit.
 
+### v7h — Sharper 1080p 60fps (APS-C)
+
+**What is v7h?** It is the internal name of the camera-tested 2×2 oversampling patch for **HD 59.94p in APS-C / Super 35mm**. Instead of the normal HD readout, it uses a 3840 × 2160 cropped sensor readout and downsamples that image in the camera to 1920 × 1080. This gives noticeably sharper HD footage with less aliasing than the stock APS-C HD readout in the recorded research tests. It is still a **16:9 1080p recording**, not full-frame 4K60, 6K, or 3:2 Open Gate.
+
+| HD 60p option | What it does |
+|---|---|
+| **Stock** | Original Sony HD 60p encoder, no v7h |
+| **422 100M** | 4:2:2 encoding at up to about 100 Mbps, no v7h |
+| **422 194M** | 4:2:2 encoding at up to about 194 Mbps, no v7h |
+| **194M+v7h** (default) | Same higher bitrate 4:2:2 encoding plus v7h oversampling when APS-C/Super 35mm is On |
+
+### How to activate v7h (HD 60p)
+
+1. Stop recording. Turn **Open Gate OFF from Playback**, if it was on. Ensure **6K 24p/30p is OFF**; if you just switched 6K off, power-cycle as required before continuing.
+2. Set the mode dial to Movie. In the Sony menu, select **NTSC → File Format: XAVC S HD → Record Setting: 60p 50M**.
+3. In the Sony camera settings, set **APS-C/Super 35mm → On** (not Auto). This deliberately crops the sensor to Super 35.
+4. Open **MENU → MODS → Pro 422 Advanced**. Select the **HD 60p → 194M+v7h** option, then make sure **Mod Status → ON**.
+5. Close MENU. With USB disconnected and the battery still inserted, turn the physical power switch **OFF → wait 5 seconds → ON**. This step activates the changed sensor readout logic. It does not reinstall the mods.
+6. Verify the HD 60p mode and APS-C setting, record a short test clip, then inspect it on your computer. Expected file properties: **1920 × 1080, 59.94fps, High 4:2:2, 10-bit coded (8-bit source)**. The actual bitrate is variable and may be below 194 Mbps.
+7. To return to a non-oversampled mode, stop recording and choose **HD 60p → 422 194M** (or Stock), or turn Pro 422 Advanced OFF; do another **OFF → 5 seconds → ON** cycle when v7h is removed. For full-frame HD, set APS-C/Super 35mm Off. Changing APS-C to Off with v7h enabled does not provide full-frame oversampling; it uses the normal full-frame readout with the selected encoder settings.
+
+**Do I need v7h for 4K or Open Gate?** No. It only adds the HD 60p APS-C oversampling path. However, the default Pro 422 Advanced configuration enables the v7h patch even when you intend to shoot 4K, so the normal power cycle is required when that patch is applied/removed. Beginners who only shoot 4K can select **HD 60p → Stock** or **422 194M** before enabling Pro 422 Advanced.
+
+See the [original v7h research, comparisons and camera test](https://github.com/abetllacer/a7iii-1080p-10bit-comp0/tree/main/research/hd_60p_c16_oversample/hd_60p_c16_fev7h_422_200m).
+
 ### 4:2:2 files look scrambled, glitch or show black frames?
 
 > [!IMPORTANT]
@@ -275,13 +335,15 @@ Arri Curves includes **ARRI Classic** and a rebuilt **S-Cinetone-style curve**, 
 
 ### ⚠️ 6K 24p/30p — Mandatory Activation Steps
 
+**What is this?** The 6K name refers to the higher-resolution sensor-readout/downsampling path, not the recorded resolution. The result is a **1920 × 1080 Full HD file** at 24p or 30p, with a tighter field of view possible at 30p. It is separate from both v7h HD 60p and Open Gate. Do not turn it on just because you are recording 4K or want Open Gate.
+
 > [!WARNING]
 > **DO NOT select or record in XAVC S 4K while `6K 24p/30p` is ON.** This mod is for oversampled Full HD (1080p) only.
 
-1. Stop recording. Set File Format to **XAVC S HD** → **24p 50M** or **30p 50M** (NTSC).
-2. Ensure **Pro 422 Advanced / Bitrate and Open Gate are OFF** (never enable either together with 6K).
+1. Stop recording. Ensure **Pro 422 Advanced / Bitrate and Open Gate are OFF** (never enable either together with 6K). If Open Gate is active, disable it from Playback **before** changing to HD. If v7h was active, power-cycle after turning it off. To isolate this mode, leave Film Sims 3D and Recipe Lab OFF.
+2. Set File Format to **XAVC S HD** → **24p 50M** or **30p 50M** (NTSC).
 3. Toggle **MENU → MODS → 6K 24p/30p** ON.
-4. Switch physical power **OFF**, wait **5 seconds**, then switch **ON** (keep battery inserted). Repeat this OFF → 5 s → ON cycle after turning the mod OFF.
+4. Switch physical power **OFF**, wait **5 seconds**, then switch **ON** (keep battery inserted). Verify the HD recording mode, make a short test clip and inspect it on a computer. Repeat this OFF → 5 s → ON cycle after turning the mod OFF, before using another recording mod or switching to 4K.
 
 ## Installation (macOS, Windows, Android)
 
@@ -311,22 +373,58 @@ python3 -m venv .venv
    ```bash
    sudo ../../.venv/bin/python run_a7m3_ram_test.py --run
    ```
-4. After transfer completes, unplug USB → **MENU → tab 7 (MODS)**, then close MENU once to initialize the mods. Optional logs before power-off: reconnect USB, unmount, run `sudo ../../.venv/bin/python run_a7m3_ram_test.py --fetch-logs`.
+4. After transfer completes, unplug USB → **MENU → tab 7 (MODS)**, then close MENU once to initialize the mods. If you removed the SD cards, power OFF safely, reinsert them and turn the camera ON (keep the battery inserted). Make a short test recording. Optional logs before power-off: reconnect USB, unmount, run `sudo ../../.venv/bin/python run_a7m3_ram_test.py --fetch-logs`.
 
 ### 3. Windows (Administrator PowerShell)
-1. Install Python 3 (`Add Python to PATH`). Clone or download ZIP and open PowerShell **as Administrator** in the folder:
+
+**Before you start:** Windows needs a compatible WinUSB driver for **both** of the camera's USB identities, not only the one that appears when you first plug in the camera. See the [USB service-mode troubleshooting guide](#usb-service-mode-troubleshooting) if either ID is missing.
+
+#### A. Download and prepare the installer
+
+1. Install [Python 3](https://www.python.org/downloads/windows/) and select **Add Python to PATH** during installation.
+2. Download or clone this repository. If you use GitHub's **Code → Download ZIP**, extract it to a folder first. Open that folder (the one containing `requirements.txt` and `experimental`).
+3. Open PowerShell **as Administrator** and change to the extracted repository folder. Run these two commands one at a time from that folder:
+
    ```powershell
    py -3 -m venv .venv
    .\.venv\Scripts\python.exe -m pip install -r requirements.txt
    ```
-2. Connect camera in Mass Storage mode. If needed, install **WinUSB** via [Zadig](https://zadig.akeo.ie/) *only* for Sony USB ID **`054C:0C02`** (and **`054C:0336`** in service mode).
-3. Run preflight and load from the repository root:
-   ```powershell
-   cd experimental\final_update_v2
-   ..\..\.venv\Scripts\python.exe run_a7m3_ram_test.py --check
-   ..\..\.venv\Scripts\python.exe run_a7m3_ram_test.py --run
-   ```
-4. Once transfer completes, unplug USB → **MENU → tab 7 (MODS)**, then close MENU once to initialize the mods.
+
+   If Python or the dependency installation reports an error, resolve it before proceeding.
+
+#### B. Check both WinUSB drivers
+
+| Camera USB ID (VID:PID) | When it appears | Required driver for this installer |
+|---|---|---|
+| `054C:0C02` | Normal USB Mass Storage, before starting the installation | WinUSB |
+| `054C:0336` | Service mode, after the camera changes its USB identity during the install | WinUSB |
+
+1. Prepare the camera using Step 1 above (FW 4.04 only, Bluetooth Off, USB Connection = Mass Storage, charged battery, preferably both SD cards removed). Disconnect other Sony cameras to avoid choosing the wrong device. Connect directly to your PC with a reliable USB data cable.
+2. Download [Zadig](https://zadig.akeo.ie/) from its official site and run it as Administrator. Select **Options → List All Devices**. The dropdown lists USB devices; the **USB ID** identifies the selected device.
+3. Select the verified Sony device whose USB ID is exactly **054C:0C02**. If the driver is not already WinUSB, choose **WinUSB** as the target and click **Install Driver** or **Replace Driver**. Wait for Zadig to complete. Do not install drivers for any other device, keyboard, mouse, USB hub, phone or storage drive.
+4. The second Sony USB ID, **054C:0336**, normally does not appear until the camera transitions to service mode. It has its own Windows driver binding. If this device is already present after a failed installation and the installer has stopped, verify its exact USB ID in Zadig and install WinUSB for that device too. If it is not yet present, continue to Step C and check it if the installer reports the service-mode error.
+5. Replacing a default Mass Storage driver may prevent the camera from appearing normally as a storage drive in File Explorer. Use a separate SD card reader for footage transfer. Do not replace a driver while a mod transfer or file transfer is active. See the [official Zadig user guide](https://github.com/pbatard/libwdi/wiki/Zadig) for details.
+
+#### C. Preflight and install
+
+From the repository folder, open PowerShell as Administrator and run:
+
+```powershell
+cd experimental\final_update_v2
+..\..\.venv\Scripts\python.exe run_a7m3_ram_test.py --check
+```
+
+The preflight should say **Bundle OK** and **PREFLIGHT READY: detected 054C:0C02** on a freshly prepared camera. The read-only preflight verifies the bundle and detects the initial USB ID; it **does not** switch the camera to service mode or prove that the second WinUSB driver is installed. If there is a preflight note, missing device, or unexpected USB ID, stop and resolve it before running the installer.
+
+Run the installation only when the preflight is correct:
+
+```powershell
+..\..\.venv\Scripts\python.exe run_a7m3_ram_test.py --run
+```
+
+Confirm the requested camera model/firmware by typing `YES` at the prompt. Leave the cable connected and do not power off while the installer is running. Windows may play a USB disconnect/reconnect sound as the camera changes PID; this is expected. If it fails with `Camera did not re-enumerate as service mode 054C:0336.`, follow the [service-mode troubleshooting steps](#usb-service-mode-troubleshooting) below.
+
+After a successful transfer has completed, unplug USB as instructed → **MENU → tab 7 (MODS)** → close MENU to initialize the mods. If you removed the SD cards, power OFF safely, reinsert the cards and turn the camera ON (keep the battery inserted). Make a short test recording before shooting.
 
 ### 4. Android Mod Installer (USB OTG, Experimental)
 
@@ -346,17 +444,58 @@ Previous [Final v0.9.0 APK](downloads/A7IIIModsInstaller-Final-v0.9.0.apk) and [
    - Perform the **Full Cold Reset (capacitor drain)** in Step 1 before a new installation.
    - Set **Bluetooth Function = Off** (power-cycle if previously on) and **USB Connection = Mass Storage**.
 3. **Open the app:** At every fresh launch, review the safety disclaimer and camera requirements. Tick **I understand the risks** and tap **Continue** to open the simplified main installer screen.
-4. **Connect & install:** Plug the prepared camera into the phone via USB OTG, grant Android USB permission as requested, and tap **Apply Final Mods** once. Wait until transfer completes; do not disconnect, remove the battery or close the app during transfer.
+4. **Connect & install:** Plug the prepared camera into the phone via USB OTG, grant Android USB permission as requested, and tap **Apply Final Mods** once. Wait until transfer completes; do not disconnect, remove the battery or close the app during transfer. The camera will change its USB identity from Mass Storage to Service mode; Android may ask permission again for the new USB device. Keep the phone unlocked, the installer in the foreground and allow permission prompts for the verified Sony camera. If it stops waiting for service mode, follow [USB service-mode troubleshooting](#usb-service-mode-troubleshooting).
 5. **Verify & finish:**
    - When instructed, unplug USB (keep the battery inserted) and press **MENU → tab 7 (MODS)**. Close MENU once to initialize the mods.
    - Reconnect USB within five minutes while the app remains open and grant USB permission as needed for automatic read-only receipt verification. If verification is pending, finish it without reinstalling.
    - Power OFF safely, reinsert the SD cards and power ON; test the features before any critical shoot. With Open Gate enabled, use the Playback repair procedure after a normal power cycle.
    - Use **Technical log** for diagnostics and **Safety requirements** to review preparation instructions again.
 
+### USB Service-Mode Troubleshooting
+
+**Reported errors**
+
+- Windows: `RuntimeError: Camera did not re-enumerate as service mode 054C:0336.`
+- Android: `Camera did not re-enumerate as service mode` / `Camera did not re-enumerate as 054C:0336`.
+
+Both installers communicate with the A7 III over USB in two stages: first the normal **Mass Storage** identity (`054C:0C02`), then **Service mode** (`054C:0336`). The camera is temporarily presented to the host as a different USB device. This is a normal part of the installation, not a firmware update. Both stages must work before the mod payload can be transferred.
+
+#### Windows 11 — Mass Storage works, but Service mode is not detected
+
+A community member using Windows 11, FW 4.04 and the earlier `experimental/final_update` pack reported that the camera did switch to service mode, but the Windows driver for the second ID was missing. Installing WinUSB for both Sony IDs with Zadig resolved their installation failure.
+
+1. Verify Bluetooth Off, USB Mass Storage, FW 4.04, charged battery and the correct USB data cable. Use a direct PC USB port rather than a hub.
+2. Verify the WinUSB driver for `054C:0C02` as described in the Windows installation steps.
+3. If the installer fails while waiting for service mode, **wait until the script has stopped**. Keep the USB cable connected and inspect Windows Device Manager and Zadig (**Options → List All Devices**). The service device may appear only during or just after the transition. Verify the hardware ID in Device Manager (Properties → Details → Hardware Ids: `VID_054C&PID_0336`) or the USB ID field in Zadig.
+4. If `054C:0336` is present and lacks WinUSB, select that exact device and install WinUSB. If it is not present, observe Device Manager during a carefully prepared attempt; do not change drivers during an active install, select an unrelated USB device, or repeatedly run the script blindly. If the device cannot be identified or disappears before it can be configured, save the logs and report it.
+5. Once the failed operation has stopped and the driver setup is complete, disconnect USB, perform the documented **Full Cold Reset**, confirm normal stock operation, reconnect, and repeat the official preflight and installation once. If the initial stage passes but the second ID still never appears, further investigation is needed.
+
+A missing or unsuitable Windows driver is **one documented cause**, not proof that every service-mode timeout is a driver issue. The same error can occur if the host never sees the USB transition. Save the complete PowerShell output and the `a7m3_ram_test_log.json` written in the pack directory before another run overwrites it.
+
+#### Android — Service mode does not appear
+
+Android uses its own USB host system; Zadig/WinUSB is a Windows driver, not an Android fix. The current app detects the initial USB device, authenticates it, waits for `054C:0336` and then requests USB permission for that device. If permission is denied/times out, that is a different failure from not detecting the new USB identity.
+
+1. Confirm the phone supports USB OTG, the camera battery is charged, **both SD cards are removed**, Bluetooth is OFF and USB Connection is **Mass Storage**. Try a reliable OTG/data cable and avoid unpowered hubs or adapters when troubleshooting. Ensure camera storage is not mounted.
+2. Keep the phone unlocked and stay in the installer. Allow the initial USB permission and any second permission prompt for the camera when it enters service mode. Do not unplug or switch USB modes while a transfer is running.
+3. If the app stops with an error, save/copy the **Technical log** first. Wait until the operation has stopped. If installation verification is pending, follow the receipt-only verification prompts rather than reinstalling. Otherwise, disconnect USB, perform the **Full Cold Reset** and confirm normal stock operation before a new attempt.
+4. Try another reliable data cable/OTG adapter or a different supported Android phone if available. If the error persists, the Windows installer is an alternative. It is not required to use Windows before installing from Android.
+
+**Community observation (not a confirmed fix):** the same Windows 11 user reported that their Samsung Galaxy S24 initially failed to detect service mode, but Android installation succeeded after the successful Windows installation. They removed the camera battery for 30 seconds and successfully installed directly from Android without reconnecting Windows, so they reported a fresh Android installation. There is not enough evidence to establish why it started working or whether the Windows session caused the change. We do not recommend treating a Windows installation as a mandatory Android setup step.
+
+For a future investigation, the most helpful information is:
+
+- Android phone model/OS version, APK version, camera firmware, exact error, cable/adapter and camera settings.
+- Full technical log showing whether Mass Storage authentication passed, whether `Service USB detected • 054C:0336` appeared, and whether the app instead reported a USB permission error.
+- On Windows, whether Device Manager saw `054C:0336` and which driver was bound to each Sony USB ID.
+- Whether the issue occurs consistently after a Full Cold Reset and whether another cable/host changes the result.
+
+[Submit a GitHub issue with the logs](https://github.com/abetllacer/a7iii-mods-private/issues/new). Please do not run third-party troubleshooting commands posted in comments. A proposed future improvement is to distinguish a missing service-mode driver/USB device from a service-mode permission or interface-claim failure in the installer error messages. No launcher or APK behavior has been changed by this documentation update.
+
 ### 5. Return to Stock / Troubleshooting
 - **Return to stock (Full Cold Reset):** stop recording, power OFF, remove the battery, flip power **ON for 5 s** (capacitor drain), flip **OFF**, wait **10 s**, and reinsert the battery.
 - **If Film Sims 3D shows `ERR 25`:** a quick battery pull can leave DRAM alive on the internal capacitor — run the **Full Cold Reset** above and reload.
-- If an install fails, do not blindly retry — run `fetch_camera_logs.py` to save logs, perform a Full Cold Reset, and check drivers/USB cable.
+- If an install fails, do not blindly retry. First save the existing installer log (Android Technical log or Windows/macOS `a7m3_ram_test_log.json`). If USB is working and the camera is responsive, camera RAM logs can also be collected using the documented `--fetch-logs` procedure; it requires a working service-mode connection. Complete pending receipt verification as instructed, and use a Full Cold Reset for a fresh attempt after a failed/uncertain operation.
 
 ## Credits & Licensing
 
