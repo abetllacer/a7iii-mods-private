@@ -46,8 +46,9 @@ Things to know:
 Use the **buttons named here** (DISP = top of the control wheel, MENU, Playback, MOVIE). If you use one of your own
 custom keys instead, that's fine, just tell me which.
 
-1. **Full Cold Reset:** power OFF → battery out → power switch ON 5 s → OFF → wait 10 s → battery in.
-2. Power ON. Set **MENU → Setup → USB Connection → Mass Storage**. Plug in USB.
+1. **Full Cold Reset:** power OFF → **battery out** → power switch ON 5 s → OFF → wait 10 s → battery in.
+   The battery must come out: the power switch alone keeps the old mods running.
+2. Power ON. Press **MENU**: there must be **no MODS tab** (if there is one, do step 1 again). Set **MENU → Setup → USB Connection → Mass Storage**. Plug in USB.
 3. Load the pack:
    ```bash
    cd ~/Movies/Sony-A7III-10bit-Research/mods_menu_custom_opengate/experimental/expo_info
@@ -104,6 +105,13 @@ again does nothing on screen, stop after step 9 and fetch the logs (step 17): th
 - `opengate_7m3.log`: the Open Gate switches.
 
 ## Earlier results
+
+### Run at 22:52 (test h2 upload): did not take, camera still on test h
+
+- The upload finished, but the camera's receipt was word for word the test h receipt, and `cinema_hud.log` (fetched
+  22:55) just carried on the test h session: its first 257 lines are the test h log, there's no fresh start-up
+  (`hud_qfp`, `hud_on`), and the hide counter kept counting from 136 in test h's format. So test h's build was still
+  running. Without a battery pull the camera never ran the new pack. Redo test h2 with the battery out.
 
 ### Camera test h (build `f7124027…`, 2026-12-23 22:18): Hide had no effect on screen
 
