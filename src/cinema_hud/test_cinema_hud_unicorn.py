@@ -901,6 +901,68 @@ class TestCinemaHudGpu(unittest.TestCase):
         c.post_render()
         self.assertEqual([e for e in c.gfx_events if e[0] == "rect"][:4], thirds(2))
 
+    def test_24_red_frame_cleaned_after_recording(self):
+        """Camera 2026-12-23: the red frame stayed on the LCD after a recording (Sony repaints only what changed).
+        When the frame goes off, the next 4 renders ask Sony to repaint the whole screen; never before, never more."""
+        c = Cam(cfg=[2, 0, 0], in_scene=0)
+        c.call("hud_life", 1)
+        c.rec = 1
+        c.now_ms = 100
+        c.call("hud_step", c.now_ms)
+        for _ in range(3):
+            c.post_render()
+        self.assertEqual(c.redraws, 0, "no repaint request while the frame is drawn")
+        c.rec = 0
+        c.now_ms = 400
+        c.call("hud_step", c.now_ms)
+        self.assertEqual(c.redraws, 0, "the step itself never asks (it can run inside a render)")
+        for i in range(6):
+            c.gfx_events.clear()
+            c.post_render()
+            self.assertEqual(c.gfx_events, [], "nothing drawn after the recording")
+            self.assertEqual(c.redraws, min(i + 1, 4))
+        self.assertTrue(any(x.startswith("hud_clr") for x in c.log), c.log)
+        # a new recording draws again, and its end asks again
+        c.rec = 1
+        c.now_ms = 800
+        c.call("hud_step", c.now_ms)
+        c.post_render()
+        self.assertEqual(c.redraws, 4)
+        c.rec = 0
+        c.now_ms = 1200
+        c.call("hud_step", c.now_ms)
+        for _ in range(5):
+            c.post_render()
+        self.assertEqual(c.redraws, 8)
+
+    def test_25_blink_off_phase_also_cleaned(self):
+        c = Cam(cfg=[3, 1, 0], in_scene=0)  # Thick, Blink ON
+        c.call("hud_life", 1)
+        c.rec = 1
+        c.now_ms = 100
+        c.call("hud_step", c.now_ms)        # visible
+        c.post_render()
+        c.now_ms = 600
+        c.call("hud_step", c.now_ms)        # blink off
+        for _ in range(5):
+            c.post_render()
+        self.assertEqual(c.redraws, 4)
+        self.assertFalse(any(x.startswith("hud_clr") for x in c.log), "blink phases are not logged")
+
+    def test_26_clean_up_needs_the_redraw_fingerprint(self):
+        c = Cam(cfg=[2, 0, 0], in_scene=0, redraw_fp=False)
+        c.call("hud_life", 1)
+        c.rec = 1
+        c.now_ms = 100
+        c.call("hud_step", c.now_ms)
+        c.post_render()
+        c.rec = 0
+        c.now_ms = 400
+        c.call("hud_step", c.now_ms)
+        for _ in range(5):
+            c.post_render()
+        self.assertEqual(c.redraws, 0)
+
     def test_23_grid_hidden_under_sony_menu(self):
         """The thirds follow the guides' gate: nothing while Sony paints a menu, nothing outside movie mode, and the
         HUD's own white lines never count as a Sony menu."""

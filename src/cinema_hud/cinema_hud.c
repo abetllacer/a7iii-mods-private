@@ -27,6 +27,12 @@
  *     draw time from s->guide (not from the 50 ms step), and a tile pick asks Sony to redraw the whole screen at once
  *     (GraphicsEngine full-redraw request, libObj +0x5e1320, the call Sony's updateResource makes on its UI thread),
  *     so the frame after the pick shows only the new guide. The mod is switched ON by the loader when the pack loads.
+ *   - Red frame clean-up (2026-12-23, camera: the frame stayed on the LCD after a recording, Open Gate OFF): Sony's
+ *     offscreen buffer is not cleared every frame and Sony repaints only what changed (timecode, REC icon), so the
+ *     red lines stayed after the HUD stopped drawing them. When the frame goes off, the next HUD_CLR_RENDERS
+ *     renders ask Sony to repaint the whole screen (the same full-redraw request, libObj +0x5e1320: it only marks
+ *     the current entry of gfxeng+0x94's dirty ring as the whole screen and sets gfxeng+0x224, plain stores, no
+ *     lock). Sony repaints the union of its dirty ring (0x829d86) at its next renders, so every buffer is cleaned.
  */
 #include <stdint.h>
 #include "../cinema_common/cinema_sys.h"
@@ -102,6 +108,8 @@ struct hud_state {
     uint32_t og_cls;        /* last av-cam check: 0 not read, 1 stock, 2 Open Gate R726, 3 other, 4 map error */
     uint32_t last_og_ms;
     uint32_t grid;          /* Grid tile (FnTiles: Wireless Flash tile in movie mode): 0 Off, 1 rule of thirds */
+    uint32_t frame_shown;   /* 1 = the red frame was drawn in an earlier render */
+    uint32_t clr_left;      /* renders left that ask Sony for a whole-screen repaint after the frame went off */
 };
 _Static_assert(sizeof(struct hud_state) + STATE_OFF <= 16 + 256, "hud_state must fit the BSS");
 #define S ((volatile struct hud_state *)(__smod_bss + STATE_OFF))
@@ -248,6 +256,10 @@ static void gpu_outline(void *canvas, int x, int y, int w, int h, int t, const h
     gpu_fill_rect(canvas, x + w - t, y + t, t, h - 2 * t, col);
 }
 
+/* Renders that ask Sony for a whole-screen repaint once the red frame goes off (Sony renders about 1-3 times a second
+ * in movie standby; its dirty ring holds a few entries). */
+#define HUD_CLR_RENDERS 4u
+
 /* Forward declaration: driven synchronously from hud_post_render_cb() on Sony's UI thread. */
 __attribute__((used)) void hud_step(uint32_t now);
 
@@ -264,6 +276,16 @@ void hud_post_render_cb(void)
         hud_step(now);
     }
     s->pr_calls++;
+    /* Red frame clean-up: Sony repaints only what changed, so lines we stop drawing would stay on the LCD. */
+    if (s->frame_shown && !s->want.frame_t) {
+        s->frame_shown = 0u;
+        s->clr_left = HUD_CLR_RENDERS;
+        if (!s->rec) cs_log(HUD_LOG, "hud_clr", s->redraw_ok);   /* recording ended (blink-off phases not logged) */
+    }
+    if (s->clr_left) {
+        s->clr_left--;
+        if (s->redraw_ok) ((void (*)(void))hud_obj_api[7])();
+    }
     if (!s->plane_pa || s->busy) return;
     uint8_t ft = s->want.frame_t;
     uint32_t g = s->guide;                                  /* plane/menu gate from the step, guide read now */
@@ -312,6 +334,7 @@ void hud_post_render_cb(void)
     if (ft) {
         const hud_gpu_color_t red = { 0xffu, 0x00u, 0x00u, 0xffu };
         gpu_outline(canvas, 0, 0, CD_W, CD_H, (int)ft, &red);
+        s->frame_shown = 1u;
     }
 
     if (!in_scene) end_scene();
@@ -529,6 +552,7 @@ __attribute__((used)) void hud_life(int on)
     s->guide = s->social_seen = CFG(CFG_SOCIAL) <= 3u ? CFG(CFG_SOCIAL) : 0u;
     s->og = 0u; s->og_cls = 0u; s->last_og_ms = 0u;
     s->grid = 0u;
+    s->frame_shown = s->clr_left = 0u;
     og_update(s, cs_now_ms());
     if (!s->redraw_ok) {
         s->redraw_ok = fp_match_n(hud_obj_api[7], REDRAW_FP, 32);

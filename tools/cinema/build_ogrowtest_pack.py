@@ -19,6 +19,8 @@ commit cb4df82, its pinned module no longer rebuilds from this tree).
 With --hd120c: the HD 120p test pack 3 (a14v) into experimental/opengate_hd120c/ (every earlier pack protected; built at
 commit aa68fc4, its pinned module no longer rebuilds from this tree).
 With --hd120d: the HD 120p test pack 4 (a14w) into experimental/opengate_hd120d/ (every earlier pack protected).
+With --hudfix: the Cinema HUD red-frame clean-up test pack into experimental/hud_redframe/ = the a14w pack
+(experimental/opengate_hd120d) with CinemaHUD.mod -> the red-frame clean-up build (every earlier pack protected).
 With --final: the same bytes as the new final build 2026-12-23 into experimental/final_update_v3/ (all packs protected).
 (Earlier packs built by this script: a12r row test at commit d1a435f, a12s bisect at commit 6ff87c6, a12t margin
 test at commit 991028d.)
@@ -137,6 +139,26 @@ if "--hd120c" in sys.argv[1:]:
             " choices also write timing row 20 and its side tables. No 3:2 file tag. 4K 24p = R726.",
             "a14t / a14u failed (AIF busy loop): they kept 26 stripe fields at Sony's height with the single-record rule;"
             " in every scaled stripe record those fields sit before the scaler (docs/OPENGATE_HD120_PLAN.md 3d)."]
+if "--hudfix" in sys.argv[1:]:
+    # Cinema HUD red-frame clean-up (camera 2026-12-23: the frame stayed after a recording, Open Gate OFF), on top of
+    # the a14w pack so the same load can also run the untested +72 rows 15:9.
+    OUT = ROOT / "experimental" / "hud_redframe"
+    VERSION = "hud-redframe-on-a14w"
+    BASE = ROOT / "experimental" / "opengate_hd120d"
+    BASE_TAR_SHA = "bb54d95cec10199c91fba462ede929d7f2dc1631abef2d5a85783702f6630fbe"
+    NAME = "CinemaHUD.mod"
+    NEW = ROOT / "src" / "cinema_hud" / "build" / NAME
+    NEW_SHA = "ad1b887d881fdf772ae47a16f77c6e9e6affd7455c61d20b5361a13943c16bbf"     # red-frame clean-up
+    SHIPPED_SHA = "e21eaffef816f8240c438773ad45e4eba7be1e77772610d7940c2812adf92074"  # Cinema HUD a19 in every pack
+    KEEP = KEEP + ["opengate_hdfront", "opengate_hd60", "opengate_hd", "final_update_v3", "opengate_hd120",
+                   "opengate_hd120b", "opengate_hd120c", "opengate_hd120d"]
+    INFO = ["Cinema HUD red-frame test pack = Open Gate HD 120p test pack 4 (a14w, experimental/opengate_hd120d) with"
+            " CinemaHUD.mod a19 -> the red-frame clean-up build. NOT camera-tested.",
+            "Cinema HUD: when the red frame goes off (recording ends, or a blink-off phase), the next 4 renders ask"
+            " Sony to repaint the whole screen (libObj +0x5e1320, the full-redraw request the Fn tiles already use),"
+            " so the old red lines no longer stay on the LCD. Every other entry is the a14w pack's own bytes.",
+            "Open Gate = a14w: HD120 Test +64 rows 15:9 (camera-verified 2026-12-23) | +72 rows 15:9 (untested) |"
+            " +64 rows 3:2."]
 if "--final" in sys.argv[1:]:
     # Final pack 2026-12-23 (v3): the a13u test pack's exact bytes (owner: "i tested it and its all working"),
     # written as the new final build; every earlier pack is protected.
@@ -188,7 +210,7 @@ def main():
 
     idx = [i for i, e in enumerate(entries) if e[0] == NAME]
     if len(idx) != 1 or sha(entries[idx[0]][1]) != SHIPPED_SHA:
-        raise SystemExit(f"the final pack's {NAME} is missing or not a10")
+        raise SystemExit(f"the base pack's {NAME} is missing or not the expected build")
     raw = NEW.read_bytes()
     if sha(raw) != NEW_SHA:
         raise SystemExit(f"{NAME} {sha(raw)} is not the pinned test build {NEW_SHA}")
@@ -227,7 +249,7 @@ def main():
         files[i["file"]] = {"display_name": i["display_name"], "bytes": i["bytes"], "sha256": i["sha256"]}
     (OUT / "manifest.json").write_text(json.dumps({
         "target": "ILCE-7M3", "firmware": "4.04", "version": VERSION,
-        "stable": False, "base": f"final_update_v2 MLV2.TAR {BASE_TAR_SHA}", "files": files}, indent=2) + "\n")
+        "stable": False, "base": f"{BASE.name} MLV2.TAR {BASE_TAR_SHA}", "files": files}, indent=2) + "\n")
     runner = (BASE / "run_a7m3_ram_test.py").read_text()
     pin = ("PINNED_FILES = {\n" f'    "MLV2.TAR": (\n        {len(tar)},\n        "{tsha}",\n    ),\n'
            f'    "libJit.so": (\n        {len(lj)},\n        "{sha(lj)}",\n    ),\n' "}")
@@ -239,7 +261,7 @@ def main():
         runner = runner.replace(anchor, anchor + '    "/tmp_bt/mods/og_camlog.txt",\n')
     (OUT / "run_a7m3_ram_test.py").write_text(runner)
     lines = INFO + [
-             f"base: experimental/final_update_v2/MLV2.TAR {BASE_TAR_SHA}",
+             f"base: experimental/{BASE.name}/MLV2.TAR {BASE_TAR_SHA}",
              f"MLV2.TAR  {len(tar)} B  {tsha}", f"libJit.so {len(lj)} B  {sha(lj)}", f"mods: {len(infos)}"]
     lines += [f"  {i['file']:22s} {i['display_name']:22s} {i['bytes']:7d} B  {i['sha256'][:16]}  hooks "
               f"{i['hook_addrs']}" for i in infos]
