@@ -1,4 +1,4 @@
-# Draft replies to the open issues (2026-12-23) — not posted
+# Draft replies to the open issues (2026-12-23) — posted 2026-12-23 (#12, #11, #10, #8, #7; [check] markers removed)
 
 Written in the maintainer's voice. Lines marked **[check]** are promises or plans; edit them if they don't match
 what you want to commit to.
