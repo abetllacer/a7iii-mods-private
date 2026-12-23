@@ -340,3 +340,24 @@ Route: drive 0x46 (mode 20) on a copy of column 5 placed in the free column 19, 
 received frame fits 1430 lines, at timing 420 × 1430 (the S420 timing writes). Column 5 reads 1438 receiver lines for
 the full height (window 1344 lines + 94); fitting 1430 − 19 blank = 1411 lines means cutting ~27 lines → **about 98%
 of the 3:2 height** (W72: 89.6%).
+
+### 3i-kit. a14y design (not built yet)
+
+DFE descriptors (upstream `descriptors.md` §3): mode 16 = desc 0 (`0x646eed1c`) rcv 1438/382/432 → OF 520×1354;
+mode 20 = desc 19 (`0x646efdd4`) rcv 1229/382/432 → img 1153 → OF 520×1148; mode 7 = desc 23 rcv 894 → OF 810. Same
+line format in all three (382 words, Htot 432, OF 520 words = 2080 px). Both HD 120p and column 5 read 1/3 of the
+rows (HD: 3414 rows → 1146 lines; column 5: 4032 rows → 1344 window lines), so the line counts map 1:1: full 3:2
+height ≈ 1352 FE lines = HD +206 (60p full = +208, camera-verified).
+
+Column 5 receiver lines = 2 × count + 94 (`0x0024/25` count 672 → 1438; column 7: + 86). Kit choices (all at
+420 × 1430 with the S420 timing writes, desc 19 / FE stripes / CalcRC 15:9 by the existing +rows recipe):
+- **LV +181**: column 19 := column 5 with count 658 (rcv 1410, blank 20) → FE 1327 lines ≈ **98% of 3:2**;
+- **LV +73**: count 604 (rcv 1302) = the rows of W72 on the live-view readout (tests the readout switch alone);
+- **462 × 1300 +32** on the HD readout (timing-write sanity: a longer line than Sony's, exact 119.88).
+Column 19 writes: the 112 non-zero bytes of column 5 (count bytes changed) + mode 20's column word 17 → 19
+(`0x63E20220 + 8·20`). HD 24/30/60p keep column 17.
+
+Risks: (1) column 5 has 94 overhead lines vs HD's 81, so ~13 non-picture lines may show at the top or bottom (measure,
+then shift); (2) black level / OB rows may differ (tint or level shift); (3) unknown code may read mode 20's window
+registers (`0x0724/0x0728/0x072a`, zero in column 5); (4) the FE pace limit (model 2) is not ruled out: LV +73 passes
+it, LV +181 does not (1410 × 455 > 600,600). Failure mode so far has always been a black live view, cleared by OFF.
