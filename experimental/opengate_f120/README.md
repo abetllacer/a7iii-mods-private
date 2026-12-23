@@ -76,5 +76,6 @@ Owner: "its working i think".
   and carries on. Not in any of the 14 earlier 120p Open Gate logs (Face Track OFF). Not known yet whether Face
   Track 120p on its own (Open Gate OFF) does the same: no Sony log was captured in the 12-18 Face Track tests, and
   Open Gate only copies the log while a 3:2 mode is on.
-- Open questions: did the face box sit on the face near the top and bottom of the frame (with LV Desqueeze the
-  picture is stretched but Sony draws the box for the 16:9 view), and does focus follow it?
+- **Face boxes: owner-verified** ("Yes, boxes on faces"): the box stayed on the face at the top and bottom of the
+  frame in 120p Open Gate with LV Desqueeze.
+- Still open: the cause of the repeating Sony memory error above (whether Face Track 120p alone does it too).

@@ -477,3 +477,4 @@ log full of `Open: ERR_DMM_RET_CODE!: -5, 0x1747, 0x0` + `FATAL! Sequence_HfrMov
 +0x305/306/307 = 0 and +0x640 == 1 -> log, +0x640 = 0; DMM Open at 0x6396b5e4, 0x1747 = its first argument).
 Absent from all 14 earlier FHD120/120p-test camlogs. Face Track alone not yet logged. Face box position with LV
 Desqueeze not yet reported.
+Owner 2026-12-23: "Yes, boxes on faces" (top and bottom of frame, 120p Open Gate + LV Desqueeze). Open: DMM error cause.
