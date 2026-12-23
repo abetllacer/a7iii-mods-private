@@ -360,12 +360,12 @@ if "--hudpend" in sys.argv[1:]:
 if "--expo" in sys.argv[1:]:
     # Owner 2026-12-23: design D ("micro line") picked for our own shutter / ISO / aperture readout. Private.
     OUT = ROOT / "experimental" / "expo_info"
-    VERSION = "expo-info-f-on-v5"
+    VERSION = "expo-info-g-on-v5"
     BASE = ROOT / "experimental" / "final_update_v5"
     BASE_TAR_SHA = "03abe2cbae3dd8e9b42f07ebbee8a16cd2c7261ccb65d3e59472d71e2d5a956b"
     NAME = "CinemaHUD.mod"
     NEW = ROOT / "src" / "cinema_hud" / "build" / NAME
-    NEW_SHA = "be16c29829850e672a4c4342d188e4e1a1c24307e79f79b9a2de9bebb9e959ba"     # hud_pendfix + Exposure Info H f
+    NEW_SHA = "9f0933d879259ce7ed1faef2c13893de7fa8552c80d981ea6408fd19357076de"     # hud_pendfix + Exposure Info H g
     SCAN_LOGS = True
     SHIPPED_SHA = "2eda7b20a772aee3442808fbbedeac6db0a537d4ce0b4c4273b584f443245769"  # Cinema HUD in v4/v5
     KEEP = KEEP + ["opengate_hdfront", "opengate_hd60", "opengate_hd", "final_update_v3", "opengate_hd120",
@@ -418,6 +418,10 @@ if "--expo" in sys.argv[1:]:
             " | %). The battery query builds its one request element the way Sony's icon does (its clone helper +"
             " ParamList::add; the list's destructor deletes it); 3 more fingerprints (hud_exp_fp 003ffffe = all 21 parts)."
             " If the list does not take the element: hud_exp_bbad and no more battery reads this ON.",
+            "Test g (after camera test f, 12-23: labels, PP and battery % exact; owner picked 'Top A' and 'Centred A'"
+            " for Open Gate): the top info also shows with Open Gate LV Desqueeze Centred, in the 26-row black band above"
+            " the picture, and with LV Desqueeze Top as a 12 px row inside the 52-row strip, above shutter / ISO (left at"
+            " x 20, right ending at x 622). Nothing is drawn over the picture.",
             "Cinema HUD also has hud_pendfix's clean-up through Sony's 'full redraws pending' count and the"
             " render-paced blink (same code; not camera-tested yet).",
             "Every other entry is v5's own bytes."]

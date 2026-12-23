@@ -328,3 +328,16 @@ battery 22 %, "battery now showing and its exact".
 - PP followed every key press. Red frame clean-up through Sony's pending count ran at the end of recording
   (`hud_clr 00000002`, `hud_clr_n 00000001`); Exposure Info Off likewise (`hud_exp_clr 00000002`).
 - `hud_exp_cost` 0x187–0x18f rectangles, slowest 4–8 ms, one 26 ms window right after recording started.
+
+## Test g: top info in Open Gate (2026-12-23, not camera-tested)
+
+Owner picked "Top A" and "Centred A" from the Open Gate mockups. Build `9f0933d8…` (25968 B), pack MLV2.TAR
+`f2617638…`.
+- `EX_TOP_MIN` 44 → 26: the band above the picture now also holds the top info in Open Gate Centred (rows 0..25,
+  text at row 9).
+- Open Gate Top (picture from row 0): when the strip has layout H (52+ rows), the info is a 12 px row inside the
+  strip at strip_y + 4 (432), left text at x 20 and the right group ending at x 622, lined up with the strip's
+  shutter and WB. No extra fill. The strip's 16 px values start at row 450 and the amber EV value is in the middle,
+  so nothing overlaps.
+- Emulator test 53 now checks all three Open Gate layouts against the expected drawing, that nothing lands on the
+  picture rows, and that the info goes away when the battery stops reading. 54 tests OK.

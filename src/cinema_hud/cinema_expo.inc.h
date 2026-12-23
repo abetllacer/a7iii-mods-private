@@ -54,7 +54,8 @@
 #define EX_EV_PX     15                /* px per 1/3 EV: 6 x 15 = 90, half the 181 px scale line */
 #define EX_WB_N      3u                /* white balance, picture profile, record setting every 3rd read */
 #define EX_BAT_N     6u                /* battery every 6th read (Sony redraws ~1.7 times/s in standby: ~3.5 s) */
-#define EX_TOP_MIN   44                /* top bar only above a picture that starts this low (16:9 video: row 60) */
+#define EX_TOP_MIN   26                /* top bar in the band above a picture that starts this low (16:9 video:
+                                          * row 60, Open Gate Centred: row 26); Open Gate Top (row 0): a row in the strip */
 #define BAT_NEED     (MR_NEED | (1u << 14) | (1u << 19) | (1u << 20) | (1u << 21))
 #define MR_NEED      ((1u << 8) | (1u << 16) | (1u << 17) | (1u << 18))   /* getModelInfo + ParamList ctor/dtor/get */
 #define MR_MAX       96u               /* list elements walked at most */
@@ -797,23 +798,36 @@ static int ex_draw_scale(void *canvas, volatile const struct hud_state *s, int y
     return n;
 }
 
-/* Design H top bar over the rows above the picture (16:9 video: rows 0..59), 12 px grey: "HD 24P" left; "PP8", a
- * battery outline filled to the level and "72%" right. Drawn only while the battery % reads (ex_bat >= 0): the bar
- * covers Sony's own top icons, its battery icon included. */
+/* Design H top bar, 12 px grey: "HD 24P" left; "PP8", a battery outline filled to the level and "72%" right. Drawn
+ * only while the battery % reads (ex_bat >= 0).
+ *  - band above the picture (16:9 video rows 0..59, Open Gate Centred rows 0..25): black, covers Sony's top icons;
+ *  - Open Gate Top (picture from row 0): a row inside the 52-row strip, above the values (owner's pick "Top A"). */
 static int ex_top_on(volatile const struct hud_state *s)
 {
-    return s->ex_bat >= 0 && cg_pic_y((int)s->og) >= EX_TOP_MIN;
+    if (s->ex_bat < 0) return 0;
+    int og = (int)s->og;
+    return cg_pic_y(og) >= EX_TOP_MIN || CD_H - ex_strip_y(og) >= EX_SCALE_H;
 }
 
 static int ex_draw_top(void *canvas, volatile const struct hud_state *s)
 {
     char l[16], r[12], q[8];
-    int py = cg_pic_y((int)s->og), y = (py - 12) / 2 + 2, n = 1;
-    gpu_fill_rect(canvas, 0, 0, CD_W, py, &EX_BLACK);
+    int py = cg_pic_y((int)s->og), n = 1, y, xl, xr;
+    if (py >= EX_TOP_MIN) {
+        y = (py - 12) / 2 + 2;
+        xl = 16;
+        xr = CD_W - 16;
+        gpu_fill_rect(canvas, 0, 0, CD_W, py, &EX_BLACK);
+    } else {                                   /* in the strip (already black), lined up with shutter and WB */
+        y = ex_strip_y((int)s->og) + 4;
+        xl = 20;
+        xr = CD_W - 18;
+        n = 0;
+    }
     *ex_fmt_rec(l, s->ex_rec) = 0;
-    n += ex_draw_text(canvas, 16, y, l, 2, &EX_GREY, &EX_DIM);
+    n += ex_draw_text(canvas, xl, y, l, 2, &EX_GREY, &EX_DIM);
     *ex_put(ex_num(q, (uint32_t)s->ex_bat), "%") = 0;
-    int xq = CD_W - 16 - ex_text_w(q, 2), xb = xq - 6 - 24;
+    int xq = xr - ex_text_w(q, 2), xb = xq - 6 - 24;
     n += ex_draw_text(canvas, xq, y, q, 2, &EX_GREY, &EX_DIM);
     gpu_fill_rect(canvas, xb, y, 22, 1, &EX_GREY);              /* battery outline 22 x 11 with its nub */
     gpu_fill_rect(canvas, xb, y + 10, 22, 1, &EX_GREY);

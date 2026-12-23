@@ -163,7 +163,7 @@ def expo_rects(line, y0, ev=None, wb=None, top=None, py=60):
     if h < 52:
         if wb:
             line = line + "  *  " + wb
-        return expo_top(out + ex_text(320 - ex_w(line, 14) // 2, y0 + (h - 14) // 2, line, 14, EX_WHITE), top, py)
+        return expo_top(out + ex_text(320 - ex_w(line, 14) // 2, y0 + (h - 14) // 2, line, 14, EX_WHITE), top, py, y0)
     parts = line.split("  *  ")
     sh, ir, iso = parts[:3]
     lbl = parts[3] if len(parts) > 3 else None
@@ -190,17 +190,22 @@ def expo_rects(line, y0, ev=None, wb=None, top=None, py=60):
         mx = cx + 15 * max(-6, min(6, e))
         out += [("rect", EX_AMBER, (mx - i, ly + 8 + i, 2 * i + 1, 1)) for i in range(5)]
         out += ex_text(mx - ex_w(lbl, 14) // 2, y0 + b + 4, lbl, 14, EX_AMBER, EX_AMBER)
-    return expo_top(out, top, py)
+    return expo_top(out, top, py, y0)
 
 
-def expo_top(out, top, py):
+def expo_top(out, top, py, y0):
+    """py >= 26: black band above the picture; py 0 (Open Gate Top): a row inside the strip at y0 + 4 ("Top A")."""
     if not top:
         return out
     left, pp, pct = top
-    y = (py - 12) // 2 + 2
-    out = out + [("rect", EX_BLACK, (0, 0, 640, py))] + ex_text(16, y, left, 12, EX_GREY, EX_DIM)
+    if py >= 26:
+        y, xl, xr = (py - 12) // 2 + 2, 16, 640 - 16
+        out = out + [("rect", EX_BLACK, (0, 0, 640, py))]
+    else:
+        y, xl, xr = y0 + 4, 20, 640 - 18
+    out = out + ex_text(xl, y, left, 12, EX_GREY, EX_DIM)
     q = f"{pct}%"
-    xq = 640 - 16 - ex_w(q, 12)
+    xq = xr - ex_w(q, 12)
     xb = xq - 30
     out += ex_text(xq, y, q, 12, EX_GREY, EX_DIM)
     out += [("rect", EX_GREY, r) for r in ((xb, y, 22, 1), (xb, y + 10, 22, 1), (xb, y, 1, 11), (xb + 21, y, 1, 11),
@@ -2073,8 +2078,9 @@ class TestExposureInfo(unittest.TestCase):
         self.assertEqual(sum(1 for x in c.gmi_calls if x == ("model/POWER", 1)), 2)
         self.assertEqual([x for x in c.log if x.startswith("hud_exp_bat")], ["hud_exp_bat 00010048", "hud_exp_bat 00010047"])
         self.assertEqual((c.pl_live, c.el_live), ([], set()))
-        for name, dsq, top in (("centred", DSQ_CTX_ON, None), ("LV Top", DSQ_CTX_ON, TOP_CTX_ON)):
-            with self.subTest(name):                       # Open Gate LV Desqueeze: the picture starts above row 44
+        for name, dsq, top, y0, py in (("centred", DSQ_CTX_ON, None, 454, 26), ("LV Top", DSQ_CTX_ON, TOP_CTX_ON, 428, 0),
+                                        ("squeezed", None, None, 420, 60)):
+            with self.subTest(name):                       # Open Gate: band above (Centred A), row in the strip (Top A)
                 c = Cam(cfg=[0, 0, 0, 0, 1], in_scene=0)
                 c.set_og(OG_R726)
                 if dsq:
@@ -2085,8 +2091,14 @@ class TestExposureInfo(unittest.TestCase):
                 c.call("hud_step", 100)
                 self.full(c)
                 got = self.draw(c)
-                self.assertFalse(any(e == ("rect", EX_BLACK, (0, 0, 640, 60)) for e in got), name)
-                self.assertFalse(any(e[2][1] < 26 and e[2][3] < 20 for e in got if e[1] == EX_GREY), name)
+                self.assertEqual(got, expo_rects(self.LINE, y0, wb="AWB", top=("HD 24P", "PP8", 72), py=py), name)
+                pic = (py, (y0 if py else 428))
+                self.assertFalse([e for e in got if e[2][1] < pic[1] and e[2][1] + e[2][3] > pic[0]],
+                                 f"{name}: nothing drawn over the picture rows {pic}")
+                c.model_req.clear()                         # battery not read: no top info in any layout
+                for _ in range(6):
+                    got = self.draw(c, dt=110)
+                self.assertEqual(got, expo_rects(self.LINE, y0, wb="AWB"), name)
 
 
 if __name__ == "__main__":

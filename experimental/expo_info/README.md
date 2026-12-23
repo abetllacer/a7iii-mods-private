@@ -1,41 +1,33 @@
-# Exposure Info test pack (2026-12-23): layout H "EV scale", test f (top bar). Private
+# Exposure Info test pack (2026-12-23): layout H "EV scale", test g (Open Gate placement). Private
 
 This is final pack v5 (`experimental/final_update_v5`, owner-verified) with one mod replaced:
 
-- `CinemaHUD.mod` `2eda7b20…` → `be16c298…` (test f). It is the hud_pendfix build (`experimental/hud_pendfix`) plus
+- `CinemaHUD.mod` `2eda7b20…` → `9f0933d8…` (test g). It is the hud_pendfix build (`experimental/hud_pendfix`) plus
   the **Exposure Info** option.
 - `run_a7m3_ram_test.py` has the hud_pendfix receipt fix (`--run` shows the camera's receipt), and `--fetch-logs` also
   fetches the scan files `cinema_sc0.log` … `cinema_sc15.log`.
 
-Pack hashes: MLV2.TAR `bc7fe88a64db0983bd53db3c1e488095a81bae61d14e42da464e35197366cc2f`, libJit: see `SHA256SUMS`.
+Pack hashes: MLV2.TAR `f261763860698c9f3379db7fa77d08f6395af12df0ce2d749b19f6d08c7c28d6`, libJit: see `SHA256SUMS`.
 See also `BUILD_INFO.txt`. Built by `tools/cinema/build_ogrowtest_pack.py --expo`. The other 11 mods are v5's bytes.
 This is a private build only and nothing in it is pushed.
 
-## What test f changes
+## What test g changes
 
-**The design H top bar.** In the black band above the 16:9 picture (rows 0–59), in small grey letters:
+Test f's top bar (format + frame rate, PP, battery) now also shows with **Open Gate**, in the places you picked:
 
-```
-HD 24P                                                   PP8   [battery]  72%
-```
+- **LV Desqueeze Top ("Top A"):** the picture starts at the top of the screen, so the info is a small grey row
+  **inside the black strip under the picture**, above shutter / aperture (left) and ISO / WB (right).
+- **LV Desqueeze Centred ("Centred A"):** in the **thin black band above the picture**, like the top bar in normal
+  video. The one-line readout stays in the band below.
+- **LV Desqueeze Off** and normal video: unchanged from test f (top bar in the 60-row band above the picture).
+- Nothing is drawn over the picture in any of them. No battery reading = no top info, as before.
 
-- **Left:** file format + frame rate from Record Setting: `HD 24P`, `HD 30P`, `HD 60P`, `HD 120P`, `4K 24P`, `4K 30P`
-  (`-- --` if the camera reports something else). No bitrate: Pro 422 changes the real one.
-- **Right:** picture profile (`PP1`…`PP10`, `PP OFF`), a battery outline filled to the level, and the battery %.
-- The bar is drawn **only while the battery % reads**. It is opaque, so **it covers Sony's own top icons**
-  (battery, card, remaining time and so on). If the battery can't be read, there is no bar and Sony's icons stay.
-- **Not drawn with Open Gate LV Desqueeze Top or Centred:** the picture starts at the top of the screen there, so
-  there is no band above it. With Open Gate and LV Desqueeze Off (16:9 window) the bar is drawn.
-- Hidden under Sony menus, like the bottom strip.
-- How it's read: the record setting comes from the same settings model the scan found in test e (read with WB, about
-  3 times a second). The battery % is read the way Sony's own battery icon reads it, every sixth read (about every
-  3–4 s in live view). Three more Sony functions are checked against the 4.04 bytes first (`hud_exp_fp 003ffffe` =
-  all 21 parts match).
+Nothing else changed from test f.
 
-## Camera steps (test f)
+## Camera steps (test g)
 
-Do every step in **movie mode**. Change every setting from **live view with MENU, not from Playback**, unless a step
-says Playback.
+Do every step in **movie mode**. While Open Gate is ON, change settings **only from Playback**: press Playback →
+MENU → change → close the menu → wait 2 s → press Playback again to leave.
 
 1. **Full Cold Reset:** power OFF → battery out → power switch ON 5 s → OFF → wait 10 s → battery in.
 2. Power ON. Set **MENU → Setup → USB Connection → Mass Storage**. Plug in USB.
@@ -46,55 +38,43 @@ says Playback.
    ```bash
    sudo ../../../mods_menu_custom/.venv/bin/python run_a7m3_ram_test.py --run --pmca-dir ~/Movies/Sony-A7III-10bit-Research/mods_menu_custom
    ```
-   The first lines should say `MLV2.TAR: 419840 B sha256=bc7fe88a…`. At the end it should print
-   `--- Camera receipt ---`. If it says `CAMERA REFUSED`, stop and send me the output.
+   The first lines should say `MLV2.TAR: 419840 B sha256=f2617638…`. At the end it prints `--- Camera receipt ---`
+   with two lines; that's normal. If it says `CAMERA REFUSED`, stop and send me the output.
 4. Unplug USB. Mode dial to **Movie**. Press **MENU** once, then close it (the mods start after the first MENU).
-   **Open Gate must be OFF** for steps 5–14: if **MENU → MODS → Open Gate 3:2** shows ON, set it there through
-   Playback (Playback → MENU → MODS → Open Gate 3:2 → OFF → press Playback again).
-5. **Set File Format to XAVC S HD and Record Setting to 24p 50M:** **MENU → Camera Settings2 (red camera tab 2) →
-   File Format → XAVC S HD**, then **Record Setting → 24p 50M**. Press MENU until you are back in live view.
-6. **Look at Sony's battery % at the top right and note it.**
-7. **MENU → MODS → Cinema HUD → Exposure Info: On.** Press MENU until you are back in live view.
-   - **Check:** within about 4 s the top bar appears: `HD 24P` at the top left; your PP, a battery and a % at the
-     top right. The % should be the one you noted in step 6 (±1).
-   - The bottom strip is as in test e (shutter, aperture, EV scale, ISO, WB).
-8. **Record Setting.** For each value: **MENU → Camera Settings2 → Record Setting**, pick it, press MENU until you
-   are back in live view, then **check the top-left label** (it should change within about a second):
-   1. **30p 50M** → `HD 30P`
-   2. **60p 50M** → `HD 60P`
-   3. **120p 100M** → `HD 120P`
-   4. **24p 50M** → `HD 24P`
-9. **File Format.** **MENU → Camera Settings2 → File Format → XAVC S 4K**, back to live view → the label should say
-   `4K 24P` or `4K 30P` (whatever Record Setting shows). Then **File Format → XAVC S HD** and **Record Setting →
-   24p 50M** again, back to live view → `HD 24P`.
-10. **Picture profile.** Change PP **with your PP custom key** (or MENU → Camera Settings2 → Picture Profile) to
-    **PP OFF**, then **PP8**, then **PP10**, going back to live view each time → the label should follow (`PP OFF`,
-    `PP8`, `PP10`).
-11. **Record 10 s** (press the red MOVIE button, wait 10 s, press it again).
-    - **Check:** while recording, can you still see Sony's recording counter / REC sign anywhere? Note whether the top
-      bar covered it.
-12. Leave the camera in live view **3 minutes** without touching anything. **Note the % on the top bar.**
-13. **MENU → MODS → Cinema HUD → Exposure Info: Off.** Back in live view: the bar and the strip disappear and Sony's
-    top icons are back. **Note Sony's battery %** (it should match the top bar's last % ±1).
-14. Plug in USB and fetch the logs:
+5. In live view (Open Gate still off): **MENU → Camera Settings2 (red camera tab 2) → File Format → XAVC S HD**, then
+   **Record Setting → 24p 50M**, and check **6K 24p/30p is OFF** (MENU → MODS). Back to live view.
+6. **MENU → MODS → Cinema HUD → Exposure Info: On.** Back in live view.
+   - **Check:** the top bar as in test f (`HD 24P`, PP, battery, %).
+7. **Open Gate ON:** **Playback → MENU → MODS → Open Gate 3:2 → ON** → close the menu → wait 2 s → press Playback
+   to leave. LV Desqueeze is **Top** by default.
+   - **Check (Top A):** the picture fills the screen from the top edge; in the black strip under it, a small grey row:
+     `HD 24P` on the left, PP + battery + % on the right, above shutter / ISO. Nothing on the picture.
+   - Take a photo of the LCD if you can.
+8. **Centred:** **Playback → MENU → MODS → Open Gate 3:2 → LV Desqueeze → Centred** → close → wait 2 s → leave
+   Playback.
+   - **Check (Centred A):** the small grey row is in the thin black band **above** the picture; the one-line readout
+     (`1/50 · F2.8 · ISO … · AWB`) is in the band below. Photo if you can.
+9. **Off:** same path, **LV Desqueeze → Off** → leave Playback.
+   - **Check:** squeezed 16:9 view with the top bar above it, like normal video.
+10. Same path, **LV Desqueeze → Top** again → leave Playback. The info row is back inside the bottom strip.
+11. **120p:** **Playback → MENU → Camera Settings2 → Record Setting → 120p 100M** → close → wait 2 s → leave.
+    - **Check:** the label says `HD 120P`, the info sits in a black band or in the strip, never on the picture.
+12. **Record 5 s** (red MOVIE button, wait 5 s, press again). The red frame should clear when you stop.
+13. **Open Gate OFF:** **Playback → MENU → Camera Settings2 → Record Setting → 24p 50M**, then **MENU → MODS →
+    Open Gate 3:2 → OFF** → close → wait 2 s → leave Playback. Normal 16:9 view with the top bar.
+14. **MENU → MODS → Cinema HUD → Exposure Info: Off.** Back in live view: everything of ours disappears.
+15. Plug in USB and fetch the logs:
     ```bash
     sudo ../../../mods_menu_custom/.venv/bin/python run_a7m3_ram_test.py --fetch-logs --pmca-dir ~/Movies/Sony-A7III-10bit-Research/mods_menu_custom
     ```
-    The scan files that were never written show as "not read"; that's normal.
 
-**Optional (Open Gate):** Playback → MENU → MODS → Open Gate 3:2 → ON → press Playback to go back to movie (LV
-Desqueeze is Top by default) → Exposure Info On → **no top bar** (the picture starts at the top). Then MODS → Open
-Gate 3:2 → LV Desqueeze **Off** → back to live view → the top bar is back above the squeezed 16:9 view.
-
-Send me: the battery % from steps 6, 7, 12 and 13; whether every label in steps 8–10 matched; whether Sony's REC
-counter was hidden in step 11; and a photo of the top bar if you can.
+Send me: the photos from steps 7 and 8, and anything that sat on the picture or looked wrong.
 
 ### What I'll look for
 
-- `cinema_hud.log`: `hud_exp_fp 003ffffe` (all 21 parts match); `hud_exp_rec` lines in the order of steps 8–9
-  (`0000030a` = HD 24p 50M, `0000020a` 30p, `0000000a` 60p, `0000040e` 120p 100M, then 4K: `0004…`); `hud_exp_bat`
-  `0001xxxx` with the % in hex (`00010048` = 72 %); no `hud_exp_bbad`; `hud_exp_pp` following step 10;
-  `hud_exp_cost` every 10 s (rectangles per frame, slowest draw in ms).
+- `cinema_hud.log`: `hud_area` following steps 7–10 (3 = Top, 2 = Centred, 1 = Off), `hud_exp_rec` ending in
+  `0000040e` at 120p, `hud_exp_bat` readings, no `hud_exp_bbad`, `hud_clr 00000002` after the recording.
+- `opengate_7m3.log`: the Open Gate switches (ON, 120p, OFF).
 
 ## Earlier results
 
