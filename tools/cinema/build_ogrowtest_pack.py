@@ -360,12 +360,12 @@ if "--hudpend" in sys.argv[1:]:
 if "--expo" in sys.argv[1:]:
     # Owner 2026-12-23: design D ("micro line") picked for our own shutter / ISO / aperture readout. Private.
     OUT = ROOT / "experimental" / "expo_info"
-    VERSION = "expo-info-d-on-v5"
+    VERSION = "expo-info-e-on-v5"
     BASE = ROOT / "experimental" / "final_update_v5"
     BASE_TAR_SHA = "03abe2cbae3dd8e9b42f07ebbee8a16cd2c7261ccb65d3e59472d71e2d5a956b"
     NAME = "CinemaHUD.mod"
     NEW = ROOT / "src" / "cinema_hud" / "build" / NAME
-    NEW_SHA = "55c871f107fd144c6820ce8e3a7cebf2e59cbfb92baca1bec090b45bf092b722"     # hud_pendfix + Exposure Info H d
+    NEW_SHA = "80b82f81a99e49a76b5ca60586b6550f1387d806ca93490dd80ebde9f68190da"     # hud_pendfix + Exposure Info H e
     SCAN_LOGS = True
     SHIPPED_SHA = "2eda7b20a772aee3442808fbbedeac6db0a537d4ce0b4c4273b584f443245769"  # Cinema HUD in v4/v5
     KEEP = KEEP + ["opengate_hdfront", "opengate_hd60", "opengate_hd", "final_update_v3", "opengate_hd120",
@@ -404,6 +404,11 @@ if "--expo" in sys.argv[1:]:
             " micro line, read with WB every third read (hud_exp_pp). Scan 16 groups per read (6 ms budget) instead of 6:"
             " Sony redraws only ~1.7 times/s in movie standby, so test c's pass took ~22 s; now ~9 s. Pass lines carry"
             " the movie model name and time.",
+            "Test e (after camera test d, 12-23: PP read right, but design H puts it in the top bar; the scan muted the"
+            " record-quality group 0x6f because of heap addresses): PP no longer drawn (still read and logged,"
+            " hud_exp_pp). The scan's change check skips address values (types 2, 3, 6) and reads type 5 by its low"
+            " byte; a group is muted after 5 changed passes in a row instead of 3; a 'gap <ms>' line marks each return"
+            " from a menu, Playback or recording (4 s or more without a scan step).",
             "Cinema HUD also has hud_pendfix's clean-up through Sony's 'full redraws pending' count and the"
             " render-paced blink (same code; not camera-tested yet).",
             "Every other entry is v5's own bytes."]

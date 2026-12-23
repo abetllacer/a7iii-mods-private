@@ -38,7 +38,10 @@
  *     element found that way. A group whose values changed is written to /tmp_bt/mods/cinema_sc<n>.log (all its ids),
  *     at most EX_SC_DUMPS times; files of about 15 kB, at most EX_SC_FILES. Not while recording. A group that
  *     changed on EX_SC_NOISY passes in a row (a live value: metering, timers) gets one "zz" line and is muted for
- *     the rest of the ON, so it cannot fill the files before the owner's setting changes. */
+ *     the rest of the ON, so it cannot fill the files before the owner's setting changes. "Changed" looks at what a
+ *     value means (test d): type 5 by its low byte only (the other 3 bytes are leftover memory), types 2, 3 and 6
+ *     (heap addresses, new on every read) not at all; the dumps still write every raw word. A scan step that comes
+ *     EX_SC_GAP_MS or more after the last one writes "gap <ms> t<time>": a menu, Playback or recording came between. */
 #include "expo_font.h"
 #include "expo_scan_slots.h"
 
@@ -55,7 +58,8 @@
 #define EX_SC_PER_READ 16u             /* scan: groups per read (test c: 6 per read took 2-5 ms; Sony redraws only */
 #define EX_SC_BUDGET_MS 6u             /* ~1.7 times/s in standby, so a pass took ~22 s) ... or fewer after 6 ms */
 #define EX_SC_DUMPS  12u               /* a group is written at most 12 times per ON (first + 11 changes) */
-#define EX_SC_NOISY  3u                /* changed on 3 passes in a row: muted */
+#define EX_SC_NOISY  5u                /* changed on 5 passes in a row: muted (test d: 3 also caught real changes) */
+#define EX_SC_GAP_MS 4000u             /* a scan step this long after the last one: the camera was elsewhere (menu) */
 #define EX_SC_FILE_MAX 15000u          /* bytes per scan file before the next one */
 #define EX_SC_FILES  16u
 #define EX_SC_MAGIC  0x53434e31u       /* "SCN1" */
@@ -74,6 +78,7 @@ struct ex_scan {
     uint8_t  pad;
     uint16_t pass_dumps;               /* groups written this pass */
     uint16_t pad2;
+    uint32_t last_ms;                  /* time of the last scan step (0 = none this ON) */
     uint32_t hash[EX_SC_N];            /* last values of each group (FNV-1a of id, type, value) */
     uint8_t  dumps[EX_SC_N];           /* bits 0-3 times written this ON, 4-6 passes in a row it changed, 7 muted */
 };
@@ -360,9 +365,14 @@ static void ex_scan_slot(volatile struct hud_state *s, volatile struct ex_scan *
     for (int k = 0; k < n; k++) {
         const uint32_t *el = (const uint32_t *)(uintptr_t)beg[k];
         if (!el || ((uintptr_t)el & 3u)) { h ^= 0x5a5a0000u; continue; }
+        /* The change check uses what the value means (test d): type 5 is a byte, its other 3 bytes are leftover
+         * memory; types 2, 3 and 6 held heap addresses that differ on every read. Dumps still write the raw word. */
+        uint32_t ty = el[1], v = el[4];
+        if (ty == 2u || ty == 3u || ty == 6u) v = 0u;
+        else if (ty == 5u) v &= 0xffu;
         h = (h ^ el[2]) * 16777619u;
-        h = (h ^ el[1]) * 16777619u;
-        h = (h ^ el[4]) * 16777619u;
+        h = (h ^ ty) * 16777619u;
+        h = (h ^ v) * 16777619u;
     }
     uint32_t v = sc->dumps[i], d = v & 15u, run = (v >> 4) & 7u, muted = v & 0x80u;
     int seen = d != 0u || muted;                          /* written before this ON (first visit: d == 0) */
@@ -407,6 +417,15 @@ static void ex_scan_step(volatile struct hud_state *s)
     if (sc->walk != 1u || sc->file >= EX_SC_FILES || s->rec) return;
     if (!sc->named) { sc->named = 1u; ex_scan_note(s, sc, 0); }
     uint32_t t0 = cs_now_ms();
+    if (sc->last_ms && t0 - sc->last_ms >= EX_SC_GAP_MS) {     /* back from a menu (or Playback): time mark */
+        struct ex_wr w;
+        if (ex_wr_open(sc, &w)) {
+            ex_wr_s(&w, "gap "); ex_wr_x(&w, t0 - sc->last_ms > 0xffffu ? 0xffffu : t0 - sc->last_ms, 4);
+            ex_wr_s(&w, " t"); ex_wr_x(&w, t0, 8);
+            ex_wr_c(&w, '\n');
+            ex_wr_close(sc, &w, 19u);
+        }
+    }
     for (uint32_t k = 0; k < EX_SC_PER_READ; k++) {
         uint32_t i = sc->cur;
         ex_scan_slot(s, sc, i);
@@ -422,6 +441,7 @@ static void ex_scan_step(volatile struct hud_state *s)
     }
     uint32_t ms = cs_now_ms() - t0;
     if (ms > sc->max_ms) sc->max_ms = (uint16_t)(ms > 0xffffu ? 0xffffu : ms);
+    sc->last_ms = cs_now_ms() | 1u;
 }
 
 /* ON: a fresh scan pass (every group written once more); the scan files and their fill level are kept. */
@@ -433,7 +453,7 @@ static void ex_scan_on(void)
         sc->magic = EX_SC_MAGIC;
     }
     for (uint32_t i = 0; i < EX_SC_N; i++) { sc->hash[i] = 0u; sc->dumps[i] = 0u; }
-    sc->pass = 0u; sc->cur = 0u; sc->max_ms = 0u; sc->walk = 0u; sc->named = 0u; sc->pass_dumps = 0u;
+    sc->pass = 0u; sc->cur = 0u; sc->max_ms = 0u; sc->walk = 0u; sc->named = 0u; sc->pass_dumps = 0u; sc->last_ms = 0u;
 }
 
 /* Read every getter whose fingerprint matched (UI thread, inside postRender). Logs the raw values when they change. */
@@ -560,26 +580,14 @@ static char *ex_fmt_wb(char *p, int32_t mode, uint32_t t)
     return ex_put(p, "WB--");
 }
 
-/* "PP OFF", "PP1".."PP10", "PP--" for any other value. */
-static char *ex_fmt_pp(char *p, int32_t pp)
-{
-    p = ex_put(p, "PP");
-    if (pp == 0) return ex_put(p, " OFF");
-    if (pp < 1 || pp > 10) return ex_put(p, "--");
-    return ex_num(p, (uint32_t)pp);
-}
-
-static int ex_pp_on(volatile const struct hud_state *s)
-{
-    return (s->ex_fp & MR_NEED) == MR_NEED && (s->ex_fp & (1u << 15)) && s->ex_pp >= 0;
-}
-
 static int ex_wb_on(volatile const struct hud_state *s)
 {
     return (s->ex_fp & MR_NEED) == MR_NEED && (s->ex_fp & (1u << 12)) && s->ex_wb_mode >= 0;
 }
 
-/* The line drawn: "<shutter>  *  <iris>  *  ISO <n>  *  <ev>  *  <wb>  *  <pp>" ('*' = grey middle dot). */
+/* The line drawn: "<shutter>  *  <iris>  *  ISO <n>  *  <ev>  *  <wb>" ('*' = grey middle dot). Picture profile is
+ * read and logged (hud_exp_pp) but not drawn here: in the owner's design H it belongs in the top bar, with the
+ * recording format and battery (still to be found). */
 static int ex_build(volatile const struct hud_state *s, char *buf)
 {
     char *p = buf;
@@ -591,7 +599,6 @@ static int ex_build(volatile const struct hud_state *s, char *buf)
     p = ex_fmt_iso(p, s->ex_iso_code, s->ex_iso);
     if (b & (1u << 6)) { p = ex_put(p, "  *  "); p = ex_fmt_ev(p, s->ex_ev); }
     if (ex_wb_on(s)) { p = ex_put(p, "  *  "); p = ex_fmt_wb(p, s->ex_wb_mode, s->ex_wb_t); }
-    if (ex_pp_on(s)) { p = ex_put(p, "  *  "); p = ex_fmt_pp(p, s->ex_pp); }
     *p = 0;
     return (int)(p - buf);
 }
@@ -647,14 +654,13 @@ static const hud_gpu_color_t EX_GREY = { 0x8cu, 0x8cu, 0x8cu, 0xffu };
 static const hud_gpu_color_t EX_DIM = { 0x3au, 0x3au, 0x3au, 0xffu };
 static const hud_gpu_color_t EX_AMBER = { 0xffu, 0xb2u, 0x28u, 0xffu };
 
-/* Layout H "EV scale" in a strip of h >= 52 rows at y0: "PP10" top-left (14 px), "1/50  F2.8" left, "ISO 800  AWB"
- * right (16 px), between them
+/* Layout H "EV scale" in a strip of h >= 52 rows at y0: "1/50  F2.8" left, "ISO 800  AWB" right (16 px), between them
  * a -2..+2 EV scale (45 px per EV, ticks every 1/3 EV) with an amber marker and the value above it. -2..+2 is the
  * movie-mode range: Sony's own movie code stops exposure comp at +-6 thirds, and on the camera (12-23) the dial's
  * +-3 read back as +-2.0. */
 static int ex_draw_scale(void *canvas, volatile const struct hud_state *s, int y0, int h)
 {
-    char a[24], c[16], r[24], l[16], w[16], q[12];
+    char a[24], c[16], r[24], l[16], w[16];
     *ex_fmt_shutter(a, s->ex_ss_num, s->ex_ss_den) = 0;
     *((s->ex_fp & (1u << 5)) ? ex_fmt_iris(c, s->ex_ap[0]) : ex_put(c, "F--")) = 0;
     *ex_fmt_iso(r, s->ex_iso_code, s->ex_iso) = 0;
@@ -669,10 +675,6 @@ static int ex_draw_scale(void *canvas, volatile const struct hud_state *s, int y
         xr -= 20;
     }
     n += ex_draw_text(canvas, xr - ex_text_w(r, 1), yv, r, 1, &EX_WHITE, &EX_GREY);
-    if (ex_pp_on(s)) {                                     /* picture profile: the strip's top-left, 14 px */
-        *ex_fmt_pp(q, s->ex_pp) = 0;
-        n += ex_draw_text(canvas, 18, y0 + b + 4, q, 0, &EX_WHITE, &EX_GREY);
-    }
     gpu_fill_rect(canvas, cx - 90, ly, 181, 1, &EX_GREY);
     n++;
     for (int k = -EX_EV_MAX; k <= EX_EV_MAX; k++) {
@@ -702,7 +704,7 @@ static void ex_draw(void *canvas, volatile struct hud_state *s)
     if (h >= EX_SCALE_H) {
         n += ex_draw_scale(canvas, s, y0, h);
     } else {
-        char line[96];
+        char line[80];
         ex_build(s, line);
         n += ex_draw_text(canvas, CD_W / 2 - ex_text_w(line, 0) / 2, y0 + (h - 14) / 2, line, 0, &EX_WHITE, &EX_GREY);
     }

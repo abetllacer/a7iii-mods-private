@@ -236,3 +236,14 @@ Logs: `experimental/expo_info/camera_logs/20261223_201735/` (git-ignored).
     Still write them in the dumps.
 - **The only movie-model change** was 0x0a id 0x207: 0 → 3 → 0, then muted, during the Record Setting steps.
 - **Battery 21 % → 20 %:** no value in the unmuted groups followed it.
+
+## Test e (2026-12-23, not camera-tested)
+
+Pack `experimental/expo_info/` (MLV2.TAR `ff86aae9…`, CinemaHUD `80b82f81…`, 22260 B).
+- PP no longer drawn (still read and logged): it belongs in design H's top bar.
+- Scan change check: types 2/3/6 (addresses) left out of the hash, type 5 hashed by its low byte; dumps unchanged.
+  Muted after 5 changed passes in a row (was 3).
+- `gap <ms> t<time>` line on the first scan step 4 s or more after the last one (back from a menu, Playback or
+  recording), so each setting change is time-stamped.
+- Camera steps: Record Setting 24p → 30p → 60p → 120p → 24p and File Format 4K → HD from live view, 30 s apart,
+  plus 3 min of live view for battery.

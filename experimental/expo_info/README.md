@@ -1,33 +1,31 @@
-# Exposure Info test pack (2026-12-23): layout H "EV scale", test d. Private
+# Exposure Info test pack (2026-12-23): layout H "EV scale", test e. Private
 
 This is final pack v5 (`experimental/final_update_v5`, owner-verified) with one mod replaced:
 
-- `CinemaHUD.mod` `2eda7b20…` → `55c871f1…` (test d). It is the hud_pendfix build (`experimental/hud_pendfix`) plus
+- `CinemaHUD.mod` `2eda7b20…` → `80b82f81…` (test e). It is the hud_pendfix build (`experimental/hud_pendfix`) plus
   the **Exposure Info** option.
 - `run_a7m3_ram_test.py` has the hud_pendfix receipt fix (`--run` shows the camera's receipt), and `--fetch-logs` also
   fetches the scan files `cinema_sc0.log` … `cinema_sc15.log`.
 
-Pack hashes: MLV2.TAR `32e0f44ba4174b379b0420206c5ae6ecc588fcde618c18a09e6ffaf69ac25bad`, libJit: see `SHA256SUMS`.
+Pack hashes: MLV2.TAR `ff86aae906a73412f771c2744124ecdb3b0efb801a3b104d843de011ea285e1e`, libJit: see `SHA256SUMS`.
 See also `BUILD_INFO.txt`. Built by `tools/cinema/build_ogrowtest_pack.py --expo`. The other 11 mods are v5's bytes.
 This is a private build only and nothing in it is pushed.
 
-## What test d adds
+## What test e changes
 
-1. **Picture profile on the strip.** It shows `PP1` … `PP10`, or `PP OFF`, in small white text at the strip's
-   top-left (layout H), and after WB on the Open Gate Centred micro line. It reads `"model/CAMERA"` group 0x4a, id
-   0x275 (found in test c), every third strip read, together with WB. `hud_exp_pp` logs it.
-2. **A faster settings scan,** to find **frame rate / record setting** and **battery**. It checks 16 groups per read
-   instead of 6 (stopping early after 6 ms), so a full pass takes ~9 s instead of ~22 s. Each `pass` line now also
-   carries the movie model name and the camera time.
+1. **PP is no longer drawn on the strip.** The strip looks like the design H bottom bar again: shutter and aperture
+   left, the EV scale in the middle, ISO and WB right. PP is still read and logged (`hud_exp_pp`). It comes back in
+   the top bar, next to the recording format and battery, once those are found.
+2. **The scan's change check is fixed.** It no longer counts memory addresses as changes (value types 2, 3 and 6), and
+   reads single-byte values (type 5) by that byte only. The dumps still write every raw value.
+3. **Muting is slower:** a group is muted after 5 changed passes in a row instead of 3.
+4. **Menu marks:** each time the camera comes back to live view after 4 s or more away (menu, Playback, recording),
+   the scan writes a `gap <ms> t<time>` line, so each of your setting changes has a time stamp in the files.
 
-Everything else is as in test c: the WB label, the 18 checked Sony parts, a scan that only reads (paused under
-menus and while recording), muting of live values, and up to 16 files of ~15 kB in `/tmp_bt/mods/`.
-
-## Camera steps (test d)
+## Camera steps (test e)
 
 Do every step in **movie mode**, with **Open Gate OFF** (if it's on: Playback → MENU → MODS → Open Gate 3:2 → Off),
-and **don't record** during the test (the scan pauses while recording). Change every setting from **live view with
-MENU, not from Playback**, so the scan sees the camera between changes.
+and **don't record** during the test. Change every setting from **live view with MENU, not from Playback**.
 
 1. **Full Cold Reset:** power OFF → battery out → power switch ON 5 s → OFF → wait 10 s → battery in.
 2. Power ON. Set **MENU → Setup → USB Connection → Mass Storage**. Plug in USB.
@@ -38,53 +36,54 @@ MENU, not from Playback**, so the scan sees the camera between changes.
    ```bash
    sudo ../../../mods_menu_custom/.venv/bin/python run_a7m3_ram_test.py --run --pmca-dir ~/Movies/Sony-A7III-10bit-Research/mods_menu_custom
    ```
-   The first lines should say `MLV2.TAR: 419840 B sha256=32e0f44b…`. At the end it should print
+   The first lines should say `MLV2.TAR: 419840 B sha256=ff86aae9…`. At the end it should print
    `--- Camera receipt ---`. If it says `CAMERA REFUSED`, stop and send me the output.
 4. Unplug USB. Mode dial to **Movie**. Press **MENU** once, then close it (the mods start after the first MENU).
 5. **MENU → MODS → Cinema HUD → Exposure Info: On.** Press MENU until you are back in live view.
-   - **Check:** your picture profile (e.g. `PP10`) is at the strip's top-left in small text, and WB is on the right.
+   - **Check:** no PP text on the strip any more; WB is on the right, after ISO.
 6. **Note your battery %.** Leave the camera in live view **30 s without touching anything**.
-7. **Picture profile check.** With your PP custom key, set **Off**, then **PP8**, then **PP10**, then your usual one.
-   After each, go back to live view and wait about 5 s. The top-left label should follow: `PP OFF`, `PP8`, `PP10`.
-8. **Record Setting (the main part).** For each value below: **MENU → Camera Settings2 (red camera tab 2) → Record
+7. **Record Setting (the main part).** For each value below: **MENU → Camera Settings2 (red camera tab 2) → Record
    Setting**, pick it, press MENU until you are back in live view, then **wait 30 s without touching anything**.
-   Write the values down in order. File Format must be **XAVC S HD** (check at the top of the same page). Go:
+   File Format must be **XAVC S HD** (check at the top of the same page). Go:
    1. **24p 50M**
    2. **30p 50M**
    3. **60p 50M**
    4. **120p 100M**
    5. **24p 50M**
-9. **File Format.** **MENU → Camera Settings2 → File Format → XAVC S 4K**, back to live view, **wait 30 s**. Then
+8. **File Format.** **MENU → Camera Settings2 → File Format → XAVC S 4K**, back to live view, **wait 30 s**. Then
    **File Format → XAVC S HD**, back to live view, **wait 30 s**.
-10. Leave the camera in live view **2 more minutes**, then **note your battery %** again.
-11. **MENU → MODS → Cinema HUD → Exposure Info: Off.** Back in live view, the strip should disappear at once.
-12. Plug in USB and fetch the logs:
+9. Leave the camera in live view **3 more minutes** (battery), then **note your battery %** again.
+10. **MENU → MODS → Cinema HUD → Exposure Info: Off.** Back in live view, the strip should disappear at once.
+11. Plug in USB and fetch the logs:
     ```bash
     sudo ../../../mods_menu_custom/.venv/bin/python run_a7m3_ram_test.py --fetch-logs --pmca-dir ~/Movies/Sony-A7III-10bit-Research/mods_menu_custom
     ```
     The scan files that were never written show as "not read"; that's normal.
 
-Send me: whether the PP label followed in step 7, the order you used in steps 8–9 (if it differs from the list), and
-the two battery %.
+Send me: the order you used in steps 7–8 (if it differs from the list) and the two battery %.
 
 ### What I'll look for
 
-- `cinema_hud.log`:
-  - `hud_exp_fp 0007fffe`: all 18 parts match 4.04.
-  - `hud_sc_walk 0001…`: the scan ran.
-  - `hud_exp_pp`: one line per PP change (0 = Off, 1–10 = PP1–PP10).
-  - `hud_exp_wb`: mode << 16 | temperature/100.
-  - `hud_exp_cost` every 10 s: rectangles << 16 | slowest draw in ms << 8 | strips drawn (so the extra scan work
-    shows up here).
-  - `hud_exp_clr 00000002`: the clean-up ran at Off.
 - `cinema_sc*.log`:
-  - `== on …` and each `pass … movie <name> t…` line: the model names in use. If the movie model name changes with the
-    Record Setting, that alone may give the frame rate.
-  - The groups that change at the step 8 and step 9 times are record setting and file format, five times in a known
-    order.
+  - Seven `gap` lines, one per setting change in steps 7–8, give each change's time.
+  - The groups that change right after each `gap` are the record setting (five times, in a known order) and the
+    file format (twice).
+  - Fewer `zz` (muted) lines than in test d; group 0x6f (`scS6f`) not muted.
   - A slow drop of one value over the test, if any, is battery.
+- `cinema_hud.log`: `hud_exp_fp 0007fffe` (all 18 parts match), `hud_sc_walk 0001…` (the scan ran), `hud_exp_wb`,
+  `hud_exp_pp`, `hud_exp_cost` every 10 s, `hud_exp_clr 00000002` at Off.
 
 ## Earlier results
+
+### Camera test d (build `55c871f1…`, 2026-12-23 20:17)
+
+Logs: `camera_logs/20261223_201735/`.
+- **PP read correctly:** `hud_exp_pp` went 10 → 0 → 10 → 9 → 8 with the PP key. But design H puts PP in the **top bar**
+  (left of the battery), not at the strip's top-left, so test e takes it off the strip until the top bar can be drawn.
+- **Frame rate not found, for a fixable reason.** The scan muted the group next to Sony's record-quality icon (still
+  model group 0x6f) in its first 11 s. A few values inside it are memory addresses that change on every read, so the
+  scan treated the whole group as a live value. The same happened to five more groups.
+- **Battery 21 % → 20 %:** no watched value followed it.
 
 ### Camera test c (build `5875fae7…`, 2026-12-23 20:03)
 
@@ -134,7 +133,6 @@ Logs: `camera_logs/20261223_185802/`.
 **What appears when it's on.** A black strip covers the bottom of the LCD below the picture, where Sony's exposure
 line is. It shows layout H:
 
-- top-left: picture profile, `PP10`, in 14 px white
 - left: shutter and aperture, `1/50  F2.8`, in 16 px white
 - right: `ISO 800  AWB`, in 16 px white
 - middle: a −2 to +2 EV scale with a tick every 1/3 EV and an amber marker, with the exposure comp. value in amber
@@ -143,7 +141,7 @@ line is. It shows layout H:
 The mockup's top bar (format, frame rate, battery) comes once the scan finds those values.
 
 In the Open Gate Centred layout the strip is only 26 rows, too short for the scale, so it shows the micro line
-`1/50 · F2.8 · ISO 800 · +0.3 · AWB · PP10` (14 px) instead.
+`1/50 · F2.8 · ISO 800 · +0.3 · AWB` (14 px) instead.
 
 **Where it shows.** Only in movie mode live view. It hides under Sony's menus, the same way the guides do. The strip
 follows the picture:
@@ -167,12 +165,12 @@ issues, in two sizes (14 and 16 px).
 - Each Sony part is used only if its bytes match firmware 4.04.
 - If the shutter or ISO getters don't match, nothing is drawn.
 - If the aperture or exposure getters don't match, that value shows `F--` or is left out.
-- If the settings query doesn't match, there's no WB or PP label and no scan.
+- If the settings query doesn't match, there's no WB label, no PP read and no scan.
 
 **Turning it off.** At Off the strip is removed through the same clean-up the red frame uses (Sony's "full redraws
 pending" count).
 
-**Emulator.** `src/cinema_hud/test_cinema_hud_unicorn.py` has 48 tests, all OK. The 18 Exposure Info tests cover:
+**Emulator.** `src/cinema_hud/test_cinema_hud_unicorn.py` has 49 tests, all OK. The 19 Exposure Info tests cover:
 - off by default; the exact rectangles of the EV scale; 18 value formats
 - fingerprint mismatches stop drawing
 - the EV marker and its clamp; the Open Gate layouts; the clean-up at Off
@@ -187,5 +185,6 @@ pending" count).
   - a fresh pass after OFF/ON
   - the element limit and file rotation
   - no scan when the layout check fails
-- test d: the PP label (Off, PP1, PP8, PP10, out of range) in both layouts, following a change, and missing when
-  the `"model/CAMERA"` name doesn't match; PP still read when the `"@M00B"` name doesn't match
+- test e: PP read and logged but not drawn (both layouts); PP still read when the `"@M00B"` name doesn't match;
+  addresses and a byte's leftover bytes never count as a change, a real change does; `gap` marks after 4 s away,
+  none for time spent OFF

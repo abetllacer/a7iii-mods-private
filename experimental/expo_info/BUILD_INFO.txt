@@ -5,14 +5,15 @@ Test c (after camera test b, 12-23): the seven probe getters are gone (test b: p
 White balance drawn: right of ISO in layout H, at the end of the micro line ('AWB', 'DAY', 'SHADE', 'CLOUD', 'TUNG', 'FL-1'..'FL+2', 'FLASH', 'UW', '5600K' for C.Temp., 'C1'..'C3'), read every third read (about 3 times a second) from '@M00B' group 0x13 ids 0x138 / 0x141; hud_exp_wb = mode << 16 | K/100.
 Settings scan (logged only): 217 groups of 6 models that Sony's own code reads (fixed list, src/cinema_hud/expo_scan_slots.h), 6 groups per read when not recording, a pass every ~4 s; a group is written when first seen and when it changes (at most 12 times per group per ON; a group that changes on 3 passes in a row is muted after one 'zz' line) to /tmp_bt/mods/cinema_sc0..15.log (~15 kB each). Runs only if Sony's get() returns an element of the list's own array (hud_sc_walk 0001xxxx). Purpose: find which values follow Picture Profile, Record Setting and battery for the top bar (test d).
 Test d (after camera test c, 12-23: WB labels confirmed, PP found at 'model/CAMERA' 0x4a id 0x275): picture profile drawn at the strip's top-left in layout H ('PP10', 'PP OFF'; 14 px) and after WB on the micro line, read with WB every third read (hud_exp_pp). Scan 16 groups per read (6 ms budget) instead of 6: Sony redraws only ~1.7 times/s in movie standby, so test c's pass took ~22 s; now ~9 s. Pass lines carry the movie model name and time.
+Test e (after camera test d, 12-23: PP read right, but design H puts it in the top bar; the scan muted the record-quality group 0x6f because of heap addresses): PP no longer drawn (still read and logged, hud_exp_pp). The scan's change check skips address values (types 2, 3, 6) and reads type 5 by its low byte; a group is muted after 5 changed passes in a row instead of 3; a 'gap <ms>' line marks each return from a menu, Playback or recording (4 s or more without a scan step).
 Cinema HUD also has hud_pendfix's clean-up through Sony's 'full redraws pending' count and the render-paced blink (same code; not camera-tested yet).
 Every other entry is v5's own bytes.
 base: experimental/final_update_v5/MLV2.TAR 03abe2cbae3dd8e9b42f07ebbee8a16cd2c7261ccb65d3e59472d71e2d5a956b
-MLV2.TAR  419840 B  32e0f44ba4174b379b0420206c5ae6ecc588fcde618c18a09e6ffaf69ac25bad
-libJit.so 17116 B  e05cf0e74a4aeb80f5fc198ff4d5503ce55eda93df536ece1812c87e8207eb99
+MLV2.TAR  419840 B  ff86aae906a73412f771c2744124ecdb3b0efb801a3b104d843de011ea285e1e
+libJit.so 17116 B  84f48ffa22b74ee980c4f6c747ae9b1bd1867d3da955ef916bc56259dde2ce08
 mods: 12
   Pro422Advanced.mod     Pro 422 Advanced          6220 B  39aac775fcbbf110  hooks []
-  CinemaHUD.mod          Cinema HUD               22392 B  55c871f107fd144c  hooks []
+  CinemaHUD.mod          Cinema HUD               22260 B  80b82f81a99e49a7  hooks []
   Face120p.mod           Face Track 120p           2848 B  9af3f91dc91a818c  hooks []
   FilmSims3D.mod         Film Sims 3D            158844 B  f7e604d12a7a22e1  hooks ['0x06b23f9c']
   RecipeLab.mod          Recipe Lab               10348 B  9896e093e3cd3047  hooks ['0x06b23f88']
