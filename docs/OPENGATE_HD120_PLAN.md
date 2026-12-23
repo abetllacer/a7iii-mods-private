@@ -238,3 +238,7 @@ fields show the stripe path is laid out differently, while output size is decide
   (the most rows Sony's timing allows with 19 blank lines; 1301 receiver lines). If the +64 short-line choices fail,
   the line time is the limit and 455 +72 is the 120p ceiling on this route (1.673:1). If they pass, the rows are,
   and the next step finds the line count where AIF5 starts to fail.
+
+**Keeper (owner, 2026-12-23): 455 +64 = the working 120p Open Gate.** Saved at local tag `og-hd120-455p64-works`
+(pack `experimental/opengate_hd120c`, spec `0x400:64qs:F455`). Next: tripod pair to measure the squeeze, then fold
+F455 into the one HD Open Gate mode next to 24/30/60p. a14w (more rows) only if the owner asks.

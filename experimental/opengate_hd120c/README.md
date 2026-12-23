@@ -1,4 +1,9 @@
-# Open Gate HD 120p test 3 — TEST pack (Open Gate a14v, NOT camera-tested)
+# Open Gate HD 120p test 3 — TEST pack (Open Gate a14v)
+
+**Working 120p setting: HD120 Test = 455 +64 rows** (owner-verified clean 2026-12-23: smooth, no repeated frames,
+1.684:1, squeeze 1.056 by design; tripod measurement pending). 420 +100 and 390 +204 fail. Keep this pack and its
+tables (`src/opengate_7m3/og_avcam_sites_hd120.h` at local tag `og-hd120-455p64-works`) as the reference for adding
+120p to the HD Open Gate mode.
 
 Never the final pack. Base: final pack 2026-12-22b (`experimental/final_update_v2`) with one change:
 `OpenGate7M3.mod` a10 → a7mods-a14v. The other 11 mods are byte-identical to the final build 2026-12-23
