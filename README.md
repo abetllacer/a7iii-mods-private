@@ -508,4 +508,6 @@ For a future investigation, the most helpful information is:
 | **Sony USB Transport** | **[ma1co](https://github.com/ma1co)** & [Sony-PMCA-RE](https://github.com/ma1co/Sony-PMCA-RE) contributors (MIT) |
 | **Pro 422 Advanced, Cinema HUD, Face Track 120p, False Color, 6K 24p/30p, Remove NTSC/PAL Banner (historical), Zero-Blink GPU `postRender` & A7 III Integration** | **[Abet Llacer (abetllacer)](https://github.com/abetllacer)** & community contributors |
 
-Upstream GPL-3.0 and MIT licences remain in effect; see [`LICENSES/`](LICENSES/) (and [`share/A7III-FW404-RecipeLab-FilmSims3D-RAM-Pack/LICENSES/`](share/A7III-FW404-RecipeLab-FilmSims3D-RAM-Pack/LICENSES/)).
+**License:** this project's own code is licensed under the [GNU General Public License v3.0](LICENSE). The upstream parts keep their own licences: Recipe Lab and Film Sims 3D are GPL-3.0, and the MLV2 loader, toolchain and Sony USB transport are MIT; see [`LICENSES/`](LICENSES/) (and [`share/A7III-FW404-RecipeLab-FilmSims3D-RAM-Pack/LICENSES/`](share/A7III-FW404-RecipeLab-FilmSims3D-RAM-Pack/LICENSES/)).
+
+**Sources and releases:** the sources of every mod in Final Update v2, the USB launcher and the Android installer ([`android/`](android/)) are on `main`. See [BUILDING.md](BUILDING.md) to rebuild the mods and compare them with the published hashes. Each release is also tagged on the [Releases page](https://github.com/abetllacer/a7iii-mods-private/releases).
