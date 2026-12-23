@@ -17,6 +17,9 @@ Experimental, RAM-only Mod Loader v2 (`MLV2`) pack for the **Sony A7 III (`ILCE-
 > [**Download the latest Android APK v0.9.2**](https://github.com/abetllacer/a7iii-mods-private/raw/refs/heads/main/downloads/A7IIIModsInstaller-Final-v0.9.2.apk) — includes the latest hotfix, a required safety acknowledgment screen, and the simplified installer. Perform a **Full Cold Reset** before installing a new pack.
 
 > [!IMPORTANT]
+> **New to the recording mods?** Follow the [4K 24p Open Gate activation steps](#open-gate-32--how-to-use) and the [Pro 422 Advanced setup and playback troubleshooting guide](#pro-422-advanced--how-to-use) before recording. Open Gate must be activated from Playback or photo mode, and 4:2:2 10-bit clips may glitch in the camera's own playback. Do not combine Open Gate with the separate 6K 24p/30p mod.
+
+> [!IMPORTANT]
 > **Open Gate live-view desqueeze now works on the rear LCD only.** The EVF and HDMI remain squeezed. After power OFF/ON with Open Gate enabled, enter Playback once and half-press the shutter before recording to restore the Open Gate sensor settings. Test a short clip if you see a black strip. The S-Cinetone curve is camera-tested, but its full exposure response has not been measured. The Android v0.9.2 build and payload checks passed; physical USB-OTG testing of this exact APK is still pending.
 
 > [!CAUTION]
@@ -137,13 +140,26 @@ For the latest pack-specific test details and limitations, see the [Final Update
 ## Open Gate 3:2 — How to Use
 
 > [!WARNING]
-> **Enable and disable Open Gate only from Playback (recommended) or a photo mode (P/A/S/M), never directly from the movie shooting screen or during recording.** Use NTSC XAVC S 4K 24p only. Keep **6K 24p/30p** and **Face Track 120p** OFF while Open Gate is active.
+> **The order of activation matters.** Enable and disable Open Gate only from **Playback** (recommended) or a photo mode (P/A/S/M), never directly from the movie shooting screen or during recording. For the current public pack (v0.9.2 / December 22b), use **NTSC XAVC S 4K 24p only**. Keep **6K 24p/30p** and **Face Track 120p** OFF. The separate 6K mod is for oversampled Full HD; it is not required for Open Gate and must not be combined with it.
 
-1. Install the latest Final Update v2 pack and set the camera to **NTSC → XAVC S 4K → 24p 100M**.
-2. Stop recording, press **Playback**, then press **MENU → MODS → Open Gate 3:2**.
-3. Set **Mod Status → ON**. R726 is the default and only public sensor mode.
-4. Leave the menu and exit Playback (or half-press the shutter). Record normally in Movie mode.
-5. To disable it, stop recording and return to **Playback → MENU → MODS → Open Gate 3:2 → Mod Status OFF** before changing recording modes.
+### Step-by-step activation (4K 24p)
+
+1. Install the [latest Final Update v2 pack or APK](#installation-macos-windows-android), following the camera preparation and Full Cold Reset instructions. After installation, disconnect USB as instructed, **press MENU once and close it** to initialize the mods. Confirm the MODS tab is present and the SD card is installed before recording.
+2. With the mode dial in **Movie** and recording stopped, set the normal Sony camera settings:
+   - **NTSC/PAL Selector → NTSC**
+   - **File Format → XAVC S 4K**
+   - **Record Setting → 24p 100M** (23.976 fps)
+   - Use the full-frame setting (APS-C/Super 35mm **Off**) for the near-full-sensor framing test.
+3. For the first test, leave **Pro 422 Advanced**, **6K 24p/30p**, **Face Track 120p**, **Film Sims 3D** and **Recipe Lab** OFF. If 6K or the optional HD 60p v7h mode was previously active, follow its required OFF/power-cycle procedure or start with a Full Cold Reset and reload the pack.
+4. Press the camera's physical **Playback** button first. While in Playback, open **MENU → MODS → Open Gate 3:2 → Mod Status → ON**. R726 is the default and only public sensor mode. Do not skip the Playback step: enabling it from the movie shooting screen is refused by the activation gate, even if the menu appears to show ON.
+5. In the same submenu, use **LV Desqueeze → Top** (or **Centred**) and **3/2 File Tag → On**.
+6. Close MENU and **half-press the shutter** to return from Playback to Movie live view. Record a short test clip. If the camera has been switched OFF and back ON while Open Gate is enabled, press Playback once and half-press the shutter again before recording (see below).
+7. Copy the test clip to a computer and confirm the expanded vertical field of view. For a controlled comparison, record a stock 4K 24p clip before enabling Open Gate with the same tripod position, lens and focal length (disable auto framing/cropping if applicable). Open Gate should reveal more of the scene above and below the stock 16:9 frame; the encoded resolution will still be 3840 × 2160. A 3:2 display tag or desqueezed preview alone does not prove the sensor readout has changed.
+8. Once Open Gate alone works, follow the [Pro 422 Advanced guide](#pro-422-advanced--how-to-use) to try the camera-tested **Open Gate + 4K 24p 422 200M** combination.
+
+To disable Open Gate, stop recording and return to **Playback → MENU → MODS → Open Gate 3:2 → Mod Status OFF** before changing recording modes.
+
+**Open Gate appears to have no effect?** Check the exact File Format/Record Setting, confirm 6K and Face Track 120p are OFF, and repeat the ON procedure from Playback. If the menu state is uncertain, toggle it ON then OFF from Playback before enabling it again. Check the original file and compare the framing, not just the aspect ratio shown by your editor. If it still fails, save logs and report the issue rather than assuming the mod has applied.
 
 **Do not switch to 30p, HD, or 120p with Open Gate enabled.** If OFF is attempted from the movie shooting screen, the patch may remain active even if the menu shows OFF. Return to Playback, toggle ON then OFF, or perform a Full Cold Reset when it is safe to do so.
 
@@ -179,6 +195,52 @@ The **3/2 File Tag** option is camera-verified and sets display metadata without
 - If Premiere Pro on macOS reports frame-retrieval errors or inserts black frames with the 4:2:2 files, turn off hardware-accelerated decoding in Media preferences and restart Premiere. The original files can be checked using FFmpeg.
 
 See the [Open Gate documentation and camera test results](src/opengate_7m3/README.md) for the research, test clips' metadata and implementation details (older test procedures refer to menu options removed from the current release).
+
+## Pro 422 Advanced — How to Use
+
+The 4:2:2 mod changes the encoder settings of specific **NTSC XAVC S** recording modes. **The normal Sony Record Setting labels do not change.** Select the supported stock high-bitrate option in Sony's menu, then select the desired encoder bitrate in the MODS submenu.
+
+### Step-by-step activation (4K 24p or 30p)
+
+1. Prepare and install the current pack as described above. Press MENU once and close it after installation. Stop recording and ensure **6K 24p/30p is OFF**. For the first test, leave Open Gate, Film Sims 3D and Recipe Lab OFF to isolate the encoder.
+2. In Movie mode, select **NTSC → XAVC S 4K → 24p 100M** or **30p 100M** in Sony's stock menu (not the 60M setting).
+3. Open **MENU → MODS → Pro 422 Advanced**. In the submenu, set the frame rate you intend to record (e.g. **4K 24p → 422 200M** or **4K 30p → 422 200M**), and set **Mod Status → ON**. A row set to **Stock** will keep recording in the stock format even if the mod is ON.
+4. For a simple 4K-only troubleshooting test, set **HD 60p → Stock** before enabling the mod so the optional v7h oversampling patch is not applied. If **HD 60p → 194M+v7h** is enabled (the default), or you change into or out of that v7h option while the mod is active, a physical power-switch **OFF → wait 5 seconds → ON** cycle is required (keep the battery inserted). If Open Gate is active, use the Playback repair procedure after the cycle.
+5. Record 5–10 seconds, then copy the original MP4 to a computer and verify playback and codec information before using this mode on a real shoot. A fast UHS-II V60/V90 card in Slot 1 is recommended for 150–200 Mbps.
+6. To combine with Open Gate, use **4K 24p 100M** only and follow the Open Gate Playback activation procedure. Never switch to 30p or HD while Open Gate is ON.
+
+| Normal Sony Record Setting (NTSC) | Pro 422 Advanced submenu choices |
+|---|---|
+| XAVC S 4K — 24p 100M | 4K 24p: Stock / 422 100M / 422 150M / 422 200M |
+| XAVC S 4K — 30p 100M | 4K 30p: Stock / 422 100M / 422 150M / 422 200M |
+| XAVC S HD — 24p 50M | HD 24p: Stock / 422 100M / 422 194M |
+| XAVC S HD — 30p 50M | HD 30p: Stock / 422 100M / 422 194M |
+| XAVC S HD — 60p 50M | HD 60p: Stock / 422 100M / 422 194M / 194M+v7h |
+| XAVC S HD — 120p 100M | HD 120p: Stock / 422 100M / 422 200M |
+
+Other stock bitrate options and PAL modes are not covered by this mod. The menu choices are bitrate caps, not a guarantee of the exact measured bitrate; not every combination has been physically tested. **4K 24p/30p at 200M** has previously passed camera recording tests. The encoder writes H.264 High 4:2:2 10-bit, but the underlying sensor/ISP source remains 8-bit.
+
+### 4:2:2 files look scrambled, glitch or show black frames?
+
+> [!IMPORTANT]
+> **Do not judge Pro 422 footage by in-camera playback.** The A7 III's internal playback decoder cannot properly decode the modified High 4:2:2 10-bit files. Glitches on the camera LCD do not, by themselves, establish that the footage is corrupted.
+
+- **Copy the original MP4 to a computer** and try VLC (with hardware decoding disabled) or an editor using software decoding. Do not rely on in-camera playback, proxies or thumbnails.
+- **Premiere Pro (especially macOS):** open Settings/Preferences → Media, disable hardware-accelerated decoding, restart Premiere and test the original clip again. This resolved previously reproduced frame retrieval/black-frame errors; the same footage passed strict software decoding. Some hardware decoders do not accept these streams.
+- If the file is still visually scrambled in software playback, or the camera fails to record, stop using the mode for important footage. Try a short stock control clip and then a short isolated Pro 422 clip. Confirm the supported stock recording setting, 6K OFF and the v7h power-cycle requirements. If necessary, save logs, perform the documented Full Cold Reset and reload the pack. Do not assume every playback problem is harmless.
+
+Optional computer-side checks (FFmpeg/ffprobe must be installed; replace the filename with your original clip):
+
+```bash
+ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,profile,pix_fmt,width,height,r_frame_rate,bit_rate,sample_aspect_ratio,display_aspect_ratio -of default=noprint_wrappers=1 "C0001.MP4"
+ffmpeg -v error -xerror -hwaccel none -i "C0001.MP4" -map 0:v:0 -f null -
+```
+
+For the 4K 24p 422 200M test, expect **h264 / High 4:2:2 / yuv422p10le / 3840 × 2160 / 24000/1001**, with measured bitrate around 200 Mbps depending on the clip. For Open Gate with the 3/2 File Tag ON, the intended display aspect ratio is 3:2. Successful decoding checks the bitstream, but also inspect the picture visually for any recorded geometry or image artifacts.
+
+If the problem persists, [open a GitHub issue](https://github.com/abetllacer/a7iii-mods-private/issues/new) with the installed pack/APK version, firmware, NTSC/PAL setting, File Format and Record Setting, active mods and their submenu settings, whether you enabled Open Gate from Playback, SD card/slot, playback software, ffprobe output, and a short original sample clip or logs if possible.
+
+More details: [Pro 422 test guide](docs/CINEMA_UPDATE_CAMERA_TEST_GUIDE.md) · [original Pro 422 encoding research](docs/PRO_422_BITRATE.md).
 
 ## False Color — How to Use
 
