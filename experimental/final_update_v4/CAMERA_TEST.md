@@ -8,11 +8,15 @@ You need: tripod, a scene with detail, the camera on NTSC, a card with space.
 ## A. Load (steps 1–4)
 
 1. **Full Cold Reset:** power OFF, battery out, power switch ON 5 s, OFF, wait 10 s, battery in, power ON.
-2. Setup → USB Connection → **Mass Storage**. Plug USB. From `experimental/final_update_v4`:
+2. Setup → USB Connection → **Mass Storage**. Plug USB. In the terminal, go to **this** pack's folder first (not an
+   older test pack folder), then load:
+   ```bash
+   cd ~/Movies/Sony-A7III-10bit-Research/mods_menu_custom_opengate/experimental/final_update_v4
+   ```
    ```bash
    sudo ../../../mods_menu_custom/.venv/bin/python run_a7m3_ram_test.py --run --pmca-dir ~/Movies/Sony-A7III-10bit-Research/mods_menu_custom
    ```
-   Type `YES`.
+   Type `YES`. The bundle line must show `MLV2.TAR: 409600 B  sha256=5f8d5b7c…`.
 3. Unplug USB. **Press MENU once, then close it.**
 4. MENU → MODS tab: all 12 mods are listed.
 
@@ -67,7 +71,7 @@ You need: tripod, a scene with detail, the camera on NTSC, a card with space.
 
 ## F. Hand-off (steps 30–31)
 
-30. Plug USB (Mass Storage) and fetch the logs:
+30. Plug USB (Mass Storage) and fetch the logs, from the same `final_update_v4` folder:
     ```bash
     sudo ../../../mods_menu_custom/.venv/bin/python run_a7m3_ram_test.py --fetch-logs --pmca-dir ~/Movies/Sony-A7III-10bit-Research/mods_menu_custom
     ```
