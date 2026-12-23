@@ -35,8 +35,9 @@ ROWTEST_MENU = OG_ITEMS + ["HD Test:0:+16 fixed|Full fixed|FE stock"]  # a12u fr
 ROWTEST_VARIANTS = "0x400:16df:HD16f,0x40:208f:HD208f,0x1000:16ds:FEstk"  # FE before-scaler fields only; FE stock
 HD60_MENU = OG_ITEMS + ["HD60 Test:0:+128 rows|Full P860|Full P800"]   # a13t HD 60p test: cfg[CFG_ROWS] = 2
 HD60_VARIANTS = "0x400:128dfp910:60p128,0x40:208fp860:60F860,0x1000:208fp800:60F800"   # FE fix recipe + 60p pace
-HD120_MENU = OG_ITEMS + ["HD120 Test:0:+64 rows 15:9|+72 rows 15:9|+64 rows 3:2"]   # a14w HD 120p test: cfg[CFG_ROWS] = 2
-HD120_VARIANTS = "0x400:64qsw:W64,0x40:72qsw:W72,0x1000:64qs:F455"  # a14w: R726 stripe set, CalcRC 15:9 ("w")
+HD120_MENU = OG_ITEMS + ["HD120 Test:0:420 +64 rows|429 +64 rows|+72 rows 15:9"]   # a14x HD 120p test: cfg[CFG_ROWS] = 2
+HD120_VARIANTS = "0x400:64qswh420v1430:S420,0x40:64qswh429v1400:S429,0x1000:72qsw:W72"  # a14x: shorter line, same rows
+# (a14w "0x400:64qsw:W64,0x40:72qsw:W72,0x1000:64qs:F455", commit b97e4fe: W64 and W72 clean, 15:9 keeps the width)
 # (a14v "0x400:64qs:F455,0x40:100qsh420v1430:F420,0x1000:204qsh390v1540:F390", commit aa68fc4: F455 clean but 3:2
 #  crop cut the width to 0.891; F420 / F390 AIF5 busy)
 # (failed on the camera: a14t "0x400:64q:A64,0x40:148qh429v1400:L429,0x1000:180qh420v1430:N420", commit 6a2b6f4;
@@ -135,7 +136,7 @@ def main():
     ap.add_argument("--hd60", action="store_true",
                     help="HD 60p test build (a13t: +128 at stock pace / full at pace 860 / full at pace 800); never the final pack")
     ap.add_argument("--hd120", action="store_true",
-                    help="HD 120p test build (a14w: R726 stripe set at Sony timing, +64 / +72 with the CalcRC 15:9 byte, +64 with 3:2); never the final pack")
+                    help="HD 120p test build (a14x: +64 rows at 420x1430 / 429x1400 (shorter sensor line, same rows as the clean W64), W72 keeper; CalcRC 15:9); never the final pack")
     a = ap.parse_args()
     assert sum((a.dev, a.rowtest, a.hd60, a.hd120)) <= 1
     subprocess.run([sys.executable, str(CUSTOM_ROOT / "tools" / "opengate" / "gen_og_fhd.py"), "--check"],

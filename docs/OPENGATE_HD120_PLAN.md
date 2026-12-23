@@ -292,3 +292,31 @@ height scale to the photo (edge profiles, correlation ≥ 0.98):
 - **W72 is the 120p keeper**: the most rows Sony's 455 × 1320 timing allows. Shorter lines (420, 390) failed in
   a14u and a14v, so a near-3:2 120p would need a new route.
 - Premiere for 120p: Scale Height 106.6% (or PAR 1.0667), Width 100.
+
+## 3h. What limits 120p beyond +72, and the test that tells (offline, 2026-12-23; kit a14x)
+
+At Sony's 455 × 1320 the frame holds at most ~1301 received lines (W72). More rows need a shorter sensor line, and
+every shorter line has failed (a14u, a14v: AIF busy). Two explanations fit every result so far:
+
+1. **Sensor timing class (fixable).** HD readout (column 17, mode byte 29) is in the slower register family
+   (cols 1/4/16/17/18). Sony never runs that family below 455. The fast family (cols 5-12/14/15: live view, 4K) runs
+   at 420. Sony's drive 0x44 (column 5, 3:2 full-height live view, 1/3 × 1/3) reads the full 3:2 height through a
+   descriptor with the **same line format as HD 120p** (rcv 382 words / Htot 432, OF 520 words = 2080 px), 1438
+   receiver lines, at 420 × 2860 (59.94). Its window is `0x0022/23` start = 65 (sensor rows) and `0x0024/25` count =
+   672 line pairs (1344 lines; col 7: 404 pairs = 808 lines = its FE height). If this is the limit, a 120p readout on
+   a copy of column 5 (unused column 19, window cut to ~659 pairs) at 420 × 1430 could reach ~1413 received lines:
+   **about 98% of the 3:2 height (1.53:1)**.
+2. **Front-end pace (not fixable).** 120p has no frame memory (no ports, no transfer list): the two FE stripes take
+   lines straight from the sensor. If the FE needs about 455 clocks per line, it must finish (1229 + rows) lines
+   within the 600,600-clock frame: max ~1320 lines, about where W72 is. A shorter sensor line would not help.
+   Fits too: 455 +64 / +72 pass (588k / 592k), 420 +100 fails (1329 × 455 = 605k), 390 +204 fails.
+
+Sony's tables can't separate them: no Sony mode runs the HD family below 455, and none streams FE stripes without
+frame memory below 455.
+
+**Test (a14x, `experimental/opengate_hd120e`):** +64 rows (the rows of the clean W64) at **420 × 1430** and at
+**429 × 1400**, plus the W72 keeper. Model 1 says the shorter lines fail even at +64; model 2 says they pass
+(1293 × 455 = 588k < 600.6k).
+
+- 420 +64 fails → sensor timing class. Next kit: 120p on the live-view sensor family (column-5 copy), toward 98% 3:2.
+- 420 +64 passes → front-end pace. W72 (99.6% × 89.6%) is about the 120p ceiling; fold W72 into the HD mode.
