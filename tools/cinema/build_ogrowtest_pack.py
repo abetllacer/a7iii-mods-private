@@ -360,12 +360,12 @@ if "--hudpend" in sys.argv[1:]:
 if "--expo" in sys.argv[1:]:
     # Owner 2026-12-23: design D ("micro line") picked for our own shutter / ISO / aperture readout. Private.
     OUT = ROOT / "experimental" / "expo_info"
-    VERSION = "expo-info-h-on-v5"
+    VERSION = "expo-info-h2-on-v5"
     BASE = ROOT / "experimental" / "final_update_v5"
     BASE_TAR_SHA = "03abe2cbae3dd8e9b42f07ebbee8a16cd2c7261ccb65d3e59472d71e2d5a956b"
     NAME = "CinemaHUD.mod"
     NEW = ROOT / "src" / "cinema_hud" / "build" / NAME
-    NEW_SHA = "f7124027af652e1825cdb42e45d212ffc7f47c95bd9db27bf8c41c6bc6dc85ce"     # Exposure Info H g + Sony Info h
+    NEW_SHA = "4a3625b4015fee6e356eac6b5adea5be9e125ce21a985b65bd78aa5bb3d73d00"     # Exposure Info H g + Sony Info h2
     SCAN_LOGS = True
     SHIPPED_SHA = "2eda7b20a772aee3442808fbbedeac6db0a537d4ce0b4c4273b584f443245769"  # Cinema HUD in v4/v5
     KEEP = KEEP + ["opengate_hdfront", "opengate_hd60", "opengate_hd", "final_update_v3", "opengate_hd120",
@@ -432,6 +432,17 @@ if "--expo" in sys.argv[1:]:
             " if their bytes match 4.04 (hud_si_fp 00000003). Items come back the next time Sony sets their mode with"
             " Show (DISP, mode dial). Each hidden / kept item is logged once per ON with its Sony widget ID and up to 6"
             " parent IDs (hud_si / hud_si_w / hud_si_a, totals hud_si_n), written outside setMode.",
+            "Test h2 (camera test h, 12-23: Hide had no visible effect; Sony's model said hidden for 136 items, yet every"
+            " item stayed on screen with live values: the mode was changed while Sony was still building the screen)."
+            " Now setMode leaves Sony's build alone and only records the item (widget, Sony's widget ID, the mode Sony"
+            " asked). Hiding happens afterwards, in the HUD's step right after a screen update (Sony's UI thread): Sony's"
+            " own setMode(item, 3), at most 16 items per step, then Sony's 'full redraws pending' count so the next"
+            " render repaints the whole screen. Show, Exposure Info Off, photo mode, playback or the HUD switched OFF:"
+            " Sony's own setMode(item, the mode Sony asked) brings each item back at once. A second loader hook on"
+            " libObj Widget::~Widget (+0x5e25f8, the loader checks its 12 stock bytes; its two PC-relative loads are"
+            " replayed in the stub) drops destroyed items, and each item's vtable and widget ID are checked again before"
+            " any call. Log: hud_si (class, mode before, visible bit before/after), hud_si_n (hidden / shown again),"
+            " hud_si_t (tracked / table full), hud_si_r and hud_si_rv (items that came back by themselves).",
             "Cinema HUD also has hud_pendfix's clean-up through Sony's 'full redraws pending' count and the"
             " render-paced blink (same code; not camera-tested yet).",
             "Every other entry is v5's own bytes."]

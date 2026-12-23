@@ -417,7 +417,7 @@ Centred Sony's exposure line half visible above our 26-row band. Owner asked to 
   or photo mode); everything else runs Sony's code untouched. Widgets get their mode when Sony builds a layout, so
   the change shows after the next layout build (closing MENU, DISP); this needs the camera to confirm.
 
-## Test h: Sony Info: Hide (2026-12-23, not camera-tested)
+## Test h: Sony Info: Hide (2026-12-23, camera-tested: no effect on screen)
 
 Built from the plan above, with these offline findings (viewUnified2 / libObj 4.04, extracted libraries):
 
@@ -458,3 +458,34 @@ Sony's 12 displaced bytes, then jumps to `+0x5e2568`. `hud_setmode` returns the 
 Info = Hide, Exposure Info = On, HUD ON, `hud_si_fp` bit 0, the vptr is one of the 14, our strip's getters are 4.04,
 `getMovieModeStatus() != 0`, `getCurrentViewPbBase() == 0`; then it returns 3. Option bytes are checked first, and
 Sony's getters run only for the 14 classes. No system call inside setMode.
+
+## Camera test h result and test h2 (2026-12-23)
+
+Camera test h (log `experimental/expo_info/camera_logs/20261223_221847/cinema_hud.log`): `hud_si_fp 00000003`; with
+Hide on, every logged event was Sony mode 2 turned into 3, 136 in total, 0 kept. Owner: all Sony items stayed on the
+LCD, their values still followed the dials, DISP changed nothing. So the items were drawn live while Sony's widget
+record said "hidden".
+
+Offline (libObj 4.04):
+
+- `Widget::setMode` (+0x5e255c): `if mode == old return; +0x21 = mode; if mode: vfunc +0x48 (Widget::reset(mode != 3));
+  tail Element::setVisible(this + 0x30, mode != 3)`. `Element::setVisible` (+0x5f6780) returns at once if the node's
+  visible bit (node +4 flags bit 1) already matches; else sets it, then marks the screen dirty (+0x5e1340: GraphicsEngine
+  +0x224 = 0). `Widget::reset` (+0x5e2bac) resets animation descriptors only.
+- The overload `Widget::setMode(Widget::WidgetMode)` (+0x5e29b8, the one viewUnified2 imports) calls vtable +0x18, which
+  for all 14 classes is the hooked function. A second setMode-like body at +0x5f7172 (sets the node bit directly) sits
+  in an unnamed libObj vtable (+0x124bcc8), not in the 14 classes.
+- +0x5e4818 sets visible on an object's elements at +0x20 and +0xa0 (with a full-redraw request); one caller
+  (+0x5e4a66) and one vtable slot (+0x124aaac), both libObj-internal. Not traced further.
+- Not proven which call re-showed the items. The likely reason is timing: our mode came during Sony's first setMode of
+  each item, while Sony was still filling the item (+0x138 → +0x1a4 pictures and text).
+
+Test h2 (build `4a3625b4…`): setMode only notes the item; `hud_step` (Sony's UI thread, right after a render, after the
+scene is drawn) calls Sony's own setMode(item, 3) through `hud_setmode_orig` (no hook re-entry), at most 16 per step,
+then the full-redraws-pending count. Show / Exposure Info Off / photo mode / Playback / HUD OFF: setMode(item, the mode
+Sony asked). A second hook on `Widget::~Widget` D2 (+0x5e25f8, `_ZN2ux6wgtsys6WidgetD2Ev`) drops deleted items; its
+prologue has two PC-relative loads (`ldr r3,[pc,#0x24]` = 0x00c88852, `ldr r2,[pc,#0x24]` = 0x6a64, `add r3,pc`
+= libObj's GOT, DT_PLTGOT +0x126ae58), replayed in `hud_wdtor_entry` with the GOT as a relocated word (runtime
+0x0752ae58). Before each call the item's vtable and widget ID (+0x24) are checked again. If items still stay on screen,
+`hud_si` says whether Sony's visible bit went 1 → 0 at our call, and `hud_si_r` / `hud_si_rv` say whether something set
+the mode or the visible bit back afterwards.

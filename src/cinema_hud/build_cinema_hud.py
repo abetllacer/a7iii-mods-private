@@ -32,13 +32,16 @@ SUBMENU = [
     "Social Guide:0:Off|1:1|4:5|9:16",          # the loader allows 6 options: combos are on the Fn tile only
     "Guide Area:0:Auto|16:9 video|Open Gate 3:2",
     "Exposure Info:0:Off|On",
-    "Sony Info:0:Show|Hide",                     # test h: hide Sony's own movie live-view items (cinema_sonyinfo.inc.h)
+    "Sony Info:0:Show|Hide",                     # test h2: hide Sony's own movie live-view items (cinema_sonyinfo.inc.h)
 ]
 # ux::wgtsys::Widget::setMode(WidgetMode), libObj.so 4.04 +0x5e255c (ref base 0x062c0000): the loader checks these 12
 # stock bytes (push {r4,r5,r7,lr}; uxtb r1,r1; ldrb.w r3,[r0,#0x21]; add r7,sp,#0; mov r4,r0) before it writes the jump.
-HOOKS = ["0x068a255c:b0b5c9b290f8213000af0446:hud_setmode_entry"]
+# ux::wgtsys::Widget::~Widget() D2, libObj.so 4.04 +0x5e25f8: push {r3,r4,r7,lr}; mov r4,r0; ldr r3,[pc,#0x24];
+# add r7,sp,#0; ldr r2,[pc,#0x24]; add r3,pc (hud_wdtor_entry replays them with the two loads resolved).
+HOOKS = ["0x068a255c:b0b5c9b290f8213000af0446:hud_setmode_entry",
+         "0x068a25f8:98b50446094b00af094a7b44:hud_wdtor_entry"]
 EXPORTS = ["hud_life", "hud_cfg", "hud_tile_get", "hud_tile_set", "hud_grid_get", "hud_grid_set", "hud_step", "hud_post_render_cb", "hud_vu_api", "hud_obj_api", "__smod_bss",
-           "hud_setmode", "hud_setmode_entry", "hud_setmode_orig", "hud_si_api", "hud_si_vt"]
+           "hud_setmode", "hud_setmode_entry", "hud_setmode_orig", "hud_si_api", "hud_si_vt", "hud_wdtor", "hud_wdtor_entry"]
 
 
 def run(cmd, cwd=None):
@@ -105,10 +108,11 @@ def main():
     for h in HOOKS:
         cmd += ["--hook", h]
     meta = json.loads(run(cmd, cwd=BIONZ_ROOT))
-    assert meta.get("hooks") == 1, meta
+    assert meta.get("hooks") == 2, meta
     relocs = meta.get("reloc_words", [])
-    assert len(relocs) == 50, (f"expected 50 relocated words (34 viewUnified2: 18 + 2 Sony Info getters + 14 class "
-                               f"vtables; 16 libObj: 13 + getParent + its helper + setMode return), got {relocs}")
+    assert len(relocs) == 52, (f"expected 52 relocated words (34 viewUnified2: 18 + 2 Sony Info getters + 14 class "
+                               f"vtables; 18 libObj: 13 + getParent + its helper + setMode return + ~Widget GOT and "
+                               f"return), got {relocs}")
     syms = symbols(elf_out)
     missing = [e for e in EXPORTS if e not in syms]
     assert not missing, f"symbols missing: {missing}"

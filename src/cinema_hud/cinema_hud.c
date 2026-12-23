@@ -50,10 +50,11 @@
  *   - Exposure Info (2026-12-23, EXPERIMENTAL, not camera-tested; layout H "EV scale", micro line when the strip is
  *     short): our own exposure readout in a black strip below the picture, over Sony's exposure line. Values from Sony's own viewUnified2 getters, read on the UI
  *     thread inside the render at most every 100 ms; see cinema_expo.inc.h.
- *   - Sony Info: Hide (2026-12-23, test h, EXPERIMENTAL, not camera-tested): with Exposure Info on, Sony's own movie
+ *   - Sony Info: Hide (2026-12-23, test h2, EXPERIMENTAL, not camera-tested): with Exposure Info on, Sony's own movie
  *     live-view items (shutter, F, EV, ISO, dial guide, STBY/REC, timer, M, battery, card, audio meter) are hidden
- *     through Sony's own Widget::setMode (one loader hook; mode 3 = Sony's hidden), only while Sony's movie rec view is
- *     open and no playback is; see cinema_sonyinfo.inc.h.
+ *     through Sony's own Widget::setMode(3) once they are on screen (two loader hooks: setMode records them, the
+ *     widget destructor forgets them), only while Sony's movie rec view is open and no playback is; see
+ *     cinema_sonyinfo.inc.h.
  */
 #include <stdint.h>
 #include "../cinema_common/cinema_sys.h"
@@ -579,6 +580,7 @@ __attribute__((used)) void hud_step(uint32_t now)
         }
     }
     pr_log(s, now);
+    si_apply(s, 0);
     si_flush(now);
     if (!fb) return;
 
@@ -678,6 +680,7 @@ __attribute__((used)) void hud_life(int on)
 {
     volatile struct hud_state *s = S;
     if (!on) {
+        if (s->magic == HUD_MAGIC && s->on) si_apply(s, 1);   /* Sony's items we hid come back (Sony's setMode) */
         if (s->tile_ge) {   /* tiles grey out first */
             fnt_unpublish((uint8_t *)(uintptr_t)s->tile_ge, FNT_TILE_GRID);
             fnt_unpublish((uint8_t *)(uintptr_t)s->tile_ge, FNT_TILE_GUIDES);
@@ -767,6 +770,7 @@ __attribute__((used)) void hud_cfg(int reason)
     cs_log(HUD_LOG, "hud_cfg", ((uint32_t)CFG(CFG_SONY) << 28) | ((uint32_t)CFG(CFG_EXPO) << 24) | ((uint32_t)reason << 16) | ((uint32_t)CFG(CFG_AREA) << 12) |
                                ((uint32_t)CFG(CFG_FRAME) << 8) | ((uint32_t)CFG(CFG_BLINK) << 4) | c);
     if (s->magic != HUD_MAGIC || !s->on) return;
+    si_apply(s, 0);                                       /* Sony Info / Exposure Info may have changed */
     int redraw = og_update(s, cs_now_ms()) && s->guide;   /* Guide Area may have changed */
     if (c != s->social_seen) {
         s->social_seen = c;

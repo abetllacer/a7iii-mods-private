@@ -125,6 +125,33 @@ hud_setmode_entry:
     pop {r0, r1, r2, r3, r4, lr}
     b hud_setmode_orig
 
+/* ux::wgtsys::Widget::~Widget() D2 (libObj 4.04 +0x5e25f8, every widget's destructor ends there): the loader replaces
+ * its first 12 bytes with a jump to hud_wdtor_entry. hud_wdtor(widget) drops the widget from the Sony Info list, then
+ * these 12 bytes run as Sony wrote them, with the two PC-relative loads done here:
+ *   push {r3,r4,r7,lr}; mov r4,r0; ldr r3,[pc,#0x24] (= 0x00c88852, +0x5e2624); add r7,sp,#0;
+ *   ldr r2,[pc,#0x24] (= 0x6a64, +0x5e2628); add r3,pc (r3 = 0x00c88852 + 0x068a2606 = 0x0752ae58: libObj's
+ *   GOT, DT_PLTGOT +0x126ae58)
+ * then back to +0x5e2604 (ldr r3,[r3,r2]). */
+.balign 4
+.global hud_wdtor_entry
+.hidden hud_wdtor_entry
+.thumb_func
+hud_wdtor_entry:
+    push {r0, r1, r2, r3, r4, lr}
+    bl hud_wdtor
+    pop {r0, r1, r2, r3, r4, lr}
+    push {r3, r4, r7, lr}
+    mov r4, r0
+    ldr r3, .Lwd_got
+    add r7, sp, #0
+    movw r2, #0x6a64
+    ldr.w pc, .Lwd_back
+    .balign 4
+.Lwd_got:
+    .word 0x0752ae58
+.Lwd_back:
+    .word 0x068a2605
+
 .balign 4
 .global hud_trampoline_end
 .hidden hud_trampoline_end
