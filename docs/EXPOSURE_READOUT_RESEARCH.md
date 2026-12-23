@@ -61,3 +61,21 @@ The frame rate for a shutter angle comes from the Record Setting, which Open Gat
   - Solid box plus 2× or 3× text, refreshed about 4 times a second, and always redrawn when Sony renders.
   - Options: shutter as speed or angle, and position.
 - Step 3: camera test in Standard, S-Log3, Open Gate and with DISP "No Display Info".
+
+## 5. Design drafts (2026-12-23)
+
+`tools/cinema/gen_expo_design.py` draws previews at the LCD's 640x480 pixels. It uses our own stroke font
+(no third-party font data) and counts the rectangles each design needs. Input: a raw 640x428 RGB frame.
+
+The strip covers the bottom 52 rows, where Sony's exposure line sits. In Open Gate "LV Top" those rows are below
+the picture; in normal 16:9 video they are inside the bottom black bar.
+
+| Design | Look | Rectangles per draw |
+|---|---|---|
+| A cine bar | 4 labelled columns: SHUTTER / IRIS / ISO / EV | 775 |
+| B clean line | big values only; auto ISO in amber | 680 |
+| C inline | small labels before values; shutter as angle | 720 |
+
+Cost: the False Color legend's 137-161 rectangles per frame are the most tested on the camera. These smooth
+round letters need about 5x that, which is untested. A font made only of straight strokes would need about
+250. To confirm on the camera: Sony's line sits inside those 52 rows, and the drawing cost is acceptable.
