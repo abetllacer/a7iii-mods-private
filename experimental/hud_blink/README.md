@@ -36,3 +36,8 @@ Emulator: `test_cinema_hud_unicorn.py` 28 tests OK (new 27: one render a second 
    ```bash
    sudo ../../../mods_menu_custom/.venv/bin/python run_a7m3_ram_test.py --fetch-logs --pmca-dir ~/Movies/Sony-A7III-10bit-Research/mods_menu_custom
    ```
+
+## Camera result (2026-12-23)
+
+Owner: "it just blinks 3 times and it stays". The render-driven blink does not fix it. Parked (owner: "lets go back
+into that later"). The red-frame clean-up after a recording works (hud_redframe).
