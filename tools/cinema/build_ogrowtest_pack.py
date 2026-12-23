@@ -36,6 +36,9 @@ earlier pack protected (built at commit 325092f; its Open Gate a15b no longer re
 With --f120test: the Face Track 120p + Open Gate test pack into experimental/opengate_f120/ = experimental/final_update_v4
 (camera-verified by the owner 2026-12-23) with OpenGate7M3.mod a15b -> a15c (Face Track 120p may stay ON). v4 and every
 earlier pack protected.
+With --final5: the final build 2026-12-23c (v5) into experimental/final_update_v5/ = experimental/final_update_v4 with
+OpenGate7M3.mod a15b -> a15c (the experimental/opengate_f120 module, camera-verified by the owner: Face Track 120p
+with Open Gate 120p). Every earlier pack protected.
 (Earlier packs built by this script: a12r row test at commit d1a435f, a12s bisect at commit 6ff87c6, a12t margin
 test at commit 991028d.)
 """
@@ -249,6 +252,26 @@ if "--f120test" in sys.argv[1:]:
             " of the first port; og_footprints: no byte written or checked by both. Face Track's 5 av-cam sites are"
             " still read and logged (f120=on); a map error still refuses; turning Face Track OFF/ON while Open Gate is"
             " ON rewrites nothing (same_tables). Everything else is a15b."]
+elif "--final5" in sys.argv[1:]:
+    # Final pack 2026-12-23c (v5). Owner: "dont mind. its all working anyway. lets build v5"
+    OUT = ROOT / "experimental" / "final_update_v5"
+    VERSION = "final-update-20261223c"
+    BASE = ROOT / "experimental" / "final_update_v4"
+    BASE_TAR_SHA = "70f151954565a4cea4d361b83860a9c349d8d4719ec9fb7da4c40f8e4d7de870"
+    NEW = ROOT / "src" / "opengate_7m3" / "build" / NAME
+    NEW_SHA = "636dce7fe660087a49677b8380f7b1d106340d7132d0549fd8b27eff1a6f3712"  # a7mods-a15c public
+    SHIPPED_SHA = "9ea6da28cada9e54d12bb0da3b207ab7f418304eb06c25adddcc0193905719a0"  # a15b in final_update_v4
+    KEEP = KEEP + ["opengate_hdfront", "opengate_hd60", "opengate_hd", "final_update_v3", "opengate_hd120",
+                   "opengate_hd120b", "opengate_hd120c", "opengate_hd120d", "hud_redframe", "hud_blink",
+                   "opengate_hd120e", "opengate_hd120f", "final_update_v4", "opengate_f120"]
+    INFO = ["Final build 2026-12-23c (12 mods) = final build 2026-12-23b (v4, owner-verified) with OpenGate7M3.mod"
+            " a15b -> a7mods-a15c. See README.md.",
+            "a15c: Face Track 120p may stay ON with Open Gate in every mode (the lockout was a first-port precaution; no"
+            " byte written or checked by both). Camera 2026-12-23 (experimental/opengate_f120, same module): HD 120p Open"
+            " Gate with Face Track ON, face boxes on faces at the top and bottom of the frame, 120p clip with no repeated"
+            " frames. Known: Sony's log repeats 'Open: ERR_DMM_RET_CODE!: -5' + 'FATAL! Sequence_HfrMovieSplit.cpp:422'"
+            " in that combination (no visible effect; whether Face Track alone does it is not checked).",
+            "Everything else is v4 byte for byte."]
 elif "--final4" in sys.argv[1:]:
     # Final pack 2026-12-23b (v4): Open Gate HD 120p 3:2 (owner: "make new final pack with 120p and red frame fix")
     OUT = ROOT / "experimental" / "final_update_v4"
