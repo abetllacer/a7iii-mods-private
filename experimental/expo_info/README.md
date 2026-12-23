@@ -1,4 +1,4 @@
-# Exposure Info test pack (2026-12-24): test h8 (our drawing reaches the LCD; the other 0:00 hidden). Private
+# Exposure Info test pack (2026-12-24): test h8, camera-tested 02:57: Sony UI gone, our timer runs. Private
 
 This is final pack v5 (`experimental/final_update_v5`, owner-verified) with one mod replaced:
 
@@ -147,6 +147,23 @@ and anything that looked wrong. If something hangs or goes black, pull the batte
 - `hud_si_cs3` / `hud_si_ch3`: bit 6 of word 3 = the h7 label, bit 7 = PAS_LabelCustom.
 
 ## Earlier results
+
+### Camera test h8 (build `76967393…`, 2026-12-24 02:57, after a battery pull): Sony's UI all gone, timer runs
+
+- Owner: all of Sony's own items are gone, only our UI shows; our timer counted up one second at a time; pressing DISP
+  still flashes Sony's screen for a moment (as in h6). Frame Blink not tested.
+- New `--run` check, first time on the camera: before uploading it read no receipt (`old_receipt_none`, both path
+  forms 0x10000006), then loaded normally; one start-up in the logs, so this run really was h8.
+- Timer: 4 recordings (28 s, 9 s, 11 s, 9 s). `hud_tm_d` longest gaps 599 / 564 / 563 / 547 ms (h7: about 6 s), 64 /
+  23 / 27 / 24 draws, and `hud_tm_f` = seconds every time (one repaint asked per second).
+- Render hook (`hud_rh`): 46 to 411 calls and 0 to 20 repaints asked per log window; reasons seen: drawing changed,
+  timer second, 500 ms heartbeat. No hang, no restart.
+- Both 0:00 labels hidden every time: PAS_LabelFixedFont at (73, 391), 100 × 32 (the bottom-left 0:00) and
+  PAS_LabelCustom at (489, 120), 90 × 36. h7 had already hidden the first one; its old pixels stayed only because Sony
+  never repainted that area.
+- Census still lists PAS_Icon at (491, 86) 12 × 24 and (444, 36) 75 × 40 as visible, but nothing shows there; also a
+  70 × 60 icon at (0, 247) once (Fn menu open) and the histogram once (walk 107).
+- Open Gate (FHD) applied Top, then Centred: drawn in both. Draw cost mostly 4 to 7 ms, once 29 ms.
 
 ### Run at 02:26 (test h8 upload): did not take, camera still on test h7
 

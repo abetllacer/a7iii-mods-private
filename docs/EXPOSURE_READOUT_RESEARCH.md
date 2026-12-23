@@ -654,3 +654,17 @@ Test h8 (`CinemaHUD.mod` `769673935fb29c9c…`, 40300 B, 3 hooks; pack MLV2.TAR 
   busy plane, Show, OFF, no count reader), test_83 (PAS_LabelCustom rule). The harness now runs render's entry through
   the loader's jump and checks Sony's registers, stack and the +0x60de5c call after the replay; widgets are 0x140
   bytes.
+
+## Camera test h8 result (2026-12-24 02:57)
+
+- Owner, after a battery pull: Sony's own items all gone, only our UI shows; our timer counts one second at a time;
+  DISP still flashes Sony's screen briefly. Frame Blink not tested. Logs `experimental/expo_info/camera_logs/
+  20261224_025750` (private).
+- The launcher's new old-pack check ran first (no receipt on both path forms, 0x10000006), then the load.
+- Timer: longest gap between timer draws 547 to 599 ms in 4 recordings (h7: about 6 s); one repaint asked per second
+  (`hud_tm_f` = seconds). Confirms the h7 diagnosis: Sony presents only its dirty area unless the "full redraws
+  pending" count is set, and setting it from the render entry gets our drawing onto the LCD.
+- 0:00: PAS_LabelFixedFont (73, 391) 100 x 32 was already hidden in h7; its pixels stayed because nothing repainted
+  there. PAS_LabelCustom (489, 120) 90 x 36 is hidden too.
+- Census items still flagged visible but blank on screen: PAS_Icon (491, 86) 12 x 24 and (444, 36) 75 x 40.
+- Left: the brief DISP flash (Sony draws its new layout before our setMode hook hides it), Frame Blink check.
