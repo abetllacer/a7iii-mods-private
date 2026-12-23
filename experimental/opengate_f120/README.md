@@ -62,3 +62,19 @@ hangs or restarts → battery out and in (back to stock), then tell me what you 
 ## Tell me
 - Did the face box show in 120p Open Gate? Did it stay on the face at the top, middle and bottom?
 - Was the live view clean, and did the clip look smooth?
+
+## Camera result 1 (2026-12-23 15:00, logs `camera_logs/20261223_150044`, pack `03abe2cb…`)
+Owner: "its working i think".
+- Open Gate a15c: ON at HD 120p with `f120=on`, all checks passed (`final_rb=ok units=291 st=ok`), 3:2 tag written.
+- Face Track 120p: its 5 camera-core spots patched, face detection enabled (`f120_rtos 01010001`), detector picture
+  2016 × 1136 (`f120_csz 047007e0`).
+- Cinema HUD: detected HD 120p Open Gate (Centred).
+- Clip C0019: 1920 × 1080, 119.88p, 1920 frames, 16 s, ~99 Mb/s, **no repeated frames**.
+- **Sony's log** (copied at the Playback press): the whole 6.9 KB buffer is one error pair, repeating:
+  `Open: ERR_DMM_RET_CODE!: -5, 0x1747, 0x0` then `FATAL! Sequence_HfrMovieSplit.cpp:422`. The 120p sequence
+  asks the memory manager to open something (id 0x1747), gets -5, and line 422 resets its state (`+0x640` 1 → 0)
+  and carries on. Not in any of the 14 earlier 120p Open Gate logs (Face Track OFF). Not known yet whether Face
+  Track 120p on its own (Open Gate OFF) does the same: no Sony log was captured in the 12-18 Face Track tests, and
+  Open Gate only copies the log while a 3:2 mode is on.
+- Open questions: did the face box sit on the face near the top and bottom of the frame (with LV Desqueeze the
+  picture is stretched but Sony draws the box for the 16:9 view), and does focus follow it?

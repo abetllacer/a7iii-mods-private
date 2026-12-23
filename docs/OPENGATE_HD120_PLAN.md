@@ -471,3 +471,9 @@ public 113 OK (test_face120p_on_is_allowed, test_hd120_lockouts F120 now applies
 and_toggles_write_nothing), test builds 13/11/10 OK. Unknowns for the camera: detection in the taller picture, face
 box / AF position near the top and bottom (the rows Open Gate adds), 120p smoothness with the detector running.
 Test pack `experimental/opengate_f120` = final_update_v4 (protected) + a15c: MLV2 03abe2cb….
+Camera 2026-12-23 15:00 (a15c, logs opengate_f120/20261223_150044): owner "its working i think". FHD120 applied with
+f120=on (final_rb=ok); f120_rtos 01010001, canvas 2016x1136; C0019 119.88p 1920 frames, 0 repeats; 3:2 tag. Sony
+log full of `Open: ERR_DMM_RET_CODE!: -5, 0x1747, 0x0` + `FATAL! Sequence_HfrMovieSplit.cpp:422` (0x639454aa: if
++0x305/306/307 = 0 and +0x640 == 1 -> log, +0x640 = 0; DMM Open at 0x6396b5e4, 0x1747 = its first argument).
+Absent from all 14 earlier FHD120/120p-test camlogs. Face Track alone not yet logged. Face box position with LV
+Desqueeze not yet reported.
