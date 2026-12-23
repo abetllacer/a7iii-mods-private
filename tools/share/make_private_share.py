@@ -17,7 +17,6 @@ trace of the home folder, user name, e-mail or agent scratch folder is left.
 import hashlib
 import os
 import pathlib
-import py_compile
 import re
 import shutil
 import subprocess
@@ -123,7 +122,7 @@ def main():
                 p.write_text(n, encoding="utf-8")
                 rewritten.append(str(p.relative_to(src)))
             if p.suffix == ".py":
-                py_compile.compile(str(p), cfile=os.devnull, doraise=True)
+                compile(p.read_text(encoding="utf-8"), str(p), "exec")   # syntax check, writes nothing
     # pack/: the final pack + the USB transport + licences, self-contained
     pk = out / "pack"
     shutil.copytree(src / PACK, pk)
