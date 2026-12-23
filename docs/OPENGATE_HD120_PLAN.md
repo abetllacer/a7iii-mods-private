@@ -166,3 +166,59 @@ Sony's log shows the a14t loop with no gaps (every 50.05 ms = 6 frames): `S-Ele 
   worse (continuous instead of intermittent).
 - Open: what AIF1 (304 B) / AIF5 (256 B) are, what sets their busy time, and whether their input window can stay at
   Sony's height while the recorded picture grows.
+
+## 3d. Offline dig after a14u (2026-12-23): the stripe records were edited with the single-record rule
+
+### What "AIF busy" is
+
+- `pbl_aif_set_func` (`0x639DA608`) returns -3 when `0x639D90F4` finds bit 0 of the channel's control register
+  still set. That bit is a start/pending flag: the channel's previous load has not run yet.
+- The channel table at `0x63E33158` (12-byte entries) puts AIF channels 0-5 in block `0xF3002000` at
+  `0xF3002200 + 0x80·n` (AIF1 = `0xF3002280`, AIF5 = `0xF3002480`). Channels 6-11 are the twin block
+  `0xF3102000`.
+- Each channel is a register loader: memory address (`+0x20`), size (`+0x24`), up to four destination segments
+  (`+0x28..+0x44`, written by `0x639D8FF4`). The logged sizes are 304 B (AIF1) and 256 B (AIF5).
+- The logging wrapper `0x6377D870` is called from the front-end module (`0x63CCA51C`, `0x63CCA55C`, `0x63CCD120`)
+  and from `0x6377A660/0x6377A986/0x6377D34E`. So AIF1/AIF5 load front-end stage settings once per frame.
+- Busy means a front-end stage had not finished its frame when the next frame's settings arrived.
+
+### Not the same failure as the old 24p one
+
+Every earlier failing Open Gate log (opengate_fhd, hdbisect, hdmargin, rowtest) has `Lost CAMOUT_V` next to each
+`S-Ele Refresh!`: the picture stopped arriving. The three 120p logs have none: the picture arrives, but a front-end
+stage runs out of step.
+
+### The 26 fields
+
+R726 raises 65 offsets in each 4K stripe record (10, 26). Open Gate HD raises 39 of them in record 12. The other 26
+(`+0x3E/46/4E/82/8A/92`, `+0x218/220/228/22C/230`, `+0x242`, `+0x250/254` (quarter height), `+0x3B8/3C0/3C8/3CC`,
+`+0x3E6`, `+0x3F4/3FC/404/408/40C`, `+0x426`, `+0x432`) are after the vertical scaler in record 12. Raising them
+broke HD 24p (a12r-a12t); keeping them fixed it (a12u, `fe_class` via record 28).
+
+Sony's own records show where those 26 stages sit in every record that scales vertically:
+
+| Records | Kind (`+0x1E4` at half height = stripe) | Input → output | The 26 fields hold |
+|---|---|---|---|
+| 10, 26 (4K full) | stripe | 3426 → 2388 | 3392 family: **before** the scaler |
+| 2, 20 (4K crop) | stripe | 2852 → 2384 | 2828 family: **before** the scaler |
+| 4, 7, 22, 24 (6K → HD) | single | 4064/4056 → 1126 | 1126 family: after |
+| 28 (HD, scaled) | single | 1350 → 1196 | 1196 family: after |
+| 15, 27, 29 | single-like | 2976/2822 → 1130 | 1130 family: after |
+
+120p's records 6 and 1 are a stripe pair (1248 px each, `+0x1E4` = 583 = half). a14t and a14u used record 12's
+single-record rule and kept the 26 stages per stripe at 1136 rows while 1136 + X rows arrived. That fits both a
+front-end stage running out of step and the plan's own rule: "A not clean: fix the stripe/window edits before any
+timing work."
+
+Caveat: every scaled stripe record outputs 4K and every scaled single record outputs HD, so the records alone can't
+separate "stripe vs single" from "4K vs HD output". The stripe explanation is the likelier one: the half-height
+fields show the stripe path is laid out differently, while output size is decided downstream. A camera test decides.
+
+### Next kit (a14v, not built)
+
+- Stripe records 6 and 1: R726's full 65-offset set, as R726 does for 4K. Full-height fields +X, `+0x1E4/+0x1EC`
+  +X/2, `+0x250/+0x254` +X/4, V step `+0x20E` = round(4096 × (1136 + X) / 1136). After-scaler fields (`+0x20A`
+  1136 and the rest of the 1136 family R726 leaves alone) stay.
+- Choices: +64 at Sony's 455 × 1320 (same as a14t A, which only stuttered), then two near-3:2 choices with shorter
+  lines (420 × 1430 +100, 390 × 1540 +204) with the a14u side-table writes.
+- Drop the readout-end rule (refuted by a14u); keep blank lines ≥ 17.
