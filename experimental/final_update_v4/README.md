@@ -153,6 +153,17 @@ from Playback.
 Tip: do the Playback step before every recording after a power OFF/ON. A battery pull removes all mods instead (the
 camera is stock until you load the pack again).
 
+**HD 120p: switch off from a photo mode.** At power-on the camera resets its sensor register list. For 4K and HD
+24p / 30p / 60p that only puts back 6–7 window values (the black strip above). HD 120p Open Gate uses a whole column
+of that list, which would come back blank while 120p still points at it, so the camera would start 120p with
+incomplete sensor settings until Playback repairs them. That state has never been tried, so avoid it:
+1. Before you switch the camera OFF with 120p Open Gate ON, turn the dial to a **photo mode** (P / A / S / M), or turn
+   Open Gate OFF first.
+2. Switch ON (the camera starts in the photo mode), **press Playback once**, then turn the dial back to **Movie**.
+
+If the 120p picture is ever black or broken: press **Playback** once, go back to Movie; if it is still wrong,
+**Playback → Open Gate OFF**, and fetch the logs.
+
 ### In your editor
 The file holds **the full 3:2 sensor picture squeezed into 16:9**, tagged as 3:2: **3840 × 2160 → 3840 × 2560** (4K)
 or **1920 × 1080 → 1920 × 1280** (HD, 120p included). Apps that read the tag show the right shape. Otherwise stretch
@@ -186,7 +197,8 @@ the height by 1.185:
 | Open Gate HD 120p 3:2 (LV +180) | camera-verified 2026-12-23 in test pack `opengate_hd120f` (a14y module, tripod: 97.8 % × 97.7 %, squeeze 1.183); the same 291 units are in this build |
 | Cinema HUD red frame clears after recording | camera-verified 2026-12-23 (`hud_redframe`, same Cinema HUD bytes as this pack) |
 | This exact Open Gate module (HD + 120p in one table) | **not yet run on the camera**: run the first-use check below |
-| Open Gate 120p 3:2 file tag, 120p power-on repair | tested in the emulator only |
+| Open Gate 120p 3:2 file tag, 120p power-on repair (photo-mode route) | tested in the emulator only |
+| Photo-mode live view while 120p Open Gate is ON | not yet checked |
 | Open Gate R726 4K, HD 24p / 30p / 60p | camera-verified (same tables as v3) |
 | Fn Tiles, False Color, 14 guides + grid, LV Desqueeze, S-Cinetone | camera-verified, unchanged bytes from v3 |
 
