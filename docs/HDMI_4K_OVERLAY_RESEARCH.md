@@ -28,6 +28,18 @@ plus face detection in 4K 24p with HDMI connected (stock greys Face/Eye Prty in 
 Not known yet: what the owner's own A7 III sends today (photos of the stock HDMI view in movie 4K 24p and HD), and
 which camera model the other user patched (a model with a 16:9 rear screen would have a 16:9 HDMI layout natively).
 
+## Screen layouts (viewUnified2.so 4.04, offline)
+
+- Movie live-view layouts (`LG_viewmovierecpatch`, 36 typeinfo names) come in two sets only: the LCD set
+  (`ST_MOVR_INFO_ON_LR`, `ST_MOVR_INFO_OFF_LR`, `ST_MOVR_HISTOGRAM_LR`, `ST_MOVR_LEVEL_LR`, `ST_MOVR_NML`, …) and the
+  viewfinder set (`ST_MOVR_EVF_*`). Names like `Layout_43_5w_Rec_…` say 4:3. No HDMI / TV / 16:9 movie layout
+  exists, so the HDMI view with icons reuses a 4:3 layout (fits the owner's "3:2 or 4:3").
+- HDMI routing class: `CmnViewHdmiLcdEvfController` (which screen gets the UI); setting elements
+  `CmnViewProcessDataElementCustomHdmiInfoDisplay`, `…HDMIResolution`, `…HDMI4kOutput`, `…HdmiOutputSwitch`,
+  `…SetupCtrlForHDMI`. Not traced yet.
+- The other user's photo shows two card-slot icons (`1`, `2`), so it's a dual-slot body (A7 III / A7R III / A9 class),
+  not a single-slot 16:9-screen body.
+
 ## Firmware leads (libObj.so 4.04, offline)
 
 - Exclusion-parameter name switch at libObj +0xb1ca9c (emulated for ids 0..0xffff; 301 names). Face-related:
