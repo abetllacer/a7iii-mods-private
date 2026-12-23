@@ -47,6 +47,16 @@ CODE_EXACT = [
     (f'"{BRAIN}/"\n    "scratch/recipe-lab-sony-pmca/src/com/voxivoid/recipelab/Recipes.java"',
      env_expr("RECIPE_LAB_SRC", "~/recipe-lab-sony-pmca") + ' + "/src/com/voxivoid/recipelab/Recipes.java"'),
 ]
+# Paths the scripts derive from the repo's own location (the repo normally sits inside the research folder).
+CODE_RELATIVE = [
+    ('ROOT.parent / "emulator"', '__import__("pathlib").Path(' + env_expr("A7M3_WORK", "~/A7M3_WORK") + ') / "emulator"'),
+    ('HERE.parents[2] / "research/', 'HERE.parents[1] / "research/'),   # kit files shipped in source/research/
+]
+# Research kit sources (ours, not firmware) that two table generators read; shipped under source/research/.
+RESEARCH_FILES = [
+    "research/tenbit/hd_60p_c16_fev7h_422_200m/m3c16_fev7h_base.c",
+    "research/tenbit/hd_6k_native_v3_test/m3pipe1_422.c",
+]
 CODE_PREFIX = [
     (f'"{HOME}/Movies/Sony-A7III-10bit-Research', "A7M3_WORK", "~/A7M3_WORK"),
     (f'"{BRAIN}/scratch/bionz-x-research', "A7M3_BIONZ", "~/bionz-x-research"),
@@ -65,6 +75,8 @@ def scrub_text(s):
 
 def scrub_py(s):
     for a, b in CODE_EXACT:
+        s = s.replace(a, b)
+    for a, b in CODE_RELATIVE:
         s = s.replace(a, b)
     for lit, var, default in CODE_PREFIX:
         s = s.replace(lit, env_expr(var, default) + ' + "')
@@ -107,6 +119,10 @@ def main():
     src.mkdir(parents=True)
     with tarfile.open(fileobj=io.BytesIO(tar)) as t:
         t.extractall(src, filter="data")
+    for rf in RESEARCH_FILES:
+        dst = src / rf
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT.parent / rf, dst)
     rewritten = []
     for p in sorted(src.rglob("*")):
         if not p.is_file():
@@ -232,6 +248,7 @@ Settings (environment variables) the scripts read; the defaults are in brackets:
 - `A7M3_RE_PYTHON` [the Python running the script]: the Python with the packages above.
 - `A7M3_WORK` [`~/A7M3_WORK`]: your work folder (firmware inputs under `emulator/`, camera dumps under
   `experiments/` for a few tests).
+- The two research kit files the Pro 422 and 6K table generators read are included in `source/research/`.
 - `A7M3_BIONZ` [`~/bionz-x-research`], `A7M3_ZVE10` [`~/ZVE10-Plugin`], `RECIPE_LAB_SRC` [`~/recipe-lab-sony-pmca`].
 
 Each build script prints the module's sha256: compare it with `pack/manifest.json`.
