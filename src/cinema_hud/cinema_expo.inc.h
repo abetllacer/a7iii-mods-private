@@ -1,6 +1,9 @@
-/* cinema_expo.inc.h: Cinema HUD "Exposure Info" (design D, micro line), included by cinema_hud.c after the GPU helpers.
- * EXPERIMENTAL, not camera-tested. Draws our own exposure line over the bottom of the LCD, where Sony's exposure
- * line sits: an opaque black strip below the picture with "1/50 · F2.8 · ISO 800 · +0.3" in small white text.
+/* cinema_expo.inc.h: Cinema HUD "Exposure Info", included by cinema_hud.c after the GPU helpers.
+ * EXPERIMENTAL, not camera-tested. Draws our own exposure readout over the bottom of the LCD, where Sony's exposure
+ * line sits, in an opaque black strip below the picture:
+ *   - layout H "EV scale" (owner's pick 2026-12-23) when the strip has >= 52 rows (16:9 video, Open Gate LV Top):
+ *     shutter + iris left, ISO right (16 px white), a -3..+3 EV scale in the middle with an amber marker and value;
+ *   - the micro line "1/50 · F2.8 · ISO 800 · +0.3" (14 px) when it has less (Open Gate centred: 26 rows).
  *
  * Values come from Sony's own menu-library getters in viewUnified2.so 4.04 (all read-only; each one reads one value of
  * Sony's camera model through CmnViewModelIfWrapper::getModelInfo("@M00B", group, ...), the way Sony's widgets do).
@@ -16,13 +19,21 @@
  *   [7] CmnViewModelWrpCameraExposureBias::getExposureBiasStep() +0x2cd075 group 0x33 id 0x1b1
  * Units still to confirm on the camera (all raw values are logged when they change): aperture is shown as F x 100 from
  * id 0x1b5, exposure as 1/3 EV steps. ISO codes 0 and 0x3a are AUTO (CmnViewIsoUtil::isAutoAct); the ISO the camera
- * picks in AUTO is not known yet, so the line shows "ISO AUTO". */
+ * picks in AUTO is not known yet, so the line shows "ISO AUTO".
+ * Probes (read about once a second, raw values logged when they change, nothing drawn yet): the same shape of
+ * no-argument getter (one value of Sony's model, read-only), for the next layout's top bar and WB:
+ *   [8]  +0x2b1db1 group 0x30 id 0x1bd (read by Sony's picture-profile widget)   [9] +0x2b1d61 group 0x30 id 0x1bc
+ *   [10] +0x2b1905 group 0x16 id 0x158 (read by Sony's frame-rate widget; 3 if missing)
+ *   [11] +0x2b1811 group 0x16 id 0x154   [12] +0x2b1863 group 0x16 id 0x155   [13] +0x2ae389 group 0x6f id 0x2fd
+ *   [14] +0x2c86ad group 0x13 id 0x141 (WB group; f(unused, int *out), returns 1 when present) */
 #include "expo_font.h"
 
 #define EX_READ_MS   100u
 #define EX_LOG_MAX   400u              /* value log lines per ON */
 #define EX_MIN_H     20                /* strip height when the picture leaves less room */
 #define EX_NEED      0x1eu             /* shutter + ISO getters must match; aperture / EV are optional ("--") */
+#define EX_PROBE_N   10u               /* probes every 10th read (about 1 s) */
+#define EX_SCALE_H   52                /* strip rows needed for layout H */
 
 static const uint8_t EX_FP_SS[38] = {
     0x90, 0xb5, 0x87, 0xb0, 0x00, 0xaf, 0x00, 0x21, 0x38, 0x1d, 0x77, 0xf6, 0xf4, 0xe8, 0x0f, 0x48, 0x35, 0x21, 0x3a,
@@ -51,6 +62,35 @@ static const uint8_t EX_FP_EVS[38] = {
     0x90, 0xb5, 0x87, 0xb0, 0x00, 0xaf, 0x00, 0x21, 0x38, 0x1d, 0x90, 0xf6, 0xd8, 0xe8, 0x0f, 0x48, 0x33, 0x21, 0x3a,
     0x1d, 0x78, 0x44, 0x00, 0x23, 0x90, 0xf6, 0xb0, 0xef, 0x40, 0xb1, 0x38, 0x1d, 0x40, 0xf2, 0xb1, 0x11, 0x94, 0xf6 };
 
+static const uint8_t EX_FP_P8[52] = {
+    0x90, 0xb5, 0x87, 0xb0, 0x00, 0xaf, 0x38, 0x1d, 0x00, 0x21, 0xab, 0xf6, 0x3a, 0xea, 0xa7, 0xf6, 0x2e, 0xea, 0xad,
+    0xf6, 0x4a, 0xea, 0x30, 0x21, 0x3a, 0x1d, 0x00, 0x23, 0xac, 0xf6, 0x10, 0xe9, 0x40, 0xb1, 0x38, 0x1d, 0x40, 0xf2,
+    0xbd, 0x11, 0xaf, 0xf6, 0x1c, 0xfd, 0x04, 0x46, 0x10, 0xb1, 0xaf, 0xf6, 0x14, 0xfd };
+static const uint8_t EX_FP_P9[52] = {
+    0x90, 0xb5, 0x87, 0xb0, 0x00, 0xaf, 0x38, 0x1d, 0x00, 0x21, 0xab, 0xf6, 0x62, 0xea, 0xa7, 0xf6, 0x56, 0xea, 0xad,
+    0xf6, 0x72, 0xea, 0x30, 0x21, 0x3a, 0x1d, 0x00, 0x23, 0xac, 0xf6, 0x38, 0xe9, 0x40, 0xb1, 0x38, 0x1d, 0x4f, 0xf4,
+    0xde, 0x71, 0xaf, 0xf6, 0x44, 0xfd, 0x04, 0x46, 0x10, 0xb1, 0xaf, 0xf6, 0x3c, 0xfd };
+static const uint8_t EX_FP_P10[50] = {
+    0x90, 0xb5, 0x87, 0xb0, 0x00, 0xaf, 0x38, 0x1d, 0x00, 0x21, 0xab, 0xf6, 0x90, 0xec, 0xa7, 0xf6, 0x84, 0xec, 0xad,
+    0xf6, 0xa0, 0xec, 0x16, 0x21, 0x3a, 0x1d, 0x00, 0x23, 0xac, 0xf6, 0x66, 0xeb, 0x48, 0xb1, 0x38, 0x1d, 0x4f, 0xf4,
+    0xac, 0x71, 0xaf, 0xf6, 0x72, 0xff, 0x18, 0xb1, 0xaf, 0xf6, 0x6b, 0xff };
+static const uint8_t EX_FP_P11[50] = {
+    0x90, 0xb5, 0x87, 0xb0, 0x00, 0xaf, 0x38, 0x1d, 0x00, 0x21, 0xab, 0xf6, 0x0a, 0xed, 0xa7, 0xf6, 0xfe, 0xec, 0xad,
+    0xf6, 0x1a, 0xed, 0x16, 0x21, 0x3a, 0x1d, 0x00, 0x23, 0xac, 0xf6, 0xe0, 0xeb, 0x48, 0xb1, 0x38, 0x1d, 0x4f, 0xf4,
+    0xaa, 0x71, 0xaf, 0xf6, 0xec, 0xff, 0x18, 0xb1, 0xaf, 0xf6, 0xe5, 0xff };
+static const uint8_t EX_FP_P12[50] = {
+    0x90, 0xb5, 0x87, 0xb0, 0x00, 0xaf, 0x38, 0x1d, 0x00, 0x21, 0xab, 0xf6, 0xe0, 0xec, 0xa7, 0xf6, 0xd4, 0xec, 0xad,
+    0xf6, 0xf0, 0xec, 0x16, 0x21, 0x3a, 0x1d, 0x00, 0x23, 0xac, 0xf6, 0xb8, 0xeb, 0x48, 0xb1, 0x38, 0x1d, 0x40, 0xf2,
+    0x55, 0x11, 0xaf, 0xf6, 0xc3, 0xff, 0x18, 0xb1, 0xaf, 0xf6, 0xbc, 0xff };
+static const uint8_t EX_FP_P13[48] = {
+    0x90, 0xb5, 0x87, 0xb0, 0x00, 0xaf, 0x00, 0x21, 0x38, 0x1d, 0xae, 0xf6, 0x4e, 0xef, 0x0f, 0x48, 0x6f, 0x21, 0x3a,
+    0x1d, 0x78, 0x44, 0x00, 0x23, 0xaf, 0xf6, 0x26, 0xee, 0x40, 0xb1, 0x38, 0x1d, 0x40, 0xf2, 0xfd, 0x21, 0xb3, 0xf6,
+    0x32, 0xfa, 0x04, 0x46, 0x10, 0xb1, 0xb3, 0xf6, 0x2a, 0xfa };
+static const uint8_t EX_FP_P14[48] = {
+    0x90, 0xb5, 0x87, 0xb0, 0x00, 0xaf, 0x0c, 0x46, 0x38, 0x1d, 0x00, 0x21, 0x94, 0xf6, 0xba, 0xed, 0x11, 0x48, 0x13,
+    0x21, 0x3a, 0x1d, 0x78, 0x44, 0x00, 0x23, 0x95, 0xf6, 0x94, 0xec, 0x50, 0xb1, 0x38, 0x1d, 0x40, 0xf2, 0x41, 0x11,
+    0x99, 0xf6, 0x9f, 0xf8, 0x30, 0xb1, 0x99, 0xf6, 0x98, 0xf8 };
+
 static uint32_t ex_check_fp(void)
 {
     uint32_t b = 0u;
@@ -61,10 +101,43 @@ static uint32_t ex_check_fp(void)
     if (fp_match_n(hud_vu_api[5], EX_FP_AP3, (int)sizeof(EX_FP_AP3)))       b |= 1u << 5;
     if (fp_match_n(hud_vu_api[6], EX_FP_EVB, (int)sizeof(EX_FP_EVB)))       b |= 1u << 6;
     if (fp_match_n(hud_vu_api[7], EX_FP_EVS, (int)sizeof(EX_FP_EVS)))       b |= 1u << 7;
+    if (fp_match_n(hud_vu_api[8], EX_FP_P8, (int)sizeof(EX_FP_P8)))         b |= 1u << 8;
+    if (fp_match_n(hud_vu_api[9], EX_FP_P9, (int)sizeof(EX_FP_P9)))         b |= 1u << 9;
+    if (fp_match_n(hud_vu_api[10], EX_FP_P10, (int)sizeof(EX_FP_P10)))      b |= 1u << 10;
+    if (fp_match_n(hud_vu_api[11], EX_FP_P11, (int)sizeof(EX_FP_P11)))      b |= 1u << 11;
+    if (fp_match_n(hud_vu_api[12], EX_FP_P12, (int)sizeof(EX_FP_P12)))      b |= 1u << 12;
+    if (fp_match_n(hud_vu_api[13], EX_FP_P13, (int)sizeof(EX_FP_P13)))      b |= 1u << 13;
+    if (fp_match_n(hud_vu_api[14], EX_FP_P14, (int)sizeof(EX_FP_P14)))      b |= 1u << 14;
     return b;
 }
 
 typedef int32_t (*ex_get0_t)(void);
+
+/* Probes: about once a second; raw values logged when they change (separate hash and log budget share). */
+static void ex_probe(volatile struct hud_state *s)
+{
+    uint32_t b = s->ex_fp;
+    int32_t v[8];
+    for (volatile int i = 0; i < 8; i++) v[i] = 0;
+    for (int i = 8; i <= 13; i++)
+        if (b & (1u << i)) v[i - 8] = ((ex_get0_t)hud_vu_api[i])();
+    if (b & (1u << 14)) {
+        int32_t w = 0;
+        v[7] = ((int32_t (*)(void *, int32_t *))hud_vu_api[14])((void *)0, &w);
+        v[6] = w;
+    }
+    uint32_t h = 2166136261u;
+    for (int i = 0; i < 8; i++) { h ^= (uint32_t)v[i]; h *= 16777619u; }
+    if (h != s->ex_hash2 && s->ex_logs < EX_LOG_MAX) {
+        s->ex_hash2 = h;
+        s->ex_logs += 5u;
+        cs_log(HUD_LOG, "hud_exp_pp", ((uint32_t)v[0] << 16) | ((uint32_t)v[1] & 0xffffu));   /* 0x1bd << 16 | 0x1bc */
+        cs_log(HUD_LOG, "hud_exp_fr", (uint32_t)v[2]);                                         /* 0x158 */
+        cs_log(HUD_LOG, "hud_exp_rs", ((uint32_t)v[3] << 16) | ((uint32_t)v[4] & 0xffffu));   /* 0x154 << 16 | 0x155 */
+        cs_log(HUD_LOG, "hud_exp_g6f", (uint32_t)v[5]);                                        /* 0x2fd */
+        cs_log(HUD_LOG, "hud_exp_wb", ((uint32_t)v[7] << 24) | ((uint32_t)v[6] & 0xffffffu));  /* ok << 24 | 0x141 */
+    }
+}
 
 /* Read every getter whose fingerprint matched (UI thread, inside postRender). Logs the raw values when they change. */
 static void ex_read(volatile struct hud_state *s)
@@ -90,6 +163,7 @@ static void ex_read(volatile struct hud_state *s)
     s->ex_iso_code = v[2]; s->ex_iso = v[3];
     s->ex_ap[0] = v[4]; s->ex_ap[1] = v[5]; s->ex_ap[2] = v[6];
     s->ex_ev = v[7]; s->ex_ev_step = v[8];
+    if (s->ex_pn++ % EX_PROBE_N == 0u) ex_probe(s);
     if (h != s->ex_hash && s->ex_logs < EX_LOG_MAX) {
         s->ex_hash = h;
         s->ex_logs += 5u;
@@ -182,28 +256,33 @@ static int ex_idx(char c)
     return -1;
 }
 
-static int ex_text_w(const char *t)
+/* Font: big = 0 -> 14 px (EXF14_*), 1 -> 16 px (EXF16_*). */
+static int ex_text_w(const char *t, int big)
 {
+    const uint8_t *adv = big ? EXF16_ADV : EXF14_ADV;
     int w = 0, last = 0;
-    for (; *t; t++) { int i = ex_idx(*t); if (i >= 0) { last = EXF_ADV[i]; w += last; } }
+    for (; *t; t++) { int i = ex_idx(*t); if (i >= 0) { last = adv[i]; w += last; } }
     return last && w > 3 ? w - 3 : w;                       /* the last glyph's trailing gap is about 3 px */
 }
 
 /* Draw text with its top-left at (x, y); returns the number of rectangles. */
-static int ex_draw_text(void *canvas, int x, int y, const char *t,
+static int ex_draw_text(void *canvas, int x, int y, const char *t, int big,
                         const hud_gpu_color_t *fg, const hud_gpu_color_t *dot)
 {
+    const uint8_t *adv = big ? EXF16_ADV : EXF14_ADV;
+    const uint16_t *off = big ? EXF16_OFF : EXF14_OFF;
+    const int8_t *rect = big ? EXF16_RECT : EXF14_RECT;
     int n = 0;
     for (; *t; t++) {
         int i = ex_idx(*t);
         if (i < 0) continue;
         const hud_gpu_color_t *c = *t == '*' ? dot : fg;
-        for (int r = EXF_OFF[i]; r < EXF_OFF[i + 1]; r++) {
-            const int8_t *q = &EXF_RECT[r * 4];
+        for (int r = off[i]; r < off[i + 1]; r++) {
+            const int8_t *q = &rect[r * 4];
             gpu_fill_rect(canvas, x + q[0], y + q[1], q[2], q[3], c);
             n++;
         }
-        x += EXF_ADV[i];
+        x += adv[i];
     }
     return n;
 }
@@ -216,18 +295,58 @@ static int ex_strip_y(int og)
     return y > CD_H - EX_MIN_H ? CD_H - EX_MIN_H : y;
 }
 
+static const hud_gpu_color_t EX_BLACK = { 0x00u, 0x00u, 0x00u, 0xffu };
+static const hud_gpu_color_t EX_WHITE = { 0xecu, 0xecu, 0xecu, 0xffu };
+static const hud_gpu_color_t EX_GREY = { 0x8cu, 0x8cu, 0x8cu, 0xffu };
+static const hud_gpu_color_t EX_DIM = { 0x3au, 0x3au, 0x3au, 0xffu };
+static const hud_gpu_color_t EX_AMBER = { 0xffu, 0xb2u, 0x28u, 0xffu };
+
+/* Layout H "EV scale" in a strip of h >= 52 rows at y0: "1/50  F2.8" left, "ISO 800" right (16 px), and between them
+ * a -3..+3 EV scale (30 px per EV, ticks every 1/3 EV) with an amber marker and the value above it. */
+static int ex_draw_scale(void *canvas, volatile const struct hud_state *s, int y0, int h)
+{
+    char a[24], c[16], r[24], l[16];
+    *ex_fmt_shutter(a, s->ex_ss_num, s->ex_ss_den) = 0;
+    *((s->ex_fp & (1u << 5)) ? ex_fmt_iris(c, s->ex_ap[0]) : ex_put(c, "F--")) = 0;
+    *ex_fmt_iso(r, s->ex_iso_code, s->ex_iso) = 0;
+    int b = (h - EX_SCALE_H) / 2, n = 0;
+    int yv = y0 + b + 22, ly = y0 + b + 30, cx = CD_W / 2;
+    n += ex_draw_text(canvas, 18, yv, a, 1, &EX_WHITE, &EX_GREY);
+    n += ex_draw_text(canvas, 18 + ex_text_w(a, 1) + 20, yv, c, 1, &EX_WHITE, &EX_GREY);
+    n += ex_draw_text(canvas, CD_W - 18 - ex_text_w(r, 1), yv, r, 1, &EX_WHITE, &EX_GREY);
+    gpu_fill_rect(canvas, cx - 90, ly, 181, 1, &EX_GREY);
+    n++;
+    for (int k = -9; k <= 9; k++) {
+        if (k % 3 == 0) gpu_fill_rect(canvas, cx + 10 * k, ly - 5, 1, 11, k ? &EX_GREY : &EX_WHITE);
+        else            gpu_fill_rect(canvas, cx + 10 * k, ly - 2, 1, 5, &EX_DIM);
+        n++;
+    }
+    gpu_fill_rect(canvas, cx - 90 - 12, ly, 5, 1, &EX_GREY);          /* '-' and '+' at the ends */
+    gpu_fill_rect(canvas, cx + 90 + 7, ly, 5, 1, &EX_GREY);
+    gpu_fill_rect(canvas, cx + 90 + 9, ly - 2, 1, 5, &EX_GREY);
+    n += 3;
+    if (s->ex_fp & (1u << 6)) {
+        int e = s->ex_ev < -9 ? -9 : s->ex_ev > 9 ? 9 : (int)s->ex_ev;
+        int mx = cx + 10 * e;
+        for (int i = 0; i < 5; i++) gpu_fill_rect(canvas, mx - i, ly + 8 + i, 2 * i + 1, 1, &EX_AMBER);
+        *ex_fmt_ev(l, s->ex_ev) = 0;
+        n += 5 + ex_draw_text(canvas, mx - ex_text_w(l, 0) / 2, y0 + b + 4, l, 0, &EX_AMBER, &EX_AMBER);
+    }
+    return n;
+}
+
 static void ex_draw(void *canvas, volatile struct hud_state *s)
 {
-    static const hud_gpu_color_t black = { 0x00u, 0x00u, 0x00u, 0xffu };
-    static const hud_gpu_color_t white = { 0xecu, 0xecu, 0xecu, 0xffu };
-    static const hud_gpu_color_t grey = { 0x8cu, 0x8cu, 0x8cu, 0xffu };
     uint32_t t0 = cs_now_ms();
-    char line[64];
-    ex_build(s, line);
-    int y0 = ex_strip_y((int)s->og), h = CD_H - y0;
-    gpu_fill_rect(canvas, 0, y0, CD_W, h, &black);
-    int x = CD_W / 2 - ex_text_w(line) / 2;
-    int n = 1 + ex_draw_text(canvas, x, y0 + (h - EXF_CAP) / 2, line, &white, &grey);
+    int y0 = ex_strip_y((int)s->og), h = CD_H - y0, n = 1;
+    gpu_fill_rect(canvas, 0, y0, CD_W, h, &EX_BLACK);
+    if (h >= EX_SCALE_H) {
+        n += ex_draw_scale(canvas, s, y0, h);
+    } else {
+        char line[64];
+        ex_build(s, line);
+        n += ex_draw_text(canvas, CD_W / 2 - ex_text_w(line, 0) / 2, y0 + (h - 14) / 2, line, 0, &EX_WHITE, &EX_GREY);
+    }
     uint32_t ms = cs_now_ms() - t0;
     s->ex_rects = (uint16_t)n;
     if (ms > s->ex_max_ms) s->ex_max_ms = (uint16_t)(ms > 0xffffu ? 0xffffu : ms);

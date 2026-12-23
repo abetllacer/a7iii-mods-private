@@ -47,8 +47,8 @@
  *     off, the render callback sets that count to 1 if it is 0 (same UI thread as render, no race), so the next render
  *     repaints everything. Used only if the reader, the count-down and render's use of them hold the 4.04 bytes;
  *     otherwise the old 4-render request runs.
- *   - Exposure Info (2026-12-23, EXPERIMENTAL, not camera-tested; design D "micro line"): our own exposure line in a black
- *     strip below the picture, over Sony's exposure line. Values from Sony's own viewUnified2 getters, read on the UI
+ *   - Exposure Info (2026-12-23, EXPERIMENTAL, not camera-tested; layout H "EV scale", micro line when the strip is
+ *     short): our own exposure readout in a black strip below the picture, over Sony's exposure line. Values from Sony's own viewUnified2 getters, read on the UI
  *     thread inside the render at most every 100 ms; see cinema_expo.inc.h.
  */
 #include <stdint.h>
@@ -79,8 +79,8 @@ enum { CFG_FRAME, CFG_BLINK, CFG_SOCIAL, CFG_AREA, CFG_EXPO, CFG_N };   /* Guide
 
 extern uint8_t __smod_bss[] __attribute__((visibility("hidden")));
 extern long hud_spawn_thread(void (*entry)(void), uint32_t stack_top) __attribute__((visibility("hidden")));
-/* viewUnified2.so API table (RLC1): [0] WrapperSettingUtil::isMovieRecording, [1..7] Exposure Info getters
- * (cinema_expo.inc.h) */
+/* viewUnified2.so API table (RLC1): [0] WrapperSettingUtil::isMovieRecording, [1..7] Exposure Info getters,
+ * [8..14] Exposure Info probes (cinema_expo.inc.h) */
 extern const uint32_t hud_vu_api[] __attribute__((visibility("hidden")));
 /* libObj.so API table (RLC1): [0] sys_getInstance, [1] postRender (fp only), [2] ux_get_canvas,
  * [3] ux_set_scissor, [4] ux_begin_scene, [5] ux_end_scene, [6] GraphicsContext3DOGL::fillRect,
@@ -159,7 +159,7 @@ struct hud_state {
     uint32_t ex_fp;         /* Exposure Info: bit i = hud_vu_api[i] holds the 4.04 bytes (i = 1..7) */
     uint32_t ex_ms;         /* last getter read (0 = none yet) */
     uint32_t ex_shown;      /* 1 = the strip was drawn in an earlier render */
-    uint32_t ex_hash, ex_logs;
+    uint32_t ex_hash, ex_logs, ex_hash2, ex_pn;   /* value hashes (exposure, probes), log lines, read count */
     int32_t  ex_ss_num, ex_ss_den, ex_iso_code, ex_iso, ex_ap[3], ex_ev, ex_ev_step;
     uint16_t ex_rects, ex_max_ms;   /* rectangles in the last strip, slowest strip draw (ms) this log window */
     uint32_t ex_draws;
@@ -702,9 +702,9 @@ __attribute__((used)) void hud_life(int on)
     s->blink_vis = s->blink_ms = 0u;
 #endif
     s->ex_fp = ex_check_fp();
-    s->ex_ms = s->ex_shown = s->ex_hash = s->ex_logs = s->ex_draws = 0u;
+    s->ex_ms = s->ex_shown = s->ex_hash = s->ex_logs = s->ex_draws = s->ex_hash2 = s->ex_pn = 0u;
     s->ex_rects = s->ex_max_ms = 0u;
-    cs_log(HUD_LOG, "hud_exp_fp", s->ex_fp);   /* 0xfe = all seven getters hold the 4.04 bytes */
+    cs_log(HUD_LOG, "hud_exp_fp", s->ex_fp);   /* 0x7ffe = all 14 getters hold the 4.04 bytes (0xfe: the 7 drawn) */
     og_update(s, cs_now_ms());
     if (!s->redraw_ok) {
         s->redraw_ok = fp_match_n(hud_obj_api[7], REDRAW_FP, 32);

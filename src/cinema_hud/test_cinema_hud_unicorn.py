@@ -85,37 +85,82 @@ EX_FN = {
                             "064648b3381d40f2b7110bf5cffa"),
     6: (LIVE_VU + 0x2ccf9c, "90b587b000af0021381d90f644e90f4833213a1d7844002391f61ce840b1381d4ff4d77194f6"),
     7: (LIVE_VU + 0x2cd074, "90b587b000af0021381d90f6d8e80f4833213a1d7844002390f6b0ef40b1381d40f2b11194f6"),
+    # probes (logged, not drawn)
+    8: (LIVE_VU + 0x2b1db0, "90b587b000af381d0021abf63aeaa7f62eeaadf64aea30213a1d0023acf610e940b1381d40f2bd11aff61cfd044610b1aff614fd"),
+    9: (LIVE_VU + 0x2b1d60, "90b587b000af381d0021abf662eaa7f656eaadf672ea30213a1d0023acf638e940b1381d4ff4de71aff644fd044610b1aff63cfd"),
+    10: (LIVE_VU + 0x2b1904, "90b587b000af381d0021abf690eca7f684ecadf6a0ec16213a1d0023acf666eb48b1381d4ff4ac71aff672ff18b1aff66bff"),
+    11: (LIVE_VU + 0x2b1810, "90b587b000af381d0021abf60aeda7f6feecadf61aed16213a1d0023acf6e0eb48b1381d4ff4aa71aff6ecff18b1aff6e5ff"),
+    12: (LIVE_VU + 0x2b1862, "90b587b000af381d0021abf6e0eca7f6d4ecadf6f0ec16213a1d0023acf6b8eb48b1381d40f25511aff6c3ff18b1aff6bcff"),
+    13: (LIVE_VU + 0x2ae388, "90b587b000af0021381daef64eef0f486f213a1d78440023aff626ee40b1381d40f2fd21b3f632fa044610b1b3f62afa"),
+    14: (LIVE_VU + 0x2c86ac, "90b587b000af0c46381d002194f6baed114813213a1d7844002395f694ec50b1381d40f2411199f69ff830b199f698f8"),
 }
 EX_BLACK, EX_WHITE, EX_GREY = (0, 0, 0, 255), (0xec, 0xec, 0xec, 255), (0x8c, 0x8c, 0x8c, 255)
+EX_DIM, EX_AMBER = (0x3a, 0x3a, 0x3a, 255), (0xff, 0xb2, 0x28, 255)
 
 
-def _load_expo_font():
+def _load_expo_fonts():
     t = (HERE / "expo_font.h").read_text()
     chars = re.search(r'EXF_CHARS\[EXF_N \+ 1\] = "((?:[^"\\]|\\.)*)"', t).group(1).replace('\\"', '"')
-    adv = [int(x) for x in re.search(r"EXF_ADV\[EXF_N\] = \{([^}]*)\}", t).group(1).split(",")]
-    off = [int(x) for x in re.search(r"EXF_OFF\[EXF_N \+ 1\] = \{([^}]*)\}", t).group(1).split(",")]
-    body = re.sub(r"/\*.*?\*/", "", re.search(r"EXF_RECT\[\] = \{(.*?)\};", t, re.S).group(1), flags=re.S)
-    flat = [int(x) for x in re.findall(r"-?\d+", body)]
-    rects = [[tuple(flat[r * 4:r * 4 + 4]) for r in range(off[i], off[i + 1])] for i in range(len(chars))]
-    return chars, adv, rects
+    fonts = {}
+    for cap in (14, 16):
+        adv = [int(x) for x in re.search(rf"EXF{cap}_ADV\[EXF_N\] = \{{([^}}]*)\}}", t).group(1).split(",")]
+        off = [int(x) for x in re.search(rf"EXF{cap}_OFF\[EXF_N \+ 1\] = \{{([^}}]*)\}}", t).group(1).split(",")]
+        body = re.sub(r"/\*.*?\*/", "", re.search(rf"EXF{cap}_RECT\[\] = \{{(.*?)\}};", t, re.S).group(1), flags=re.S)
+        flat = [int(x) for x in re.findall(r"-?\d+", body)]
+        rects = [[tuple(flat[r * 4:r * 4 + 4]) for r in range(off[i], off[i + 1])] for i in range(len(chars))]
+        fonts[cap] = (adv, rects)
+    return chars, fonts
 
 
-EXF_CHARS, EXF_ADV, EXF_RECTS = _load_expo_font()
+EXF_CHARS, EXF_FONTS = _load_expo_fonts()
 
 
-def expo_rects(line, y0):
-    """The strip exactly as cinema_expo.inc.h draws it: black strip, then the glyph rectangles."""
+def ex_w(t, cap):
+    adv = EXF_FONTS[cap][0]
+    w = sum(adv[EXF_CHARS.index(ch)] for ch in t)
+    return w - 3 if t and w > 3 else w
+
+
+def ex_text(x, y, t, cap, col, dot=EX_GREY):
+    adv, rects = EXF_FONTS[cap]
+    out = []
+    for ch in t:
+        i = EXF_CHARS.index(ch)
+        c = dot if ch == "*" else col
+        out += [("rect", c, (x + rx, y + ry, rw, rh)) for rx, ry, rw, rh in rects[i]]
+        x += adv[i]
+    return out
+
+
+def expo_rects(line, y0, ev=None):
+    """The strip exactly as cinema_expo.inc.h draws it. line = the micro line ("A  *  B  *  C[  *  D]"); a strip of 52+
+    rows gets layout H (EV scale) from the same values, a shorter one the micro line itself. ev = EV steps for the
+    marker (default: from the line's last value)."""
     h = 480 - y0
-    idx = [EXF_CHARS.index(ch) for ch in line]
-    w = sum(EXF_ADV[i] for i in idx)
-    if idx and w > 3:
-        w -= 3
-    x, y = 320 - w // 2, y0 + (h - 14) // 2
     out = [("rect", EX_BLACK, (0, y0, 640, h))]
-    for ch, i in zip(line, idx):
-        col = EX_GREY if ch == "*" else EX_WHITE
-        out += [("rect", col, (x + rx, y + ry, rw, rh)) for rx, ry, rw, rh in EXF_RECTS[i]]
-        x += EXF_ADV[i]
+    if h < 52:
+        return out + ex_text(320 - ex_w(line, 14) // 2, y0 + (h - 14) // 2, line, 14, EX_WHITE)
+    parts = line.split("  *  ")
+    sh, ir, iso = parts[:3]
+    lbl = parts[3] if len(parts) > 3 else None
+    b = (h - 52) // 2
+    yv, ly, cx = y0 + b + 22, y0 + b + 30, 320
+    out += ex_text(18, yv, sh, 16, EX_WHITE)
+    out += ex_text(18 + ex_w(sh, 16) + 20, yv, ir, 16, EX_WHITE)
+    out += ex_text(640 - 18 - ex_w(iso, 16), yv, iso, 16, EX_WHITE)
+    out.append(("rect", EX_GREY, (cx - 90, ly, 181, 1)))
+    for k in range(-9, 10):
+        if k % 3 == 0:
+            out.append(("rect", EX_WHITE if k == 0 else EX_GREY, (cx + 10 * k, ly - 5, 1, 11)))
+        else:
+            out.append(("rect", EX_DIM, (cx + 10 * k, ly - 2, 1, 5)))
+    out += [("rect", EX_GREY, (cx - 102, ly, 5, 1)), ("rect", EX_GREY, (cx + 97, ly, 5, 1)),
+            ("rect", EX_GREY, (cx + 99, ly - 2, 1, 5))]
+    if lbl is not None:
+        e = round(float(lbl) * 3) if ev is None else ev
+        mx = cx + 10 * max(-9, min(9, e))
+        out += [("rect", EX_AMBER, (mx - i, ly + 8 + i, 2 * i + 1, 1)) for i in range(5)]
+        out += ex_text(mx - ex_w(lbl, 14) // 2, y0 + b + 4, lbl, 14, EX_AMBER, EX_AMBER)
     return out
 
 
@@ -221,7 +266,8 @@ class Cam:
         for pg in (0x5e1000, 0x5e8000, 0x60d000, 0x611000, 0x612000, 0x614000, 0x812000):
             uc.mem_map(LIVE_OBJ + pg, 0x1000, UC_PROT_READ | UC_PROT_EXEC)
         uc.mem_map(PEND_BYTE & ~0xfff, 0x1000, UC_PROT_READ | UC_PROT_WRITE)   # libObj .bss page of the count
-        for pg, sz in ((0x2cc000, 0x2000), (0x2dc000, 0x1000), (0x2e6000, 0x1000), (0x456000, 0x1000)):
+        for pg, sz in ((0x2cc000, 0x2000), (0x2dc000, 0x1000), (0x2e6000, 0x1000), (0x456000, 0x1000),
+                       (0x2ae000, 0x1000), (0x2b1000, 0x1000), (0x2c8000, 0x1000)):
             uc.mem_map(LIVE_VU + pg, sz, UC_PROT_READ | UC_PROT_EXEC)   # Exposure Info getters
 
         uc.mem_write(MOD_BASE, bytes(code))
@@ -230,7 +276,8 @@ class Cam:
             b = bytes.fromhex(fp)
             uc.mem_write(a, b if i not in ex_bad else b"\x70\x47" * (len(b) // 2))
         # emulated camera values: shutter 1/50, ISO code 0x2e -> 800, aperture F2.8 (x100), EV +1/3
-        self.ex = {"ss": 1, "ssd": 50, "iso_code": 0x2e, "ap": (280, 180, 2200), "ap_ok": 1, "ev": 1, "evs": 3}
+        self.ex = {"ss": 1, "ssd": 50, "iso_code": 0x2e, "ap": (280, 180, 2200), "ap_ok": 1, "ev": 1, "evs": 3,
+                   8: 8, 9: 1, 10: 3, 11: 2, 12: 5, 13: 77, "wb": 0x1234, "wb_ok": 1}
         self.iso_table = {0x2e: 800, 0x30: 1250, 0x26: 100}
         self.ex_calls = {i: 0 for i in EX_FN}
         uc.mem_write(OBJ_POSTRENDER, POSTRENDER_FP if postrender_fp else b"\x70\x47" * 8)
@@ -300,7 +347,12 @@ class Cam:
                     uc.mem_write(pt, struct.pack("<i", v))
             ret = e["ap_ok"]
         elif i == 6: ret = e["ev"]
-        else: ret = e["evs"]
+        elif i == 7: ret = e["evs"]
+        elif i == 14:
+            assert r0 == 0, "WB probe: r0 unused, the mod passes 0"
+            uc.mem_write(uc.reg_read(UC_ARM_REG_R1), struct.pack("<i", e["wb"] if e["wb_ok"] else 0))
+            ret = e["wb_ok"]
+        else: ret = e[i]
         uc.reg_write(UC_ARM_REG_R0, ret & 0xffffffff)
         uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
 
@@ -515,9 +567,9 @@ class TestCinemaHudGpu(unittest.TestCase):
         self.assertEqual(c.name, "Cinema HUD")
         self.assertEqual(c.nh, 0)  # zero .text hooks!
         self.assertTrue(c.flags & 8, "auto-on: the loader switches it ON when the pack loads")
-        self.assertEqual(len(c.relocs), 17)
+        self.assertEqual(len(c.relocs), 24)
         libs = [lib for _, lib, _ in c.relocs]
-        self.assertEqual(libs.count("viewUnified2.so"), 8)
+        self.assertEqual(libs.count("viewUnified2.so"), 15)
         for a, _ in EX_FN.values():
             self.assertIn((a - LIVE_VU + REF_VU) | 1, [old for _, _, old in c.relocs], f"getter {a - LIVE_VU:#x}")
         self.assertEqual(libs.count("libObj.so"), 9)
@@ -1276,7 +1328,7 @@ class TestExposureInfo(unittest.TestCase):
 
     def test_30_default_off_reads_nothing(self):
         c = self.on(cfg=(0, 0, 0, 0))
-        self.assertTrue(any("hud_exp_fp 000000fe" in x for x in c.log), c.log)
+        self.assertTrue(any("hud_exp_fp 00007ffe" in x for x in c.log), c.log)
         self.assertEqual(self.draw(c), [])
         self.assertEqual(sum(c.ex_calls.values()), 0, "Exposure Info off: Sony's getters are never called")
 
@@ -1286,12 +1338,15 @@ class TestExposureInfo(unittest.TestCase):
         self.assertEqual(c.gfx_events[0], ("scissor", 0, 0, 640, 480))
         self.assertEqual(c.gfx_events[1], ("begin", 0))
         self.assertEqual(c.gfx_events[-1], ("end",))
-        self.assertTrue(all(c.ex_calls[i] == 1 for i in EX_FN), c.ex_calls)
+        self.assertTrue(all(c.ex_calls[i] == 1 for i in EX_FN), c.ex_calls)   # probes on the first read too
         for tag, val in (("hud_exp_ss", 0x00010032), ("hud_exp_iso", 0x002e0320), ("hud_exp_ap", 0x011800b4),
                          ("hud_exp_ap3", 2200), ("hud_exp_ev", 0x00010003)):
             self.assertIn(f"{tag} {val:08x}", c.log)
+        for tag, val in (("hud_exp_pp", 0x00080001), ("hud_exp_fr", 3), ("hud_exp_rs", 0x00020005), ("hud_exp_g6f", 77),
+                         ("hud_exp_wb", 0x01001234)):
+            self.assertIn(f"{tag} {val:08x}", c.log)
         n = len(expo_rects(self.LINE, 420))
-        self.assertLess(n, 220, "far below the ~389 of the design preview")
+        self.assertLess(n, 260, f"layout H: {n} rectangles")
 
     def test_32_formats(self):
         cases = [
@@ -1322,12 +1377,17 @@ class TestExposureInfo(unittest.TestCase):
 
     def test_33_fingerprints_fail_closed(self):
         c = self.on(ex_bad=(1,))
-        self.assertTrue(any("hud_exp_fp 000000fc" in x for x in c.log), c.log)
+        self.assertTrue(any("hud_exp_fp 00007ffc" in x for x in c.log), c.log)
         self.assertEqual(self.draw(c), [], "shutter getter not 4.04: no strip at all")
         self.assertEqual(sum(c.ex_calls.values()), 0)
         c = self.on(ex_bad=(5, 6))
-        self.assertEqual(self.draw(c), expo_rects("1/50  *  F--  *  ISO 800", 420))
+        self.assertEqual(self.draw(c), expo_rects("1/50  *  F--  *  ISO 800", 420), "no aperture, no EV marker")
         self.assertEqual((c.ex_calls[5], c.ex_calls[6], c.ex_calls[7]), (0, 0, 1))
+        c = self.on(ex_bad=(8, 10, 14))
+        self.assertTrue(any("hud_exp_fp 00003afe" in x for x in c.log), c.log)
+        self.assertEqual(self.draw(c), expo_rects(self.LINE, 420), "a probe mismatch never changes the strip")
+        self.assertEqual((c.ex_calls[8], c.ex_calls[9], c.ex_calls[10], c.ex_calls[14]), (0, 1, 0, 0))
+        self.assertIn("hud_exp_pp 00000001", c.log)
 
     def test_34_open_gate_layouts(self):
         c = Cam(cfg=[0, 0, 0, 0, 1], in_scene=0)
@@ -1395,8 +1455,9 @@ class TestExposureInfo(unittest.TestCase):
         for k in range(200):                      # the value log stops at 400 lines per ON
             c.ex["ssd"] = 200 + k
             self.draw(c, dt=120)
-        tags = ("hud_exp_ss ", "hud_exp_iso ", "hud_exp_ap ", "hud_exp_ap3 ", "hud_exp_ev ")
-        self.assertEqual(sum(1 for x in c.log if x.startswith(tags)), 400)
+        tags = ("hud_exp_ss ", "hud_exp_iso ", "hud_exp_ap ", "hud_exp_ap3 ", "hud_exp_ev ",
+                "hud_exp_pp ", "hud_exp_fr ", "hud_exp_rs ", "hud_exp_g6f ", "hud_exp_wb ")
+        self.assertEqual(sum(1 for x in c.log if x.startswith(tags)), 400, "values + probes share 400 lines")
 
     def test_38_red_frame_stays_on_top(self):
         c = self.on(cfg=(2, 0, 0, 0, 1))
@@ -1421,6 +1482,32 @@ class TestExposureInfo(unittest.TestCase):
         self.assertEqual(v & 0xff, 5)
         self.assertEqual(getattr(c, "clone_calls", 0), 0)
         self.assertEqual(c.sleeps, 0)
+
+    def test_40_scale_marker_and_clamp(self):
+        for ev, lbl in ((0, "0.0"), (-2, "-0.7"), (3, "+1.0"), (9, "+3.0"), (-11, "-3.7"), (15, "+5.0")):
+            with self.subTest(ev=ev):
+                c = self.on()
+                c.ex["ev"] = ev
+                exp = expo_rects(f"1/50  *  F2.8  *  ISO 800  *  {lbl}", 420, ev=ev)
+                got = self.draw(c)
+                self.assertEqual(got, exp)
+                tri = [e for e in got if e[1] == EX_AMBER and e[2][3] == 1 and e[2][1] > 450]
+                self.assertEqual(tri[0][2][0], 320 + 10 * max(-9, min(9, ev)), "marker tip on the scale")
+
+    def test_41_probes_once_a_second(self):
+        c = self.on()
+        for _ in range(10):
+            self.draw(c, dt=110)
+        self.assertEqual((c.ex_calls[1], c.ex_calls[8]), (10, 1))
+        self.draw(c, dt=110)
+        self.assertEqual((c.ex_calls[1], c.ex_calls[8], c.ex_calls[14]), (11, 2, 2))
+        self.assertEqual(sum(1 for x in c.log if x.startswith("hud_exp_pp")), 1, "unchanged: logged once")
+        c.ex[8] = 3
+        c.ex["wb_ok"] = 0
+        for _ in range(10):
+            self.draw(c, dt=110)
+        self.assertIn("hud_exp_pp 00030001", c.log)
+        self.assertIn("hud_exp_wb 00000000", c.log)
 
 
 if __name__ == "__main__":

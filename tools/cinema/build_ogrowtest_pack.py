@@ -43,8 +43,8 @@ With --hudpend: the Cinema HUD clean-up test pack into experimental/hud_pendfix/
 CinemaHUD.mod -> Sony's "full redraws pending" count clean-up + render-paced blink (private repo issue #12 method),
 and the launcher's receipt read fixed (3-byte GET_FILE2, issue #7). v5 and every earlier pack protected.
 With --expo: the Exposure Info test pack into experimental/expo_info/ = experimental/final_update_v5 with CinemaHUD.mod ->
-the hud_pendfix build + "Exposure Info" (design D micro line, owner's pick 2026-12-23), and the launcher's receipt read
-fixed. v5, hud_pendfix and every earlier pack protected.
+the hud_pendfix build + "Exposure Info" (layout H "EV scale", owner's pick 2026-12-23; micro line in short strips), and
+the launcher's receipt read fixed. v5, hud_pendfix and every earlier pack protected.
 (Earlier packs built by this script: a12r row test at commit d1a435f, a12s bisect at commit 6ff87c6, a12t margin
 test at commit 991028d.)
 """
@@ -360,12 +360,12 @@ if "--hudpend" in sys.argv[1:]:
 if "--expo" in sys.argv[1:]:
     # Owner 2026-12-23: design D ("micro line") picked for our own shutter / ISO / aperture readout. Private.
     OUT = ROOT / "experimental" / "expo_info"
-    VERSION = "expo-info-d-on-v5"
+    VERSION = "expo-info-h-on-v5"
     BASE = ROOT / "experimental" / "final_update_v5"
     BASE_TAR_SHA = "03abe2cbae3dd8e9b42f07ebbee8a16cd2c7261ccb65d3e59472d71e2d5a956b"
     NAME = "CinemaHUD.mod"
     NEW = ROOT / "src" / "cinema_hud" / "build" / NAME
-    NEW_SHA = "597ee7ad308d2d0cd12eaf2cfe1b87062c497799f8385e367b17b67e51c0ec87"     # hud_pendfix + Exposure Info
+    NEW_SHA = "c20cf75a88502215585f90dd03a66d91c75bfc947ac48f0a47abb9fc10637e91"     # hud_pendfix + Exposure Info H
     SHIPPED_SHA = "2eda7b20a772aee3442808fbbedeac6db0a537d4ce0b4c4273b584f443245769"  # Cinema HUD in v4/v5
     KEEP = KEEP + ["opengate_hdfront", "opengate_hd60", "opengate_hd", "final_update_v3", "opengate_hd120",
                    "opengate_hd120b", "opengate_hd120c", "opengate_hd120d", "hud_redframe", "hud_blink",
@@ -374,15 +374,20 @@ if "--expo" in sys.argv[1:]:
     RECEIPT_FIX = True
     INFO = ["Exposure Info TEST pack = final build 2026-12-23c (v5, owner-verified) with CinemaHUD.mod -> the hud_pendfix"
             " build (not camera-tested) + Exposure Info, and the launcher's receipt read fixed. NOT camera-tested.",
-            "Cinema HUD -> Exposure Info (new 5th item, default Off): our own exposure line, design D 'micro line'"
-            " ('1/50 · F2.8 · ISO 800 · +0.3', white, 14 px, own stroke font), in an opaque black strip from the bottom"
-            " of the picture to the bottom of the LCD, over Sony's exposure line. Movie mode live view only, hidden"
-            " under Sony menus. Values from Sony's own viewUnified2 getters (shutter, ISO, aperture, exposure comp.),"
-            " each used only if its first bytes match 4.04 (log hud_exp_fp 000000fe = all seven), read on Sony's UI"
-            " thread inside the render at most every 100 ms; raw values logged when they change (hud_exp_*).",
+            "Cinema HUD -> Exposure Info (new 5th item, default Off): our own exposure readout in an opaque black strip"
+            " from the bottom of the picture to the bottom of the LCD, over Sony's exposure line. Layout H 'EV scale'"
+            " when the strip has 52+ rows (16:9 video, Open Gate LV Top): shutter + iris left, ISO right (16 px white),"
+            " a -3..+3 EV scale between them with an amber marker and value (14 px); the micro line"
+            " ('1/50 · F2.8 · ISO 800 · +0.3', 14 px) in the 26-row strip of Open Gate centred. Own stroke font."
+            " Movie mode live view only, hidden under Sony menus. Values from Sony's own viewUnified2 getters (shutter,"
+            " ISO, aperture, exposure comp.), each used only if its first bytes match 4.04, read on Sony's UI thread"
+            " inside the render at most every 100 ms; raw values logged when they change (hud_exp_*).",
+            "Probes (logged only, nothing drawn): seven more read-only getters of the same shape, about once a second,"
+            " for the next layout's top bar and WB (picture profile 0x1bd/0x1bc, frame rate 0x158, record 0x154/0x155,"
+            " group 0x6f 0x2fd, WB group 0x141). hud_exp_fp 00007ffe = all 14 getters match.",
             "To confirm on the camera: aperture units (shown as F x 100 of id 0x1b5), exposure steps (shown as 1/3"
             " EV), the ISO picked in AUTO (shown as 'ISO AUTO'), that the strip covers Sony's line, and the draw cost"
-            " (hud_exp_cost: rectangles << 16 | slowest ms << 8 | strips; 177 rectangles for the sample line).",
+            " (hud_exp_cost: rectangles << 16 | slowest ms << 8 | strips; 223 rectangles for the sample in 16:9).",
             "Cinema HUD also has hud_pendfix's clean-up through Sony's 'full redraws pending' count and the"
             " render-paced blink (same code; not camera-tested yet).",
             "Every other entry is v5's own bytes."]

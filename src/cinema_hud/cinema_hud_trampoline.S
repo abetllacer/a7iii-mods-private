@@ -18,6 +18,14 @@ hud_vu_api:
     .word 0x147c2211   /* [5] +0x456211 aperture triple (no symbol) */
     .word 0x14638f9d   /* [6] +0x2ccf9d CmnViewModelWrpCameraExposureBias::getExposureBias() */
     .word 0x14639075   /* [7] +0x2cd075 CmnViewModelWrpCameraExposureBias::getExposureBiasStep() */
+    /* Exposure Info probes (no symbol; one model value each), cinema_expo.inc.h */
+    .word 0x1461ddb1   /* [8]  +0x2b1db1 group 0x30 id 0x1bd */
+    .word 0x1461dd61   /* [9]  +0x2b1d61 group 0x30 id 0x1bc */
+    .word 0x1461d905   /* [10] +0x2b1905 group 0x16 id 0x158 */
+    .word 0x1461d811   /* [11] +0x2b1811 group 0x16 id 0x154 */
+    .word 0x1461d863   /* [12] +0x2b1863 group 0x16 id 0x155 */
+    .word 0x1461a389   /* [13] +0x2ae389 group 0x6f id 0x2fd */
+    .word 0x146346ad   /* [14] +0x2c86ad group 0x13 id 0x141 */
 
 /* libObj.so (ILCE-7M3 4.04, ref base 0x062c0000) GPU / GraphicsEngine API table, relocated by RLC1.
  *   [0] +0x5e1079 Thumb  ux::gfxeng::GraphicsEngine::sys_getInstance()
