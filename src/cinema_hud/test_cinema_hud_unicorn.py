@@ -444,6 +444,7 @@ class Cam:
         self.bad_writes = []
         self.osd_writes = 0
         self.now_ms = 0
+        self.clock_tick = 0       # ms added after each clock read (a slow walk)
         self.gfx_events = []      # ("scissor", ...), ("begin", ...), ("end",), ("rect", color, rect)
         self.gfxeng_null = False
         self.canvas_null = False
@@ -867,6 +868,7 @@ class Cam:
             ret = 0
         elif n == 263:  # clock_gettime
             uc.mem_write(r[1], struct.pack("<II", self.now_ms // 1000, (self.now_ms % 1000) * 1000000))
+            self.now_ms += self.clock_tick
             ret = 0
         elif n == 120:  # clone (must NEVER be called now that CinemaHUD is threadless)
             self.clone_calls = getattr(self, "clone_calls", 0) + 1
@@ -2401,10 +2403,10 @@ class TestSonyInfo(unittest.TestCase):
 
     def test_63_step_limit_and_other_widgets(self):
         c = self.on()
-        ws = self.built(c, cis=[i % 14 for i in range(20)])
+        ws = self.built(c, cis=[i % 14 for i in range(70)])
         n = len(c.setmode_seen)
         self.step(c)
-        self.assertEqual(len(self.hidden_calls(c, n)), 16, "at most 16 hides per step")
+        self.assertEqual(len(self.hidden_calls(c, n)), 64, "at most 64 hides per step")
         self.step(c)
         self.assertEqual(sorted(self.hidden_calls(c, n)), sorted(ws))
         for vt in (0x8c75d0, 0x8c75dc, 0x123456, 0):        # near-miss vtables and an empty vptr
@@ -2496,8 +2498,8 @@ class TestSonyInfo(unittest.TestCase):
         self.assertIn(f"hud_si {(self.RECCTL << 24) | (2 << 16) | (0x10 << 8) | 2:08x}", si)
         self.assertIn(f"hud_si_w {0x5000 + self.RECCTL:08x}", si)
         self.assertEqual([x for x in si if x.startswith("hud_si_a")], ["hud_si_a aaaa0002", "hud_si_a aaaa0001"])
-        self.assertEqual(c.si_calls["gp"], 6, "getParent until it returns 0: the hide's ancestors, and the h4 walk "
-                                              "climbing to the top (once a second)")
+        self.assertEqual(c.si_calls["gp"], 3 + 3 * 8, "getParent until it returns 0: the hide's ancestors (3), and "
+                                                      "the walk climbing to the top at each of the 8 steps (h6)")
         self.assertEqual(c.set_mode(w, 2), 3, "Sony updates a hidden item: it stays hidden")
         self.assertEqual((c.wmode(w), c.wvis(w)), (3, 0))
         self.step(c, 4)
@@ -2673,17 +2675,16 @@ class TestSonyInfo(unittest.TestCase):
         self.assertEqual(c.wmode(own), 3, "an item Sony hid itself stays as it is")
         self.assertNotIn(own, self.hidden_calls(c), "and is not tracked")
         st = [x for x in c.log if x.startswith("hud_st")]
-        self.assertIn(f"hud_st_w {(1 << 16) | 10:08x}", st, "walk 1: 10 widgets (2 tops, 2 groups... all of them)")
+        self.assertNotIn(f"hud_st_w {(1 << 16) | 10:08x}", st, "walk 1 added items: the screen isn't settled, no census")
+        self.assertIn(f"hud_st_w {(2 << 16) | 10:08x}", st, "walk 2: 10 widgets (2 tops, 2 groups... all of them)")
         self.assertIn("hud_st_r 00000001", st, "one top list")
         self.assertIn(f"hud_st_a {4:08x}", st, "4 items added by the walk")
-        self.assertIn(f"hud_st {(SI_VT[WB] << 8) | 0x11:08x}", st, "census: WB, 1 item, 1 visible")
+        self.assertIn(f"hud_st {(SI_VT[WB] << 8) | 0x10:08x}", st, "census: WB, 1 item, hidden by then")
         self.assertIn(f"hud_st {(0x8d1000 << 8) | 0x33:08x}", st, "census: the tops and the group")
-        self.assertIn(f"hud_st {(SI_VT[self.SHUTTER] << 8) | 0x22:08x}", st, "2 shutter items, both visible: the first "
-                                                                             "walk runs before the hide")
-        self.step(c, 18)                                    # the next walk: the same items, now hidden
-        st = [x for x in c.log if x.startswith("hud_st")]
-        self.assertIn(f"hud_st_w {(2 << 16) | 10:08x}", st)
         self.assertIn(f"hud_st {(SI_VT[self.SHUTTER] << 8) | 0x20:08x}", st, "after the hide: none visible")
+        self.step(c, 18)                                    # more walks: the same census, not logged again
+        st = [x for x in c.log if x.startswith("hud_st")]
+        self.assertEqual(sum(x.startswith("hud_st_w") for x in st), 1)
         self.assertIn(f"hud_st {(0x8d0000 << 8) | 0x11:08x}", st, "the other class still visible")
         self.assertIn(f"hud_st {(SI_VT[self.AUDIO] << 8) | 0x10:08x}", st, "Sony's own hidden item: 1, not visible")
         self.assertIn("hud_si_fp 00000007", c.log)
@@ -2694,25 +2695,51 @@ class TestSonyInfo(unittest.TestCase):
         self.assertEqual(c.wmode(own), 3)
 
     def test_75_walk_paced_gated_and_census_logged_a_few_times(self):
+        """h6: a walk at every step (camera h5: DISP showed Sony's full screen until the next once-a-second walk),
+        200 ms apart only after a slow walk; census only when settled, ST_DUMPS times, 500 ms apart."""
         c = self.on()
         evf = self.w(c, self.SHUTTER, wid=0x6100)
         lcd_top, items, other, _ = self.lcd(c, [self.ISO])
         c.tree(0, [evf, lcd_top])
         c.set_mode(evf, 2)
+        n0 = c.si_calls["tw"]
+        for k in range(5):
+            self.step(c, 1)
+            self.assertGreater(c.si_calls["tw"], n0, f"a walk at step {k + 1}")
+            n0 = c.si_calls["tw"]
+        new = self.w(c, 15, wid=0x9900, mode=2)             # DISP: a new item (focus mode)
+        c.tree(other, [new])
+        self.step(c, 1)
+        self.assertEqual(c.wmode(new), 3, "a new screen's item is hidden at the very next step")
+        self.assertEqual(sum(x.startswith("hud_st_w") for x in c.log), 1, "one census so far (the screen settled)")
+        c.clock_tick = 5                                    # walks of 5 ms: the next one waits 200 ms
         self.step(c, 1)
         n1 = c.si_calls["tw"]
-        self.assertGreater(n1, 0, "first walk at the first step")
-        self.step(c, 15)                                    # 60 ms steps: under a second
-        self.assertEqual(c.si_calls["tw"], n1, "at most one walk a second")
+        self.step(c, 2)                                     # 2 x 60 ms (+ the clock reads): under 200 ms
+        self.assertEqual(c.si_calls["tw"], n1, "after a slow walk: no walk for 200 ms")
         self.step(c, 2)
-        self.assertGreater(c.si_calls["tw"], n1, "the next second")
-        self.assertEqual(sum(x.startswith("hud_st_w") for x in c.log), 2, "logged again: the items are hidden now")
-        self.step(c, 18)
-        self.assertEqual(sum(x.startswith("hud_st_w") for x in c.log), 2, "same census: not logged again")
-        for k in range(6):                                  # the census changes every second: logged 4 times at most
-            c.tree(other, [c.widget(0x8d2000 + 8 * k, 0x7800 + k)])   # under an item on screen
-            self.step(c, 18)
-        self.assertEqual(sum(x.startswith("hud_st_w") for x in c.log), 4, "ST_DUMPS")
+        self.assertGreater(c.si_calls["tw"], n1, "then walks again")
+        c.clock_tick = 0
+        for k in range(8):                                  # the screen changes 8 times: at most ST_DUMPS (6) logged
+            c.tree(other, [c.widget(0x8d2000 + 8 * k, 0x7800 + k)])
+            self.step(c, 12)
+        self.assertEqual(sum(x.startswith("hud_st_w") for x in c.log), 6, "ST_DUMPS")
+        c = self.on()                                       # while a census is being logged, walks still hide
+        evf = self.w(c, self.SHUTTER, wid=0x6100)
+        lcd_top, items, other, _ = self.lcd(c, [self.ISO])
+        c.tree(other, [c.widget(0x8e0000 + 8 * k, 0x8000 + k) for k in range(60)])   # 60 more kinds: 3 steps of lines
+        c.tree(0, [evf, lcd_top])
+        c.set_mode(evf, 2)
+        self.step(c, 2)                                     # walk 1 adds the LCD's ISO item; walk 2 settled
+        n_lines = lambda: sum(x.startswith(("hud_st ", "hud_stx")) for x in c.log)
+        self.assertEqual(n_lines(), 24, "census started: ST_DUMP_N lines this step, more to come")
+        late = self.w(c, self.ISO, wid=0x9a00, mode=2)
+        c.tree(other, [late])
+        self.step(c, 1)
+        self.assertEqual(n_lines(), 48, "still being written")
+        self.assertEqual(c.wmode(late), 3, "hidden at once all the same")
+        self.step(c, 30)
+        self.assertEqual(sum(x.startswith("hud_st_w") for x in c.log), 2, "the next settled census once logged")
         c.movie_view = 0                                    # Hide doesn't apply (photo mode): no walk
         self.step(c, 2)
         n2 = c.si_calls["tw"]
@@ -2805,13 +2832,45 @@ class TestSonyInfo(unittest.TestCase):
         self.assertEqual(c.wmode(b), 2, "below an item Sony doesn't draw: not visited, left alone")
         self.assertEqual(c.wmode(d), 3, "below another library's item: visited and hidden")
         st = [x for x in c.log if x.startswith("hud_st")]
-        self.assertIn("hud_st_p 00000001", st, "one subtree skipped")
-        self.assertIn(f"hud_st_w {(1 << 16) | 6:08x}", st, "6 items visited (not b)")
+        self.assertIn("hud_st_p 00000004", st, "settled census (walk 2): 4 items Sony doesn't draw not entered: the "
+                                              "other screen's container and the three items hidden by then")
+        self.assertIn(f"hud_st_w {(2 << 16) | 6:08x}", st, "6 items visited (not b)")
         self.assertIn(f"hud_st {(0x8b7310 << 8) | 0x21:08x}", st, "2 containers, 1 drawn")
-        self.assertIn(f"hud_st {(SI_VT[16] << 8) | 0x10:08x}", st, "AF area: its visible bit is set, but the item "
-                                                                  "above it is not drawn")
+        self.assertIn(f"hud_st {(SI_VT[16] << 8) | 0x10:08x}", st, "AF area: hidden")
         self.assertIn("hud_stx 50ff0000", st)
         self.assertIn(f"hud_stn {(1 << 16) | 0:08x}", st)
+
+    # ---- test h6: what is still on screen, with its parents ----
+
+    def test_79_items_still_on_screen_logged_with_parents(self):
+        """Settled census: then each item on screen that is not one of ours, not a container and not a top, with its
+        widget ID and parents (to find camera h5's 0:00)."""
+        c = self.on()
+        evf = self.w(c, self.SHUTTER, wid=0x6100)
+        msi = c.widget(0x8b7310, 0x7100)                   # ManageShootingInfo: a container, not listed
+        grp = c.widget(0x8dc570, 0x7110)                   # PAS_ManageChild: container
+        lab = c.widget(0x8d0eb0, 0x7120)                   # PAS_LabelFixedFont on screen: listed
+        hid = c.widget(0x8d68d0, 0x7130, mode=3)           # PAS_LabelCustom Sony doesn't draw: not listed
+        lm = c.widget(0, 0x7140)                           # a libObj LayoutMaster (container): not listed
+        c._wr32(lm, LIVE_OBJ + 0x1248268)
+        gl = c.widget(0, 0x7150)                           # a libObj GEN_Label under it: listed, no widget ID read
+        c._wr32(gl, LIVE_OBJ + 0x121d5d0)
+        rt = self.w(c, 7, wid=0x7160, mode=2)              # LabelMovieRecTime: ours, hidden, not listed
+        c.tree(grp, [lab, hid, rt])
+        c.tree(msi, [grp])
+        c.tree(lm, [gl])
+        c.tree(0, [evf, msi, lm])
+        c.set_mode(evf, 2)
+        self.step(c, 12)
+        sv = [x for x in c.log if x.startswith("hud_sv")]
+        self.assertEqual(sv, [f"hud_sv {0x8d0eb0:08x}", "hud_svw 00007120", f"hud_svp {0x8dc570:08x}",
+                              "hud_svpw 00007110", f"hud_svq {0x8b7310:08x}",
+                              f"hud_sv {LIVE_OBJ + 0x121d5d0:08x}", "hud_svw 00000000",
+                              f"hud_svp {LIVE_OBJ + 0x1248268:08x}", "hud_svpw 00000000", "hud_svq 00000000"])
+        self.assertEqual(c.wmode(rt), 3)
+        log = c.log
+        self.assertLess(max(i for i, x in enumerate(log) if x.startswith(("hud_st ", "hud_stx"))),
+                        log.index(sv[0]), "after the census lines")
 
 
 if __name__ == "__main__":

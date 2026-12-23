@@ -1,4 +1,4 @@
-/* Sony Info: Hide (test h5, 2026-12-24, EXPERIMENTAL, not camera-tested).
+/* Sony Info: Hide (test h6, 2026-12-24, EXPERIMENTAL, not camera-tested).
  *
  * With MODS -> Cinema HUD -> Sony Info = Hide and Exposure Info = On, Sony's own exposure / status items in the movie
  * live view are hidden, so only our Exposure Info readout shows. Sony's UI does the hiding itself, the way it hides an
@@ -53,6 +53,15 @@
  * at +0x38), so it covers what is on screen; the census counts an item as visible only if every item above it is
  * (hud_st_p = subtrees skipped); 2048 items, 32 levels; class lookup by a hash built at ON (hook and walk); masks in
  * three words (hud_si_cs3 / hud_si_ch3); hud_si_ob = Sony's getParent address this boot (names libObj vtables).
+ *
+ * Camera test h5 (12-24): only a 0:00 stayed on the LCD (walks of ~300 items, 0-1 ms). But after DISP Sony's full
+ * screen showed for up to a second before going: a new screen's items are found only by the next walk (once a
+ * second). h6: a walk on every hud_step (after each render; 200 ms apart only after a walk of 4 ms or more), 64 hides
+ * per step, and the walk no longer waits while a census is being logged (it just doesn't count). A census is logged
+ * only for a walk that found nothing new (the screen settled), at most ST_DUMPS (6), 500 ms apart, followed by up to
+ * ST_SV items still on screen that are not containers (hud_sv own vtable, hud_svw its widget ID, hud_svp / hud_svpw
+ * the parent's, hud_svq the grandparent's vtable; a viewUnified2 vtable as its offset, others as they are), to find
+ * the 0:00.
  * bit 2 census full), hud_st_ms = that census's walk time in ms, hud_st_mx = the longest walk so far (when it grows).
  * All reads stay inside Sony's objects: every WidgetBase subclass in libObj 4.04 (Widget, 0x13c+ bytes, and one
  * larger class) is bigger than the +0x38 the walk reads, and the node's child-list virtual (+0xc) only returns
@@ -72,13 +81,13 @@
 #define SI_EV_MAX   16u
 #define SI_ANC      4u
 #define SI_TRK_MAX  128u
-#define SI_STEP_MAX 16u                          /* hides per hud_step */
+#define SI_STEP_MAX 64u                          /* hides per hud_step */
 #define SI_OFF      (16u + 256u + EX_SC_BYTES)   /* after the Exposure Info scan state (build_cinema_hud.py BSS) */
 #define SI_BYTES    2304u
 #define SI_FLUSH_N  2u                            /* events written per hud_step (each = 2..6 short log lines) */
 #define SI_RV_LOG   8u                            /* visible-again items logged one by one */
 #define ST_OFF      (SI_OFF + SI_BYTES)          /* tree walk state, after the Sony Info state (build_cinema_hud.py BSS) */
-#define ST_BYTES    2816u
+#define ST_BYTES    3264u
 #define ST_CH       128u                          /* class hash slots (SI_N vtables -> class index) */
 #define ST_HASH     256u                          /* census hash slots (vtable -> counts) */
 #define ST_VT_MAX   160u                          /* census: distinct item classes per walk (the rest: bit 2) */
@@ -87,9 +96,12 @@
 #define VU_RW_LO    0x851000u                     /* viewUnified2 4.04 rw segment (its vtables), offsets */
 #define VU_RW_LEN   0x211000u
 #define ST_ROOT_MAX 4u
-#define ST_DUMPS    4u                            /* census dumps logged per ON */
+#define ST_DUMPS    6u                            /* census dumps logged per ON */
+#define ST_DUMP_GAP 500u                          /* ms between two census dumps */
+#define ST_SV       16u                           /* items still on screen logged with a census */
 #define ST_DUMP_N   24u                           /* census lines per hud_step */
-#define ST_WALK_MS  1000u
+#define ST_SLOW_MS  4u                            /* a walk this long (ms) or longer ... */
+#define ST_BACK_MS  200u                          /* ... makes the next one wait this long */
 
 /* hud_si_api (cinema_hud_trampoline.S, RLC1): [0] getMovieModeStatus, [1] getCurrentViewPbBase (viewUnified2),
  * [2] Widget::getParent, [3] its helper +0x5fb828 (libObj, fingerprint only), [4] getPrevSibling, [5] getNextSibling,
@@ -195,6 +207,9 @@ struct si_tree {
     uint32_t nvt;                 /* census entries of the last walk */
     uint32_t ms_max, log_ms;      /* longest walk (ms) / the value last logged */
     uint32_t pruned;              /* subtrees skipped in the last walk (an item Sony doesn't draw) */
+    uint32_t last_dt, dump_ms;    /* the last walk's time (ms); when the last census dump started */
+    uint32_t nsv, sv_i;           /* items in sv; next sv entry to log + 1 (0 = none pending) */
+    uint32_t sv[ST_SV][5];        /* own vtable, widget ID, parent vtable, parent widget ID, grandparent vtable */
     uint32_t vlo, vhi;            /* lowest / highest of the SI_N class vtables (cheap first test) */
     uint32_t cvt[ST_CH];          /* class hash: SI_N vtables (0 = free slot) ... */
     uint8_t  cix[ST_CH];          /* ... and their class index */
@@ -360,9 +375,10 @@ static void st_count(volatile struct si_tree *st, uint32_t vp, uint32_t vis)
 }
 
 /* One item met by the walk: counted, and tracked if it is one of the SI_N classes, not tracked yet and not hidden. */
-static void st_visit(volatile struct si_state *si, volatile struct si_tree *st, uint32_t w, uint32_t vp, uint32_t eff)
+static void st_visit(volatile struct si_state *si, volatile struct si_tree *st, uint32_t w, uint32_t vp, uint32_t eff,
+                     int census)
 {
-    st_count(st, vp, eff);
+    if (census) st_count(st, vp, eff);
     uint32_t ci = si_class(vp);
     if (ci >= SI_N) return;
     uint32_t mode = *(const volatile uint8_t *)(uintptr_t)(w + 0x21u);
@@ -390,14 +406,31 @@ static void st_visit(volatile struct si_state *si, volatile struct si_tree *st, 
     st->added++;
 }
 
+/* A vtable as logged: its viewUnified2 offset, or as it is (another library). */
+static uint32_t st_vtname(uint32_t vp, uint32_t vu)
+{
+    return vp - vu < 0x01000000u ? vp - vu : vp;
+}
+
+/* Containers left out of the items-on-screen list: ManageShootingInfo, PAS_ManageChild, PAS_Panel (viewUnified2);
+ * LayoutMaster, AnimationNode, WidgetNode, GEN_Panel (libObj 4.04 vtables). */
+static int st_container(uint32_t vp, uint32_t vu, uint32_t ob)
+{
+    uint32_t o = vp - vu;
+    if (o == 0x8b7310u || o == 0x8dc570u || o == 0x8dd2b0u) return 1;
+    o = vp - ob;
+    return o == 0x1248268u || o == 0x1248178u || o == 0x121d200u || o == 0x12230d0u;
+}
+
 static void si_walk(volatile struct hud_state *s, uint32_t now)
 {
     volatile struct si_state *si = SI;
     volatile struct si_tree *st = ST;
-    if ((s->si_ok & 5u) != 5u || !si->trk_n || st->dump_i) return;   /* a census still being logged: wait */
-    if (st->last_ms && now - st->last_ms < ST_WALK_MS) return;
+    if ((s->si_ok & 5u) != 5u || !si->trk_n) return;
+    if (st->last_ms && st->last_dt >= ST_SLOW_MS && now - st->last_ms < ST_BACK_MS) return;   /* a slow walk: wait */
     if (!si_wanted(s)) return;
     st->last_ms = now ? now : 1u;
+    int census = !st->dump_i && !st->sv_i;                       /* a census still being logged: don't count */
     uint32_t (*gp)(uint32_t) = (uint32_t (*)(uint32_t))hud_si_api[2];
     uint32_t (*ps)(uint32_t) = (uint32_t (*)(uint32_t))hud_si_api[4];
     uint32_t (*ns)(uint32_t) = (uint32_t (*)(uint32_t))hud_si_api[5];
@@ -413,9 +446,14 @@ static void si_walk(volatile struct hud_state *s, uint32_t now)
         while (j < nroot && root[j] != w) j++;
         if (j == nroot) root[nroot++] = w;
     }
-    st->nvt = 0u;
-    for (uint32_t i = 0; i < ST_HASH; i++) st->vt[i] = 0u;
-    uint32_t vu_rw = si_vt(0) - 0x8c75d8u + VU_RW_LO;           /* viewUnified2's vtables this boot */
+    if (census) {
+        st->nvt = 0u;
+        for (uint32_t i = 0; i < ST_HASH; i++) st->vt[i] = 0u;
+        st->nsv = 0u;
+    }
+    uint32_t vu = si_vt(0) - 0x8c75d8u, vu_rw = vu + VU_RW_LO;  /* viewUnified2's place / vtables this boot */
+    uint32_t ob = hud_si_api[2] - 0x5e2809u;                     /* libObj's place (getParent is +0x5e2809) */
+    uint32_t added0 = st->added;
     uint32_t nodes = 0u, pruned = 0u, t0 = cs_now_ms();
     for (uint32_t r = 0; r < nroot; r++) {
         uint32_t stack[ST_DEPTH], sp = 0u, n = root[r];
@@ -424,7 +462,16 @@ static void si_walk(volatile struct hud_state *s, uint32_t now)
             if (nodes >= ST_NODE_MAX) { st->bad |= 1u; break; }
             uint32_t vp = *(const volatile uint32_t *)(uintptr_t)n;
             uint32_t v = si_vis(n), e = v & (sp ? effs[sp - 1u] : 1u);
-            st_visit(si, st, n, vp, e);
+            st_visit(si, st, n, vp, e, census);
+            if (census && e && sp && st->nsv < ST_SV && !st_container(vp, vu, ob)) {   /* on screen, not a container */
+                volatile uint32_t *q = st->sv[st->nsv++];
+                uint32_t p1 = stack[sp - 1u], p1v = *(const volatile uint32_t *)(uintptr_t)p1;
+                q[0] = st_vtname(vp, vu);
+                q[1] = vp - vu_rw < VU_RW_LEN ? *(const volatile uint32_t *)(uintptr_t)(n + 0x24u) : 0u;
+                q[2] = st_vtname(p1v, vu);
+                q[3] = p1v - vu_rw < VU_RW_LEN ? *(const volatile uint32_t *)(uintptr_t)(p1 + 0x24u) : 0u;
+                q[4] = sp > 1u ? st_vtname(*(const volatile uint32_t *)(uintptr_t)stack[sp - 2u], vu) : 0u;
+            }
             nodes++;
             uint32_t c = 0u;
             if (!v && vp - vu_rw < VU_RW_LEN) pruned++;          /* a Widget Sony doesn't draw: nor its children */
@@ -443,10 +490,13 @@ static void si_walk(volatile struct hud_state *s, uint32_t now)
     }
     uint32_t dt = cs_now_ms() - t0;
     if (dt > st->ms_max) st->ms_max = dt;
+    st->last_dt = dt;
     st->walks++;
     st->nodes = nodes;
     st->nroot = nroot;
     st->pruned = pruned;
+    if (!census || st->added != added0) return;                  /* not counted, or the screen is still changing */
+    if (st->dump_ms && now - st->dump_ms < ST_DUMP_GAP) return;
     uint32_t sig = nodes * 0x9e3779b1u ^ st->nvt;
     for (uint32_t i = 0; i < ST_HASH; i++)
         if (st->vt[i]) sig = (sig * 31u) ^ st->vt[i] ^ ((uint32_t)st->tot[i] << 8) ^ st->vis[i];
@@ -455,6 +505,8 @@ static void si_walk(volatile struct hud_state *s, uint32_t now)
         st->sig_logged = sig;
         st->dumps++;
         st->dump_i = 1u;
+        st->sv_i = st->nsv ? 1u : 0u;
+        st->dump_ms = now ? now : 1u;
         cs_log(HUD_LOG, "hud_st_w", (st->walks << 16) | (nodes & 0xffffu));
         cs_log(HUD_LOG, "hud_st_r", nroot);
         cs_log(HUD_LOG, "hud_st_ms", dt);
@@ -469,7 +521,6 @@ static void st_flush(void)
     if (st->added != st->log_added) { st->log_added = st->added; cs_log(HUD_LOG, "hud_st_a", st->added); }
     if (st->bad != st->log_bad) { st->log_bad = st->bad; cs_log(HUD_LOG, "hud_st_b", st->bad); }
     if (st->ms_max != st->log_ms) { st->log_ms = st->ms_max; cs_log(HUD_LOG, "hud_st_mx", st->ms_max); }
-    if (!st->dump_i) return;
     uint32_t base = si_vt(0) - 0x8c75d8u;                        /* viewUnified2's load address */
     for (uint32_t k = 0; k < ST_DUMP_N && st->dump_i; k++) {
         uint32_t i = st->dump_i - 1u;
@@ -485,6 +536,18 @@ static void st_flush(void)
             cs_log(HUD_LOG, "hud_stn", (t << 16) | v);
         }
         st->dump_i++;
+    }
+    if (st->dump_i || !st->sv_i) return;
+    for (uint32_t k = 0; k < 4u && st->sv_i; k++) {             /* then the items still on screen, 4 per step */
+        uint32_t i = st->sv_i - 1u;
+        if (i >= st->nsv) { st->sv_i = 0u; break; }
+        volatile uint32_t *q = st->sv[i];
+        cs_log(HUD_LOG, "hud_sv", q[0]);
+        cs_log(HUD_LOG, "hud_svw", q[1]);
+        cs_log(HUD_LOG, "hud_svp", q[2]);
+        cs_log(HUD_LOG, "hud_svpw", q[3]);
+        cs_log(HUD_LOG, "hud_svq", q[4]);
+        st->sv_i = i + 2u;
     }
 }
 
