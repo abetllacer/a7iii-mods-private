@@ -105,3 +105,25 @@ How it was built:
   - `test_opengate_hd60_unicorn.py` (11 tests);
   - `test_opengate_rowtest_unicorn.py` (10 tests);
   - `test_opengate_7m3_unicorn.py` (96 tests).
+
+## Camera result (2026-12-23, logs `camera_logs/20261223_093953`)
+
+**All three choices fail: no usable live view.** Owner: "all got no good viewable image". No clips recorded.
+
+- Open Gate itself behaved: every ON was `final_rb=ok st=ok` (131/132/132 units), and every OFF was
+  `restored=131/132/132 err=0`. The checked row-20 values were exactly the camera values from test 1 (no refusal).
+  Applied from photo mode (`gate=ok (photo)`); LV Desqueeze was Off.
+- Sony's camera log (last ~1.6 s, choice 429 +72 on its second run) shows the same loop as test 1, every 50.05 ms
+  (= 6 frames at 119.88 fps) with no gaps: `S-Ele Refresh!` → `AIF5 pbl_aif_set_func error[-3]` (busy) →
+  `AIF1 ... error[-3]` → `CamCore ParamSetError 0x2206`. Test 1's +64 at 455 had the same loop with gaps, hence its
+  stutter. The shorter line made the loop constant.
+- **The end-of-frame-time theory is wrong.** Test 2 kept Sony's readout end and Sony's blank time
+  (429 × 99 = 42,471 clocks vs 455 × 91 = 41,405) and still failed.
+- **A different failure from the old 24p one.** Every earlier failing Open Gate test (FHD 24p, bisect, margin,
+  row test) logged `Lost CAMOUT_V` with each refresh: the picture stopped arriving. The 120p tests log no
+  `Lost CAMOUT_V` at all. Frames do arrive; the refresh is armed by CamCore's parameter error instead. CamCore can't
+  load the next frame's AIF1 (304 B) / AIF5 (256 B) blocks because that unit is still busy with the current frame
+  (upstream E9317: 0x2206 = VPH AIF busy).
+- Reading: at 120p the image processing after the sensor, not the sensor readout, runs out of time per frame. More
+  rows give it more work; a shorter line (data arriving faster) made it worse. 60p has twice the time, which is why
+  the same recipe works there.

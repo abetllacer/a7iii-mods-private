@@ -152,3 +152,17 @@ Pro 422 Advanced's HD 60p default "194M+v7h" moves HD 60p onto the S35 4K drive 
 with v7h on the picture would not be open gate, while Open Gate still tags the file 3:2 (stretched playback).
 No byte is shared (og_footprints: write_write empty). Use "422 194M" with Open Gate HD 60p. A read-only v7h check
 in Open Gate (refuse HD 60p while `0x63D42274` holds `0x204C`) is proposed for the next build.
+
+## 3c. Camera result of a14u (2026-12-23)
+
+All three choices (429 +72, 420 +100, 390 +204) failed with no usable live view. Applies and restores were clean.
+Sony's log shows the a14t loop with no gaps (every 50.05 ms = 6 frames): `S-Ele Refresh!`, AIF5/AIF1
+`pbl_aif_set_func error[-3]`, `CamCore ParamSetError 0x2206`.
+
+- The end-of-frame-time rule is refuted: a14u kept Sony's readout end and blank time.
+- No `Lost CAMOUT_V` in any 120p log. Every 24p failure had it (fhd, hdbisect, hdmargin, rowtest), so this is a
+  different class: CamCore's per-frame parameter load to the AIF unit finds it busy.
+- Working theory: post-sensor processing throughput per 8.34 ms frame. Rows add work; a shorter sensor line made it
+  worse (continuous instead of intermittent).
+- Open: what AIF1 (304 B) / AIF5 (256 B) are, what sets their busy time, and whether their input window can stay at
+  Sony's height while the recorded picture grows.
