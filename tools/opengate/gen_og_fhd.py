@@ -352,11 +352,14 @@ def plan_fhd(fw, units, x, keep_d14=False, test=False, vpad=0, fe_mode="r726", p
     return p
 
 
-def plan_hd120(fw, units, x, timing=None):
+def plan_hd120(fw, units, x, timing=None, stripe_full=False):
     """HD 120p test variant (a14t): +x rows on drive 0x46 with the a13u recipe (FE fields before the vertical scaler,
     D14 origin kept at stock), on the 120p front-end stripes (records 6 + 1) and the 120p DFE lists; no transfer list, no
     ports. timing = (H, V) for timing row 20 (exact 119.88 Hz frame, H2 = H, V2 = V: Sony's 120p row has pair 2 =
-    pair 1, so the derived byte round(24 * H2 / H) stays 24); None = Sony's 455 / 1320."""
+    pair 1, so the derived byte round(24 * H2 / H) stays 24); None = Sony's 455 / 1320.
+    stripe_full (a14v): every field R726 changes in the 4K stripe records, as R726 does (full +x, half +x/2, quarter
+    +x/4). In every scaled stripe record (2, 10, 20, 26) R726's extra 26 fields sit before the scaler; only single
+    records (12, 28, 4, 7, 22, 24) have them after. a14t / a14u kept them (single-record rule) and failed."""
     p = Plan(fw, x)
     if x % 4 or not 4 <= x <= 208:
         raise SystemExit("FAIL: 120p rows must be a multiple of 4 in 4..208")
@@ -368,7 +371,7 @@ def plan_hd120(fw, units, x, timing=None):
     blank = v - (RCV_HD + x)
     if blank < BLANK_MIN + 1:
         raise SystemExit(f"FAIL: 120p +{x} rows at V {v}: {blank} blank lines (Sony's smallest is {BLANK_MIN})")
-    if (RCV_HD + x) * h > READOUT_END:
+    if not stripe_full and (RCV_HD + x) * h > READOUT_END:      # a14u rule, refuted on the camera (a14u failed)
         raise SystemExit(f"FAIL: 120p +{x} rows at H {h}: readout ends at {(RCV_HD + x) * h} clocks, after Sony's "
                          f"{READOUT_END} (a14t: the engine then misses the next frame)")
     assert struct.unpack("<f", fw.raw(0x63E20398 + 0x20 * 20 + 0x18, 4))[0] == RT10_F20
@@ -383,7 +386,8 @@ def plan_hd120(fw, units, x, timing=None):
     assert [i for i in range(0xC8 // 4) if w60[i] != w120[i]] == [0x48 // 4, 0x5C // 4, 0x6C // 4], "120p descriptor"
     assert w120[0x48 // 4] == w120[0x5C // 4] == w120[0x6C // 4] == 0
 
-    # --- front-end stripes: record 12's before-scaler fields (a13u "fix"), half-height fields +x/2
+    # --- front-end stripes: record 12's before-scaler fields (a13u "fix"), half-height fields +x/2; stripe_full: all
+    # of R726's fields (the 26 "after-scaler" fields of record 12 sit before the scaler in stripe records)
     fe = r726_words(units, FE_4K - PA_DELTA, FE_4K - PA_DELTA + 0x540)
     step_new = round(4096 * (1136 + x) / 1136)
     n_in = 0
@@ -401,9 +405,14 @@ def plan_hd120(fw, units, x, timing=None):
                     new = step_new
                 else:
                     if fe_class(fw, o, d == 156) == "out":
-                        assert vs == v12, (rname, hex(o))   # same stage meaning as record 12: output keeps 1136
-                        continue
-                    if d == 312:                             # two-stripe half-height field (R726: 624 / 2)
+                        assert vs == v12, (rname, hex(o))   # same stock value as record 12
+                        if not stripe_full:
+                            continue                         # a14t / a14u: record 12's meaning, output keeps 1136
+                    if d == 156:                             # quarter-height field (R726: 624 / 4)
+                        if not 250 <= vs <= 320:
+                            raise SystemExit(f"FAIL: {rname}+{o:#x}: quarter field {vs}")
+                        new = vs + x // 4
+                    elif d == 312:                             # two-stripe half-height field (R726: 624 / 2)
                         assert 2 * vs - v12 in range(-2, 32) and vs != v12, (rname, hex(o), vs, v12)
                         new = vs + x // 2
                     elif d == 624:
@@ -413,7 +422,7 @@ def plan_hd120(fw, units, x, timing=None):
                         raise SystemExit(f"FAIL: {rname}+{o:#x}: R726 delta {d} before the scaler")
                     n_in += 1
                 p.set_half(rec + (o & ~3), 8 * (o & 3), new, f"fhd_fe_{rname}")
-    assert n_in == 2 * 38, n_in
+    assert n_in == 2 * (64 if stripe_full else 38), n_in
 
     # --- HD driver record (60p / 24p, resource 0x3b): 120p (resource 0x39) has no driver record; kept in step
     drv = r726_words(units, DRV_4K - PA_DELTA, DRV_4K - PA_DELTA + DRV_LEN)
@@ -490,7 +499,8 @@ def plan_hd120(fw, units, x, timing=None):
         if val != stock[r]:
             p.set_byte(col(r), val, "fhd_reglist", 1)
     aspect = 16 / 9 * 1146 / (1146 + x)
-    p.notes.append(f"HD 120p rows +{x} ({aspect:.3f}:1) timing {h}x{v} blank {blank} readout end "
+    p.notes.append(f"HD 120p rows +{x} ({aspect:.3f}:1) {'R726 stripe set' if stripe_full else 'rec12 rule'} "
+                   f"timing {h}x{v} blank {blank} readout end "
                    f"{(RCV_HD + x) * h}/{READOUT_END}; sensor window A {a0}->{a1} "
                    f"B {b0}->{b1} c 4->{c}; FE stripes step 4096->{step_new}")
     p.hd60, p.hd120, p.timing = False, True, (h, v)
@@ -520,14 +530,15 @@ def build(fw, units, segs, variants):
     for bit, spec, label in variants:
         assert bit in (0x40, 0x400, 0x1000) and not bit & all_bits, hex(bit)   # v27 frees bits 6, 10, 12 only
         all_bits |= bit
-        m120 = re.fullmatch(r"(\d+)q(?:h(\d+)v(\d+))?", spec)
+        m120 = re.fullmatch(r"(\d+)q(s?)(?:h(\d+)v(\d+))?", spec)
         if spec == "tbb":
             assert test
             pv = TbbOnly()
         elif m120:                                         # a14t: HD 120p test variant (test builds only)
             assert test
             pv = plan_hd120(fw, base_units, int(m120.group(1)),
-                            (int(m120.group(2)), int(m120.group(3))) if m120.group(2) else None)
+                            (int(m120.group(3)), int(m120.group(4))) if m120.group(3) else None,
+                            stripe_full=bool(m120.group(2)))
         else:
             m = re.fullmatch(r"(\d+)(d?)([fs]?)(?:v(\d+))?(?:p(\d+))?", spec)
             assert m, spec

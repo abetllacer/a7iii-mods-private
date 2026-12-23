@@ -183,13 +183,13 @@
 #error "OG_HD60 needs OG_ROWTEST"
 #endif
 #ifndef OG_HD120
-#define OG_HD120 0     /* a14u: HD 120p test build (build_opengate_7m3.py --hd120, implies OG_ROWTEST) */
+#define OG_HD120 0     /* a14v: HD 120p test build (build_opengate_7m3.py --hd120, implies OG_ROWTEST) */
 #endif
 #if OG_HD120 && (!OG_ROWTEST || OG_HD60)
 #error "OG_HD120 needs OG_ROWTEST and excludes OG_HD60"
 #endif
 #if OG_HD120
-#include "og_avcam_sites_hd120.h"     /* HD 120p test: +72 at 429 x 1400 / +100 at 420 x 1430 / +204 at 390 x 1540 */
+#include "og_avcam_sites_hd120.h"     /* HD 120p test, R726 stripe set: +64 Sony / +100 at 420x1430 / +204 at 390x1540 */
 #elif OG_HD60
 #include "og_avcam_sites_hd60.h"      /* HD 60p test: +128 stock pace / full pace 860 / full pace 800 (--variants) */
 #elif OG_ROWTEST
@@ -203,7 +203,7 @@
 #define OG_DEV_MENU 0
 #endif
 #if OG_HD120
-#define OG_A7MODS_BUILD "a7mods-a14u"
+#define OG_A7MODS_BUILD "a7mods-a14v"
 #elif OG_HD60
 #define OG_A7MODS_BUILD "a7mods-a13t"
 #elif OG_ROWTEST
@@ -1994,7 +1994,7 @@ static int og_rec_setting(uint32_t *fmt, uint32_t *fps) {
     if (*fps == 2u && *fmt == 1u) return 4;       /* a13u: XAVC S HD 30p (drive 0x05, the same tables as 60p) */
 #endif
 #if OG_HD120
-    if (*fps == 4u && *fmt == 1u) return 5;       /* a14t/u: XAVC S HD 120p (drive 0x46; HD 120p test build only) */
+    if (*fps == 4u && *fmt == 1u) return 5;       /* a14t-v: XAVC S HD 120p (drive 0x46; HD 120p test build only) */
 #endif
     return *fps != 3u ? 0 : *fmt == 6u ? 1 : *fmt == 1u ? 2 : 0;
 }

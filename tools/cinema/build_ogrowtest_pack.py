@@ -14,7 +14,9 @@ With --hd60: the HD 60p test pack (a13t) into experimental/opengate_hd60/ (a12u'
 With --hd: the HD Open Gate test pack (a13u, the public build) into experimental/opengate_hd/ (a12u, a13t protected).
 With --hd120: the HD 120p test pack (a14t) into experimental/opengate_hd120/ (every earlier pack protected; built at
 commit 6a2b6f4, its pinned module no longer rebuilds from this tree).
-With --hd120b: the HD 120p test pack 2 (a14u) into experimental/opengate_hd120b/ (every earlier pack protected).
+With --hd120b: the HD 120p test pack 2 (a14u) into experimental/opengate_hd120b/ (every earlier pack protected; built at
+commit cb4df82, its pinned module no longer rebuilds from this tree).
+With --hd120c: the HD 120p test pack 3 (a14v) into experimental/opengate_hd120c/ (every earlier pack protected).
 With --final: the same bytes as the new final build 2026-12-23 into experimental/final_update_v3/ (all packs protected).
 (Earlier packs built by this script: a12r row test at commit d1a435f, a12s bisect at commit 6ff87c6, a12t margin
 test at commit 991028d.)
@@ -102,6 +104,22 @@ if "--hd120b" in sys.argv[1:]:
             " +0x10 / +0x18 written to match. No 3:2 file tag. 4K 24p = R726.",
             "a14t on the camera: +64 at 455 stuttered, 429 +148 and 420 +180 broke live view (S-Ele Refresh loop,"
             " AIF busy, ParamSetError 0x2206): the readout ended too close to the next frame."]
+if "--hd120c" in sys.argv[1:]:
+    # a14v HD 120p test pack 3 (build_opengate_7m3.py --hd120 at the a14v tables): same base, OpenGate7M3.mod a10 -> a14v
+    OUT = ROOT / "experimental" / "opengate_hd120c"
+    VERSION = "opengate-hd120-a14v"
+    NEW = ROOT / "src" / "opengate_7m3" / "build_hd120" / NAME
+    NEW_SHA = "076adc55901d5849c75281281649eb76d2930b97d144d4f4aeb2c7d897974fcc"  # a7mods-a14v HD 120p test
+    KEEP = KEEP + ["opengate_hdfront", "opengate_hd60", "opengate_hd", "final_update_v3", "opengate_hd120",
+                   "opengate_hd120b"]
+    INFO = ["Open Gate HD 120p test pack 3 (a14v) = final pack 2026-12-22b with OpenGate7M3.mod a10 -> a14v (= final"
+            " build 2026-12-23 with Open Gate a13u -> a14v). NOT camera-tested.",
+            "Menu: Open Gate 3:2 -> HD120 Test 455 +64 rows | 420 +100 rows | 390 +204 rows. XAVC S HD 120p at ON (6K"
+            " OFF, Face Track 120p OFF): R726's full stripe set on the 120p front-end stripes (records 6 + 1: full"
+            " height +X, half +X/2, quarter +X/4, V step scaled), 120p DFE lists, sensor window; the two shorter-line"
+            " choices also write timing row 20 and its side tables. No 3:2 file tag. 4K 24p = R726.",
+            "a14t / a14u failed (AIF busy loop): they kept 26 stripe fields at Sony's height with the single-record rule;"
+            " in every scaled stripe record those fields sit before the scaler (docs/OPENGATE_HD120_PLAN.md 3d)."]
 if "--final" in sys.argv[1:]:
     # Final pack 2026-12-23 (v3): the a13u test pack's exact bytes (owner: "i tested it and its all working"),
     # written as the new final build; every earlier pack is protected.

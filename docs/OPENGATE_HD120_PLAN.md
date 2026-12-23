@@ -214,7 +214,7 @@ Caveat: every scaled stripe record outputs 4K and every scaled single record out
 separate "stripe vs single" from "4K vs HD output". The stripe explanation is the likelier one: the half-height
 fields show the stripe path is laid out differently, while output size is decided downstream. A camera test decides.
 
-### Next kit (a14v, not built)
+### Next kit (a14v, built 2026-12-23 as `experimental/opengate_hd120c`, not camera-tested)
 
 - Stripe records 6 and 1: R726's full 65-offset set, as R726 does for 4K. Full-height fields +X, `+0x1E4/+0x1EC`
   +X/2, `+0x250/+0x254` +X/4, V step `+0x20E` = round(4096 × (1136 + X) / 1136). After-scaler fields (`+0x20A`
