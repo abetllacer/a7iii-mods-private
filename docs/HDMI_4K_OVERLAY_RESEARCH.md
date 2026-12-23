@@ -59,6 +59,49 @@ which camera model the other user patched (a model with a 16:9 rear screen would
   5 av-cam sites (face processing request). The 4K + HDMI case probably needs the same three layers, plus whatever
   the resource manager releases when HDMI is outputting.
 
+## HDMI overlay layout: Sony's own switch (libObj.so 4.04, offline, 2026-12-24)
+
+The boxed HDMI view is chosen on the Linux side, by a value Sony's renderer sends to its display framework (VDF).
+No hardware register is involved.
+
+- **The command:** `OBJRENDERER::ExecCommandVdfSetOsdLayout` (around libObj +0x2b8434; log `VDF OSD Layout Param:
+  ...type[0x%x]...`, sent with `OsalSndMsg => VDF OSD Layout Cmd`). It sends one field, `type`, and skips the send
+  when the stored value (param `0x116e`) already matches.
+- **How `type` is chosen** (+0x2b85c6..0x2b8616):
+  - message param `0x1732` true → `type 0`;
+  - otherwise `type = 1` if `L_PRM_PANEL_ASPECT == 0`, else `0`;
+  - backup setting `0x29007c` (non-zero, with panel aspect 0) can force `type 1`.
+- **Param `0x1732` = `BKID_RENDERER_HD_LINEOUT_OSD_LAYOUT_FULL`** (backup id `0x290065`, read with
+  `AvbbcBackup::Read1Byte`). Three senders turn the byte into the flag and send message `0x3200/0x272f`:
+
+  | Sender | Where | When | Flag |
+  |---|---|---|---|
+  | A | +0x29c05a (`ldrb.w r3,[r7,#0x137]`) | `SequencePinNotify` (YC OUT pin notify) | bit0 → 1; bit1 → 0; bit2 → 0; else 1 |
+  | B | +0x29cdb4 (`ldrb r3,[r7,#0x17]`) | "Send App Msg" helper | same as A |
+  | C | +0x2a010c (`ldrb r5,[r7,#0x17]`) | `PARAMID_OBJMSG_RELAY`, message `0x1003 == 0x1017` | bit0 → 1; bit1 → 0; else 1 |
+
+- **Reading:** the A7 III shows the boxed view, so its byte most likely has bit1 (or bit2) set, giving `type 1`.
+  Sony's firmware has the "full" path built in (`HD_LINEOUT_OSD_LAYOUT_FULL`), used when the byte is 0 or bit0.
+  This value is in Sony's settings store, so it is read on the camera (our read-only `bkset_probe` method), never
+  written: no `Backup.bin` change.
+- **Patch candidate (RAM, libObj code, restored on OFF):** force the flag to 1 at the three senders
+  (`movs rX,#1`, plus a `nop` at A), so the renderer sends `type 0`. Sony sends the command on HDMI pin
+  notify, so the mod must be ON before HDMI is connected (or HDMI is re-plugged).
+- **Not known offline:** whether `type 0` also moves the video to full 16:9 (the video placement has its own
+  YUV layout path, `PinYuvLayoutCalculator`, `BKID_RENDERER_YUV_LAYOUT_TYPE 0x29007c` in ObjDisplay), and how the
+  4:3 UI is placed on a 16:9 OSD. Only the camera can show that.
+
+## Face AF block in 4K + HDMI (offline, 2026-12-24)
+
+- Face/Eye Prty in AF is DefInh feature `0x798`; its inhibit row lists 78 factor ids (`0x939..0x136c`). None of them
+  is set by libObj with a constant (602 `ChangeInhFactorStatus` calls scanned; 517 with constants, 181 ids): the
+  factors come from elsewhere (table-driven calls, another library, or the camera core).
+- The 4K exclusion handlers for `0xc0a1` sit at libObj +0xb50b8c / +0xb50cba / +0xb50e38 (plus +0xa200a4,
+  +0xb3febe, +0xb4944e, +0xb495b8, +0xb495e6); `0xc0e7` at +0x9fd3ce, +0x9fd3f4, +0x9fd468, +0xaf083a, +0xb1ab74.
+  Not decoded yet.
+- **Offline answer: not enough to write a safe unlock.** The first camera session should log, read-only, which
+  inhibit factors and exclusion values are active with HDMI connected in 4K, the same way Face Track 120p was found.
+
 ## Open questions
 
 1. Is the info overlay missing at 2160p HDMI output only (display hardware / OSD plane), and does it work with
