@@ -142,6 +142,15 @@ and anything that looked wrong. If something hangs or goes black, pull the batte
 
 ## Earlier results
 
+### Run at 02:26 (test h8 upload): did not take, camera still on test h7
+
+- The upload finished (MLV2.TAR `4b068a65…`, 22 chunks), but the receipt read back was the h7 one, and the logs
+  fetched at 02:35 just carry on the h7 session: `cinema_hud.log` = the h7 log's 1099 lines plus 192 more in h7's
+  format (no `hud_rh`, `hud_tm_f`, `hud_si_m` or `hud_svx`, one start-up), `mod_loader.log` = h7's plus 4 lines
+  (one `core_init`). In those extra lines two more recordings: `hud_tm_d 000817b1` / `00081483` (8 draws in 7 s,
+  gaps of 6 s), the same problem h8 fixes. Without a battery pull the camera never ran the new pack (as with test
+  h2 at 22:52). Redo test h8 from step 1 with the battery out.
+
 ### Camera test h7 (build `2304fe79…`, 2026-12-24 01:50, after a battery pull): timer stuck on STBY, a 0:00 left
 
 - Log `camera_logs/20261224_015053/cinema_hud.log` (1099 lines, fresh, `hud_si_fp 00000007`). Owner: a 0:00 still
