@@ -201,3 +201,33 @@ when you set the item back to Off, so the monitor stayed without info until you 
 - a battery pull resets everything.
 
 Next build: undo by itself after a fail.
+
+## 4K face AF re-test (2026-12-24)
+
+Owner report: XAVC S 4K 24p (stock), HDMI plugged, HDMI 4K Info+Face **On** → no face frame at all. In that run HDMI
+Info. Display was **On** and the item was switched On with HDMI already plugged in. klauckter tested only with Info.
+Display **Off**, switching with HDMI unplugged: with Info On, Sony's policy (vu4 +0xfd3ac) calls
+exitConcurrentHdmiMode, not enterConcurrentHdmiMode, so patch sites 1/2 never run; and the face rule (site 3) may
+only be re-checked when HDMI is plugged. This re-test follows klauckter's order first, then tries Info On.
+
+Same pack, no new build. The log shows the patch state (`hud_hdmi_on 0x2a`), HDMI plug/unplug and the camera screen
+(display probe), and recording. It can't see the face frame: the owner's notes for steps 6, 9, 10, 11 are the result.
+
+Load: steps 1–2 above (Full Cold Reset, then load). Then, HDMI cable unplugged:
+1. Mode dial **Movie**. Open MENU once and close it.
+2. **MENU → Camera Settings 2 → File Format → XAVC S 4K**; **Record Setting → 24p 100M**. Pro 422 Advanced and Open
+   Gate **Off**.
+3. **MENU → Setup → HDMI Settings → HDMI Info. Display → Off.**
+4. **MENU → Camera Settings 1 → Face/Eye AF Set.:** Face/Eye Prty in AF **On**, Subject Detection **Human**,
+   Face/Eye Frame Disp. **On**. **Focus Mode → Continuous AF**, **Focus Area → Wide**.
+5. **MENU → MODS → Cinema HUD:** Sony Info **Show**, Exposure Info **Off**, HDMI 4K Info+Face **Off**. Close the menu.
+6. **Stock:** plug HDMI, wait 5 s, aim at a face. Note: face frame on the camera screen / on the monitor; is the
+   camera screen on; then **MENU → Camera Settings 1 → Face/Eye AF Set.**: is Face/Eye Prty in AF greyed out? Close.
+7. Unplug HDMI, wait 5 s.
+8. **MENU → MODS → Cinema HUD → HDMI 4K Info+Face → On.** Close the menu, wait 3 s.
+9. Plug HDMI, wait 5 s, aim at a face. Note the same as step 6, plus: does focus follow the face (move near/far)?
+10. Record **15 s** with the face in frame, stop. Note the same.
+11. Unplug HDMI. **MENU → Setup → HDMI Settings → HDMI Info. Display → On.** Close. Plug HDMI, wait 5 s, face: note
+    the same.
+12. Unplug HDMI. **MODS → Cinema HUD → HDMI 4K Info+Face → Off.** Set HDMI Info. Display back as you like.
+13. **MENU → Setup → USB Connection → Mass Storage**, connect USB, fetch the logs (step 4 above).
