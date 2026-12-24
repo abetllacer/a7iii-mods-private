@@ -108,6 +108,37 @@ No hardware register is involved.
 - **Offline answer: not enough to write a safe unlock.** The first camera session should log, read-only, which
   inhibit factors and exclusion values are active with HDMI connected in 4K, the same way Face Track 120p was found.
 
+## Review of issue #13's mod, Hdmi4K8.mod (2026-12-24, offline)
+
+The owner downloaded `hdmi_4k_info_face.zip` (issue #13, by klauckter, GPL-3.0; zip sha256 `ba3cdd73…`). Inspected
+from disk as data, nothing from it run:
+- 6 files (COPYING = standard GPL-3.0 text, README.md, build.py, hdmi4k.c, tested_sites.json, Hdmi4K8.mod).
+- **Hdmi4K8.mod is byte-identical to our own rebuild of hdmi4k.c** with our zig + mod_v2.ld + pack_mod_v2 (their
+  build.py not used): sha256 `ed858759…`, 1728 B, 0 hooks, 0 submenu items. So the binary is exactly the reviewed code.
+- hdmi4k.c uses only open/read/write/close, mprotect and cacheflush; reads /proc/self/maps to find the two libraries;
+  checks all 118 bytes of the 3 sites (all stock or all patched, else changes nothing); writes only those sites; flushes
+  the I-cache; logs to /tmp_bt/mods/hdmi4k8.log. Stock bytes match our 4.04 viewUnified2 `f561a1e5…` and libObj `1117453a…`.
+- **Site 1, viewUnified2 `enterConcurrentHdmiMode(bool)` +0x2d2b3c (76 B):** the stock code computes the value it
+  passes to +0x2d1444 through a small struct (+0x2838e6, +0x40e924, +0x40e5c6): it is `(0x1070b63 == 1) && !(0x1070a47
+  == 1)`. The patch computes the same value inline to make room, then changes only one branch: with argument false,
+  stock always sends param `0x12006010` = 0 (+0x2d1a0c); patched sends 1 (+0x2d196c) when +0x46be64 is true (backup
+  `0x1070087` == 9 and `0x1070ca0` == 4, their "XAVC S 4K") and backup `0x1070ee6` reads 0 (their "4K Output Sel.
+  normal"), else 0 as before.
+- **Site 2, +0x2d2b8a (4 B):** face frame destination: `bl +0x2d19bc` (param `0x36f` = 3) -> `bl +0x2d1a5c` (= 7).
+- Both new values are Sony's own: `exitConcurrentHdmiMode` (+0x2d2a88, Sony's normal state) sends `0x12006010` = 1
+  and `0x36f` = 7; `enterConcurrentHdmiUsbMode` sends 1 and 3. So in 4K the patch keeps Sony's normal state.
+- **Site 3, libObj +0xb49448 (2 B):** in the exclusion-rule table, `cmp r2, r1` (r1 = 0x23da) -> `cmp r1, #0`, so the
+  rule "value 0x23da with `0xc0a1` RECOGNITION_FACTOR_IN_4K" never matches. Both branch targets (+0xc3c63c, +0xc3c642)
+  are `movs r5,#0` (no restriction), so nothing else changes. This is the 4K face block our notes listed near
+  +0xb4944e but had not decoded.
+- No address overlap with our 12 mods (Face Track 120p patches other libObj/libSysDef sites and RTOS bytes).
+- Differences from our own rules: leaves the code pages RWX after writing (Face Track 120p sets them back to R-X);
+  on a readback mismatch it logs `hdmi8_readback` but does not roll back. Patches live code, so switch it only with
+  HDMI unplugged and not recording.
+- Their known limits (4:3 info area, face frame slightly beside the face) fit the boxed OSD layout above: if the
+  overlay is 4:3 over 16:9 video, face coordinates mapped into the 4:3 box land off the face. The Sony "full" layout
+  switch (`HD_LINEOUT_OSD_LAYOUT_FULL`, senders A/B/C) is the candidate improvement; camera only.
+
 ## Open questions
 
 1. Is the info overlay missing at 2160p HDMI output only (display hardware / OSD plane), and does it work with
