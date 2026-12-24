@@ -260,3 +260,13 @@ Then it logs `model/DISPLAY` groups 0–79, ids `0x12006000..0x1200605f` (every 
 there) when new, changed or gone, with ms since ON. 11 parts fingerprinted (stubs, ObjDisplay's id arrays at
 +0x12ef15c / +0x12ef194 in .data, the literals, the model name), else no reads. 113 emulator tests (8 probe). Camera
 steps in the pack README: no HDMI → HDMI with Info Off → Info On (+ 5 s recording) → Info Off → unplugged.
+
+**Probe camera run 1 (hud_dispprobe, 2026-12-24):** stock behaviour confirmed (Info On: camera screen off; Info Off:
+back on). The camera screen's hardware IDs are **0x10 / 0x02**, the viewfinder's 0x04 / 0x02; Sony's rule is enabled
+(0x2a0003 = 1). The table has **14 entries**: the size is backup id **0x2a0024** and the type bytes are **0x2a0023**
+(both swapped in my offline notes above and in h15; Sony's lookup: Read1Byte(0x2a0024) at +0xcbb804, ReadMultiByte
+(0x2a0023) at +0xcbb826). Types `01 01 02 01 01 01 01 02 01 01 01 01 01 01`. Entry 0 = camera screen with IDs
+(4,1)/(5,1), type 1: not ours. Entries 1-13 unread because of the swap. model/DISPLAY group 6 id 7 is Sony's line-out
+type (getLineOutType +0x3f329c), which `enterConcurrentHdmiMode` tests == 4 (+0x2d125c): 4 most of the run, 0 for
+8.8 s (55.7-64.5 s) and from the USB fetch on. Details in `experimental/hud_dispprobe/README.md`. Fixed probe h15b
+(`edcf5bde…`, 2 s time marks) = test pack `experimental/hud_dispprobe_b` (MLV2 `c0f8b357…`), not camera-tested.

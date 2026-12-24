@@ -130,3 +130,23 @@ Then tell me:
 
 If anything looks wrong: a Full Cold Reset brings everything back to stock. hud_audio, hud_hdmi4k, hud_focus_b and v6
 stay untouched.
+
+## Camera result (2026-12-24)
+
+Owner: "Step 6 camera is Off step 8 camera back on" (stock behaviour; the probe changes nothing). Log
+`camera_logs/20261224_184612` (not committed):
+- `hud_dp_fp 000087ff`: all 11 parts matched, the probe ran.
+- Flags: 0x2a0003 = 01 (Sony's screen rule is on), 0x2a0040 = 00; 0x2a0006 (auto power-off rule) = 01.
+- **Camera screen IDs** 0x5f0007 / 0x5f0023 = **0x10 / 0x02**; viewfinder 0x600000 / 0x60001c = 0x04 / 0x02.
+- **Bug in h15:** 0x2a0023 returned 14 bytes (`01 01 02 01 01 01 01 02 01 01 01 01 01 01`) and 0x2a0024 one byte
+  (0x0e = 14). Sony's lookup reads the size from 0x2a0024 (literal +0xcbba10, Read1Byte at +0xcbb804) and the type
+  bytes from 0x2a0023 (+0xcbba14, ReadMultiByte at +0xcbb826). h15 had them swapped, took n = 1 and dumped entry 0
+  only (`hud_dp_bk_end 0000000b`). Fixed in h15b (test pack hud_dispprobe_b).
+- Entry 0: count 2, record `00 04 01 05 01` = camera screen (device 0), pairs (0x04, 0x01) and (0x05, 0x01), type 1.
+  Not this camera's screen (0x10, 0x02). Entries 1-13 unread. Types: entries 2 and 7 = 2 (all resolutions), rest 1.
+- model/DISPLAY: 56 groups answered (0x24, 0x34 and 0x3a.. none). Group 6 id 7 = Sony's **line-out type**
+  (`CmnViewModelWrpDisplayLineOut::getLineOutType`, viewUnified2 +0x3f329c; `CmnViewDisplayDeviceControl::
+  enterConcurrentHdmiMode` +0x2d2b10 tests it == 4 through +0x2d125c). It was 4 from the start, 0 from 55.7 s to
+  64.5 s, 4 again, and 0 at 161 s (USB plugged in for the fetch: hud_plane 0, then the USB layout). Group 6 id 8
+  followed it (5 / 0). Group 0x0c id 0x0b went 0 → 1 at 81.3 s and group 0x20 id 0x0b 1 → 0 at 82.3 s, both back at
+  161-164 s. Not yet named; the h15 log has no time marks between changes, so these can't be tied to steps for sure.

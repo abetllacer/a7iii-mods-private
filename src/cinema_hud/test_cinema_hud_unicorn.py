@@ -242,7 +242,7 @@ DP_CNT = [0x2a0026, 0x2a0028, 0x2a002a, 0x2a002c, 0x2a002e, 0x2a0030, 0x2a0032, 
           0x2a004f, 0x2a0051, 0x2a0054, 0x2a0056]
 DP_REC = [0x2a0025, 0x2a0027, 0x2a0029, 0x2a002b, 0x2a002d, 0x2a002f, 0x2a0031, 0x2a0033, 0x2a003b, 0x2a0042,
           0x2a004e, 0x2a0050, 0x2a0053, 0x2a0055]
-DP_HEAD = [0x2a0003, 0x2a0040, 0x2a0006, 0x2a0023, 0x5f0007, 0x5f0023, 0x600000, 0x60001c, 0x2a0024]
+DP_HEAD = [0x2a0003, 0x2a0040, 0x2a0006, 0x2a0024, 0x5f0007, 0x5f0023, 0x600000, 0x60001c, 0x2a0023]
 AM_THR = [0x0107069f + i for i in range(15)]   # Bkup_Read ids of the 15 step thresholds
 AM_SHOW = 0x010703d0                           # Sony's show byte
 HDMI_TGT = [bytes.fromhex(t) for _, _, _, t in HDMI_SITES]
@@ -4269,9 +4269,9 @@ class TestDisplayProbe(unittest.TestCase):
     def table(self, c):
         """A small exclusion table: flags 1 / none, power save 0, n = 3, the screen's and EVF's ids, types 2, 1, 0,
         entry 2's record too big for the 40-byte buffer."""
-        c.dp_bk.update({0x2a0003: b"\x01", 0x2a0006: b"\x00", 0x2a0023: b"\x03", 0x5f0007: b"\x12",
+        c.dp_bk.update({0x2a0003: b"\x01", 0x2a0006: b"\x00", 0x2a0024: b"\x03", 0x5f0007: b"\x12",
                         0x5f0023: b"\x34", 0x600000: b"\x56", 0x60001c: b"\x78",
-                        0x2a0024: bytes([2, 1, 0]) + b"\x00" * 11,
+                        0x2a0023: bytes([2, 1, 0]) + b"\x00" * 11,
                         DP_CNT[0]: b"\x02", DP_REC[0]: bytes([0, 0x12, 0x34, 0x99, 0x98]),
                         DP_CNT[1]: b"\x01", DP_REC[1]: bytes([1, 0x56, 0x78]),
                         DP_CNT[2]: b"\x11", DP_REC[2]: bytes(range(41)),
@@ -4350,7 +4350,7 @@ class TestDisplayProbe(unittest.TestCase):
         lines = self.dp(c)
         k = lines.index(f"hud_dp_id {DP_REC[0]:08x}")
         self.assertEqual(lines[k + 1:k + 4], ["hud_dp_sz 00050005", "hud_dp_d 00123499", "hud_dp_d 98000000"])
-        k = lines.index("hud_dp_id 002a0024")
+        k = lines.index("hud_dp_id 002a0023")
         self.assertEqual(lines[k + 1:k + 6], ["hud_dp_sz 000e000e", "hud_dp_d 02010000", "hud_dp_d 00000000",
                                               "hud_dp_d 00000000", "hud_dp_d 00000000"])
         k = lines.index(f"hud_dp_id {DP_REC[2]:08x}")
@@ -4365,7 +4365,7 @@ class TestDisplayProbe(unittest.TestCase):
 
     def test_98_table_size_clamped_and_missing(self):
         c = self.on()
-        c.dp_bk[0x2a0023] = b"\x30"                           # 48: Sony clamps to 14
+        c.dp_bk[0x2a0024] = b"\x30"                           # 48: Sony clamps to 14
         self.steps(c, 60 + 12)
         self.assertEqual(c.dp_size_calls, DP_HEAD + [x for k in range(14) for x in (DP_CNT[k], DP_REC[k])])
         c = self.on()                                          # no size at all: the head only
@@ -4394,7 +4394,7 @@ class TestDisplayProbe(unittest.TestCase):
                                                     ((6 << 24) | (0x07 << 16) | 0x100, 4)]))
         n = len(c.log)
         self.model_round(c)
-        self.assertEqual(len(c.log), n, "nothing changed: nothing logged")
+        self.assertEqual([x for x in c.log[n:] if not x.startswith("hud_dp_t ")], [], "nothing changed: no value lines")
         c.model[("model/DISPLAY", 6)] = [(0x12006007, 1, 0)]                 # changed
         c.model[("model/DISPLAY", 3)] = [(0x12006055, 5, 7)]                 # 0x12006010 gone
         del c.model[("model/DISPLAY", 0)]                                    # group 0 stops answering
@@ -4428,6 +4428,39 @@ class TestDisplayProbe(unittest.TestCase):
         self.assertEqual(len(dp), 900)
         self.assertEqual(len([x for x in c.log if x.startswith("hud_dp_full")]), 1)
         self.assertEqual(len([x for x in c.log if x.startswith("hud_dp_vfull")]), 1, "160 values > the 96 followed")
+
+    def test_103_size_is_2a0024_types_2a0023(self):
+        """h15b: Sony's lookup reads the size with Read1Byte from the first literal (+0xcbba10 = 0x2a0024) and the type
+        bytes with ReadMultiByte from the second (+0xcbba14 = 0x2a0023); the camera: 0x2a0024 = 1 byte, 0x2a0023 = 14."""
+        obj = (LIB_DIR / "libObj.so").read_bytes()
+        for at, lit, stub in ((0xcbb800, 0x2a0024, 0x106bd8), (0xcbb824, 0x2a0023, 0x10615c)):
+            hw = struct.unpack_from("<H", obj, at)[0]
+            self.assertEqual(hw & 0xff00, 0x4800, f"{at:#x}: ldr r0, [pc, #imm]")
+            self.assertEqual(struct.unpack_from("<I", obj, ((at + 4) & ~3) + (hw & 0xff) * 4)[0], lit)
+            h1, h2 = struct.unpack_from("<HH", obj, at + 4 if at == 0xcbb800 else at + 2)
+            sg = (h1 >> 10) & 1
+            i1, i2 = 1 - (((h2 >> 13) & 1) ^ sg), 1 - (((h2 >> 11) & 1) ^ sg)
+            imm = (sg << 24) | (i1 << 23) | (i2 << 22) | ((h1 & 0x3ff) << 12) | ((h2 & 0x7ff) << 1)
+            imm -= (1 << 25) if sg else 0
+            pc = at + 4 if at == 0xcbb800 else at + 2
+            self.assertEqual(((pc + 4) & ~3) + imm, stub)
+        c = self.on()
+        c.dp_bk.update({0x2a0024: b"\x0e", 0x2a0023: bytes([1, 1, 2, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1])})
+        self.steps(c, 60 + 20)
+        self.assertEqual(c.dp_size_calls, DP_HEAD + [x for k in range(14) for x in (DP_CNT[k], DP_REC[k])],
+                         "the camera's 14 entries, all dumped")
+        self.assertEqual(self.vals(c, "hud_dp_bk_end"), [37])
+
+    def test_104_time_stamp_every_2_s(self):
+        c = self.on()
+        self.steps(c, 60 + 3)
+        t0 = len(c.log)
+        self.steps(c, 200)                                    # 10 s, nothing changes
+        ts = self.vals(c, "hud_dp_t")
+        new = [int(x.split()[1], 16) for x in c.log[t0:] if x.startswith("hud_dp_t ")]
+        self.assertGreaterEqual(len(new), 4)
+        self.assertTrue(all(b - a <= 2050 for a, b in zip(new, new[1:])), new)
+        self.assertEqual(ts, sorted(ts))
 
     def test_101_no_model_reader_no_model_reads(self):
         c = self.on(ex_bad={8})                               # getModelInfo not 4.04

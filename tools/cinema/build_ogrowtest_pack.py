@@ -791,6 +791,39 @@ if "--dprobe" in sys.argv[1:]:
             " data. At most 900 probe lines per ON. 113 emulator tests (8 probe). Not camera-tested.",
             "Every other entry, and the launcher, are hud_audio's own bytes."]
 
+if "--dprobeb" in sys.argv[1:]:
+    # Test pack 2026-12-24 (hud_dispprobe_b): hud_audio with Cinema HUD h15b. Camera run of hud_dispprobe: h15 took the
+    # table's type bytes (0x2a0023, 14 bytes) for its size, so it dumped entry 0 only. h15b reads the size from 0x2a0024
+    # (as Sony's lookup does, +0xcbb800) and stamps the log at least every 2 s. Private: never pushed.
+    OUT = ROOT / "experimental" / "hud_dispprobe_b"
+    VERSION = "hud-dispprobe-b-20261224"
+    BASE = ROOT / "experimental" / "hud_audio"
+    BASE_TAR_SHA = "5d54b59d13eb9907c117f8a278685bed3c51cce3110e0c068b06944527405b25"
+    NAME = "CinemaHUD.mod"
+    NEW = ROOT / "src" / "cinema_hud" / "build_dprobe" / NAME
+    NEW_SHA = "edcf5bde9d3d5732279f9e48916dc66b7f804d277736ee5cd8cc4ae9e82da36e"     # h15b probe build
+    SHIPPED_SHA = "1077b6516a2250f89c428b445bf2c38a12d409f853ec44d2adad11e685fea188"  # h14 in hud_audio
+    SCAN_LOGS = False
+    RECEIPT_FIX = False
+    STALE_CHECK = False
+    QUIET_USB = True          # already in hud_audio's launcher (idempotent)
+    KEEP = KEEP + ["opengate_hdfront", "opengate_hd60", "opengate_hd", "final_update_v3", "opengate_hd120",
+                   "opengate_hd120b", "opengate_hd120c", "opengate_hd120d", "hud_redframe", "hud_blink",
+                   "opengate_hd120e", "opengate_hd120f", "final_update_v4", "opengate_f120", "final_update_v5",
+                   "hud_pendfix", "expo_info", "final_update_v6", "hud_noscan", "hud_meter", "hud_hdmi4k",
+                   "hud_focus", "hud_focus_b", "hud_audio", "hud_dispprobe"]
+    INFO = ["Test pack 2026-12-24 (hud_dispprobe_b, 12 mods) = test pack hud_audio with CinemaHUD.mod 1077b651 ->"
+            " edcf5bde (h15b = h14 + the read-only display probe, TEST BUILD ONLY). Same menu, same features as h14.",
+            "Fix of hud_dispprobe (h15): the table size is backup id 0x2a0024 and the type bytes 0x2a0023 (Sony's"
+            " lookup, libObj 4.04 +0xcbb800 / +0xcbb824; the camera: 0x2a0024 = 14, 0x2a0023 = 14 bytes). h15 had them"
+            " swapped and dumped entry 0 only. h15b dumps all entries (at most 14) and logs hud_dp_t at least every"
+            " 2 s.",
+            "Same reads as h15 otherwise: Sony's own Backup_get_datasize then Backup_read (only when the size fits 40"
+            " bytes) through libObj's own PLT stubs; model/DISPLAY groups 0-79 logged when new / changed / gone."
+            " 11 parts fingerprinted (hud_dp_fp 000087ff), else no reads. Nothing written to Sony's memory, settings"
+            " or backup data. At most 900 probe lines per ON. 115 emulator tests (10 probe). Not camera-tested.",
+            "Every other entry, and the launcher, are hud_audio's own bytes."]
+
 EXTRA = globals().get("EXTRA", [])
 RECEIPT_FIX = globals().get("RECEIPT_FIX", False)
 

@@ -9,9 +9,10 @@
  *
  * 1. Backup dump (once per ON, DP_START_MS after ON, DP_BK_PER_STEP ids per HUD step): exactly the ids ObjDisplay reads
  *    there, in its order: the two enable flags 0x2a0003 / 0x2a0040 (Sony skips the table when both are 0), the power
- *    save byte 0x2a0006 (for reference: it is the auto power-off rule, not the screen), the table size 0x2a0023 (n, at
- *    most 14), the screen's ids BKID_PNL_CTRL_000 / _01C (0x5f0007 / 0x5f0023) and the EVF's (0x600000 / 0x60001c),
- *    the type bytes 0x2a0024 (0 = HDMI never excludes, 1 = at D2/D4 resolutions, 2 = at all), then for each of the n
+ *    save byte 0x2a0006 (for reference: it is the auto power-off rule, not the screen), the table size 0x2a0024 (n, at
+ *    most 14; Read1Byte at +0xcbb804), the screen's ids BKID_PNL_CTRL_000 / _01C (0x5f0007 / 0x5f0023) and the EVF's
+ *    (0x600000 / 0x60001c), the type bytes 0x2a0023 (ReadMultiByte at +0xcbb826; 0 = HDMI never excludes, 1 = at
+ *    D2/D4 resolutions, 2 = at all), then for each of the n
  *    entries its pair count and its record (device byte + up to 17 id pairs). Each read is Sony's own pair of library
  *    calls, the ones AvbbcBackup::Read1Byte / ReadMultiByte make (libBizFw +0x31905 / +0x31977): Backup_get_datasize(id)
  *    first, then Backup_read(id, buf) only when 0 < size <= DP_BUF (a zeroed buffer on our stack), through libObj's own
@@ -24,6 +25,9 @@
  *    Log, only for what is new or changed: hud_dp_t <ms since ON>, hud_dp_g <group << 16 | answers << 8 | ids found>,
  *    hud_dp_m <group << 24 | id - 0x12006000 << 16 | type << 8 | 0 new (or back after gone), 1 changed, 2 gone>,
  *    hud_dp_v <value> (not after "gone").
+ * 3. A hud_dp_t time stamp at least every DP_HB_MS (h15b), so the HUD's other log lines can be placed in time.
+ * h15b fix: h15 took 0x2a0023 for the size and 0x2a0024 for the types (the camera: 0x2a0023 = 14 bytes, 0x2a0024 = 1
+ * byte = 14); Sony reads the size from 0x2a0024 (literal +0xcbba10) and the types from 0x2a0023 (+0xcbba14).
  * At most DP_LOG_MAX lines per ON. Nothing is written to Sony's memory, settings or backup data, ever: the backup
  * values are the camera's saved settings (the Backup.bin rule). */
 extern const uint32_t hud_dp_api[] __attribute__((visibility("hidden")));
@@ -31,6 +35,7 @@ extern const uint32_t hud_dp_api[] __attribute__((visibility("hidden")));
 #define DP_OFF            (AM_OFF + AM_BYTES)
 #define DP_BYTES          832u
 #define DP_START_MS       3000u
+#define DP_HB_MS          2000u            /* h15b: a time stamp at least this often */
 #define DP_BK_PER_STEP    4u
 #define DP_BUF            40
 #define DP_GROUPS         80u
@@ -49,6 +54,7 @@ struct dp_state {
     uint32_t logs;                         /* lines this ON */
     uint8_t phase, idx, n, grp;            /* 0 wait, 1 backup dump, 2 model; next id; table size; next group */
     uint8_t nval, stamped, full, vfull;
+    uint32_t hb;                           /* h15b: last time stamp (ms, camera clock) */
     uint32_t cycles;                       /* full model rounds */
     uint32_t gmask[3];                     /* groups that answered last time */
     struct dp_val val[DP_VALS];
@@ -61,9 +67,9 @@ static const uint32_t DP_CNT[DP_N_MAX] = { 0x2a0026u, 0x2a0028u, 0x2a002au, 0x2a
                                            0x2a0034u, 0x2a003cu, 0x2a0043u, 0x2a004fu, 0x2a0051u, 0x2a0054u, 0x2a0056u };
 static const uint32_t DP_REC[DP_N_MAX] = { 0x2a0025u, 0x2a0027u, 0x2a0029u, 0x2a002bu, 0x2a002du, 0x2a002fu, 0x2a0031u,
                                            0x2a0033u, 0x2a003bu, 0x2a0042u, 0x2a004eu, 0x2a0050u, 0x2a0053u, 0x2a0055u };
-/* Head, in read order; index 3 is the table size, index 8 the type bytes. */
-static const uint32_t DP_HEAD_IDS[DP_HEAD] = { 0x2a0003u, 0x2a0040u, 0x2a0006u, 0x2a0023u,
-                                               0x5f0007u, 0x5f0023u, 0x600000u, 0x60001cu, 0x2a0024u };
+/* Head, in read order; index 3 is the table size (0x2a0024), index 8 the type bytes (0x2a0023). */
+static const uint32_t DP_HEAD_IDS[DP_HEAD] = { 0x2a0003u, 0x2a0040u, 0x2a0006u, 0x2a0024u,
+                                               0x5f0007u, 0x5f0023u, 0x600000u, 0x60001cu, 0x2a0023u };
 /* The 4.04 bytes behind hud_dp_api: PLT stubs (add ip,pc,#..; add ip,ip,#..; ldr pc,[ip,#..]!) and Sony's literals. */
 static const uint8_t DP_FP_SIZE[12] = { 0x11, 0xc6, 0x8f, 0xe2, 0x69, 0xca, 0x8c, 0xe2, 0xd4, 0xf0, 0xbc, 0xe5 };
 static const uint8_t DP_FP_READ[12] = { 0x11, 0xc6, 0x8f, 0xe2, 0x67, 0xca, 0x8c, 0xe2, 0xc8, 0xf2, 0xbc, 0xe5 };
@@ -119,6 +125,7 @@ static void dp_stamp(volatile struct dp_state *d, uint32_t now)
 {
     if (d->stamped) return;
     d->stamped = 1u;
+    d->hb = now;
     dp_log(d, "hud_dp_t", now - d->t0);
 }
 
@@ -241,6 +248,7 @@ static void dp_step(volatile struct hud_state *s, uint32_t now)
         d->phase = 1u;
         dp_stamp(d, now);
     }
+    if (now - d->hb >= DP_HB_MS) dp_stamp(d, now);
     if (d->phase == 1u) { dp_dump(d); return; }
     if ((s->ex_fp & MR_NEED) != MR_NEED) return;
     for (uint32_t c = 0; c < DP_GROUPS_PER_STEP; c++) {
