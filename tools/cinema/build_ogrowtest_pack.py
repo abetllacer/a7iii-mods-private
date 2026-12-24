@@ -609,6 +609,36 @@ if "--meter" in sys.argv[1:]:
             " the meter shows (else 500 ms). Read-only; one more getModelInfo per 100 ms read. Not camera-tested.",
             "Every other entry is hud_noscan's own bytes."]
 
+if "--hdmi4k" in sys.argv[1:]:
+    # Test pack 2026-12-24 (hud_hdmi4k): hud_meter (camera-OK 12-24) with Cinema HUD h12: a 7th menu item "HDMI 4K
+    # Info+Face" = klauckter's three patches from the private repo's issue #13 (GPL-3.0), with readback, rollback and
+    # R-X pages added. Owner: "Into Cinema HUD" (12-mod limit). Private: never pushed. hud_meter's launcher as it is.
+    OUT = ROOT / "experimental" / "hud_hdmi4k"
+    VERSION = "hud-hdmi4k-20261224"
+    BASE = ROOT / "experimental" / "hud_meter"
+    BASE_TAR_SHA = "fcd9f8a53371a4df3135e63b75107fabdaa00424276ed26f8c9651177311a216"
+    NAME = "CinemaHUD.mod"
+    NEW = ROOT / "src" / "cinema_hud" / "build" / NAME
+    NEW_SHA = "d307ef5b1ae2eb96251e794575cbcb6f02dab60fb5ec24aba2e2173997600316"     # h12
+    SHIPPED_SHA = "cecd2dfd5210c570cd9d320d0be06d7e02a6585c84b9aec2bb7b64997e129126"  # h11 in hud_meter
+    SCAN_LOGS = False
+    RECEIPT_FIX = False
+    STALE_CHECK = False
+    KEEP = KEEP + ["opengate_hdfront", "opengate_hd60", "opengate_hd", "final_update_v3", "opengate_hd120",
+                   "opengate_hd120b", "opengate_hd120c", "opengate_hd120d", "hud_redframe", "hud_blink",
+                   "opengate_hd120e", "opengate_hd120f", "final_update_v4", "opengate_f120", "final_update_v5",
+                   "hud_pendfix", "expo_info", "final_update_v6", "hud_noscan", "hud_meter"]
+    INFO = ["Test pack 2026-12-24 (hud_hdmi4k, 12 mods) = test pack hud_meter (v6 + h10 + h11, camera-OK) with"
+            " CinemaHUD.mod cecd2dfd -> d307ef5b (h12): new menu item MODS > Cinema HUD > HDMI 4K Info+Face (Off|On,"
+            " default Off).",
+            "On = klauckter's three patches (private repo issue #13, Hdmi4K8.mod, GPL-3.0, reviewed 12-24: binary ="
+            " source): in XAVC S 4K with HDMI the info layer stays on (viewUnified2 +0x2d2b3c), the face frame is"
+            " drawn on HDMI too (+0x2d2b8a, destination 3 -> 7), and libObj's 4K + HDMI face rule is off (+0xb49448).",
+            "Added in Cinema HUD: all 118 bytes checked first (fail closed), never restores a patch it did not make,"
+            " readback with rollback, pages back to R-X, Off / Cinema HUD OFF put the stock bytes back. 89 emulator"
+            " tests. Not camera-tested in Cinema HUD.",
+            "Every other entry is hud_meter's own bytes."]
+
 EXTRA = globals().get("EXTRA", [])
 RECEIPT_FIX = globals().get("RECEIPT_FIX", False)
 

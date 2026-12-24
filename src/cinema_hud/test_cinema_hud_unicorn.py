@@ -152,6 +152,26 @@ MR_OBJ = {
     18: (LIVE_OBJ + 0x863894, "2de9f04389b0dff80c8100af04460369f8440e4615461b78002b50d083681b78002b43d000213846a5f4c0f138463146"),
     19: (LIVE_OBJ + 0x863c02, "f0b583b000af04460d467a601646cab11046fff707f8a8b9a368294607f1080518703046fef7d4ffe36855f8040d1968"),
 }
+# h12 HDMI 4K Info+Face: the three sites and their patched bytes (klauckter's tested_sites.json, issue #13); the stock
+# bytes are read from the real 4.04 libraries
+HDMI_SITES = [
+    (LIVE_VU + 0x2d2b3c, "viewUnified2.so", 0x2d2b3c,
+     "314603b10021fef77ffcfef7f9fe00bbfef7defee8b1fef783fb10b12046fff7affd404690b999f17ff950b17860391d054887f672e8"
+     "7968014302d1fef7f8fe04e0fef745ff01e0e60e0701"),
+    (LIVE_VU + 0x2d2b88, "viewUnified2.so", 0x2d2b88, "2046fef767ff07f11000"),
+    (LIVE_OBJ + 0xb49444, "libObj.so", 0xb49444, "42f2da31002973f0f7a84cf2a102934273f0f5a80123336042f2dd3342f2de32"),
+]
+HDMI_PAGES = ((LIVE_VU + 0x2d2000, "viewUnified2.so", 0x2d2000), (LIVE_OBJ + 0xb49000, "libObj.so", 0xb49000))
+
+
+def _lib_bytes(lib, off, n):
+    with open(LIB_DIR / lib, "rb") as f:
+        f.seek(off)
+        return f.read(n)
+
+
+HDMI_STOCK = [_lib_bytes(lib, off, len(bytes.fromhex(t)) ) for _, lib, off, t in HDMI_SITES]
+HDMI_TGT = [bytes.fromhex(t) for _, _, _, t in HDMI_SITES]
 HEAP_VA, INST_VA, NAME_VA = 0x56000000, 0x56ff0000, 0x56ff1000   # Sony heap stand-in, model-tree instance, names
 EX_BLACK, EX_WHITE, EX_GREY = (0, 0, 0, 255), (0xec, 0xec, 0xec, 255), (0x8c, 0x8c, 0x8c, 255)
 EX_DIM, EX_AMBER = (0x3a, 0x3a, 0x3a, 255), (0xff, 0xb2, 0x28, 255)
@@ -389,6 +409,14 @@ class Cam:
             uc.mem_map(LIVE_VU + pg, sz, UC_PROT_READ | UC_PROT_EXEC)   # Exposure Info getters
 
         uc.mem_map(HEAP_VA, 0x1000000, UC_PROT_READ | UC_PROT_WRITE)   # Sony's heap: lists, elements, names
+        for pg, lib, off in HDMI_PAGES:                         # h12: the HDMI patch pages, real 4.04 bytes, R-X
+            uc.mem_map(pg, 0x1000, UC_PROT_READ | UC_PROT_EXEC)
+            uc.mem_write(pg, _lib_bytes(lib, off, 0x1000))
+        self.mprots = []          # (addr, len, prot) of every mprotect
+        self.bad_mprot = []       # mprotect outside the two HDMI pages
+        self.flushes = []         # (start, end) of every cacheflush
+        self.mprot_fail = None    # page whose mprotect(RWX) is refused
+        self.flush_spoil = None   # (addr, halfword) written back at the next cacheflush: a write that did not stick
         # Sony Info: view-status getters, getParent (+ helper), and setMode with the loader's jump already written
         uc.mem_map(LIVE_VU + 0x2f3000, 0x1000, UC_PROT_READ | UC_PROT_EXEC)
         uc.mem_map(LIVE_OBJ + 0x5e2000, 0x1000, UC_PROT_READ | UC_PROT_EXEC)
@@ -502,6 +530,8 @@ class Cam:
         uc.hook_add(UC_HOOK_CODE, self._redraw, begin=OBJ_REDRAW, end=OBJ_REDRAW + 1)
         uc.hook_add(UC_HOOK_CODE, self._rtab, begin=OBJ_RTAB, end=OBJ_RTAB + 1)
         uc.hook_add(UC_HOOK_MEM_WRITE, self._pend_wr, begin=PEND_BYTE & ~0xfff, end=(PEND_BYTE | 0xfff))
+        # (no write hook on the HDMI pages: a Unicorn memory hook on a store inside a Thumb IT block makes Unicorn skip
+        # the instructions after the block; writes are checked by comparing the pages before and after instead)
 
     def _ex_get(self, uc, addr, size, i):
         self.ex_calls[i] += 1
@@ -631,6 +661,19 @@ class Cam:
                 ret = cp
         uc.reg_write(UC_ARM_REG_R0, ret & 0xffffffff)
         uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
+
+    def hdmi_pages(self):
+        return [bytes(self.uc.mem_read(pg, 0x1000)) for pg, _, _ in HDMI_PAGES]
+
+    def hdmi_flushes(self):
+        return [f for f in self.flushes if any(pg <= f[0] < pg + 0x1000 for pg, _, _ in HDMI_PAGES)]
+
+    def hdmi_read(self):
+        return [bytes(self.uc.mem_read(a, len(t))) for (a, _, _, _), t in zip(HDMI_SITES, HDMI_TGT)]
+
+    def hdmi_put(self, sets):
+        for (a, _, _, _), b in zip(HDMI_SITES, sets):
+            self.uc.mem_write(a, b)
 
     def _pend_wr(self, uc, access, addr, size, value, ud):
         self.pend_writes.append((addr, value, size))
@@ -934,6 +977,23 @@ class Cam:
             ret = 4242
         elif n == 175:  # rt_sigprocmask
             ret = 0
+        elif n == 125:  # mprotect
+            self.mprots.append((r[0], r[1], r[2]))
+            if self.mprot_fail is not None and r[0] == self.mprot_fail and r[2] == 7:
+                ret = -13
+            elif r[0] not in [pg for pg, _, _ in HDMI_PAGES] or r[1] != 0x1000 or r[2] not in (5, 7):
+                self.bad_mprot.append((r[0], r[1], r[2]))
+                ret = -22
+            else:
+                uc.mem_protect(r[0], r[1], UC_PROT_ALL if r[2] == 7 else UC_PROT_READ | UC_PROT_EXEC)
+                ret = 0
+        elif n == 0x0f0002:  # cacheflush
+            self.flushes.append((r[0], r[1]))
+            if self.flush_spoil and any(pg <= r[0] < pg + 0x1000 for pg, _, _ in HDMI_PAGES):
+                a, hw = self.flush_spoil
+                self.flush_spoil = None
+                uc.mem_write(a, struct.pack("<H", hw))
+            ret = 0
         uc.reg_write(UC_ARM_REG_R0, ret & 0xffffffff)
 
     def call(self, sym, *args, count=200000):
@@ -987,15 +1047,15 @@ class TestCinemaHudGpu(unittest.TestCase):
                           (0x068a25f8, bytes.fromhex("98b50446094b00af094a7b44")),
                           (OBJ_RENDER_IN - LIVE_OBJ + REF_OBJ, RENDER_IN_FP)])
         self.assertTrue(c.flags & 8, "auto-on: the loader switches it ON when the pack loads")
-        self.assertEqual(len(c.relocs), 118)
+        self.assertEqual(len(c.relocs), 121)
         libs = [lib for _, lib, _ in c.relocs]
-        self.assertEqual(libs.count("viewUnified2.so"), 90)
+        self.assertEqual(libs.count("viewUnified2.so"), 92)
         olds = [old for _, _, old in c.relocs]
         for a, _ in EX_FN.values():
             self.assertIn((a - LIVE_VU + REF_VU) | 1, olds, f"getter {a - LIVE_VU:#x}")
         for a, _ in EX_STR.values():
             self.assertIn(a - LIVE_VU + REF_VU, olds, f"model name {a - LIVE_VU:#x} (data: no Thumb bit)")
-        self.assertEqual(libs.count("libObj.so"), 28)
+        self.assertEqual(libs.count("libObj.so"), 29)
         self.assertIn((OBJ_RTAB - LIVE_OBJ + REF_OBJ) | 1, olds, "h8: render's call, replayed")
         self.assertIn((OBJ_RENDER_BACK - LIVE_OBJ + REF_OBJ) | 1, olds, "h8: render's return point")
         for va in (0x068a283f, 0x068a2849, 0x068a2879, 0x068bb866, 0x06ae6e76, 0x06ae6f4e, 0x06aeefb2, 0x06aef3c0):
@@ -1008,7 +1068,8 @@ class TestCinemaHudGpu(unittest.TestCase):
         self.assertEqual(m, 0x554e4d53)
         self.assertEqual(cfg_off, 0)
         self.assertEqual([lbl for lbl, _, _ in items],
-                         ["Red Frame", "Frame Blink", "Social Guide", "Guide Area", "Exposure Info", "Sony Info"])
+                         ["Red Frame", "Frame Blink", "Social Guide", "Guide Area", "Exposure Info", "Sony Info",
+                          "HDMI 4K Info+Face"])
         self.assertEqual(items[3], ("Guide Area", 0, ["Auto", "16:9 video", "Open Gate 3:2"]))
         self.assertEqual(items[4], ("Exposure Info", 0, ["Off", "On"]))
         self.assertEqual(items[5], ("Sony Info", 0, ["Show", "Hide"]), "default Show: Sony's items stay")
@@ -3384,6 +3445,145 @@ class TestSonyInfo(unittest.TestCase):
         self.step(c, 3)
         self.assertEqual(c.wmode(lab), 1)
 
+
+class TestHdmi4K(unittest.TestCase):
+    """h12 HDMI 4K Info+Face (cinema_hdmi.inc.h): klauckter's three patches, with readback, rollback and R-X pages."""
+    ON = [2, 0, 0, 0, 0, 0, 1]
+    OFF = [2, 0, 0, 0, 0, 0, 0]
+
+    def changed(self):
+        return sorted(a + k for (a, _, _, _), st, tg in zip(HDMI_SITES, HDMI_STOCK, HDMI_TGT)
+                      for k in range(0, len(st), 2) if st[k:k + 2] != tg[k:k + 2])
+
+    @staticmethod
+    def diff(before, after):
+        """Halfword addresses that differ between two snapshots of the two HDMI pages."""
+        return sorted(pg + k for (pg, _, _), b, a in zip(HDMI_PAGES, before, after)
+                      for k in range(0, 0x1000, 2) if b[k:k + 2] != a[k:k + 2])
+
+    def test_60_menu_relocs_default_off(self):
+        c = Cam()
+        self.assertEqual(c.submenu()[3][6], ("HDMI 4K Info+Face", 0, ["Off", "On"]), "default Off")
+        base = SYMS["symbols"]["hud_hdmi_api"]
+        rel = {off: (lib, old) for off, lib, old in c.relocs}
+        self.assertEqual([rel.get(base + 4 * i) for i in range(3)],
+                         [("viewUnified2.so", REF_VU + 0x2d2b3c), ("viewUnified2.so", REF_VU + 0x2d2b88),
+                          ("libObj.so", REF_OBJ + 0xb49444)], "the three sites, relocated (data: no Thumb bit)")
+        self.assertEqual([len(b) for b in HDMI_STOCK], [76, 10, 32])
+        self.assertEqual(len(self.changed()), 40, "38 + 1 + 1 halfwords differ")
+        before = c.hdmi_pages()
+        c.call("hud_life", 1)
+        c.call("hud_cfg", 2)
+        self.assertEqual(c.hdmi_pages(), before, "Off: nothing changes")
+        self.assertEqual((c.mprots, c.hdmi_flushes()), ([], []))
+        self.assertTrue(any(x.startswith("hud_on 00") for x in c.log), c.log)
+
+    def test_61_on_off_changes_only_the_sites(self):
+        c = Cam(cfg=self.OFF)
+        c.call("hud_life", 1)
+        before = c.hdmi_pages()
+        c.set_cfg(self.ON)
+        c.call("hud_cfg", 2)
+        self.assertEqual(c.hdmi_read(), HDMI_TGT)
+        self.assertEqual(self.diff(before, c.hdmi_pages()), self.changed(), "only the 40 patched halfwords change")
+        vu, ob = HDMI_PAGES[0][0], HDMI_PAGES[1][0]
+        self.assertEqual(c.mprots, [(vu, 0x1000, 7), (vu, 0x1000, 7), (ob, 0x1000, 7),
+                                    (vu, 0x1000, 5), (vu, 0x1000, 5), (ob, 0x1000, 5)],
+                         "every page opened before the first write, back to R-X after")
+        self.assertEqual(c.hdmi_flushes(), [(a, a + len(t)) for (a, _, _, _), t in zip(HDMI_SITES, HDMI_TGT)])
+        self.assertEqual(c.bad_mprot, [])
+        self.assertIn("hud_hdmi_on 0000002a", c.log)
+        self.assertIn("hud_cfg 00120200", c.log, "the item in the option log (bits 20..23)")
+        n_mp, n_fl = len(c.mprots), len(c.flushes)
+        c.set_cfg([1, 0, 0, 0, 0, 0, 1])                  # another item changes: nothing to do here
+        c.call("hud_cfg", 2)
+        self.assertEqual((len(c.mprots), len(c.flushes)), (n_mp, n_fl))
+        c.set_cfg(self.OFF)
+        c.call("hud_cfg", 2)
+        self.assertEqual(c.hdmi_pages(), before, "Off: Sony's pages exactly as before")
+        self.assertIn("hud_hdmi_off 00000015", c.log)
+        self.assertEqual(c.mprots[-3:], [(vu, 0x1000, 5), (vu, 0x1000, 5), (ob, 0x1000, 5)])
+
+    def test_62_hud_off_restores_on_reapplies(self):
+        c = Cam(cfg=self.ON)
+        before = c.hdmi_pages()
+        c.call("hud_life", 1)                              # left On: applied at ON
+        self.assertEqual(c.hdmi_read(), HDMI_TGT)
+        c.call("hud_life", 0)
+        self.assertEqual(c.hdmi_pages(), before, "Cinema HUD OFF puts Sony's bytes back")
+        self.assertIn("hud_hdmi_off 00000015", c.log)
+        c.call("hud_life", 1)
+        self.assertEqual(c.hdmi_read(), HDMI_TGT)
+        self.assertEqual(c.bad_mprot, [])
+
+    def test_63_fails_closed_on_unexpected_bytes(self):
+        for label, spoil in (("one other byte in the libObj site",
+                              lambda st: (st[0], st[1], st[2][:12] + b"\x00" + st[2][13:])),
+                             ("a mix: site 0 patched, the rest stock", lambda st: (HDMI_TGT[0], st[1], st[2]))):
+            c = Cam(cfg=self.OFF)
+            c.hdmi_put(spoil(HDMI_STOCK))
+            before = c.hdmi_pages()
+            c.call("hud_life", 1)
+            c.set_cfg(self.ON)
+            c.call("hud_cfg", 2)
+            self.assertEqual(c.hdmi_pages(), before, label)
+            self.assertEqual((c.mprots, c.hdmi_flushes()), ([], []), label)
+            self.assertTrue(any(x.startswith("hud_hdmi_bad ") for x in c.log), (label, c.log))
+            c.set_cfg(self.OFF)
+            c.call("hud_cfg", 2)
+            c.call("hud_life", 0)
+            self.assertEqual((c.mprots, c.hdmi_pages()), ([], before), label + ": Off writes nothing either")
+
+    def test_64_leaves_someone_elses_patch_alone(self):
+        c = Cam(cfg=self.OFF)
+        c.hdmi_put(HDMI_TGT)                               # e.g. Hdmi4K8.mod itself, in another slot
+        before = c.hdmi_pages()
+        c.call("hud_life", 1)
+        c.set_cfg(self.ON)
+        c.call("hud_cfg", 2)
+        self.assertIn("hud_hdmi_other 0000002a", c.log)
+        c.set_cfg(self.OFF)
+        c.call("hud_cfg", 2)
+        c.call("hud_life", 0)
+        self.assertEqual(c.hdmi_pages(), before, "not ours: never restored by Cinema HUD")
+        self.assertEqual(c.mprots, [])
+
+    def test_65_mprotect_refused_writes_nothing(self):
+        c = Cam(cfg=self.OFF)
+        vu, ob = HDMI_PAGES[0][0], HDMI_PAGES[1][0]
+        c.mprot_fail = ob
+        before = c.hdmi_pages()
+        c.call("hud_life", 1)
+        c.set_cfg(self.ON)
+        c.call("hud_cfg", 2)
+        self.assertEqual(c.hdmi_pages(), before)
+        self.assertEqual(c.mprots, [(vu, 0x1000, 7), (vu, 0x1000, 7), (ob, 0x1000, 7), (vu, 0x1000, 5), (vu, 0x1000, 5)],
+                         "the pages opened so far go back to R-X")
+        self.assertIn("hud_hdmi_mprot 00000002", c.log)
+        c.mprot_fail = None
+        c.set_cfg(self.OFF)
+        c.call("hud_cfg", 2)
+        c.set_cfg(self.ON)
+        c.call("hud_cfg", 2)
+        self.assertEqual(c.hdmi_read(), HDMI_TGT, "a later try works")
+
+    def test_66_readback_mismatch_rolls_back(self):
+        c = Cam(cfg=self.OFF)
+        a0 = HDMI_SITES[0][0]
+        c.flush_spoil = (a0, struct.unpack_from("<H", HDMI_STOCK[0], 0)[0])   # site 0's first halfword did not stick
+        before = c.hdmi_pages()
+        c.call("hud_life", 1)
+        c.set_cfg(self.ON)
+        c.call("hud_cfg", 2)
+        self.assertEqual(c.hdmi_pages(), before, "rolled back to Sony's bytes")
+        self.assertIn("hud_hdmi_rollback 00002815", c.log, "after write: sites 1 and 2 patched; after rollback: stock")
+        self.assertFalse(any(x.startswith("hud_hdmi_on") for x in c.log))
+        self.assertEqual(c.mprots[-3:], [(HDMI_PAGES[0][0], 0x1000, 5)] * 2 + [(HDMI_PAGES[1][0], 0x1000, 5)])
+        c.call("hud_life", 0)
+        self.assertEqual(c.hdmi_pages(), before)
+        c.set_cfg(self.ON)
+        c.call("hud_life", 1)
+        self.assertEqual(c.hdmi_read(), HDMI_TGT, "the next try works")
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

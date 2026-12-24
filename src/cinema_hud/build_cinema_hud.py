@@ -34,6 +34,7 @@ SUBMENU = [
     "Guide Area:0:Auto|16:9 video|Open Gate 3:2",
     "Exposure Info:0:Off|On",
     "Sony Info:0:Show|Hide",                     # test h8: hide Sony's own movie live-view items (cinema_sonyinfo.inc.h)
+    "HDMI 4K Info+Face:0:Off|On",                # h12: klauckter's issue #13 patches (cinema_hdmi.inc.h)
 ]
 # ux::wgtsys::Widget::setMode(WidgetMode), libObj.so 4.04 +0x5e255c (ref base 0x062c0000): the loader checks these 12
 # stock bytes (push {r4,r5,r7,lr}; uxtb r1,r1; ldrb.w r3,[r0,#0x21]; add r7,sp,#0; mov r4,r0) before it writes the jump.
@@ -46,7 +47,7 @@ HOOKS = ["0x068a255c:b0b5c9b290f8213000af0446:hud_setmode_entry",
          "0x068a8490:b0b5044682b000af25f0e0fc:hud_render_entry"]
 EXPORTS = ["hud_life", "hud_cfg", "hud_tile_get", "hud_tile_set", "hud_grid_get", "hud_grid_set", "hud_step", "hud_post_render_cb", "hud_vu_api", "hud_obj_api", "__smod_bss",
            "hud_setmode", "hud_setmode_entry", "hud_setmode_orig", "hud_si_api", "hud_si_vt", "hud_wdtor", "hud_wdtor_entry",
-           "hud_render_hook", "hud_render_entry"]
+           "hud_render_hook", "hud_render_entry", "hud_hdmi_api"]
 
 
 def run(cmd, cwd=None):
@@ -115,9 +116,9 @@ def main():
     meta = json.loads(run(cmd, cwd=BIONZ_ROOT))
     assert meta.get("hooks") == 3, meta
     relocs = meta.get("reloc_words", [])
-    assert len(relocs) == 118, (f"expected 118 relocated words (90 viewUnified2: 18 + 2 Sony Info getters + 70 class "
-                               f"vtables; 28 libObj: 8 tree walk +: 13 + getParent + its helper + setMode return + ~Widget GOT and "
-                               f"return + render's call and return), got {relocs}")
+    assert len(relocs) == 121, (f"expected 121 relocated words (92 viewUnified2: 18 + 2 Sony Info getters + 70 class "
+                               f"vtables + 2 HDMI sites; 29 libObj: 8 tree walk +: 13 + getParent + its helper + setMode "
+                               f"return + ~Widget GOT and return + render's call and return + 1 HDMI site), got {relocs}")
     syms = symbols(elf_out)
     missing = [e for e in EXPORTS if e not in syms]
     assert not missing, f"symbols missing: {missing}"

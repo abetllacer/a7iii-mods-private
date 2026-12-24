@@ -139,6 +139,33 @@ from disk as data, nothing from it run:
   overlay is 4:3 over 16:9 video, face coordinates mapped into the 4:3 box land off the face. The Sony "full" layout
   switch (`HD_LINEOUT_OSD_LAYOUT_FULL`, senders A/B/C) is the candidate improvement; camera only.
 
+## h12: HDMI 4K Info+Face inside Cinema HUD (2026-12-24, offline; test pack hud_hdmi4k)
+
+Owner chose to put issue #13's feature into Cinema HUD ("Into Cinema HUD"), because the packs are at the 12-mod limit.
+New menu item **MODS → Cinema HUD → HDMI 4K Info+Face** (Off | On, default Off). Code: `src/cinema_hud/cinema_hdmi.inc.h`
+(GPL-3.0 header, credit klauckter / issue #13); the three site addresses are in `hud_hdmi_api` (trampoline, relocated by
+the loader); the stock and patched bytes are the ones in `tested_sites.json`, checked against our 4.04 libs.
+
+Same three patches with the same bytes as Hdmi4K8.mod. Added on top:
+- all 118 bytes checked first: all stock → write; all patched and ours → nothing to do; all patched and not ours →
+  logged (`hud_hdmi_other`) and never restored; anything else → nothing written (`hud_hdmi_bad`);
+- every page made writable before the first write; a refusal puts the opened pages back to R-X and writes nothing
+  (`hud_hdmi_mprot`);
+- only halfwords that differ are written, then cacheflush per site; readback of all 118 bytes; a mismatch writes the
+  previous bytes back (`hud_hdmi_rollback got<<8|back`);
+- pages back to R-X afterwards (the original leaves them RWX);
+- the item's Off, or Cinema HUD OFF, puts Sony's bytes back (`hud_hdmi_off 00000015`); On at Cinema HUD ON applies again.
+
+Emulator: 89 Cinema HUD tests pass, 7 new ones (test_60–66: menu item and relocations, only the 40 patched halfwords
+change, restore, fail closed, someone else's patch, mprotect refused, readback rollback). While writing them the
+emulator showed the byte table must be 4-byte aligned (`uint32_t len`, `aligned(4)`) so every halfword load is aligned;
+fixed. A Unicorn write hook on those pages broke Thumb IT blocks in the emulator only, so the tests compare page
+snapshots instead.
+
+CinemaHUD.mod h12 `d307ef5b…` (40416 B, 121 relocations, 7 menu items). Test pack `experimental/hud_hdmi4k`
+(MLV2.TAR `964c0775…` = hud_meter with only Cinema HUD changed). **Not camera-tested in Cinema HUD.** Camera steps in its
+README: stock first, then On, then Exposure Info + Sony Info: Hide on HDMI, then Off back to stock.
+
 ## Open questions
 
 1. Is the info overlay missing at 2160p HDMI output only (display hardware / OSD plane), and does it work with

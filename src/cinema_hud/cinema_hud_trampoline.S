@@ -299,4 +299,16 @@ hud_spawn_thread:
 1:  pop {r4, r7, pc}
     .balign 4
 
+/* h12 "HDMI 4K Info+Face" patch sites (cinema_hdmi.inc.h), relocated by RLC1 at load time (data, no Thumb bit):
+ *   [0] viewUnified2 +0x2d2b3c  CmnViewDisplayDeviceControl::enterConcurrentHdmiMode(bool) body (76 bytes)
+ *   [1] viewUnified2 +0x2d2b88  same function, face frame destination call (10 bytes checked, 2 change)
+ *   [2] libObj       +0xb49444  exclusion-rule table, the 0x23da / 0xc0a1 compare (32 bytes checked, 2 change) */
+.balign 4
+.global hud_hdmi_api
+.hidden hud_hdmi_api
+hud_hdmi_api:
+    .word 0x1463eb3c
+    .word 0x1463eb88
+    .word 0x06e09444
+
 .section .note.GNU-stack,"",%progbits

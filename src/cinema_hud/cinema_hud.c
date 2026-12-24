@@ -55,6 +55,9 @@
  *     through Sony's own Widget::setMode(3) once they are on screen (two loader hooks: setMode records them, the
  *     widget destructor forgets them), only while Sony's movie rec view is open and no playback is; see
  *     cinema_sonyinfo.inc.h.
+ *   - HDMI 4K Info+Face (2026-12-24, h12, EXPERIMENTAL, not camera-tested in Cinema HUD): klauckter's three patches
+ *     from issue #13 (shooting info, face tracking and the face frame on an HDMI monitor in XAVC S 4K), with
+ *     readback, rollback and R-X pages added; see cinema_hdmi.inc.h.
  */
 #include <stdint.h>
 #include "../cinema_common/cinema_sys.h"
@@ -73,9 +76,10 @@
 #define HUD_MAGIC  0x48554433u   /* "HUD3" (GPU postRender layout) */
 
 /* Submenu option bytes at __smod_bss + 0 (pack: --submenu-bss-off 0), in item order. */
-enum { CFG_FRAME, CFG_BLINK, CFG_SOCIAL, CFG_AREA, CFG_EXPO, CFG_SONY, CFG_N };   /* Guide Area: 0 Auto, 1 16:9 video, 2 Open Gate;
+enum { CFG_FRAME, CFG_BLINK, CFG_SOCIAL, CFG_AREA, CFG_EXPO, CFG_SONY, CFG_HDMI, CFG_N };   /* Guide Area: 0 Auto, 1 16:9 video, 2 Open Gate;
                                                                        * Exposure Info: 0 Off, 1 On (micro line);
-                                                                       * Sony Info: 0 Show, 1 Hide */
+                                                                       * Sony Info: 0 Show, 1 Hide;
+                                                                       * HDMI 4K Info+Face: 0 Off, 1 On */
 #define STATE_OFF 16u
 
 /* GraphicsEngine postRender callback slot offsets (verified in ILCE-7M3 FW 4.04 libObj.so +0x5e1426). */
@@ -141,7 +145,8 @@ struct hud_state {
     uint32_t last_step_ms;  /* throttle hud_step() inside hud_post_render_cb to ~20 Hz */
     hud_desc_t want;        /* desired elements for hud_post_render_cb */
     uint8_t allow_log;      /* last want.social logged (hud_allow) */
-    uint8_t  pad[2];
+    uint8_t  hdmi;          /* h12 HDMI 4K Info+Face: 0 = stock (or not ours), 1 = patched by this mod, 2 = refused */
+    uint8_t  hdmi_seen;     /* h12: the menu value last acted on (0 Off, 1 On) */
     uint32_t q_ok;          /* 1 = isMovieRecording holds the 4.04 bytes */
     uint32_t pr_ok;         /* 1 = postRender holds the 4.04 bytes */
     uint32_t gfxeng;        /* GraphicsEngine* where we registered postRender callback */
@@ -373,6 +378,7 @@ static void gpu_outline(void *canvas, int x, int y, int w, int h, int t, const h
 
 #include "cinema_expo.inc.h"
 #include "cinema_sonyinfo.inc.h"
+#include "cinema_hdmi.inc.h"
 
 /* Renders that ask Sony for a whole-screen repaint once the red frame goes off (Sony renders about 1-3 times a second
  * in movie standby; its dirty ring holds a few entries). */
@@ -756,6 +762,8 @@ __attribute__((used)) void hud_life(int on)
     volatile struct hud_state *s = S;
     if (!on) {
         if (s->magic == HUD_MAGIC && s->on) si_apply(s, 1);   /* Sony's items we hid come back (Sony's setMode) */
+        if (s->magic == HUD_MAGIC && s->hdmi == 1u) hdmi_set(s, 0);   /* h12: stock bytes back, only if ours */
+        s->hdmi_seen = 0u;
         if (s->tile_ge) {   /* tiles grey out first */
             fnt_unpublish((uint8_t *)(uintptr_t)s->tile_ge, FNT_TILE_GRID);
             fnt_unpublish((uint8_t *)(uintptr_t)s->tile_ge, FNT_TILE_GUIDES);
@@ -827,6 +835,8 @@ __attribute__((used)) void hud_life(int on)
         cs_log(HUD_LOG, "hud_pendfp", s->pend ? 1u : 0u);         /* 0: the old 4-render request cleans up */
     }
     s->clr_n = 0u;
+    s->hdmi_seen = CFG(CFG_HDMI) == 1u ? 1u : 0u;
+    if (s->hdmi_seen) hdmi_set(s, 1);                     /* h12: HDMI 4K Info+Face was left On */
     s->on = 1u;
     __sync_synchronize();
     pr_register(s);
@@ -836,7 +846,7 @@ __attribute__((used)) void hud_life(int on)
         fnt_publish((uint8_t *)(uintptr_t)s->gfxeng, FNT_TILE_GRID,
                     (uint32_t)(uintptr_t)&hud_grid_get, (uint32_t)(uintptr_t)&hud_grid_set);
     }
-    cs_log(HUD_LOG, "hud_on", ((uint32_t)CFG(CFG_SONY) << 20) | ((uint32_t)CFG(CFG_EXPO) << 16) | ((uint32_t)CFG(CFG_AREA) << 12) | ((uint32_t)CFG(CFG_FRAME) << 8) |
+    cs_log(HUD_LOG, "hud_on", ((uint32_t)CFG(CFG_HDMI) << 24) | ((uint32_t)CFG(CFG_SONY) << 20) | ((uint32_t)CFG(CFG_EXPO) << 16) | ((uint32_t)CFG(CFG_AREA) << 12) | ((uint32_t)CFG(CFG_FRAME) << 8) |
                               ((uint32_t)CFG(CFG_BLINK) << 4) | CFG(CFG_SOCIAL));
 }
 
@@ -847,9 +857,15 @@ __attribute__((used)) void hud_cfg(int reason)
 {
     volatile struct hud_state *s = S;
     uint32_t c = CFG(CFG_SOCIAL) <= 3u ? CFG(CFG_SOCIAL) : 0u;
-    cs_log(HUD_LOG, "hud_cfg", ((uint32_t)CFG(CFG_SONY) << 28) | ((uint32_t)CFG(CFG_EXPO) << 24) | ((uint32_t)reason << 16) | ((uint32_t)CFG(CFG_AREA) << 12) |
+    cs_log(HUD_LOG, "hud_cfg", ((uint32_t)CFG(CFG_SONY) << 28) | ((uint32_t)CFG(CFG_EXPO) << 24) | ((uint32_t)CFG(CFG_HDMI) << 20) |
+                               ((uint32_t)reason << 16) | ((uint32_t)CFG(CFG_AREA) << 12) |
                                ((uint32_t)CFG(CFG_FRAME) << 8) | ((uint32_t)CFG(CFG_BLINK) << 4) | c);
     if (s->magic != HUD_MAGIC || !s->on) return;
+    uint8_t hw = CFG(CFG_HDMI) == 1u ? 1u : 0u;           /* h12: HDMI 4K Info+Face, acted on only when it changes */
+    if (hw != s->hdmi_seen) {
+        s->hdmi_seen = hw;
+        hdmi_set(s, hw);
+    }
     si_apply(s, 0);                                       /* Sony Info / Exposure Info may have changed */
     int redraw = og_update(s, cs_now_ms()) && s->guide;   /* Guide Area may have changed */
     if (c != s->social_seen) {
