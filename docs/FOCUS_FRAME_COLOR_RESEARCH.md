@@ -129,6 +129,25 @@ Owner: "Recolour Sony's frames", then "Idle frame only" and the colour "Yellow".
   actions that make it draw again (moving the frame, focus area, Playback, mode dial, EVF, power switch OFF/ON) and
   note the first one that shows yellow.
 
+## Camera test h13b (hud_focus_b, 2026-12-24): still grey
+
+- Log `experimental/hud_focus_b/camera_logs/20261224_161727`: `hud_ffc_on 0000000a` once (O_SYNC write, dsb,
+  readback from memory: all 28 values yellow), no refusal. The owner went on to Playback / mode / screen changes
+  (`hud_plane` and `hud_si_t` changes); no Stock step, so no `hud_ffc_off` line. Owner: "still stock grey".
+- So the colour is in memory, at the PA av-cam uses for this data area: Film Sims 3D's camera log
+  (`camera_logs/20261208_003613`) shows av-cam acting on O_SYNC writes in the same area within 300 ms (`live_hits
+  0x6bb`, then `bypass_hits` 300 ms after the mode write).
+- MapGen redraws on every message 4: VDF (0x63cb7544..0x63cb75b4: memset 0x128, BuildMapGenParam 0x63744090,
+  MapGen client 0x63762898 which sends message 4 to queue 0xe) asks for a draw, and the message-4 handler
+  (0x637662da → 0x63765b98 → 0x63765b54 window loop → 0x63765c08 type switch → the type's draw routine) draws each
+  window from the run tables. No per-type picture cache was found on that path.
+- Shapes, drawn from the tables: 0x647439b8 (thin) = an L corner, 2-pixel grey line inside a 2-pixel black edge,
+  which looks like the photo's corner marks; 0x64744b60 (types 0x1a–0x1d, four orientations) is an arrow head.
+- Left as the likeliest explanation: what MapGen draws is not the frame shown on the LCD. `VdfCh::drawFocusLockFrame`
+  takes an HDMI parameter, so MapGen's map may be the HDMI (or another output's) AF layer, and the LCD/EVF frame
+  may come from somewhere else. A look at the frame on an HDMI monitor with Focus Frame: Yellow would tell (not done
+  in either test).
+
 ## Routes
 
 1. **Recolour Sony's own frames (av-cam side).** True recolour of every AF frame, likely on HDMI too.

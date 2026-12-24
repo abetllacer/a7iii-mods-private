@@ -39,7 +39,9 @@ it. Part C below goes through actions that make it draw the frame again, so this
 | Launcher (PC side) | hud_hdmi4k's | the same, with this pack's checksums |
 
 Every other mod is hud_hdmi4k's. Emulator: 99 Cinema HUD tests pass (10 Focus Frame, 1 new: the `mmap.debug` check).
-**Not camera-tested.**
+**Camera test 2026-12-24 (log `camera_logs/20261224_161727`, not in git): still grey.** Owner: "still stock grey".
+Log: `hud_ffc_on 0000000a` (O_SYNC write and readback from memory OK), no refusal; no Stock step, so no
+`hud_ffc_off` line. The write route was not the problem. See `docs/FOCUS_FRAME_COLOR_RESEARCH.md`.
 
 ## Camera steps (about 10 minutes)
 
