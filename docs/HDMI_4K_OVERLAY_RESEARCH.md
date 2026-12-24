@@ -364,3 +364,17 @@ black strip or band, every glyph on its 1 px black edge (`EXF*_ERECT` in expo_fo
 by 1 px), lines / battery / REC dot in two passes (edges first), the audio meter on one dark backing; with Show the black
 stays (Sony's icons sit there). 16:9 + top bar + meter: 839 rectangles (Show 376; h14 on camera ~555). Not
 camera-tested.
+
+**h17c / h18 camera run (hud_hdinfo_c, 2026-12-24, log 20261224_210226; loaded MLV2 9aa61586).** 13 requests, 10
+`hud_ds_ok`, 1 `hud_ds_skip`, 2 `hud_ds_fail` (no stop, no flap). Sony's reset → our request: 0.32 s (DISP), 0.58 s
+(DISP), 0.48 s and 0.34 s (Sony's reset 1.2 s / 1.6 s after REC start), 0.91 s and 1.02 s (REC stop, includes the 0.5 s
+quiet), 1.19 s (menu close), 2.12 s (after the camera-screen value read 2 for 0.5 s, likely the eye sensor / EVF);
+the layer read on 0.15-0.2 s after each request (h17b: ~3.5 s from Sony's reset to our request). **While recording the
+info came back and stayed** for both recordings (48.2-60.7 s and 109.8-114.6 s): Sony reset it once after REC start,
+never again until REC stop. The 2 fails: requests at 39.38 s and 43.88 s, during quick DISP presses (Sony Info's hide
+count rose at each press), never read on; the next press brought it back (46.85 s). Their DISP presses did not change
+`trk_n` (the tracked count can be equal on two screens), so the signature missed them and the requests were judged
+fail, not skip; `hud_si_t` / `hud_si_n` are logged at most every 2 s, so the exact press times are not in the log.
+Draw cost with see-through + meter (`hud_exp_cost`): 829-945 rectangles, slowest draw 9-16 ms per log window (h14
+~555 rectangles, 5-10 ms). Step 11 set Exposure Info Off (cfg 10220200), not Sony Info Show, so Show was not checked.
+Owner's view of the monitor (bars gone, legibility, any doubled digits): not reported yet.
