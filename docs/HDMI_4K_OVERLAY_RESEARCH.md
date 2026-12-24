@@ -270,3 +270,13 @@ back on). The camera screen's hardware IDs are **0x10 / 0x02**, the viewfinder's
 type (getLineOutType +0x3f329c), which `enterConcurrentHdmiMode` tests == 4 (+0x2d125c): 4 most of the run, 0 for
 8.8 s (55.7-64.5 s) and from the USB fetch on. Details in `experimental/hud_dispprobe/README.md`. Fixed probe h15b
 (`edcf5bde…`, 2 s time marks) = test pack `experimental/hud_dispprobe_b` (MLV2 `c0f8b357…`), not camera-tested.
+
+**Probe camera run 2 (hud_dispprobe_b, 2026-12-24): the resource table has no entry for this camera screen** (0x10,
+0x02): Sony's lookup returns "no match" = HDMI never excludes it. Only the viewfinder (0x04, 0x02) has a rule (entry 6,
+type 1). Line-out type (group 6 id 7) = 4 when HDMI is connected; group 0x20 id 0x0b = camera screen on (1) / off (0)
+followed Info On / Off. **The screen-off is Sony's view policy:** viewUnified4 +0xfd3ac reads Bkup 0x01070a47 (very
+likely HDMI Info. Display) and with HDMI connected calls `enterConcurrentHdmiMode(false)` (Info Off) or
+`exitConcurrentHdmiMode()` (Info On); these send requestModelExecute("model/DISPLAY", 0x13, {0x12006010: 0 / 1}) and
+("@M00B", 0x78, {0x36f: 3 / 7}). Full table, timings and addresses: `experimental/hud_dispprobe_b/README.md`.
+Next idea (not built): with HDMI connected and Info On, send Sony's own request {0x12006010: 0} and see whether the
+camera screen comes back while the monitor keeps Sony's info.

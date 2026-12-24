@@ -113,3 +113,56 @@ Then tell me:
 
 If anything looks wrong: a Full Cold Reset brings everything back to stock. hud_dispprobe, hud_audio, hud_hdmi4k,
 hud_focus_b and v6 stay untouched.
+
+## Camera result (2026-12-24)
+
+Owner: step 5 (HDMI plugged, Info Off): camera screen on, picture on the monitor; step 6 (Info On): camera screen off,
+monitor shows Sony's info display (stock behaviour). Log `camera_logs/20261224_185936` (not committed).
+- `hud_dp_fp 000087ff`, `hud_dp_bk_end 00000025`: all 14 entries read.
+- Head as run 1: rule on (0x2a0003 = 1), size 0x2a0024 = 14, camera screen IDs **0x10 / 0x02**, viewfinder 0x04 / 0x02.
+- The table (device 0 = camera screen, 1 = viewfinder; pairs; type 1 = at D2/D4 resolutions, 2 = at all):
+
+| # | device | pairs | type |
+|---|---|---|---|
+| 0 | screen | (04,01) (05,01) | 1 |
+| 1 | screen | (06,01) | 1 |
+| 2 | screen | (06,02) (02,02) (0a,02) | 2 |
+| 3 | screen | (03,01) | 1 |
+| 4 | screen | (03,02) | 1 |
+| 5 | EVF | (01,02) | 1 |
+| 6 | EVF | **(04,02)** = this viewfinder | 1 |
+| 7 | EVF | (03,02) | 2 |
+| 8 | EVF | (02,01) | 1 |
+| 9 | EVF | (03,01) | 1 |
+| 10 | screen | (02,01) | 1 |
+| 11 | EVF | (08,01) | 1 |
+| 12 | EVF | (06,02) | 1 |
+| 13 | EVF | (09,01) | 1 |
+
+- **No entry for this camera screen (0x10, 0x02)** (either byte order): Sony's lookup returns 0 ("Not MATCH
+  deviceData" = EXCLUSION_LINE_NO_RESO), so Sony's own resource rule never makes HDMI turn this screen off. Only the
+  viewfinder has a rule (entry 6, type 1). The black screen with Info On comes from somewhere else (below).
+- Timed model/DISPLAY changes (2 s marks), matched to the steps:
+  - start: group 6 id 7 (line-out type) = 0, group 0x0c id 0x0b = 0, group 0x20 id 0x0b = 1;
+  - 46.0 s, step 5 (HDMI plugged): line-out type 0 → **4**, group 6 id 8 0 → 5;
+  - 81.7 s / 84.4 s, step 6 (Info On, menu closed at 80.9 s): group 0x20 id 0x0b 1 → **0**, then group 0x0c id 0x0b
+    0 → **1**;
+  - 127.9-136.2 s: step 7 recording;
+  - 152.0 s, step 8 (Info Off, menu closed at 151.3 s): group 0x20 id 0x0b 0 → **1**;
+  - 155.9-162 s: line-out type → 0, group 0x0c id 0x0b → 0, HUD plane gone, USB layout: the USB cable for the fetch
+    (load ended 10:56:45, USB seen 10:59:36). Step 9 (HDMI unplugged) is not separate in the log.
+- So group 0x20 id 0x0b follows the camera screen (1 = on) and line-out type 4 = HDMI connected.
+
+## Where Sony turns the screen off (offline, after this run)
+
+viewUnified4 4.04 +0xfd3ac (ViewIroiroCon area): unless the current view is 0x10 / 0x20000000, Sony reads
+`BackupManager::Bkup_Read(0x01070a47)` (literal +0xfd408) and, when model/DISPLAY group 6 id 0x12006007 == 4 (HDMI
+connected, +0xfd1d4), calls `CmnViewDisplayDeviceControl::enterConcurrentHdmiMode(false)` for 0 and
+`exitConcurrentHdmiMode()` for 1. In viewUnified2 4.04 the two send, through
+`CmnViewModelIfWrapper::requestModelExecute` (veneer +0x15aa54):
+- enter (+0x2d2b10, only when Bkup 0x01070a47 != 1 and Bkup 0x01070b63 == 1): ("model/DISPLAY", 0x13,
+  {0x12006010: **0**}) (+0x2d1a0c) and ("@M00B", 0x78, {0x36f: 3}) (+0x2d19bc);
+- exit (+0x2d2a88, when Bkup 0x01070b63 == 1): ("model/DISPLAY", 0x13, {0x12006010: **1**}) (+0x2d196c) and ("@M00B",
+  0x78, {0x36f: 7}) (+0x2d1a5c).
+`0x01070a47` is the Info check inside both (+0x2d193c: value == 1), so it is very likely HDMI Info. Display (not yet
+read on the camera). The screen-off is Sony's view policy, not the resource table.
