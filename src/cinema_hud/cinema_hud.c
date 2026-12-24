@@ -803,7 +803,6 @@ __attribute__((used)) void hud_life(int on)
     s->ex_rec = 0xffffffffu;
     s->ex_bat = -1;
     s->ex_bat_bad = 0u;
-    ex_scan_on();
     tm_reset();
     rh_reset();
     si_on();

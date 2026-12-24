@@ -31,19 +31,9 @@
  *   with its NUL); a mismatch leaves that part unused.
  *   - White balance: "@M00B" group 0x13: id 0x138 = WB mode, id 0x141 = colour temperature / 100 K (what Sony's
  *     WrapperWhiteBalance::getWhiteBalance reads; mode codes as it maps them, see ex_fmt_wb). Drawn right of ISO.
- *   - Settings scan (diagnostic, to find picture profile, record setting and battery for the top bar): every
- *     (model, group) pair in expo_scan_slots.h, a few per read, each one a pair Sony itself reads with no request
- *     list. The list's elements are walked the way libObj 4.04 ParamList::get walks them (list +0 -> {begin, end};
- *     element: type +4, id +8, value +0x10), and only after a check on the camera that Sony's own get() returns an
- *     element found that way. A group whose values changed is written to /tmp_bt/mods/cinema_sc<n>.log (all its ids),
- *     at most EX_SC_DUMPS times; files of about 15 kB, at most EX_SC_FILES. Not while recording. A group that
- *     changed on EX_SC_NOISY passes in a row (a live value: metering, timers) gets one "zz" line and is muted for
- *     the rest of the ON, so it cannot fill the files before the owner's setting changes. "Changed" looks at what a
- *     value means (test d): type 5 by its low byte only (the other 3 bytes are leftover memory), types 2, 3 and 6
- *     (heap addresses, new on every read) not at all; the dumps still write every raw word. A scan step that comes
- *     EX_SC_GAP_MS or more after the last one writes "gap <ms> t<time>": a menu, Playback or recording came between. */
+ *   - Picture profile, record setting and battery for the top bar: the ids below, found on the camera with a
+ *     settings scan in tests c-f (12-23). h10 removed that scan: it was a diagnostic and wrote log files. */
 #include "expo_font.h"
-#include "expo_scan_slots.h"
 
 #define EX_READ_MS   100u
 #define EX_LOG_MAX   400u              /* value log lines per ON (one line per changed value) */
@@ -59,35 +49,6 @@
 #define BAT_NEED     (MR_NEED | (1u << 14) | (1u << 19) | (1u << 20) | (1u << 21))
 #define MR_NEED      ((1u << 8) | (1u << 16) | (1u << 17) | (1u << 18))   /* getModelInfo + ParamList ctor/dtor/get */
 #define MR_MAX       96u               /* list elements walked at most */
-#define EX_SC_PER_READ 16u             /* scan: groups per read (test c: 6 per read took 2-5 ms; Sony redraws only */
-#define EX_SC_BUDGET_MS 6u             /* ~1.7 times/s in standby, so a pass took ~22 s) ... or fewer after 6 ms */
-#define EX_SC_DUMPS  12u               /* a group is written at most 12 times per ON (first + 11 changes) */
-#define EX_SC_NOISY  5u                /* changed on 5 passes in a row: muted (test d: 3 also caught real changes) */
-#define EX_SC_GAP_MS 4000u             /* a scan step this long after the last one: the camera was elsewhere (menu) */
-#define EX_SC_FILE_MAX 15000u          /* bytes per scan file before the next one */
-#define EX_SC_FILES  16u
-#define EX_SC_MAGIC  0x53434e31u       /* "SCN1" */
-#define EX_SC_OFF    (16u + 256u)      /* scan state after struct hud_state in the BSS (build_cinema_hud.py BSS) */
-#define EX_SC_BYTES  1120u
-
-struct ex_scan {
-    uint32_t magic;
-    uint32_t pass;                     /* full passes this ON */
-    uint32_t bytes;                    /* bytes in the current scan file */
-    uint16_t cur;                      /* next slot */
-    uint16_t max_ms;                   /* slowest scan step this pass */
-    uint8_t  file;                     /* current scan file 0..EX_SC_FILES-1 (kept across ON/OFF) */
-    uint8_t  walk;                     /* 0 = layout not checked yet, 1 = checked on the camera, 2 = check failed */
-    uint8_t  named;                    /* 1 = this ON's header written */
-    uint8_t  pad;
-    uint16_t pass_dumps;               /* groups written this pass */
-    uint16_t pad2;
-    uint32_t last_ms;                  /* time of the last scan step (0 = none this ON) */
-    uint32_t hash[EX_SC_N];            /* last values of each group (FNV-1a of id, type, value) */
-    uint8_t  dumps[EX_SC_N];           /* bits 0-3 times written this ON, 4-6 passes in a row it changed, 7 muted */
-};
-_Static_assert(sizeof(struct ex_scan) <= EX_SC_BYTES, "scan state must fit its BSS part");
-#define SC ((volatile struct ex_scan *)(__smod_bss + EX_SC_OFF))
 
 /* h7: our own recording timer in the top bar ("STBY 0:00:00" grey, a red dot and the running time white while
  * recording). Counted from when the HUD sees the recording start (the 4 Hz isMovieRecording query), so it can run up
@@ -95,7 +56,7 @@ _Static_assert(sizeof(struct ex_scan) <= EX_SC_BYTES, "scan state must fit its B
  * recording (h6 log: 5 renders in 10 s), and the HUD can draw only at Sony's renders, so while recording the setMode
  * hook (Sony's UI thread, outside the render) asks for a whole-screen repaint once the second on screen is stale, at
  * most every TM_KICK_MS. Its own BSS part after the tree walk state (build_cinema_hud.py BSS). */
-#define TM_OFF      (16u + 256u + EX_SC_BYTES + 2304u + 3264u)
+#define TM_OFF      (16u + 256u + 2304u + 3264u)
 #define TM_BYTES    64u
 #define TM_KICK_MS  400u
 struct tm_state {
@@ -339,7 +300,8 @@ static void ex_log1(volatile struct hud_state *s, int changed, const char *tag, 
     cs_log(HUD_LOG, tag, v);
 }
 
-/* Model name for a scan kind (expo_scan_slots.h), 0 when its part did not match 4.04. */
+/* Model name: 0 "@M00B", 1 the movie model, 2 the still model, 3 "@M007", 4 "model/POWER", 5 "model/CAMERA";
+ * 0 when its part did not match 4.04. */
 static const char *mr_model(volatile struct hud_state *s, uint32_t kind)
 {
     uint32_t b = s->ex_fp;
@@ -366,22 +328,9 @@ static const uint32_t *mr_find(struct mr_list *pl, uint32_t id) { return ((mr_fi
 
 static const uint32_t *mr_find_t5(struct mr_list *pl, uint32_t id) { return ((mr_find_t)hud_obj_api[11])(pl, id, 5u); }
 
-/* The list's element array (ParamList +0 -> {begin, end}), -1 when it does not look like one. */
-static int mr_elems(struct mr_list *pl, const uint32_t **beg)
-{
-    const volatile uint32_t *c = (const volatile uint32_t *)(uintptr_t)pl->w[0];
-    if (!c || ((uintptr_t)c & 3u)) return -1;
-    uint32_t b = c[0], e = c[1];
-    if (b < 0x1000u || (b & 3u) || e < b || ((e - b) & 3u) || e - b > 4u * MR_MAX) return -1;
-    *beg = (const uint32_t *)(uintptr_t)b;
-    return (int)((e - b) >> 2);
-}
-
-/* White balance from "@M00B" group 0x13. The first time per ON it also checks the element layout the scan walks:
- * the element Sony's own get() returns for id 0x138 must be in the array mr_elems() found. */
+/* White balance from "@M00B" group 0x13. */
 static void ex_wb_read(volatile struct hud_state *s, int first)
 {
-    volatile struct ex_scan *sc = SC;
     if ((s->ex_fp & MR_NEED) != MR_NEED) return;
     const char *m = mr_model(s, 0u);
     struct mr_list pl;
@@ -391,13 +340,6 @@ static void ex_wb_read(volatile struct hud_state *s, int first)
         if (e) mode = (int32_t)e[4];
         const uint32_t *f = mr_find(&pl, 0x141u);
         if (f) t = (int32_t)f[4];
-        if (e && sc->walk == 0u) {
-            const uint32_t *beg = (const uint32_t *)0;
-            int n = mr_elems(&pl, &beg), hit = 0;
-            for (int k = 0; k < n; k++) if (beg[k] == (uint32_t)(uintptr_t)e) hit = 1;
-            sc->walk = hit ? 1u : 2u;
-            cs_log(HUD_LOG, "hud_sc_walk", ((uint32_t)sc->walk << 16) | ((uint32_t)n & 0xffffu));
-        }
     }
     if (m) mr_close(&pl);
     ex_log1(s, first || mode != s->ex_wb_mode || (uint32_t)t != s->ex_wb_t,
@@ -476,191 +418,6 @@ static void ex_bat_read(volatile struct hud_state *s, int first)
     s->ex_bat = (int16_t)pct;
 }
 
-/* ---- settings scan (diagnostic) ---- */
-struct ex_wr { int fd, n; char b[192]; };
-
-static void ex_wr_flush(struct ex_wr *w)
-{
-    if (w->n && w->fd >= 0) cs_sc3(CS_NR_WRITE, w->fd, (long)w->b, w->n);
-    w->n = 0;
-}
-
-static void ex_wr_c(struct ex_wr *w, char c)
-{
-    if (w->n >= (int)sizeof(w->b)) ex_wr_flush(w);
-    w->b[w->n++] = c;
-}
-
-static void ex_wr_s(struct ex_wr *w, const char *t) { while (*t) ex_wr_c(w, *t++); }
-
-static void ex_wr_x(struct ex_wr *w, uint32_t v, int nd)
-{
-    for (int sh = (nd - 1) * 4; sh >= 0; sh -= 4) {
-        unsigned d = (v >> sh) & 0xfu;
-        ex_wr_c(w, (char)(d < 10u ? '0' + d : 'a' + d - 10u));
-    }
-}
-
-/* Opens the current scan file (the next one when this one is full); 0 when all EX_SC_FILES are used. */
-static int ex_wr_open(volatile struct ex_scan *sc, struct ex_wr *w)
-{
-    if (sc->bytes >= EX_SC_FILE_MAX) { sc->file++; sc->bytes = 0u; }
-    if (sc->file >= EX_SC_FILES) return 0;
-    char path[40];
-    char *p = ex_put(path, "/tmp_bt/mods/cinema_sc");
-    *p++ = (char)('0' + sc->file);
-    p = ex_put(p, ".log");
-    *p = 0;
-    w->n = 0;
-    w->fd = (int)cs_sc3(CS_NR_OPEN, (long)path, CS_O_LOGAPPEND, 0644);
-    return w->fd >= 0;
-}
-
-static void ex_wr_close(volatile struct ex_scan *sc, struct ex_wr *w, uint32_t bytes)
-{
-    ex_wr_flush(w);
-    if (w->fd >= 0) cs_sc3(CS_NR_CLOSE, w->fd, 0, 0);
-    sc->bytes += bytes;
-}
-
-static void ex_wr_name(struct ex_wr *w, const char *m)       /* a model name, printable characters only */
-{
-    if (!m) { ex_wr_s(w, "-"); return; }
-    for (int i = 0; i < 15 && m[i]; i++) ex_wr_c(w, m[i] > 0x20 && m[i] < 0x7f ? m[i] : '.');
-}
-
-/* "scB13 n05 ok1 d0 t0001a2b3" then "scB13 0138/01 0000000e" per element (23 bytes each). d == 0xf: the muted
- * group's one line, "scB13 n05 ok1 df t0001a2b3 zz", no elements. */
-static void ex_scan_dump(volatile struct ex_scan *sc, uint32_t kind, uint32_t grp, uint32_t ok, int n,
-                         const uint32_t *beg, uint32_t d)
-{
-    struct ex_wr w;
-    if (!ex_wr_open(sc, &w)) return;
-    uint32_t bytes = 0u;
-    char k = EX_SC_KIND[kind < 6u ? kind : 6u];
-    ex_wr_s(&w, "sc"); ex_wr_c(&w, k); ex_wr_x(&w, grp, 2);
-    ex_wr_s(&w, " n"); ex_wr_x(&w, (uint32_t)(n < 0 ? 0xff : n), 2);
-    ex_wr_s(&w, " ok"); ex_wr_x(&w, ok | (n < 0 ? 2u : 0u), 1);
-    ex_wr_s(&w, " d"); ex_wr_x(&w, d, 1);
-    ex_wr_s(&w, " t"); ex_wr_x(&w, cs_now_ms(), 8);
-    if (d == 0xfu) { ex_wr_s(&w, " zz"); n = 0; bytes += 3u; }
-    ex_wr_c(&w, '\n');
-    bytes += 30u;
-    for (int i = 0; i < n; i++) {
-        const uint32_t *el = (const uint32_t *)(uintptr_t)beg[i];
-        if (!el || ((uintptr_t)el & 3u)) continue;
-        ex_wr_s(&w, "sc"); ex_wr_c(&w, k); ex_wr_x(&w, grp, 2); ex_wr_c(&w, ' ');
-        ex_wr_x(&w, el[2], 4); ex_wr_c(&w, '/'); ex_wr_x(&w, el[1], 2); ex_wr_c(&w, ' ');
-        ex_wr_x(&w, el[4], 8); ex_wr_c(&w, '\n');
-        bytes += 23u;
-    }
-    ex_wr_close(sc, &w, bytes);
-}
-
-static void ex_scan_slot(volatile struct hud_state *s, volatile struct ex_scan *sc, uint32_t i)
-{
-    uint32_t e = EX_SC_SLOT[i], kind = e >> 8, grp = e & 0xffu;
-    const char *m = mr_model(s, kind);
-    if (!m) return;
-    struct mr_list pl;
-    uint32_t ok = mr_open(&pl, m, grp);
-    const uint32_t *beg = (const uint32_t *)0;
-    int n = ok ? mr_elems(&pl, &beg) : 0;
-    uint32_t h = 2166136261u ^ ok ^ ((uint32_t)n << 4);
-    for (int k = 0; k < n; k++) {
-        const uint32_t *el = (const uint32_t *)(uintptr_t)beg[k];
-        if (!el || ((uintptr_t)el & 3u)) { h ^= 0x5a5a0000u; continue; }
-        /* The change check uses what the value means (test d): type 5 is a byte, its other 3 bytes are leftover
-         * memory; types 2, 3 and 6 held heap addresses that differ on every read. Dumps still write the raw word. */
-        uint32_t ty = el[1], v = el[4];
-        if (ty == 2u || ty == 3u || ty == 6u) v = 0u;
-        else if (ty == 5u) v &= 0xffu;
-        h = (h ^ el[2]) * 16777619u;
-        h = (h ^ ty) * 16777619u;
-        h = (h ^ v) * 16777619u;
-    }
-    uint32_t v = sc->dumps[i], d = v & 15u, run = (v >> 4) & 7u, muted = v & 0x80u;
-    int seen = d != 0u || muted;                          /* written before this ON (first visit: d == 0) */
-    if (seen) run = h != sc->hash[i] ? (run < 7u ? run + 1u : 7u) : 0u;
-    if (!muted && seen && run >= EX_SC_NOISY) {
-        muted = 0x80u;
-        sc->pass_dumps++;
-        ex_scan_dump(sc, kind, grp, ok, n, beg, 0xfu);
-    } else if (!muted && (!seen || run) && d < EX_SC_DUMPS) {
-        sc->pass_dumps++;
-        ex_scan_dump(sc, kind, grp, ok, n, beg, d);
-        d++;
-    }
-    sc->dumps[i] = (uint8_t)(muted | (run << 4) | d);
-    sc->hash[i] = h;
-    mr_close(&pl);
-}
-
-/* "== on" header with the two runtime model names, once per ON; "pass" line after each full pass. */
-static void ex_scan_note(volatile struct hud_state *s, volatile struct ex_scan *sc, int pass_end)
-{
-    struct ex_wr w;
-    if (!ex_wr_open(sc, &w)) return;
-    if (pass_end) {
-        ex_wr_s(&w, "pass "); ex_wr_x(&w, sc->pass, 4);
-        ex_wr_s(&w, " ms "); ex_wr_x(&w, sc->max_ms, 4);
-        ex_wr_s(&w, " dumped "); ex_wr_x(&w, sc->pass_dumps, 4);
-        ex_wr_s(&w, " movie "); ex_wr_name(&w, mr_model(s, 1u));
-        ex_wr_s(&w, " t"); ex_wr_x(&w, cs_now_ms(), 8);
-    } else {
-        ex_wr_s(&w, "== on fp "); ex_wr_x(&w, s->ex_fp, 8);
-        ex_wr_s(&w, " movie "); ex_wr_name(&w, mr_model(s, 1u));
-        ex_wr_s(&w, " still "); ex_wr_name(&w, mr_model(s, 2u));
-    }
-    ex_wr_c(&w, '\n');
-    ex_wr_close(sc, &w, pass_end ? 60u : 60u);
-}
-
-static void ex_scan_step(volatile struct hud_state *s)
-{
-    volatile struct ex_scan *sc = SC;
-    if (sc->walk != 1u || sc->file >= EX_SC_FILES || s->rec) return;
-    if (!sc->named) { sc->named = 1u; ex_scan_note(s, sc, 0); }
-    uint32_t t0 = cs_now_ms();
-    if (sc->last_ms && t0 - sc->last_ms >= EX_SC_GAP_MS) {     /* back from a menu (or Playback): time mark */
-        struct ex_wr w;
-        if (ex_wr_open(sc, &w)) {
-            ex_wr_s(&w, "gap "); ex_wr_x(&w, t0 - sc->last_ms > 0xffffu ? 0xffffu : t0 - sc->last_ms, 4);
-            ex_wr_s(&w, " t"); ex_wr_x(&w, t0, 8);
-            ex_wr_c(&w, '\n');
-            ex_wr_close(sc, &w, 19u);
-        }
-    }
-    for (uint32_t k = 0; k < EX_SC_PER_READ; k++) {
-        uint32_t i = sc->cur;
-        ex_scan_slot(s, sc, i);
-        if (++i >= EX_SC_N) {
-            i = 0u;
-            ex_scan_note(s, sc, 1);
-            sc->pass++;
-            sc->max_ms = 0u;
-            sc->pass_dumps = 0u;
-        }
-        sc->cur = (uint16_t)i;
-        if (cs_now_ms() - t0 >= EX_SC_BUDGET_MS) break;
-    }
-    uint32_t ms = cs_now_ms() - t0;
-    if (ms > sc->max_ms) sc->max_ms = (uint16_t)(ms > 0xffffu ? 0xffffu : ms);
-    sc->last_ms = cs_now_ms() | 1u;
-}
-
-/* ON: a fresh scan pass (every group written once more); the scan files and their fill level are kept. */
-static void ex_scan_on(void)
-{
-    volatile struct ex_scan *sc = SC;
-    if (sc->magic != EX_SC_MAGIC) {
-        for (uint32_t i = 0; i < sizeof(struct ex_scan); i++) ((volatile uint8_t *)sc)[i] = 0u;
-        sc->magic = EX_SC_MAGIC;
-    }
-    for (uint32_t i = 0; i < EX_SC_N; i++) { sc->hash[i] = 0u; sc->dumps[i] = 0u; }
-    sc->pass = 0u; sc->cur = 0u; sc->max_ms = 0u; sc->walk = 0u; sc->named = 0u; sc->pass_dumps = 0u; sc->last_ms = 0u;
-}
-
 /* Read every getter whose fingerprint matched (UI thread, inside postRender). Logs the raw values when they change. */
 static void ex_read(volatile struct hud_state *s)
 {
@@ -697,7 +454,6 @@ static void ex_read(volatile struct hud_state *s)
     s->ex_ev = v[7]; s->ex_ev_step = v[8];
     if (n % EX_WB_N == 0u) ex_wb_read(s, first);
     if (n % EX_BAT_N == 0u) ex_bat_read(s, first);
-    ex_scan_step(s);
 }
 
 /* ---- text ---- */

@@ -702,3 +702,13 @@ Test h8 (`CinemaHUD.mod` `769673935fb29c9c…`, 40300 B, 3 hooks; pack MLV2.TAR 
   (`hud_si_rh` absent). Longest walk 2 ms; draw cost at most 22 ms.
 - Frame Blink: `hud_clr_n` 12 / 10 / 10 in 12 / 11 / 12 s recordings, so the frame-off steps reached the LCD all the
   way through (the h8 render hook's whole-screen repaints; camera h7 had "blinks 3 times, then stays").
+
+## h10: settings scan removed (2026-12-24, offline, not camera-tested)
+
+Owner: "okay go" (remove the scan). The test c-f settings scan (`ex_scan_*`, `expo_scan_slots.h`, the `hud_sc_walk`
+layout check, 1120 bytes of BSS) is gone from Cinema HUD: the top bar reads its five groups directly ("@M00B" 0x13,
+"model/CAMERA" 0x4a, the movie model 0x0a, "model/POWER" 0 and 1). CinemaHUD.mod `572a0a51` (37628 B, BSS 5968),
+77 emulator tests (new test 44: no scan file, no scan line, only those five groups). Test pack
+`experimental/hud_noscan` = v6 with only this module changed; its steps also ask for the return-flash check
+(MENU / Fn / Playback with Sony Info: Hide) that h9 did not cover.
+

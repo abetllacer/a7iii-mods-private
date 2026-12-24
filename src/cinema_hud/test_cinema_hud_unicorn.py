@@ -153,7 +153,6 @@ MR_OBJ = {
     19: (LIVE_OBJ + 0x863c02, "f0b583b000af04460d467a601646cab11046fff707f8a8b9a368294607f1080518703046fef7d4ffe36855f8040d1968"),
 }
 HEAP_VA, INST_VA, NAME_VA = 0x56000000, 0x56ff0000, 0x56ff1000   # Sony heap stand-in, model-tree instance, names
-SLOT_KINDS = "BMS7PC"
 EX_BLACK, EX_WHITE, EX_GREY = (0, 0, 0, 255), (0xec, 0xec, 0xec, 255), (0x8c, 0x8c, 0x8c, 255)
 EX_DIM, EX_AMBER = (0x3a, 0x3a, 0x3a, 255), (0xff, 0xb2, 0x28, 255)
 
@@ -173,16 +172,6 @@ def _load_expo_fonts():
 
 
 EXF_CHARS, EXF_FONTS = _load_expo_fonts()
-
-
-def _load_scan_slots():
-    t = (HERE / "expo_scan_slots.h").read_text()
-    body = re.search(r"EX_SC_SLOT\[EX_SC_N\] = \{(.*?)\};", t, re.S).group(1)
-    return [int(x, 16) for x in re.findall(r"0x[0-9a-f]+", body)]
-
-
-SCAN_SLOTS = _load_scan_slots()
-SC_PASS = -(-len(SCAN_SLOTS) // 16)       # strip reads per full scan pass (EX_SC_PER_READ 16; no time budget hit here)
 
 
 def ex_w(t, cap):
@@ -446,6 +435,7 @@ class Cam:
         self.add_refuse = False   # ParamList::add keeps the element out of the list
         self.movie_name, self.still_name = "@M0D4", "@M00F"
         self.gmi_calls = []       # (model, group) of every getModelInfo call
+        self.opened = []          # every path the mod opened
         self.pl_live = []         # lists constructed and not yet destructed
         self.heap_next = HEAP_VA
         self.get_lie = False      # ParamList::get returns an element outside the list's array (layout check test)
@@ -640,12 +630,6 @@ class Cam:
                 ret = cp
         uc.reg_write(UC_ARM_REG_R0, ret & 0xffffffff)
         uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
-
-    def scan_text(self, n=None):
-        """One scan file, or (n None) all of them in order, as the owner's fetch gets them."""
-        if n is None:
-            return "".join(self.scan_text(i) for i in range(16))
-        return self.fs.get(f"/tmp_bt/mods/cinema_sc{n}.log", b"").decode()
 
     def _pend_wr(self, uc, access, addr, size, value, ud):
         self.pend_writes.append((addr, value, size))
@@ -892,6 +876,8 @@ class Cam:
         ret = 0
         if n == 5:   # open
             path = bytes(uc.mem_read(r[0], 64)).split(b"\0")[0].decode()
+            assert not path.startswith("/tmp_bt/mods/cinema_sc"), "h10: the settings scan is gone, no scan files"
+            self.opened.append(path)
             fd = self.next_fd
             self.next_fd += 1
             self.files[fd] = [path, self._maps() if path == "/proc/self/maps" else b"", 0, r[1]]
@@ -906,8 +892,6 @@ class Cam:
             data = bytes(uc.mem_read(r[1], r[2]))
             path = self.files[r[0]][0]
             self.fs[path] = self.fs.get(path, b"") + data
-            if path.startswith("/tmp_bt/mods/cinema_sc"):
-                assert self.files[r[0]][3] == 0x441, "scan files: O_WRONLY | O_CREAT | O_APPEND"
             if self.files[r[0]][0].endswith("cinema_hud.log"):
                 self.log.append(data.decode().strip())
             ret = len(data)
@@ -1996,8 +1980,7 @@ class TestExposureInfo(unittest.TestCase):
                     got = self.draw(c, dt=110)
                 self.assertEqual(got, expo_rects(self.LINE, 420), "no WB or PP label")
                 self.assertEqual((c.ex_calls[8], c.ex_calls[16]), (0, 0), "nothing of the reader is called")
-                self.assertEqual(c.fs.get("/tmp_bt/mods/cinema_sc0.log"), None, "no scan")
-        c = self.on(ex_bad=(12,))                          # "@M00B" name not 4.04: no WB and no scan, PP still read
+        c = self.on(ex_bad=(12,))                          # "@M00B" name not 4.04: no WB, PP still read
         c.model[("@M00B", 0x13)] = self.WB
         c.model[("model/CAMERA", 0x4a)] = [(0x275, 1, 8)]
         for _ in range(40):
@@ -2005,130 +1988,36 @@ class TestExposureInfo(unittest.TestCase):
         self.assertEqual(got, expo_rects(self.LINE, 420))
         self.assertIn("hud_exp_pp 00000008", c.log)
         self.assertEqual(set(c.gmi_calls), {("model/CAMERA", 0x4a), ("@M0D4", 0x0a), ("model/POWER", 0)})
-        self.assertEqual(c.fs.get("/tmp_bt/mods/cinema_sc0.log"), None, "no scan: the layout check needs WB")
-        c = self.on(ex_bad=(10, 13))                       # movie name getter / "@M007" not 4.04: those groups skipped
+        c = self.on(ex_bad=(10,))                          # movie name getter not 4.04: no record setting read
         c.model[("@M00B", 0x13)] = self.WB
         for _ in range(40):
             self.draw(c, dt=110)
-        self.assertIn("== on fp 003fdbfe movie - still @M00F", c.scan_text())
         self.assertEqual(c.ex_calls[10], 0)
-        self.assertFalse([m for m, g in c.gmi_calls if m in ("@M0D4", "@M007")])
-        self.assertTrue([m for m, g in c.gmi_calls if m == "@M00F"])
+        self.assertFalse([m for m, g in c.gmi_calls if m == "@M0D4"])
+        self.assertIn("hud_exp_rec ffffffff", c.log)
 
-    def scan_model(self, c):
+    def test_44_no_settings_scan(self):
+        """h10: the test c-f settings scan is gone. Many reads, gaps like a menu visit, every group Sony has filled:
+        the HUD asks only for its five groups, opens no scan file and logs no scan lines."""
+        c = self.on()
         c.model.update({("@M00B", 0x13): self.WB,
                         ("@M00B", 0x18): [(0x154, 1, 3), (0x155, 1, 7)],
-                        ("@M0D4", 0x0a): [(0x200, 1, 0), (0x202, 6, 0x12345678)],
+                        ("@M0D4", 0x0a): [(0x200, 1, 0x0a), (0x206, 1, 0), (0x207, 1, 3)],
                         ("@M00F", 0x30): [(0x1bc, 1, 8), (0x1bd, 1, 2)],
                         ("@M007", 0x05): [(0x110, 5, 1)],
-                        ("model/POWER", 0x04): [],
+                        ("model/CAMERA", 0x4a): [(0x275, 1, 8)],
                         ("model/CAMERA", 0x18): [(0x157, 1, 0x60)]})
-
-    def test_44_settings_scan_first_pass(self):
-        c = self.on()
-        self.scan_model(c)
-        for _ in range(SC_PASS + 1):                       # 217 groups, 16 per read: one pass in 14 reads
-            self.draw(c, dt=110)
-        self.assertIn("hud_sc_walk 00010002", c.log, "Sony's get() returned an element of the walked array")
-        lines = c.scan_text().splitlines()
-        self.assertEqual(lines[0], "== on fp 003ffffe movie @M0D4 still @M00F")
-        hdr = [x for x in lines if " ok" in x]
-        self.assertEqual(len(hdr), 217, "every group written once")
-        kinds = {"B": "@M00B", "M": "@M0D4", "S": "@M00F", "7": "@M007", "P": "model/POWER", "C": "model/CAMERA"}
-        exp_hdr = [f"sc{SLOT_KINDS[e >> 8]}{e & 0xff:02x}" for e in SCAN_SLOTS]
-        self.assertEqual([x[:5] for x in hdr], exp_hdr, "in the slot order")
-        for want in ("scB18 0154/01 00000003", "scB18 0155/01 00000007", "scM0a 0200/01 00000000",
-                     "scM0a 0202/06 12345678", "scS30 01bc/01 00000008", "scS30 01bd/01 00000002",
-                     "sc705 0110/05 00000001", "scC18 0157/01 00000060", "scB13 0138/01 00000001"):
-            self.assertIn(want, lines)
-        self.assertTrue(any(x.startswith("scB18 n02 ok1 d0 t") for x in lines))
-        self.assertTrue(any(x.startswith("scP04 n00 ok1 d0 t") for x in lines), "empty group")
-        self.assertTrue(any(x.startswith("scB04 n00 ok0 d0 t") for x in lines), "group missing: getModelInfo false")
-        self.assertTrue(any(x.startswith("pass 0000 ms 0000 dumped 00d9 movie @M0D4 t") for x in lines), lines[-3:])
-        order = [SLOT_KINDS[e >> 8] for e in SCAN_SLOTS]
-        self.assertEqual("".join(dict.fromkeys(order)), "MS7PBC", "movie, still, power models first")
-        allowed = {(kinds[SLOT_KINDS[e >> 8]], e & 0xff) for e in SCAN_SLOTS} | {("model/POWER", 0), ("model/POWER", 1)}
-        self.assertTrue(set(c.gmi_calls) <= allowed, set(c.gmi_calls) - allowed)
-        self.assertEqual(c.pl_live, [], "every list destructed")
-        self.assertEqual(c.ex_calls[16], c.ex_calls[17])
-
-    def test_45_settings_scan_changes_only(self):
-        c = self.on()
-        self.scan_model(c)
-        for _ in range(SC_PASS + 1):
-            self.draw(c, dt=110)
-        n0 = len(c.scan_text().splitlines())
-        for _ in range(2 * SC_PASS):
-            self.draw(c, dt=110)
-        new = c.scan_text().splitlines()[n0:]
-        self.assertEqual([x for x in new if " ok" in x], [], "nothing changed: nothing written")
-        c.model[("@M00F", 0x30)] = [(0x1bc, 1, 9), (0x1bd, 1, 2)]      # a picture profile change, say
-        for _ in range(2 * SC_PASS):
-            self.draw(c, dt=110)
-        new = c.scan_text().splitlines()[n0:]
-        self.assertEqual([x[:9] for x in new if " ok" in x], ["scS30 n02"], "only the changed group")
-        self.assertIn("scS30 01bc/01 00000009", new)
-        for k in range(10):                                # changing on every pass (a live value): muted after 5
-            c.model[("@M007", 0x05)] = [(0x110, 1, 100 + k)]
-            for _ in range(SC_PASS):
-                self.draw(c, dt=110)
-        hdr = [x for x in c.scan_text().splitlines() if x.startswith("sc705 n")]
-        self.assertEqual([x[14:16] for x in hdr], ["d0", "d1", "d2", "d3", "d4", "df"])
-        self.assertTrue(hdr[-1].endswith(" zz"), hdr[-1])
-        self.assertEqual([x for x in c.scan_text().splitlines() if x.startswith("sc705 0110/01 000000")][-1],
-                         "sc705 0110/01 00000067", "elements up to the 4th change (103); muted at the 5th")
-        for k in range(14):                                # the owner's changes, a quiet pass between: never muted
-            c.model[("model/CAMERA", 0x18)] = [(0x157, 1, 0x70 + k)]
-            for _ in range(3 * SC_PASS):
-                self.draw(c, dt=110)
-        hdr = [x for x in c.scan_text().splitlines() if x.startswith("scC18 n")]
-        self.assertEqual([x[14:16] for x in hdr], ["d0"] + [f"d{k:x}" for k in range(1, 12)], "first + 11 changes")
-        c.rec = 1                                          # recording: no scan (WB and the strip still update)
-        c.now_ms += 1100                                   # the recording flag is polled about once a second
-        c.call("hud_step", c.now_ms)
-        t0 = c.scan_text()
-        c.model[("@M00F", 0x30)] = [(0x1bc, 1, 3), (0x1bd, 1, 2)]
-        for _ in range(40):
-            self.draw(c, dt=110)
-        self.assertEqual(c.scan_text(), t0)
-        c.rec = 0
-        c.call("hud_step", c.now_ms + 10)
-        for _ in range(40):
-            self.draw(c, dt=110)
-        self.assertIn("scS30 01bc/01 00000003", c.scan_text())
-        c.call("hud_life", 0)                              # OFF / ON: a fresh pass in the same file
-        c.call("hud_life", 1)
-        c.call("hud_step", c.now_ms + 10)
-        for _ in range(40):
-            self.draw(c, dt=110)
-        t = c.scan_text()
-        self.assertEqual(t.count("== on fp"), 2)
-        self.assertEqual(t.count("scB18 n02 ok1 d0"), 2)
-        self.assertEqual(c.pl_live, [])
-
-    def test_46_scan_limits_and_layout_check(self):
-        c = self.on()
-        c.model[("@M00B", 0x13)] = self.WB
-        c.model[("@M00B", 0x04)] = [(0x100 + k, 1, k) for k in range(97)]        # more than 96: not walked
-        for g in (0x07, 0x0b, 0x0c, 0x0e, 0x0f, 0x12, 0x18, 0x19):
-            c.model[("@M00B", g)] = [(0x200 + k, 1, k) for k in range(90)]
-        for _ in range(38):
-            self.draw(c, dt=110)
-        t0, t1 = c.scan_text(0), c.scan_text(1)
-        self.assertTrue(any(x.startswith("scB04 nff ok3 d0") for x in t0.splitlines()))
-        self.assertFalse([x for x in t0.splitlines() if x.startswith("scB04 01")], "no element of it written")
-        self.assertTrue(t1, "the second file after about 15 kB")
-        self.assertLess(len(t0), 15000 + 2300)
-        c = self.on()                                      # get() answers with an element not in the array: no scan
-        c.model[("@M00B", 0x13)] = self.WB
-        c.get_lie = True
-        for _ in range(40):
-            got = self.draw(c, dt=110)
-        self.assertIn("hud_sc_walk 00020002", c.log)
-        self.assertEqual(c.scan_text(), "")
-        self.assertEqual(got, expo_rects(self.LINE, 420, wb="AWB"), "WB itself still reads through get()")
-        self.assertEqual(set(c.gmi_calls), {("@M00B", 0x13), ("model/CAMERA", 0x4a), ("@M0D4", 0x0a), ("model/POWER", 0)})
-
+        self.power(c)
+        for k in range(80):
+            self.draw(c, dt=5000 if k in (20, 50) else 110)
+        allowed = {("@M00B", 0x13), ("model/CAMERA", 0x4a), ("@M0D4", 0x0a), ("model/POWER", 0), ("model/POWER", 1)}
+        self.assertTrue(c.gmi_calls)
+        self.assertLessEqual(set(c.gmi_calls), allowed, "only the five groups the HUD draws from")
+        self.assertFalse([p for p in c.opened if "cinema_sc" in p])
+        self.assertFalse([p for p in c.fs if "cinema_sc" in p])
+        self.assertFalse([x for x in c.log if x.startswith("hud_sc")], "no scan lines in the HUD log")
+        self.assertIn("hud_exp_pp 00000008", c.log)
+        self.assertIn("hud_exp_rec 0000030a", c.log)
 
     def test_47_picture_profile_read_not_drawn(self):
         for pp in (0, 1, 8, 10, 11, 0x30):                 # logged as read; the strip has no PP (design H: top bar)
@@ -2158,53 +2047,10 @@ class TestExposureInfo(unittest.TestCase):
         c = self.on(ex_bad=(15,))                          # "model/CAMERA" name not 4.04: not queried, no C groups
         c.model[("@M00B", 0x13)] = self.WB
         c.model[("model/CAMERA", 0x4a)] = [(0x275, 1, 10)]
-        for _ in range(SC_PASS + 1):
+        for _ in range(16):
             got = self.draw(c, dt=110)
         self.assertEqual(got, expo_rects(self.LINE, 420, wb="AWB"))
         self.assertFalse([m for m, g in c.gmi_calls if m == "model/CAMERA"])
-
-    def test_48_scan_change_check_and_gap_marks(self):
-        c = self.on()
-        self.scan_model(c)
-        c.model[("@M00F", 0x6f)] = [(0x2a2, 1, 4), (0x2a3, 2, 0x1a000000), (0x2a4, 6, 0x1b000000), (0x2a5, 3, 0x1c000000),
-                                     (0x2a6, 5, 0x1d000001)]
-        for _ in range(SC_PASS + 1):
-            self.draw(c, dt=110)
-        for k in range(1, 9):                              # addresses and a byte's leftover bytes move on every pass
-            c.model[("@M00F", 0x6f)] = [(0x2a2, 1, 4), (0x2a3, 2, 0x1a000000 + 8 * k), (0x2a4, 6, 0x1b000000 + 8 * k),
-                                         (0x2a5, 3, 0x1c000000 + 4 * k), (0x2a6, 5, ((0x1d + k) << 24) | 1)]
-            for _ in range(SC_PASS):
-                self.draw(c, dt=110)
-        hdr = [x for x in c.scan_text().splitlines() if x.startswith("scS6f n")]
-        self.assertEqual([x[14:16] for x in hdr], ["d0"], "not a change: never dumped again, never muted")
-        self.assertIn("scS6f 02a3/02 1a000000", c.scan_text(), "the dump writes raw words")
-        c.model[("@M00F", 0x6f)] = [(0x2a2, 1, 5), (0x2a3, 2, 0x1a000100), (0x2a4, 6, 0x1b000000), (0x2a5, 3, 0),
-                                     (0x2a6, 5, 0x22000001)]                  # the real setting changes
-        for _ in range(SC_PASS):
-            self.draw(c, dt=110)
-        c.model[("@M00F", 0x6f)] = [(0x2a2, 1, 5), (0x2a3, 2, 0), (0x2a4, 6, 0), (0x2a5, 3, 0),
-                                     (0x2a6, 5, 0x33000002)]                  # a byte's own value changes
-        for _ in range(SC_PASS):
-            self.draw(c, dt=110)
-        t = c.scan_text()
-        hdr = [x for x in t.splitlines() if x.startswith("scS6f n")]
-        self.assertEqual([x[14:16] for x in hdr], ["d0", "d1", "d2"])
-        self.assertIn("scS6f 02a2/01 00000005", t)
-        self.assertIn("scS6f 02a6/05 33000002", t)
-        self.assertNotIn("gap ", t, "Sony's normal redraw pace: no marks")
-        self.draw(c, dt=6000)                              # back from a menu after 6 s: one time mark
-        self.draw(c, dt=110)
-        t = c.scan_text().splitlines()
-        gaps = [x for x in t if x.startswith("gap ")]
-        self.assertEqual(len(gaps), 1, gaps)
-        self.assertRegex(gaps[0], r"^gap 17(6[a-f]|70) t[0-9a-f]{8}$")
-        c.call("hud_life", 0)                              # OFF / ON long after: no mark for the time OFF
-        c.now_ms += 60000
-        c.call("hud_life", 1)
-        c.call("hud_step", c.now_ms + 10)
-        for _ in range(5):
-            self.draw(c, dt=110)
-        self.assertEqual(len([x for x in c.scan_text().splitlines() if x.startswith("gap ")]), 1)
 
     # ---- test f: design H top bar (record setting, picture profile, battery) ----
     POWER0 = [(0x100, 1, 2), (0x102, 5, 1), (0x103, 1, 2), (0x104, 5, 1), (0x105, 1, 1)]
@@ -2421,7 +2267,7 @@ class TestExposureInfo(unittest.TestCase):
                         "the timer ends left of the EV label at -2.0")
 
 
-    RH_OFF = 16 + 256 + 1120 + 2304 + 3264 + 64             # struct rh_state in the BSS (cinema_expo.inc.h RH_OFF)
+    RH_OFF = 16 + 256 + 2304 + 3264 + 64             # struct rh_state in the BSS (cinema_expo.inc.h RH_OFF)
 
     def rh(self, c):
         k = ("calls", "forced", "why", "sig", "sig_last", "want", "full_ms", "tvis", "live", "total", "full_now")
@@ -3278,7 +3124,7 @@ class TestSonyInfo(unittest.TestCase):
         self.step(c, 10)
         self.assertEqual(c.wmode(lab), 1)
 
-    ST_OFF = 16 + 256 + 1120 + 2304                            # struct si_tree in the BSS (cinema_sonyinfo.inc.h)
+    ST_OFF = 16 + 256 + 2304                            # struct si_tree in the BSS (cinema_sonyinfo.inc.h)
 
     def walks(self, c):
         return struct.unpack("<I", c.uc.mem_read(c.bss + self.ST_OFF, 4))[0]

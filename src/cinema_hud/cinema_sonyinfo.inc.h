@@ -103,7 +103,7 @@
 #define SI_ANC      4u
 #define SI_TRK_MAX  128u
 #define SI_STEP_MAX 64u                          /* hides per hud_step */
-#define SI_OFF      (16u + 256u + EX_SC_BYTES)   /* after the Exposure Info scan state (build_cinema_hud.py BSS) */
+#define SI_OFF      (16u + 256u)                 /* right after struct hud_state (build_cinema_hud.py BSS) */
 #define SI_BYTES    2304u
 #define SI_FLUSH_N  2u                            /* events written per hud_step (each = 2..6 short log lines) */
 #define SI_RV_LOG   8u                            /* visible-again items logged one by one */

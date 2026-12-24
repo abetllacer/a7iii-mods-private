@@ -552,6 +552,35 @@ if "--final6" in sys.argv[1:]:
             " at most 16 files, then it stops).",
             "Every other entry is v5's own bytes."]
 
+if "--noscan" in sys.argv[1:]:
+    # Test pack 2026-12-24 (hud_noscan): v6 with the settings scan removed from Cinema HUD (owner: "okay go").
+    # Private: never pushed. v6's launcher already has the receipt fix and the old-pack check: copied as it is,
+    # only its 16 scan-log fetch lines are dropped.
+    OUT = ROOT / "experimental" / "hud_noscan"
+    VERSION = "hud-noscan-20261224"
+    BASE = ROOT / "experimental" / "final_update_v6"
+    BASE_TAR_SHA = "feb16a0f358111e305b66a534c280d2d3aef2c4683ae534894d1f9b888898b00"
+    NAME = "CinemaHUD.mod"
+    NEW = ROOT / "src" / "cinema_hud" / "build" / NAME
+    NEW_SHA = "572a0a513f95870bf75b62679a53efea221126438e8e7cb4538829b925c3b232"     # h10: h9 minus the settings scan
+    SHIPPED_SHA = "8ebde067d02e5892533f8851b5e759df5d9d98a7f000336df315dafaf9b741f9"  # Cinema HUD h9 in v6
+    SCAN_LOGS = False
+    DROP_SCAN_LOGS = True
+    RECEIPT_FIX = False
+    STALE_CHECK = False
+    KEEP = KEEP + ["opengate_hdfront", "opengate_hd60", "opengate_hd", "final_update_v3", "opengate_hd120",
+                   "opengate_hd120b", "opengate_hd120c", "opengate_hd120d", "hud_redframe", "hud_blink",
+                   "opengate_hd120e", "opengate_hd120f", "final_update_v4", "opengate_f120", "final_update_v5",
+                   "hud_pendfix", "expo_info", "final_update_v6"]
+    INFO = ["Test pack 2026-12-24 (hud_noscan, 12 mods) = final build v6 with CinemaHUD.mod 8ebde067 -> 572a0a51"
+            " (h10): the Exposure Info settings scan is removed. It was a diagnostic (tests c-f) that read Sony's"
+            " setting groups and wrote /tmp_bt/mods/cinema_sc0..15.log. Nothing on screen changes.",
+            "Removed: the scan code, its group list (expo_scan_slots.h), its 1120-byte state (Cinema HUD BSS"
+            " 7088 -> 5968) and the 'hud_sc_walk' layout check. The strip, top bar, WB, PP, record setting, battery,"
+            " Sony Info: Hide, the timer and the blink are the h9 code.",
+            "Launcher: v6's (receipt fix + old-pack check) without the 16 cinema_sc fetch lines.",
+            "Every other entry is v6's own bytes."]
+
 EXTRA = globals().get("EXTRA", [])
 RECEIPT_FIX = globals().get("RECEIPT_FIX", False)
 
@@ -653,6 +682,9 @@ def main():
         assert runner.count(hud) == 1
         if '"/tmp_bt/mods/cinema_sc0.log"' not in runner:
             runner = runner.replace(hud, hud + "".join(f'    "/tmp_bt/mods/cinema_sc{i}.log",\n' for i in range(16)))
+    if globals().get("DROP_SCAN_LOGS"):                      # h10: no scan files to fetch any more
+        runner, n = re.subn(r'    "/tmp_bt/mods/cinema_sc\d+\.log",\n', "", runner)
+        assert n == 16, n
     if RECEIPT_FIX:
         runner = fix_receipt_read(runner)
     if globals().get("STALE_CHECK"):

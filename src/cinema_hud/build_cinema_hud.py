@@ -23,9 +23,9 @@ BIONZ_ROOT = pathlib.Path(
 MOD_LD = BIONZ_ROOT / "tools/native_camera/mlv2/mod_v2.ld"
 REF_LAYOUT = BIONZ_ROOT / "tools/native_camera/mlv2/reference_layout_ilce7m3.txt"
 BAD_RELOCS = {2, 24, 25, 26, 27, 21, 22, 38, 96}   # 96 R_ARM_GOT_PREL: an address through an unrelocated GOT word
-BSS = 16 + 256 + 1120 + 2304 + 3264 + 64 + 64  # 8 option bytes (+pad), struct hud_state, Exposure Info scan state
-                               # (EX_SC_BYTES), Sony Info event log (SI_BYTES), h4 tree walk state (ST_BYTES), h7 rec timer
-                               # (TM_BYTES), h8 render hook state (RH_BYTES)
+BSS = 16 + 256 + 2304 + 3264 + 64 + 64  # 8 option bytes (+pad), struct hud_state, Sony Info event log (SI_BYTES),
+                                        # h4 tree walk state (ST_BYTES), h7 rec timer (TM_BYTES), h8 render hook
+                                        # state (RH_BYTES). h10: the Exposure Info scan state (1120) is gone.
 
 SUBMENU = [
     "Red Frame:2:Off|Thin|Medium|Thick",
