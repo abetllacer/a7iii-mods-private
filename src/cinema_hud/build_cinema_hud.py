@@ -3,6 +3,8 @@
 
 EXPERIMENTAL (cinema-update). Output: build/CinemaHUD.mod + build/symbols.json (offsets for the Unicorn test).
 --install also copies it to components/experimental/ (never to components/ used by the production pack).
+--dprobe (h15, TEST BUILD ONLY): adds the read-only display probe (cinema_dprobe.inc.h) and writes to build_dprobe/;
+the normal build is unchanged byte for byte.
 """
 import argparse
 import json
@@ -27,6 +29,8 @@ BSS = 16 + 256 + 2304 + 3264 + 64 + 64 + 96  # 8 option bytes (+pad), struct hud
                                         # (SI_BYTES), h4 tree walk state (ST_BYTES), h7 rec timer (TM_BYTES), h8 render
                                         # hook state (RH_BYTES), h14 audio meter (AM_BYTES). h10: the Exposure Info
                                         # scan state (1120) is gone.
+DP_BYTES = 832                          # h15 display probe state (cinema_dprobe.inc.h), --dprobe builds only
+DP_RELOCS = 11                          # hud_dp_api: 10 libObj words + 1 viewUnified2 word
 
 SUBMENU = [
     "Red Frame:2:Off|Thin|Medium|Thick",
@@ -71,7 +75,7 @@ def check_relocs(obj):
                         raise SystemExit(f"FAIL: forbidden relocation type {rel['r_info_type']} in {obj.name}")
 
 
-def symbols(elf_path):
+def symbols(elf_path, exports):
     with elf_path.open("rb") as f:
         elf = ELFFile(f)
         text = elf.get_section_by_name(".text")
@@ -80,7 +84,7 @@ def symbols(elf_path):
         for sec in elf.iter_sections():
             if sec.name == ".symtab":
                 for s in sec.iter_symbols():
-                    if s.name in EXPORTS:
+                    if s.name in exports:
                         out[s.name] = s["st_value"] - base
         return out
 
@@ -88,14 +92,22 @@ def symbols(elf_path):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--install", action="store_true", help="copy to components/experimental/")
+    ap.add_argument("--dprobe", action="store_true", help="h15 test build: read-only display probe, into build_dprobe/")
     a = ap.parse_args()
+    global OUT_DIR
+    if a.dprobe:
+        if a.install:
+            raise SystemExit("--dprobe is a test build: never installed")
+        OUT_DIR = HERE / "build_dprobe"
+    bss = BSS + (DP_BYTES if a.dprobe else 0)
+    exports = EXPORTS + (["hud_dp_api"] if a.dprobe else [])
     if OUT_DIR.exists():
         shutil.rmtree(OUT_DIR)
     OUT_DIR.mkdir(parents=True)
     cc = [RE_PYTHON, "-m", "ziglang", "cc", "-target", "thumb-linux-gnueabi", "-mthumb", "-mcpu=cortex_a5",
           "-mfloat-abi=softfp", "-mfpu=vfpv4-d16", "-Os", "-ffreestanding", "-fno-builtin", "-nostdlib",
           "-fno-stack-protector", "-fomit-frame-pointer", "-Wall", "-Wextra", "-Werror", "-fpie",
-          "-fvisibility=hidden", f"-I{HERE}"]
+          "-fvisibility=hidden", f"-I{HERE}", f"-DHUD_DPROBE={1 if a.dprobe else 0}"]
     obj_c, obj_s = OUT_DIR / "cinema_hud.o", OUT_DIR / "cinema_hud_tramp.o"
     obj_d = OUT_DIR / "cinema_aeabi.o"
     elf_out, mod_out = OUT_DIR / "cinema_hud.elf", OUT_DIR / "CinemaHUD.mod"
@@ -108,7 +120,7 @@ def main():
     run([RE_PYTHON, "-m", "ziglang", "ld.lld", "--build-id=none", "-T", str(MOD_LD), str(obj_c), str(obj_s),
          str(obj_d), "-o", str(elf_out)])
     cmd = [RE_PYTHON, "-m", "tools.research.pack_mod_v2", "--elf", str(elf_out), "--name", "Cinema HUD",
-           "--on", "hud_life", "--off", "hud_life", "--bss", str(BSS), "--auto-on",
+           "--on", "hud_life", "--off", "hud_life", "--bss", str(bss), "--auto-on",
            "--submenu-bss-off", "0", "--submenu-cfg", "hud_cfg",
            "--reloc-layout", str(REF_LAYOUT), "--out", str(mod_out)]
     for item in SUBMENU:
@@ -118,13 +130,13 @@ def main():
     meta = json.loads(run(cmd, cwd=BIONZ_ROOT))
     assert meta.get("hooks") == 3, meta
     relocs = meta.get("reloc_words", [])
-    assert len(relocs) == 124, (f"expected 124 relocated words (95 viewUnified2: 18 + 3 audio meter + 2 Sony Info "
+    assert len(relocs) == 124 + (DP_RELOCS if a.dprobe else 0), (f"expected 124 relocated words (95 viewUnified2: 18 + 3 audio meter + 2 Sony Info "
                                f"getters + 70 class vtables + 2 HDMI sites; 29 libObj: 8 tree walk +: 13 + getParent + its helper + setMode "
                                f"return + ~Widget GOT and return + render's call and return + 1 HDMI site), got {relocs}")
-    syms = symbols(elf_out)
-    missing = [e for e in EXPORTS if e not in syms]
+    syms = symbols(elf_out, exports)
+    missing = [e for e in exports if e not in syms]
     assert not missing, f"symbols missing: {missing}"
-    (OUT_DIR / "symbols.json").write_text(json.dumps({"symbols": syms, "bss": BSS, "meta": meta}, indent=2))
+    (OUT_DIR / "symbols.json").write_text(json.dumps({"symbols": syms, "bss": bss, "meta": meta}, indent=2))
     print(json.dumps({k: meta[k] for k in ("name", "size", "sha256", "submenu_items")}, indent=2))
     if a.install:
         EXP_DIR.mkdir(parents=True, exist_ok=True)

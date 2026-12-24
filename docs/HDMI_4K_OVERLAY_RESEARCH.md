@@ -250,3 +250,13 @@ or EVF (2) for `PARAMID_DISP_OUT`. HDMI (LINE, 4) is handled by the line-out sid
 (the same `Bkup_Read` route h14 already uses, with a large zeroed buffer). Also log the HDMI connection and the screen
 state, with HDMI plugged / unplugged and Info On / Off. Nothing is written. **Never write backup values:** they are
 the camera's persistent settings (the `Backup.bin` rule).
+
+**Probe built (owner: "Build the probe", 2026-12-24): test pack `experimental/hud_dispprobe`** (MLV2.TAR `05af1397…`)
+= hud_audio with Cinema HUD h15 (`17a46e89…`, `build_cinema_hud.py --dprobe`, source `src/cinema_hud/cinema_dprobe.inc.h`;
+the normal build stays `1077b651…` byte for byte). Read-only. 3 s after ON it reads the backup ids above with Sony's own
+`Backup_get_datasize` + `Backup_read` (the pair inside libBizFw `AvbbcBackup::Read1Byte` / `ReadMultiByte`), through
+libObj's PLT stubs (+0x102cf4 / +0x1058f0), only when the size fits 40 bytes, and only up to the table's own size.
+Then it logs `model/DISPLAY` groups 0–79, ids `0x12006000..0x1200605f` (every model/DISPLAY id viewUnified2 uses lies
+there) when new, changed or gone, with ms since ON. 11 parts fingerprinted (stubs, ObjDisplay's id arrays at
++0x12ef15c / +0x12ef194 in .data, the literals, the model name), else no reads. 113 emulator tests (8 probe). Camera
+steps in the pack README: no HDMI → HDMI with Info Off → Info On (+ 5 s recording) → Info Off → unplugged.

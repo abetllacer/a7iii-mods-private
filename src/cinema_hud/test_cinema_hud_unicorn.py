@@ -7,6 +7,7 @@ WrapperSettingUtil::isMovieRecording, GraphicsEngine::sys_getInstance/postRender
 ux_set_scissor, ux_begin_scene, ux_end_scene, and GraphicsContext3DOGL::fillRect.
 """
 import json
+import os
 import pathlib
 import re
 import struct
@@ -22,8 +23,10 @@ from unicorn.arm_const import (UC_ARM_REG_CPSR,
 )
 
 HERE = pathlib.Path(__file__).resolve().parent
-MOD = HERE / "build" / "CinemaHUD.mod"
-SYMS = json.loads((HERE / "build" / "symbols.json").read_text())
+BUILD = HERE / os.environ.get("CINEMA_HUD_BUILD", "build")   # h15: CINEMA_HUD_BUILD=build_dprobe for the probe build
+MOD = BUILD / "CinemaHUD.mod"
+SYMS = json.loads((BUILD / "symbols.json").read_text())
+DPROBE = "hud_dp_api" in SYMS["symbols"]
 
 MOD_BASE, STACK_TOP = 0x50000000, 0x50400000
 ANON_BASE = 0x52000000           # keeper stack (mmap anon)
@@ -206,6 +209,40 @@ AM_PARTS = {"alm": (LIVE_VU + 0x743a5e, _lib_bytes("viewUnified2.so", 0x743a5e, 
 assert AM_PARTS["alm"][1] == b"model/AUDIO_LEVEL_METER\0" and AM_PARTS["mic"][1] == b"model/MIC\0"
 assert AM_PARTS["bk"][1] == bytes.fromhex("07c68fe28aca8ce288f6bce5")
 AM_BKUP = AM_PARTS["bk"][0]
+
+
+def _lib_va(lib, va, n):
+    """Bytes at a virtual address of a library (its data segment is not at the same file offset)."""
+    from elftools.elf.elffile import ELFFile
+    with open(LIB_DIR / lib, "rb") as f:
+        for seg in ELFFile(f).iter_segments():
+            if seg["p_type"] == "PT_LOAD" and seg["p_vaddr"] <= va < seg["p_vaddr"] + seg["p_filesz"]:
+                f.seek(seg["p_offset"] + va - seg["p_vaddr"])
+                return f.read(n)
+    raise KeyError(f"{lib} {va:#x}")
+
+
+# h15 display probe (build_dprobe only, cinema_dprobe.inc.h): hud_dp_api [0]..[10], real 4.04 bytes. The pages are
+# mapped READ-ONLY in every build (any write = a test failure); with dprobe=False they stay zero (probe fails closed).
+DP_PARTS = [(LIVE_OBJ + 0x102cf4, "libObj.so", 0x102cf4, 12),     # PLT stub Backup_get_datasize (ARM)
+            (LIVE_OBJ + 0x1058f0, "libObj.so", 0x1058f0, 12),     # PLT stub Backup_read (ARM)
+            (LIVE_OBJ + 0x12ef15c, "libObj.so", 0x12ef15c, 56),   # ObjDisplay's 14 pair-count ids (.data)
+            (LIVE_OBJ + 0x12ef194, "libObj.so", 0x12ef194, 56),   # ObjDisplay's 14 record ids (.data)
+            (LIVE_OBJ + 0xcbb75c, "libObj.so", 0xcbb75c, 8),      # 0x2a0003, 0x2a0040
+            (LIVE_OBJ + 0xcbba10, "libObj.so", 0xcbba10, 8),      # 0x2a0024, 0x2a0023
+            (LIVE_OBJ + 0xcbbbd4, "libObj.so", 0xcbbbd4, 8),      # 0x5f0007, 0x5f0023
+            (LIVE_OBJ + 0xcbba52, "libObj.so", 0xcbba52, 4),      # mov.w r0, #0x600000
+            (LIVE_OBJ + 0xcbbb04, "libObj.so", 0xcbbb04, 4),      # 0x60001c
+            (LIVE_OBJ + 0xcf0a64, "libObj.so", 0xcf0a64, 4),      # 0x2a0006
+            (LIVE_VU + 0x6400df, "viewUnified2.so", 0x6400df, 14)]  # "model/DISPLAY"
+DP_REAL = [_lib_va(lib, va, n) for _, lib, va, n in DP_PARTS]
+DP_PAGES = sorted({a & ~0xfff for a, _, _, _ in DP_PARTS})
+DP_SIZE_STUB, DP_READ_STUB = DP_PARTS[0][0], DP_PARTS[1][0]
+DP_CNT = [0x2a0026, 0x2a0028, 0x2a002a, 0x2a002c, 0x2a002e, 0x2a0030, 0x2a0032, 0x2a0034, 0x2a003c, 0x2a0043,
+          0x2a004f, 0x2a0051, 0x2a0054, 0x2a0056]
+DP_REC = [0x2a0025, 0x2a0027, 0x2a0029, 0x2a002b, 0x2a002d, 0x2a002f, 0x2a0031, 0x2a0033, 0x2a003b, 0x2a0042,
+          0x2a004e, 0x2a0050, 0x2a0053, 0x2a0055]
+DP_HEAD = [0x2a0003, 0x2a0040, 0x2a0006, 0x2a0023, 0x5f0007, 0x5f0023, 0x600000, 0x60001c, 0x2a0024]
 AM_THR = [0x0107069f + i for i in range(15)]   # Bkup_Read ids of the 15 step thresholds
 AM_SHOW = 0x010703d0                           # Sony's show byte
 HDMI_TGT = [bytes.fromhex(t) for _, _, _, t in HDMI_SITES]
@@ -388,7 +425,8 @@ def outline(col, r):
 
 class Cam:
     def __init__(self, cfg=None, isrec_fp=True, postrender_fp=True, existing_cb=0, in_scene=0, redraw_fp=True,
-                 pend_fp=True, render_fp=True, ex_bad=(), si_bad=(), audio=False, am_bad=()):
+                 pend_fp=True, render_fp=True, ex_bad=(), si_bad=(), audio=False, am_bad=(), dprobe=False,
+                 dp_bad=()):
         raw = MOD.read_bytes()
         (self.magic, ver, self.flags, name, csz, fnv, self.bss_size, self.on_off, self.off_off,
          self.nh) = struct.unpack_from("<III32sIIIIII", raw, 0)
@@ -458,6 +496,14 @@ class Cam:
                 uc.mem_write(a, b if k not in am_bad else b"\x00" * len(b))
         self.bkup = {}            # h14: Bkup_Read id -> bytes it returns (absent = the read fails)
         self.bk_calls = []        # (id, buffer) of every Bkup_Read call
+        for pg in DP_PAGES:                                    # h15: the display probe's parts, READ-ONLY
+            uc.mem_map(pg, 0x1000, UC_PROT_READ | UC_PROT_EXEC)
+        if dprobe:
+            for i, ((a, _, _, n), b) in enumerate(zip(DP_PARTS, DP_REAL)):
+                uc.mem_write(a, b if i not in dp_bad else b"\x00" * n)
+        self.dp_bk = {}           # h15: backup id -> bytes (absent: Backup_get_datasize answers -1)
+        self.dp_size_calls = []   # ids of every Backup_get_datasize call
+        self.dp_read_calls = []   # (id, buffer) of every Backup_read call
         for pg, lib, off in HDMI_PAGES:                         # h12: the HDMI patch pages, real 4.04 bytes, R-X
             uc.mem_map(pg, 0x1000, UC_PROT_READ | UC_PROT_EXEC)
             uc.mem_write(pg, _lib_bytes(lib, off, 0x1000))
@@ -575,6 +621,8 @@ class Cam:
             uc.hook_add(UC_HOOK_CODE, self._mr_obj, begin=a, end=a + 1, user_data=i)
         uc.hook_add(UC_HOOK_CODE, self._isrec, begin=ISREC, end=ISREC + 1)
         uc.hook_add(UC_HOOK_CODE, self._bkup, begin=AM_BKUP, end=AM_BKUP + 1)
+        uc.hook_add(UC_HOOK_CODE, self._dp_size, begin=DP_SIZE_STUB, end=DP_SIZE_STUB + 1)
+        uc.hook_add(UC_HOOK_CODE, self._dp_read, begin=DP_READ_STUB, end=DP_READ_STUB + 1)
         for a in (SI_MOVST, SI_PBBASE, OBJ_GETPARENT, OBJ_SETMODE + 12, OBJ_WDTOR + 12, OBJ_PREVSIB, OBJ_NEXTSIB,
                   OBJ_FIRSTCH):
             uc.hook_add(UC_HOOK_CODE, self._si_api, begin=a, end=a + 1)
@@ -659,6 +707,29 @@ class Cam:
         if b is not None:
             uc.mem_write(r1, b)
         uc.reg_write(UC_ARM_REG_R0, 0 if b is not None else 0xffffffff)
+        uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
+
+    def _dp_size(self, uc, addr, size, _):
+        """Backup_get_datasize(id) through libObj's PLT stub (ARM code): the size of the id's data, -1 if none."""
+        assert not (uc.reg_read(UC_ARM_REG_CPSR) & 0x20), "the stub is ARM code: entered with blx to an even address"
+        r0 = uc.reg_read(UC_ARM_REG_R0)
+        self.dp_size_calls.append(r0)
+        b = self.dp_bk.get(r0)
+        uc.reg_write(UC_ARM_REG_R0, len(b) if b is not None else 0xffffffff)
+        uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
+
+    def _dp_read(self, uc, addr, size, _):
+        """Backup_read(id, buf) through libObj's PLT stub (ARM code): writes the id's whole data, returns its size."""
+        assert not (uc.reg_read(UC_ARM_REG_CPSR) & 0x20), "the stub is ARM code: entered with blx to an even address"
+        r0, r1 = uc.reg_read(UC_ARM_REG_R0), uc.reg_read(UC_ARM_REG_R1)
+        assert HEAP_VA > r1 >= STACK_TOP - 0x20000, "a buffer on the mod's stack"
+        assert self.dp_size_calls and self.dp_size_calls[-1] == r0, "read right after its own size query"
+        b = self.dp_bk.get(r0)
+        assert b is not None and 0 < len(b) <= 40, "read only when the size fits the 40-byte buffer"
+        assert bytes(uc.mem_read(r1, 40)) == b"\0" * 40, "a zeroed 40-byte buffer"
+        self.dp_read_calls.append((r0, r1))
+        uc.mem_write(r1, b)
+        uc.reg_write(UC_ARM_REG_R0, len(b))
         uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
 
     def audio(self, a=(0, 0), b=(0, 0), thr=None, mic=6, rule=(1, 1)):
@@ -1171,9 +1242,9 @@ class TestCinemaHudGpu(unittest.TestCase):
                           (0x068a25f8, bytes.fromhex("98b50446094b00af094a7b44")),
                           (OBJ_RENDER_IN - LIVE_OBJ + REF_OBJ, RENDER_IN_FP)])
         self.assertTrue(c.flags & 8, "auto-on: the loader switches it ON when the pack loads")
-        self.assertEqual(len(c.relocs), 124)
+        self.assertEqual(len(c.relocs), 124 + (11 if DPROBE else 0))   # h15 probe build: + hud_dp_api
         libs = [lib for _, lib, _ in c.relocs]
-        self.assertEqual(libs.count("viewUnified2.so"), 95)
+        self.assertEqual(libs.count("viewUnified2.so"), 95 + (1 if DPROBE else 0))
         olds = [old for _, _, old in c.relocs]
         for a, _ in EX_FN.values():
             self.assertIn((a - LIVE_VU + REF_VU) | 1, olds, f"getter {a - LIVE_VU:#x}")
@@ -1181,7 +1252,7 @@ class TestCinemaHudGpu(unittest.TestCase):
             self.assertIn(a - LIVE_VU + REF_VU, olds, f"model name {a - LIVE_VU:#x} (data: no Thumb bit)")
         for a, _ in AM_PARTS.values():   # h14: two names (data) and the Bkup_Read stub (ARM: no Thumb bit either)
             self.assertIn(a - LIVE_VU + REF_VU, olds, f"audio meter part {a - LIVE_VU:#x}")
-        self.assertEqual(libs.count("libObj.so"), 29)
+        self.assertEqual(libs.count("libObj.so"), 29 + (10 if DPROBE else 0))
         self.assertIn((OBJ_RTAB - LIVE_OBJ + REF_OBJ) | 1, olds, "h8: render's call, replayed")
         self.assertIn((OBJ_RENDER_BACK - LIVE_OBJ + REF_OBJ) | 1, olds, "h8: render's return point")
         for va in (0x068a283f, 0x068a2849, 0x068a2879, 0x068bb866, 0x06ae6e76, 0x06ae6f4e, 0x06aeefb2, 0x06aef3c0):
@@ -4169,6 +4240,212 @@ class TestAudioMeter(unittest.TestCase):
         self.assertGreaterEqual(r, 80, "about 9 reads a second")
         self.assertTrue(any(x.startswith("hud_am_mx ") for x in lines))
         self.assertTrue(any(x.startswith("hud_am_pmx ") for x in lines))
+
+
+@unittest.skipUnless(DPROBE, "h15 display probe: CINEMA_HUD_BUILD=build_dprobe (test build only)")
+class TestDisplayProbe(unittest.TestCase):
+    """h15 (cinema_dprobe.inc.h): read-only. Sony's backup ids ObjDisplay's exclusion table uses, read with Sony's own
+    size query + read, and "model/DISPLAY" values logged when new or changed."""
+
+    def on(self, **kw):
+        c = Cam(dprobe=True, **kw)
+        c.call("hud_life", 1)
+        return c
+
+    def steps(self, c, n, dt=50):
+        for _ in range(n):
+            c.now_ms += dt
+            c.call("hud_step", c.now_ms)
+
+    def dp(self, c):
+        return [x for x in c.log if x.startswith("hud_dp")]
+
+    def vals(self, c, tag):
+        return [int(x.split()[1], 16) for x in c.log if x.split()[0] == tag]
+
+    def disp_calls(self, c):
+        return [g for g in c.gmi_calls if g[0] == "model/DISPLAY"]
+
+    def table(self, c):
+        """A small exclusion table: flags 1 / none, power save 0, n = 3, the screen's and EVF's ids, types 2, 1, 0,
+        entry 2's record too big for the 40-byte buffer."""
+        c.dp_bk.update({0x2a0003: b"\x01", 0x2a0006: b"\x00", 0x2a0023: b"\x03", 0x5f0007: b"\x12",
+                        0x5f0023: b"\x34", 0x600000: b"\x56", 0x60001c: b"\x78",
+                        0x2a0024: bytes([2, 1, 0]) + b"\x00" * 11,
+                        DP_CNT[0]: b"\x02", DP_REC[0]: bytes([0, 0x12, 0x34, 0x99, 0x98]),
+                        DP_CNT[1]: b"\x01", DP_REC[1]: bytes([1, 0x56, 0x78]),
+                        DP_CNT[2]: b"\x11", DP_REC[2]: bytes(range(41)),
+                        DP_CNT[3]: b"\x01", DP_REC[3]: bytes([0, 1, 2])})      # entry 3: past n, never read
+
+    def test_95_parts_are_sonys_4_04_bytes(self):
+        """hud_dp_api points at Sony's own code and data: libObj's PLT stubs of Backup_get_datasize / Backup_read,
+        ObjDisplay's id arrays and literals (GetResourceExclusion01 and the exclusion lookup), "model/DISPLAY"."""
+        c = Cam(dprobe=True)
+        base = MOD_BASE + SYMS["symbols"]["hud_dp_api"]
+        words = struct.unpack("<11I", c.uc.mem_read(base, 44))
+        self.assertEqual(list(words), [a for a, _, _, _ in DP_PARTS], "relocated to the live libraries")
+        from elftools.elf.elffile import ELFFile
+        with (LIB_DIR / "libObj.so").open("rb") as f:
+            elf = ELFFile(f)
+            rel, dsym = elf.get_section_by_name(".rel.plt"), elf.get_section_by_name(".dynsym")
+            got = {dsym.get_symbol(r["r_info_sym"]).name: r["r_offset"] for r in rel.iter_relocations()}
+
+        def rot(w):
+            r, v = (w >> 8) & 0xf, w & 0xff
+            return ((v >> (2 * r)) | (v << (32 - 2 * r))) & 0xffffffff
+        for (a, _, va, _), b, name in zip(DP_PARTS[:2], DP_REAL[:2], ("Backup_get_datasize", "Backup_read")):
+            w0, w1, w2 = struct.unpack("<3I", b)
+            self.assertEqual((w0 & 0xfffff000, w1 & 0xfffff000, w2 & 0xfffff000), (0xe28fc000, 0xe28cc000, 0xe5bcf000))
+            self.assertEqual(va + 8 + rot(w0) + rot(w1) + (w2 & 0xfff), got[name], f"{name}: its own GOT slot")
+        self.assertEqual(list(struct.unpack("<14I", DP_REAL[2])), DP_CNT)
+        self.assertEqual(list(struct.unpack("<14I", DP_REAL[3])), DP_REC)
+        self.assertEqual(struct.unpack("<2I", DP_REAL[4]), (0x2a0003, 0x2a0040))
+        self.assertEqual(struct.unpack("<2I", DP_REAL[5]), (0x2a0024, 0x2a0023))
+        self.assertEqual(struct.unpack("<2I", DP_REAL[6]), (0x5f0007, 0x5f0023))
+        self.assertEqual(DP_REAL[7], bytes.fromhex("4ff4c000"))           # mov.w r0, #0x600000
+        self.assertEqual(struct.unpack("<I", DP_REAL[8])[0], 0x60001c)
+        self.assertEqual(struct.unpack("<I", DP_REAL[9])[0], 0x2a0006)
+        self.assertEqual(DP_REAL[10], b"model/DISPLAY\0")
+        obj = (LIB_DIR / "libObj.so").read_bytes()
+        for at in (0xcbb804, 0xcbb8bc, 0xcbbb2c, 0xcbbb78, 0xcf07e8):       # Sony's own Read1Byte calls (blx)
+            h1, h2 = struct.unpack_from("<HH", obj, at)
+            self.assertEqual((h1 >> 11, h2 & 0xd001), (0x1e, 0xc000), f"{at:#x}: blx (to ARM)")
+            sg = (h1 >> 10) & 1
+            i1, i2 = 1 - (((h2 >> 13) & 1) ^ sg), 1 - (((h2 >> 11) & 1) ^ sg)
+            imm = (sg << 24) | (i1 << 23) | (i2 << 22) | ((h1 & 0x3ff) << 12) | ((h2 & 0x7ff) << 1)
+            imm -= (1 << 25) if sg else 0
+            self.assertEqual(((at + 4) & ~3) + imm, 0x106bd8, f"{at:#x}: AvbbcBackup::Read1Byte's PLT stub")
+
+    def test_96_any_part_wrong_reads_nothing(self):
+        for bad in range(11):
+            c = self.on(dp_bad={bad})
+            self.table(c)
+            c.model[("model/DISPLAY", 6)] = [(0x12006007, 1, 4)]
+            self.steps(c, 20, dt=500)
+            fp = self.vals(c, "hud_dp_fp")
+            self.assertEqual(len(fp), 1)
+            self.assertFalse(fp[0] & (1 << bad), f"part {bad} logged as wrong")
+            self.assertEqual(c.dp_size_calls, [], f"part {bad}: no backup query")
+            self.assertEqual(self.disp_calls(c), [], f"part {bad}: no model query")
+        c = self.on()
+        self.assertEqual(self.vals(c, "hud_dp_fp"), [0x87ff], "all 11 parts + the model reader")
+
+    def test_97_waits_then_dumps_in_sonys_order(self):
+        c = self.on()
+        self.table(c)
+        self.steps(c, 59)                                     # 2950 ms: nothing yet
+        self.assertEqual(c.dp_size_calls, [])
+        self.steps(c, 1)                                      # 3000 ms: the first 4 ids
+        self.assertEqual(c.dp_size_calls, DP_HEAD[:4])
+        self.steps(c, 4)
+        order = DP_HEAD + [x for k in range(3) for x in (DP_CNT[k], DP_REC[k])]
+        self.assertEqual(c.dp_size_calls, order, "head, then count + record of entries 0..n-1 only (n = 3)")
+        self.assertEqual([r for r, _ in c.dp_read_calls], [i for i in order if i in c.dp_bk and len(c.dp_bk[i]) <= 40])
+        self.assertEqual(self.vals(c, "hud_dp_bk_end"), [15])
+        ids, szs = self.vals(c, "hud_dp_id"), self.vals(c, "hud_dp_sz")
+        self.assertEqual(ids, order)
+        want = {i: ((len(c.dp_bk[i]) << 16) | (len(c.dp_bk[i]) if len(c.dp_bk[i]) <= 40 else 0xffff))
+                if i in c.dp_bk else 0xffffffff for i in order}
+        self.assertEqual(szs, [want[i] for i in order])
+        lines = self.dp(c)
+        k = lines.index(f"hud_dp_id {DP_REC[0]:08x}")
+        self.assertEqual(lines[k + 1:k + 4], ["hud_dp_sz 00050005", "hud_dp_d 00123499", "hud_dp_d 98000000"])
+        k = lines.index("hud_dp_id 002a0024")
+        self.assertEqual(lines[k + 1:k + 6], ["hud_dp_sz 000e000e", "hud_dp_d 02010000", "hud_dp_d 00000000",
+                                              "hud_dp_d 00000000", "hud_dp_d 00000000"])
+        k = lines.index(f"hud_dp_id {DP_REC[2]:08x}")
+        self.assertEqual(lines[k + 1], "hud_dp_sz 0029ffff", "41 bytes: size logged, never read")
+        self.assertEqual(lines[k + 2], "hud_dp_bk_end 0000000f", "the last id of the dump")
+        self.steps(c, 20)
+        self.assertEqual(len(c.dp_size_calls), 15, "once per ON")
+        c.call("hud_life", 0)
+        c.call("hud_life", 1)
+        self.steps(c, 70)
+        self.assertEqual(len(c.dp_size_calls), 30, "again after the next ON")
+
+    def test_98_table_size_clamped_and_missing(self):
+        c = self.on()
+        c.dp_bk[0x2a0023] = b"\x30"                           # 48: Sony clamps to 14
+        self.steps(c, 60 + 12)
+        self.assertEqual(c.dp_size_calls, DP_HEAD + [x for k in range(14) for x in (DP_CNT[k], DP_REC[k])])
+        c = self.on()                                          # no size at all: the head only
+        self.steps(c, 60 + 3)
+        self.assertEqual(c.dp_size_calls, DP_HEAD)
+        self.assertEqual(self.vals(c, "hud_dp_bk_end"), [9])
+
+    def model_round(self, c):
+        self.steps(c, 40)                                      # 80 groups, 2 per step
+
+    def test_99_model_values_new_changed_gone(self):
+        c = self.on()
+        c.model[("model/DISPLAY", 6)] = [(0x12006007, 1, 4)]
+        c.model[("model/DISPLAY", 3)] = [(0x12006010, 1, 0), (0x12006055, 5, 7)]
+        c.model[("model/DISPLAY", 0)] = [(0x1200600b, 6, 0xdead0000)]   # a data block: never dereferenced
+        self.steps(c, 62)                                     # wait + the head (no backup values)
+        self.assertEqual(self.disp_calls(c), [])
+        self.model_round(c)
+        self.assertEqual(sorted({g for _, g in self.disp_calls(c)}), list(range(80)))
+        self.assertEqual(len(self.disp_calls(c)), 80)
+        self.assertEqual(set(self.vals(c, "hud_dp_g")), {(0 << 16) | 0x101, (3 << 16) | 0x102, (6 << 16) | 0x101})
+        m, v = self.vals(c, "hud_dp_m"), self.vals(c, "hud_dp_v")
+        self.assertEqual(sorted(zip(m, v)), sorted([((0 << 24) | (0x0b << 16) | 0x600, 0),
+                                                    ((3 << 24) | (0x10 << 16) | 0x100, 0),
+                                                    ((3 << 24) | (0x55 << 16) | 0x500, 7),
+                                                    ((6 << 24) | (0x07 << 16) | 0x100, 4)]))
+        n = len(c.log)
+        self.model_round(c)
+        self.assertEqual(len(c.log), n, "nothing changed: nothing logged")
+        c.model[("model/DISPLAY", 6)] = [(0x12006007, 1, 0)]                 # changed
+        c.model[("model/DISPLAY", 3)] = [(0x12006055, 5, 7)]                 # 0x12006010 gone
+        del c.model[("model/DISPLAY", 0)]                                    # group 0 stops answering
+        c.model[("model/DISPLAY", 9)] = [(0x12006019, 1, 2)]                 # group 9 starts
+        self.model_round(c)
+        new = [x for x in c.log[n:]]
+        self.assertIn("hud_dp_m 06070101", new)
+        self.assertEqual(new[new.index("hud_dp_m 06070101") + 1], "hud_dp_v 00000000")
+        self.assertIn("hud_dp_m 0310ff02", new)
+        self.assertIn("hud_dp_g 00000000", new)
+        self.assertIn("hud_dp_m 000bff02", new)
+        self.assertIn("hud_dp_g 00090101", new)
+        self.assertIn("hud_dp_m 09190100", new)
+        self.assertTrue(new[0].startswith("hud_dp_t "), "a time stamp before the first line of a step")
+        c.model[("model/DISPLAY", 0)] = [(0x1200600b, 6, 0xdead0000)]       # back after gone: logged as new
+        n = len(c.log)
+        self.model_round(c)
+        self.assertIn("hud_dp_m 000b0600", c.log[n:])
+        self.assertIn("hud_dp_g 00000101", c.log[n:])
+
+    def test_100_log_capped(self):
+        c = self.on()
+        for g in range(20):
+            c.model[("model/DISPLAY", g)] = [(0x12006000 + k, 1, g * 100 + k) for k in range(8)]
+        self.steps(c, 62)
+        for _ in range(4):
+            self.model_round(c)
+            for g in range(20):                                # every value changes every round
+                c.model[("model/DISPLAY", g)] = [(i, t, v + 1) for i, t, v in c.model[("model/DISPLAY", g)]]
+        dp = [x for x in self.dp(c) if not x.startswith(("hud_dp_fp", "hud_dp_full"))]
+        self.assertEqual(len(dp), 900)
+        self.assertEqual(len([x for x in c.log if x.startswith("hud_dp_full")]), 1)
+        self.assertEqual(len([x for x in c.log if x.startswith("hud_dp_vfull")]), 1, "160 values > the 96 followed")
+
+    def test_101_no_model_reader_no_model_reads(self):
+        c = self.on(ex_bad={8})                               # getModelInfo not 4.04
+        c.model[("model/DISPLAY", 6)] = [(0x12006007, 1, 4)]
+        self.steps(c, 63 + 40)
+        self.assertEqual(self.vals(c, "hud_dp_fp"), [0x07ff])
+        self.assertEqual(len(c.dp_size_calls), 9, "the backup dump still runs")
+        self.assertEqual(self.disp_calls(c), [])
+
+    def test_102_writes_only_its_log(self):
+        c = self.on()
+        self.table(c)
+        c.model[("model/DISPLAY", 6)] = [(0x12006007, 1, 4)]
+        before = [bytes(c.uc.mem_read(pg, 0x1000)) for pg in DP_PAGES]
+        self.steps(c, 63 + 80)
+        self.assertEqual([bytes(c.uc.mem_read(pg, 0x1000)) for pg in DP_PAGES], before)
+        self.assertEqual(set(c.fs), {"/tmp_bt/mods/cinema_hud.log"})
+        self.assertEqual(c.pl_live, [], "every list it opened is closed")
 
 
 if __name__ == "__main__":

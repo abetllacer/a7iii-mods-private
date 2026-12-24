@@ -757,6 +757,40 @@ if "--audio" in sys.argv[1:]:
             " HDMI 4K Info+Face (default Off). 105 emulator tests (6 audio meter). Not camera-tested.",
             "Every other entry, and the launcher, are hud_hdmi4k's own bytes."]
 
+if "--dprobe" in sys.argv[1:]:
+    # Test pack 2026-12-24 (hud_dispprobe): hud_audio with Cinema HUD h15 = h14 + the read-only display probe
+    # (build_cinema_hud.py --dprobe, cinema_dprobe.inc.h). Owner: "i need a display still in my a73 coz in 1080p its just
+    # black with that hdmi settings" (HDMI Info. Display On), then "Build the probe". Private: never pushed.
+    OUT = ROOT / "experimental" / "hud_dispprobe"
+    VERSION = "hud-dispprobe-20261224"
+    BASE = ROOT / "experimental" / "hud_audio"
+    BASE_TAR_SHA = "5d54b59d13eb9907c117f8a278685bed3c51cce3110e0c068b06944527405b25"
+    NAME = "CinemaHUD.mod"
+    NEW = ROOT / "src" / "cinema_hud" / "build_dprobe" / NAME
+    NEW_SHA = "17a46e898e08f1862c66e674fca101071094f97876ecc0a5c21770e17f1310fe"     # h15 probe build
+    SHIPPED_SHA = "1077b6516a2250f89c428b445bf2c38a12d409f853ec44d2adad11e685fea188"  # h14 in hud_audio
+    SCAN_LOGS = False
+    RECEIPT_FIX = False
+    STALE_CHECK = False
+    QUIET_USB = True          # already in hud_audio's launcher (idempotent)
+    KEEP = KEEP + ["opengate_hdfront", "opengate_hd60", "opengate_hd", "final_update_v3", "opengate_hd120",
+                   "opengate_hd120b", "opengate_hd120c", "opengate_hd120d", "hud_redframe", "hud_blink",
+                   "opengate_hd120e", "opengate_hd120f", "final_update_v4", "opengate_f120", "final_update_v5",
+                   "hud_pendfix", "expo_info", "final_update_v6", "hud_noscan", "hud_meter", "hud_hdmi4k",
+                   "hud_focus", "hud_focus_b", "hud_audio"]
+    INFO = ["Test pack 2026-12-24 (hud_dispprobe, 12 mods) = test pack hud_audio with CinemaHUD.mod 1077b651 -> 17a46e89"
+            " (h15 = h14 + a read-only display probe, TEST BUILD ONLY). Same menu, same features as h14.",
+            "Probe, 3 s after ON, once: the backup ids ObjDisplay's display device exclusion table uses (libObj 4.04"
+            " +0xcbb7ac / GetResourceExclusion01): flags 0x2a0003 / 0x2a0040, power save 0x2a0006, size 0x2a0023, the"
+            " screen's ids 0x5f0007 / 0x5f0023, the EVF's 0x600000 / 0x60001c, types 0x2a0024, then each entry's"
+            " pair count and record. Each read = Sony's own Backup_get_datasize then Backup_read (only when the size"
+            " fits 40 bytes), through libObj's own PLT stubs. Then, all the time: model/DISPLAY groups 0-79, ids"
+            " 0x12006000-0x1200605f, logged when new / changed / gone (hud_dp_t ms since ON).",
+            "Fail closed: 11 parts (2 PLT stubs, ObjDisplay's id arrays and literals, the model name) must hold the"
+            " 4.04 bytes (hud_dp_fp 000087ff), else no reads. Nothing is written to Sony's memory, settings or backup"
+            " data. At most 900 probe lines per ON. 113 emulator tests (8 probe). Not camera-tested.",
+            "Every other entry, and the launcher, are hud_audio's own bytes."]
+
 EXTRA = globals().get("EXTRA", [])
 RECEIPT_FIX = globals().get("RECEIPT_FIX", False)
 

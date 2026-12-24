@@ -390,6 +390,9 @@ static void gpu_outline(void *canvas, int x, int y, int w, int h, int t, const h
 #include "cinema_sonyinfo.inc.h"
 #include "cinema_hdmi.inc.h"
 #include "cinema_ffc.inc.h"
+#if HUD_DPROBE
+#include "cinema_dprobe.inc.h"         /* h15: read-only display probe, test build only (build_cinema_hud.py --dprobe) */
+#endif
 
 /* Renders that ask Sony for a whole-screen repaint once the red frame goes off (Sony renders about 1-3 times a second
  * in movie standby; its dirty ring holds a few entries). */
@@ -665,6 +668,9 @@ __attribute__((used)) void hud_step(uint32_t now)
     si_walk(s, now, 0);                 /* h4: find Sony's items that never pass through setMode */
     si_apply(s, 0);
     si_flush(now);
+#if HUD_DPROBE
+    dp_step(s, now);                    /* h15: read-only display probe (test build only) */
+#endif
     if (!fb) { RH->live = 0u; return; }
 
     /* 2b. Guide geometry (Open Gate or not), once a second. A change comes with a mode switch or a MODS visit, which
@@ -834,6 +840,9 @@ __attribute__((used)) void hud_life(int on)
     tm_reset();
     rh_reset();
     am_on(s);                                  /* h14: audio meter parts (logs hud_am_fp) */
+#if HUD_DPROBE
+    dp_on(s);                                  /* h15: display probe parts (logs hud_dp_fp; needs s->ex_fp) */
+#endif
     si_on();
     s->si_ok = si_check_fp();
     cs_log(HUD_LOG, "hud_si_fp", s->si_ok);    /* 7 = Sony Info can hide (bit 0), log ancestors (bit 1), walk (bit 2) */

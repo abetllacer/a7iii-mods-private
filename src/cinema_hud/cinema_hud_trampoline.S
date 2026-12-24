@@ -315,4 +315,34 @@ hud_hdmi_api:
     .word 0x1463eb88
     .word 0x06e09444
 
+#if HUD_DPROBE
+/* h15 display probe (TEST BUILD ONLY, build_cinema_hud.py --dprobe; cinema_dprobe.inc.h), relocated by RLC1:
+ *   [0] libObj +0x102cf4  PLT stub of Backup_get_datasize(id)       (ARM code, 12-byte fingerprint)
+ *   [1] libObj +0x1058f0  PLT stub of Backup_read(id, buf)          (ARM code, 12-byte fingerprint)
+ *   [2] libObj +0x12ef15c data: ObjDisplay's 14 exclusion pair-count ids  (must equal DP_CNT)
+ *   [3] libObj +0x12ef194 data: ObjDisplay's 14 exclusion record ids      (must equal DP_REC)
+ *   [4] libObj +0xcbb75c  literals 0x2a0003, 0x2a0040 (GetResourceExclusion01's two enable flags)
+ *   [5] libObj +0xcbba10  literals 0x2a0024, 0x2a0023 (the type bytes and the table size)
+ *   [6] libObj +0xcbbbd4  literals 0x5f0007, 0x5f0023 (BKID_PNL_CTRL_000 / _01C: the camera screen's ids)
+ *   [7] libObj +0xcbba52  mov.w r0, #0x600000 (BKID_EVF_CTRL_000)
+ *   [8] libObj +0xcbbb04  literal 0x60001c (BKID_EVF_CTRL_01C)
+ *   [9] libObj +0xcf0a64  literal 0x2a0006 (BKID_DISPLAY_POWER_SAVING_HDMI_LINEOUT_PANEL_ON)
+ *   [10] viewUnified2 +0x6400df "model/DISPLAY" (data) */
+.balign 4
+.global hud_dp_api
+.hidden hud_dp_api
+hud_dp_api:
+    .word 0x063c2cf4
+    .word 0x063c58f0
+    .word 0x075af15c
+    .word 0x075af194
+    .word 0x06f7b75c
+    .word 0x06f7ba10
+    .word 0x06f7bbd4
+    .word 0x06f7ba52
+    .word 0x06f7bb04
+    .word 0x06fb0a64
+    .word 0x149ac0df
+#endif
+
 .section .note.GNU-stack,"",%progbits
