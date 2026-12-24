@@ -71,3 +71,55 @@ Extra A7 III points:
   it needs a direct-to-card write path. That's a separate, risky piece (card file system).
 - Their PC side is Windows-first. On a Mac, macOS's own camera service may hold the PTP device; to check before
   relying on it.
+
+## Read-only study, part 1: Sony's RAW output on the A7 III 4.04 (2026-12-24, offline)
+
+Owner chose "Read-only study first". Static analysis of `emulator/a7m3_inputs/av-cam.bin` (sha `e1b0f84e…`, load base
+`0x635C6000`, physical = VA − `0x60000000`). Nothing written anywhere.
+
+**How av-cam reaches its objects:** position-independent code through one GOT at `0x647538B4` (18 127 code sites load
+it). Vtables and static objects are read from GOT slots (`ldr rX,[GOT, #off]`), so they don't show up as plain
+literals.
+
+**Vtables** (first virtual slot; same slot layout as the ZV-E10 code expects):
+
+| Class | vtable | slots | notes |
+|---|---|---|---|
+| `CamCore::RdcW0` | `0x646B9748` | 9 | slot 7 `0x6377DD65` = cfg `{case 1..5, w, h}` (ZV-E10: case 2 = cRAW, case 5 = bypass); slot 8 `0x63CD0503` |
+| `CamCore::RdcW1` | `0x646B9778` | 9 | slot 7 `0x6377DC91` |
+| `DFECore::RdcW0` | `0x646BADE0` | 12 | slot 10 `0x637AA9F1` (ZV-E10 hooks slot 10) |
+| `DFECore::RdcW1` | `0x646BAE50` | 12 | |
+| `CamCore::CamAif` / `DFECore::CamAif` | `0x646B9538` / `0x646BAA38` | 7 / 10 | |
+| `EEController` / `SplitEEController` / `SplitCapController` | `0x646B91D8` / `0x646B9358` / `0x646B92F0` | 22 / 23 / 24 | slot 17 = `0x6377A429` in all three (ZV-E10 calls it the "W0" slot): live view (EE) and capture (Cap) share Sony's W0 set-up |
+
+**Static objects** (constructed at start-up; constructors found from the vtable loads):
+- CamCore container `0x640C92C8` (GOT `+0x6B58`), built by `0x63CD2851` → two cores of `0x860` bytes.
+  - core 0: `RdcW0` object `0x640C994C`, `RdcW1` `0x640C996C`
+  - core 1: `RdcW0` `0x640CA1AC`, `RdcW1` `0x640CA1CC`
+- `DFECore::RdcW0` object `0x641FE374` (GOT `+0x7C68`), `DFECore::RdcW1` `0x641FE0B8` (GOT `+0x75E0`).
+- Constructors: `CamCore::RdcW0` `0x6377F7F9`, `RdcW1` `0x6377F819`; `DFECore::RdcW0` `0x637AAE21`, `RdcW1`
+  `0x637AAE41`.
+
+**RdcW0 register access:** the object keeps its hardware register base at `+4` (`0x63CCCE08` returns `[this+4]`).
+Its helpers write `base+0x1000C/0x10010/…` and `base+0x10510..0x10538`. That matches the ZV-E10's RdcW0 block at
+`0xF3010500..`, but on the A7 III the base is only known at run time: **a probe can read it from RAM** (`[obj+4]`)
+instead of touching any hardware register.
+
+### Proposed read-only camera probe (not built)
+
+A small library on the existing read-only dumper method (`research/tenbit/ram_diagnostic`: `pread` on `/dev/mem`,
+LIRO header check, no writes). It reads only fixed RAM addresses, about 1 KiB in total, and **no hardware
+registers**:
+1. Fingerprint: the av-cam code bytes at the vtable slots above, and the GOT entries `+0x6B58`, `+0x7C68`, `+0x75E0`
+   (must give the addresses above). Any mismatch → read nothing else.
+2. Objects: each RdcW0/RdcW1 object (vptr must equal its vtable), its `+4` register base and its first `0x60` bytes;
+   the two CamCore cores' first `0x100` bytes around the RdcW0 members.
+3. One snapshot per state, picked with the dumper's existing level choice: Photo standby; right after a RAW still;
+   Movie standby HD 30p; Movie REC HD 30p; Movie REC 4K 24p.
+
+What it would answer: whether Sony's movie path configures W0 at all (case, width, height), which core it uses, and
+the register base. If movie mode leaves W0 off (as on the ZV-E10), a RAW copy needs a change in Sony's movie set-up
+(a `Sequence_Movie`-side patch, rule 3) or direct register writes (against our rules). Both stay owner decisions.
+
+Caveat: Linux reads DRAM; the RTOS core may hold newer values in its cache, so a field can lag. Several snapshots per
+state help.
