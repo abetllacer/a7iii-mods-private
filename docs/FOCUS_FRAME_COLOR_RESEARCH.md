@@ -31,10 +31,64 @@ Color" setting (newer bodies have White / Red). Offline only: firmware 4.04 file
 - Per-window entry at the first caller (0x63743574): 16 bytes from create info +0x18: OSD type (u32), halfwords for
   position and size, a valid byte = 1. **No colour field**: each frame look (normal, focused, locked, …) is its own OSD
   type, and its colour belongs to that type inside MapGen.
-- Where MapGen keeps the colour of each OSD type (a table in RAM, pattern images, an OSD palette, or display hardware
-  registers) is **not found yet**.
+- Where MapGen keeps the colour of each OSD type: **found** (next section). For the corner frames it is a data table
+  in RAM.
 - `VdfCh::drawFocusLockFrame` takes an HDMI input parameter: VDF draws the frames for the HDMI output too, so a change
   made in VDF / MapGen would likely show on both the LCD/EVF and HDMI (not checked).
+
+## Where MapGen keeps the colours (found)
+
+- MapGen's task (queue 0xe, receive loop at 0x63766200) handles message 4, the 0x128-byte create info that
+  `BuildMapGenParam` fills, in 0x63765b98 → 0x63765c08: a switch over OSD types 0..0x25. Each type has its own draw
+  routine (pointer from the GOT). `BuildOsdType` maps image type n to OSD type n, or n+1 from image type 5 up
+  (image type 0x19 has its own code).
+- Pixels are 16-bit RGBA4444 (red in the high nibble, alpha in the low nibble). The store helper 0x63cc37dc writes
+  one halfword into the frame map, bounds-checked to 0x12c000 bytes. Colours seen: 0x0d0f green, 0xd80f orange,
+  0xaaaf light grey, 0xdddf white, 0x000f black (the outline), 0x333c / 0x222c dark see-through.
+- 28 of the 38 types draw from **run tables in RAM**, inside the av-cam image data (VA 0x647438f8–0x64745462,
+  PA = VA − 0x60000000). A run is 8 bytes: row, first column, last column, colour; 0xffff ends the table. The drawer
+  reads the colour from run +6 on every draw (`ldrh r3, [r7, #6]` in 0x63cc401c), so a new colour shows at the next
+  redraw. A PIC scan finds only MapGen's draw routines (0x63765d92–0x63765fec) pointing at these tables.
+- The other 10 types (rectangles and lines: 0x09, 0x0e–0x15, 0x18) take their colour from `movw` constants in code
+  (for example 0x0d0f at 0x63cc3e22). Changing those would be code patches (power switch OFF 5 s → ON). The corner
+  frames don't need it.
+
+Corner frames (a 15×18 corner piece drawn at the four corners; the black outline 0x000f stays):
+
+| Look (inferred from the colour) | OSD types | Table (VA) | Colour | Colour runs |
+|---|---|---|---|---|
+| Idle frame, thick | 0x1e | 0x64743d88 | 0xaaaf | 14 |
+| Idle frame, thin | 0x1f, 0x24, 0x25 | 0x647439b8 | 0xaaaf | 14 |
+| While moving the frame, thick | 0x02 | 0x64743f00 | 0xd80f | 14 |
+| While moving the frame, thin | 0x03, 0x20, 0x21 | 0x64744fc8 | 0xd80f | 14 |
+| In focus, 4 sizes | 0x01, 0x07, 0x08 | 0x647445d0, 0x64744928, 0x64744aa0, 0x64744eb0 | 0x0d0f | 14, 11, 7, 10 |
+| Dim frame | 0x16 / 0x17, 0x22, 0x23 | 0x64744078 / 0x647438f8 | 0x333c / 0x222c | 14 / 14 |
+
+Other run-table looks: 4×4 squares (green: 0x00, 0x06, 0x0a–0x0d; white: 0x19), the arrows shown while moving the
+frame (0x1a–0x1d, greys), a 20×20 green disc and eye shapes (0x05), and two green shapes of 78×8 and 36×41 (0x04).
+Which look appears where on screen is inferred from the colours (grey idle, orange while moving, green in focus); a
+camera test confirms it.
+
+Safety facts for a recolour of the idle frame:
+- RAM data: not code (no I-cache maintenance), not hardware registers.
+- 28 halfwords on 2 pages (PA 0x04743000 and 0x04744000), inside the av-cam memory reservation
+  (0x02e68000–0x048c6000) that Open Gate already checks.
+- No forbidden address in the range, and no other mod's footprint (`tools/opengate/og_footprints.py`) in it.
+- A battery pull reloads av-cam from flash: stock again.
+
+## Proposed Cinema HUD option (not built)
+
+- A "Focus Frame" menu item: Stock or a colour. It applies as soon as it is picked: no mod OFF/ON, no power switch
+  cycle.
+- Write route: Open Gate's camera-proven one. `/dev/mem` without O_SYNC (Normal WBWA shareable, coherent with
+  av-cam readers), one 4 KiB `mmap2` per page, every PA checked against the av-cam memory reservation, no scan.
+- Before the first store, every byte of each table it touches (outline included) must match 4.04 stock (FNV-1a and a
+  per-halfword compare), or hold this mod's colour (then it adopts). Anything else: refuse, write nothing, log.
+- Aligned u16 stores, dmb, readback. On any mismatch: roll back in reverse (only halfwords still holding this mod's
+  colour), log, stop. No retry.
+- Stock, or Cinema HUD OFF: restore only halfwords holding this mod's colour; anything else is logged and left alone.
+- No hook, no new thread; menu thread only.
+- `og_footprints.py` must list the new Cinema HUD footprint (today it says Cinema HUD never writes av-cam memory).
 
 ## Routes
 
@@ -42,9 +96,8 @@ Color" setting (newer bodies have White / Red). Offline only: firmware 4.04 file
    - a) Swap frame types in `BuildOsdType` (for example draw the normal frame with another existing type): only
      Sony's existing looks/colours; a code patch in av-cam, so it needs the power switch OFF 5 s → ON after enabling
      (RTOS instruction cache), like the 10-bit patches.
-   - b) Change the colour data of a MapGen OSD type: needs more offline work to find it first. If it is a data table in
-     RAM: verified stock bytes, readback, rollback, as usual. If it is display hardware registers: blocked by our rule
-     against writing unknown hardware registers.
+   - b) Change the colour data of a MapGen OSD type. **Found: for the corner frames it is a data table in RAM** (next
+     section), so verified stock bytes, readback and rollback as usual, and no power switch cycle.
 2. **Draw our own focus frame in Cinema HUD (Linux side).** Fits our current drawing code. Needs the focus area
    position and size from Sony (to find: the info libObj sends to VDF, or a Sony model value), and hiding Sony's frame
    (not found yet; otherwise two frames). Only the focus area frame: Sony's green in-focus, tracking and face frames
