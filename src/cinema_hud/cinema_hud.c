@@ -393,6 +393,9 @@ static void gpu_outline(void *canvas, int x, int y, int w, int h, int t, const h
 #if HUD_DPROBE
 #include "cinema_dprobe.inc.h"         /* h15: read-only display probe, test build only (build_cinema_hud.py --dprobe) */
 #endif
+#if HUD_DSCREEN
+#include "cinema_dscreen.inc.h"        /* h16: Keep Screen test, test build only (build_cinema_hud.py --dscreen) */
+#endif
 
 /* Renders that ask Sony for a whole-screen repaint once the red frame goes off (Sony renders about 1-3 times a second
  * in movie standby; its dirty ring holds a few entries). */
@@ -671,6 +674,9 @@ __attribute__((used)) void hud_step(uint32_t now)
 #if HUD_DPROBE
     dp_step(s, now);                    /* h15: read-only display probe (test build only) */
 #endif
+#if HUD_DSCREEN
+    ds_step(s, now);                    /* h16: Keep Screen test (test build only) */
+#endif
     if (!fb) { RH->live = 0u; return; }
 
     /* 2b. Guide geometry (Open Gate or not), once a second. A change comes with a mode switch or a MODS visit, which
@@ -780,6 +786,9 @@ __attribute__((used)) void hud_life(int on)
 {
     volatile struct hud_state *s = S;
     if (!on) {
+#if HUD_DSCREEN
+        if (s->magic == HUD_MAGIC && s->on) ds_undo(DS, cs_now_ms());   /* h16: Sony's Info On request, only if ours */
+#endif
         if (s->magic == HUD_MAGIC && s->on) si_apply(s, 1);   /* Sony's items we hid come back (Sony's setMode) */
         if (s->magic == HUD_MAGIC && s->hdmi == 1u) hdmi_set(s, 0);   /* h12: stock bytes back, only if ours */
         s->hdmi_seen = 0u;
@@ -842,6 +851,9 @@ __attribute__((used)) void hud_life(int on)
     am_on(s);                                  /* h14: audio meter parts (logs hud_am_fp) */
 #if HUD_DPROBE
     dp_on(s);                                  /* h15: display probe parts (logs hud_dp_fp; needs s->ex_fp) */
+#endif
+#if HUD_DSCREEN
+    ds_on(s);                                  /* h16: Keep Screen parts (logs hud_ds_fp; needs am_on, dp_on) */
 #endif
     si_on();
     s->si_ok = si_check_fp();

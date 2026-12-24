@@ -31,6 +31,9 @@ BSS = 16 + 256 + 2304 + 3264 + 64 + 64 + 96  # 8 option bytes (+pad), struct hud
                                         # scan state (1120) is gone.
 DP_BYTES = 832                          # h15 display probe state (cinema_dprobe.inc.h), --dprobe builds only
 DP_RELOCS = 11                          # hud_dp_api: 10 libObj words + 1 viewUnified2 word
+DS_BYTES = 64                           # h16 Keep Screen test state (cinema_dscreen.inc.h), --dscreen builds only
+DS_RELOCS = 5                           # hud_ds_api: 5 viewUnified2 words
+DS_ITEM = "HDMI 4K Info+Face:0:Off|On|Keep Screen"   # --dscreen: the 7th item gets a third value (test build only)
 
 SUBMENU = [
     "Red Frame:2:Off|Thin|Medium|Thick",
@@ -93,21 +96,29 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--install", action="store_true", help="copy to components/experimental/")
     ap.add_argument("--dprobe", action="store_true", help="h15 test build: read-only display probe, into build_dprobe/")
+    ap.add_argument("--dscreen", action="store_true",
+                    help="h16 test build: the h15b probe + Keep Screen (Sony's own display request), into build_dscreen/")
     a = ap.parse_args()
     global OUT_DIR
-    if a.dprobe:
+    if a.dprobe and a.dscreen:
+        raise SystemExit("--dscreen already includes the display probe")
+    if a.dprobe or a.dscreen:
         if a.install:
-            raise SystemExit("--dprobe is a test build: never installed")
-        OUT_DIR = HERE / "build_dprobe"
-    bss = BSS + (DP_BYTES if a.dprobe else 0)
-    exports = EXPORTS + (["hud_dp_api"] if a.dprobe else [])
+            raise SystemExit("--dprobe / --dscreen are test builds: never installed")
+        OUT_DIR = HERE / ("build_dscreen" if a.dscreen else "build_dprobe")
+    probe = a.dprobe or a.dscreen
+    bss = BSS + (DP_BYTES if probe else 0) + (DS_BYTES if a.dscreen else 0)
+    exports = EXPORTS + (["hud_dp_api"] if probe else []) + (["hud_ds_api"] if a.dscreen else [])
+    submenu = [DS_ITEM if (a.dscreen and it.startswith("HDMI 4K Info+Face:")) else it for it in SUBMENU]
+    assert not a.dscreen or DS_ITEM in submenu
     if OUT_DIR.exists():
         shutil.rmtree(OUT_DIR)
     OUT_DIR.mkdir(parents=True)
     cc = [RE_PYTHON, "-m", "ziglang", "cc", "-target", "thumb-linux-gnueabi", "-mthumb", "-mcpu=cortex_a5",
           "-mfloat-abi=softfp", "-mfpu=vfpv4-d16", "-Os", "-ffreestanding", "-fno-builtin", "-nostdlib",
           "-fno-stack-protector", "-fomit-frame-pointer", "-Wall", "-Wextra", "-Werror", "-fpie",
-          "-fvisibility=hidden", f"-I{HERE}", f"-DHUD_DPROBE={1 if a.dprobe else 0}"]
+          "-fvisibility=hidden", f"-I{HERE}", f"-DHUD_DPROBE={1 if probe else 0}",
+          f"-DHUD_DSCREEN={1 if a.dscreen else 0}"]
     obj_c, obj_s = OUT_DIR / "cinema_hud.o", OUT_DIR / "cinema_hud_tramp.o"
     obj_d = OUT_DIR / "cinema_aeabi.o"
     elf_out, mod_out = OUT_DIR / "cinema_hud.elf", OUT_DIR / "CinemaHUD.mod"
@@ -123,14 +134,14 @@ def main():
            "--on", "hud_life", "--off", "hud_life", "--bss", str(bss), "--auto-on",
            "--submenu-bss-off", "0", "--submenu-cfg", "hud_cfg",
            "--reloc-layout", str(REF_LAYOUT), "--out", str(mod_out)]
-    for item in SUBMENU:
+    for item in submenu:
         cmd += ["--submenu-item", item]
     for h in HOOKS:
         cmd += ["--hook", h]
     meta = json.loads(run(cmd, cwd=BIONZ_ROOT))
     assert meta.get("hooks") == 3, meta
     relocs = meta.get("reloc_words", [])
-    assert len(relocs) == 124 + (DP_RELOCS if a.dprobe else 0), (f"expected 124 relocated words (95 viewUnified2: 18 + 3 audio meter + 2 Sony Info "
+    assert len(relocs) == 124 + (DP_RELOCS if probe else 0) + (DS_RELOCS if a.dscreen else 0), (f"expected 124 relocated words (95 viewUnified2: 18 + 3 audio meter + 2 Sony Info "
                                f"getters + 70 class vtables + 2 HDMI sites; 29 libObj: 8 tree walk +: 13 + getParent + its helper + setMode "
                                f"return + ~Widget GOT and return + render's call and return + 1 HDMI site), got {relocs}")
     syms = symbols(elf_out, exports)

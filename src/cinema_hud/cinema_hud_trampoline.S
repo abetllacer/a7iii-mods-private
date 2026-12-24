@@ -345,4 +345,23 @@ hud_dp_api:
     .word 0x149ac0df
 #endif
 
+#if HUD_DSCREEN
+/* h16 Keep Screen (TEST BUILD ONLY, build_cinema_hud.py --dscreen; cinema_dscreen.inc.h), relocated by RLC1
+ * (viewUnified2 4.04 offsets + ref base 0x1436c000):
+ *   [0] +0x2d1a0c (Thumb) Sony's helper: requestModelExecute("model/DISPLAY", 0x13, {0x12006010: 0}) (80-byte fp)
+ *   [1] +0x2d196c (Thumb) Sony's helper: requestModelExecute("model/DISPLAY", 0x13, {0x12006010: 1}) (80-byte fp)
+ *   [2] +0x2d1968 literal 0x01070a47 (Sony's Info test +0x2d193c)
+ *   [3] +0x2d1938 literal 0x01070b63 (Sony's test +0x2d190c)
+ *   [4] +0x2d1280 literal 0x12006007 (Sony's line-out type id) */
+.balign 4
+.global hud_ds_api
+.hidden hud_ds_api
+hud_ds_api:
+    .word 0x1463da0d
+    .word 0x1463d96d
+    .word 0x1463d968
+    .word 0x1463d938
+    .word 0x1463d280
+#endif
+
 .section .note.GNU-stack,"",%progbits

@@ -1,0 +1,163 @@
+# Test pack: Keep Screen with HDMI Info On (Cinema HUD h16, 2026-12-24)
+
+Private. Never pushed. This is test pack **hud_audio** with a **test build** of Cinema HUD. It is never installed and
+never goes into a final pack.
+
+## What it does
+
+Your problem: with **HDMI Info. Display On**, the camera screen goes black while the monitor is plugged in.
+
+The two probe runs found that this is not a hardware limit. It is a choice Sony's own software makes:
+- with HDMI connected, Sony reads your HDMI Info. Display setting;
+- **Info Off:** Sony sends the display a request meaning "camera screen + HDMI";
+- **Info On:** Sony sends "HDMI only", and the camera screen goes black.
+
+This test adds a third value to one Cinema HUD menu item: **MODS → Cinema HUD → HDMI 4K Info+Face → Keep Screen**.
+
+With Keep Screen, HDMI plugged in and Info On:
+- Cinema HUD waits until Sony has had the camera screen black for **2 seconds**;
+- then it sends Sony's own **"camera screen + HDMI"** request **once**, through Sony's own code (the same request Sony
+  sends when you set Info Off);
+- it checks **3 seconds** later whether the camera screen is on, and logs the answer;
+- if the screen stayed black, it **stops**. It tries again only after you change HDMI or the Info setting (no blind
+  retries);
+- if Sony turns the screen off again later (for example after a menu), that counts as a new event. At most **10**
+  requests per ON, at least 3 seconds apart.
+
+**Undo:** set the item back to **Off** (or **On**), or switch Cinema HUD OFF. Cinema HUD then sends Sony's own
+"HDMI only" request once, so the camera is back to Sony's normal Info On state. It only does this if it sent a request
+itself and the camera screen is on.
+
+Keep Screen leaves the **HDMI 4K patches off** (Off / On / Keep Screen are three values of one item).
+
+## How safe is it
+
+**What's different this time:** unlike the two probes, this test **changes something**.
+- It sends a request to the camera. It is Sony's own request, sent through Sony's own code, in RAM only.
+- It changes no camera code, opens no `/dev/mem` and writes no saved setting.
+- I checked offline that Sony's request path saves no setting for this request, and that the display code that handles
+  it has no call that saves settings.
+- **Fail closed:** before it does anything, Cinema HUD checks that every Sony piece it uses holds the exact 4.04 bytes
+  (both request helpers, 80 bytes each, three numbers, the model name, Sony's settings reader). If one doesn't match,
+  it never sends anything (`hud_ds_fp` in the log shows which part failed).
+- The two read-only probes stay in this build, so the log shows every display value change too.
+
+**What I don't know yet:**
+- whether the camera screen really comes on;
+- whether the monitor keeps Sony's info and our strip. For Info Off, Sony sends a second request that I think changes
+  the monitor's look; this test doesn't send it, so the monitor should stay as with Info On;
+- whether Sony turns the screen off again by itself, and how often.
+
+**Worst likely outcome:** a wrong or black screen. Ways back, in this order:
+1. **HDMI Info. Display → Off**, or unplug the HDMI cable: Sony takes over its own screen choice again.
+2. If the camera freezes: power switch **OFF**, wait **5 seconds**, **ON** (the switch only; this keeps the mods and
+   their logs, so you can still fetch the logs).
+3. If it is still stuck: **battery out** (Full Cold Reset): back to 100% stock (the logs are lost).
+
+| | hud_audio | this pack |
+|---|---|---|
+| Cinema HUD | `1077b651…` (h14) | `9b617fe7…` (h16 test build) |
+| `MLV2.TAR` | `5d54b59d…` | `24dbd1db…` (450560 B) |
+| Launcher (PC side) | hud_audio's | the same, with this pack's checksums |
+
+- The normal Cinema HUD build is unchanged (`1077b651…` byte for byte), and so is the probe build (`edcf5bde…`).
+- **Emulator:** 123 Cinema HUD tests pass on all three builds. 8 tests are for Keep Screen:
+  - Sony's pieces are the real 4.04 bytes;
+  - any wrong piece means no request;
+  - one request only after 2 s, then OK;
+  - no blind retry after a fail;
+  - nothing happens unless every condition holds;
+  - undo only after our own request;
+  - at most 10 requests, 3 s apart;
+  - no file but its log, no memory writes, settings only read.
+- **Not camera-tested yet.**
+
+## Camera steps (about 12 minutes)
+
+Have the **HDMI cable unplugged** at the start. Don't change any other HDMI setting during the test (your HDMI
+Resolution 1080p, 24p/60p Output 60p, TC Output, REC Control and CTRL FOR HDMI stay as they are).
+
+### 1. Prepare: battery out first
+1. **Full Cold Reset:**
+   - power OFF and remove the battery;
+   - flip the power switch **ON for 5 seconds**, then flip it **OFF**;
+   - wait **10 seconds**, put the battery back, power ON.
+2. Press **MENU**: there must be **no MODS tab**. If there is one, do step 1 again. Close the menu.
+3. **MENU → Setup → USB Connection → Mass Storage.** Connect the USB data cable.
+
+### 2. Load
+```bash
+cd ~/Movies/Sony-A7III-10bit-Research/mods_menu_custom_opengate/experimental/hud_keepscreen
+```
+```bash
+sudo ../../../mods_menu_custom/.venv/bin/python run_a7m3_ram_test.py --run --pmca-dir ~/Movies/Sony-A7III-10bit-Research/mods_menu_custom
+```
+Type `YES`. The first lines must show `MLV2.TAR: 450560 B sha256=24dbd1db…`.
+- `STOPPED, nothing uploaded`: an older pack is still running. Do step 1 again (battery out), then load again.
+- `CAMERA REFUSED`: stop here and fetch the logs (step 4).
+
+### 3. On the camera
+Unplug USB. Mode dial to **Movie**. Open **MENU** once and close it (this starts the mods).
+
+**A. Settings** (HDMI cable still unplugged)
+1. **MENU → MODS → Open Gate 3:2: Off.** In **MODS → Cinema HUD**: **Exposure Info: On**, **Sony Info: Show**,
+   **HDMI 4K Info+Face: Off**, **Focus Frame: Stock**.
+2. **MENU → Camera Settings2 → File Format → XAVC S HD**, then **Record Setting → 24p 50M**.
+3. **MENU → Setup → HDMI Settings → HDMI Info. Display → On.** Close the menu.
+4. Leave the camera in live view, touching nothing, for **20 seconds**.
+
+**B. HDMI plugged, stock behaviour** (Keep Screen still off)
+5. Turn the Desview monitor on and plug the HDMI cable into the camera. Touch nothing for **20 seconds**.
+   - **Note:** camera screen black (Sony's normal)? Monitor shows the picture with the info?
+
+**C. Keep Screen on** (the test)
+6. **MENU → MODS → Cinema HUD → HDMI 4K Info+Face → Keep Screen.** Close the menu. Use the monitor to see the menu if
+   the camera screen is black. Then touch nothing for **20 seconds**, and watch the camera screen.
+   - **Note:** did the camera screen come on? About how many seconds after you closed the menu?
+   - **Note:** what does the monitor show now: the picture? Sony's info? Our strip?
+   - **Note:** what does the camera screen show: the picture? Sony's info? Our strip?
+7. Press **MOVIE**, record about **5 seconds**, press **MOVIE** again. Then touch nothing for **20 seconds**.
+   - **Note:** did both screens stay as they were while recording? Did the clip record normally?
+8. Press **MENU**, then press **MENU** again to close it. Touch nothing for **20 seconds**.
+   - **Note:** after the menu, did the camera screen go black? If yes, did it come back by itself after a few seconds?
+
+**D. Undo**
+9. **MENU → MODS → Cinema HUD → HDMI 4K Info+Face → Off.** Close the menu. Touch nothing for **20 seconds**.
+   - **Note:** camera screen black again (Sony's normal Info On)? Monitor as at step 5?
+
+**E. HDMI unplugged**
+10. Unplug the HDMI cable from the camera. Touch nothing for **20 seconds**.
+    - **Note:** camera screen back on as normal?
+11. The test is done. Leave HDMI Info. Display as you like it.
+
+**If something goes wrong** at any step (both screens black, wrong picture, camera slow):
+- write down the step number;
+- set **HDMI Info. Display → Off** (use whichever screen shows the menu), or unplug HDMI;
+- then go straight to step 4 and fetch the logs. Use the battery only if the power switch doesn't help (the battery
+  pull loses the logs).
+
+### 4. Fetch the logs
+Plug USB back in (Mass Storage), then:
+```bash
+sudo ../../../mods_menu_custom/.venv/bin/python run_a7m3_ram_test.py --fetch-logs --pmca-dir ~/Movies/Sony-A7III-10bit-Research/mods_menu_custom
+```
+If the camera doesn't show up over USB:
+- power switch OFF, wait 5 s, ON (the switch only, **not** the battery: a battery pull removes the mods and their
+  logs);
+- set Mass Storage again, then fetch again.
+
+Then tell me:
+- what you noted at steps 5 to 10 (each screen: on or black, and what it showed);
+- whether the HDMI cable was unplugged at the very start (before loading);
+- whether you did every step in this order (if you skipped or repeated one, say which: I match the log to the steps by
+  their order);
+- anything odd (a restart, a freeze, the camera slow to respond).
+
+**What I'll check in the logs:**
+- `hud_ds_fp 0000071f`: every Sony piece is the 4.04 bytes;
+- `hud_ds_st`: HDMI, camera screen, Info and Sony's second setting at each change. Before our request it should read
+  `04000101` (HDMI connected, screen off, Info On, second setting 1). If the last two digits are `00`, Sony doesn't use
+  this request path on your camera, and Keep Screen sends nothing;
+- `hud_ds_send`, then `hud_ds_ok` (screen came on) or `hud_ds_fail` (it didn't);
+- `hud_ds_undo 00000001` at step 9;
+- the probe's `hud_dp_m` / `hud_dp_v` lines: which other display values moved with our request.

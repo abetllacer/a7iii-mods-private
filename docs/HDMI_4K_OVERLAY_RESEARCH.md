@@ -280,3 +280,18 @@ likely HDMI Info. Display) and with HDMI connected calls `enterConcurrentHdmiMod
 ("@M00B", 0x78, {0x36f: 3 / 7}). Full table, timings and addresses: `experimental/hud_dispprobe_b/README.md`.
 Next idea (not built): with HDMI connected and Info On, send Sony's own request {0x12006010: 0} and see whether the
 camera screen comes back while the monitor keeps Sony's info.
+
+**Keep Screen test built (h16, 2026-12-24), not camera-tested.** Test build `build_cinema_hud.py --dscreen` = h15b
+probe + `cinema_dscreen.inc.h`; test pack `experimental/hud_keepscreen` (MLV2 `24dbd1db…`, CinemaHUD `9b617fe7…`).
+Menu: HDMI 4K Info+Face gets a third value, Keep Screen (test build only). With line-out type 4, Bkup 0x01070a47 == 1
+and Bkup 0x01070b63 == 1 (Sony's +0x2d193c / +0x2d190c: whole 32-bit word == 1) and the screen value (group 0x20 id
+0x1200600b) 0 for 2 s, it calls Sony's own viewUnified2 helper +0x2d1a0c once ({0x12006010: 0}); judged after 3 s
+(hud_ds_ok / hud_ds_fail, no retry after a fail until HDMI / Info changes); at most 10 per ON, 3 s apart; undo =
+helper +0x2d196c ({0x12006010: 1}) only after ours. It does not send "@M00B" 0x36f or run Sony's step +0x2d26bc.
+Offline safety checks: CmnViewModelIfWrapper::requestModelExecute (+0x2db36c) → CmnMRUtil (+0x39bf14) →
+viewManagerIf::requestModelExecute → AbstractUtilityManager::createRequestModelExecuteEvent + EventManager::push (queued,
+no work inside our call); the CmnMRUtil Bkup_Write branch is only for "model/STILL_REC" groups 0x28/0x29; after the
+push it only acts on the rec models. libObj's ModelDisplay code (+0x538970..+0x540a90) calls no backup write stub
+(Bkup_Write 121 / Backup_write 164 callers elsewhere in libObj). Both lineout / screen values are type 1 in camera run 2
+(Sony's getLineOutType reads type 1, e[4]). 123 emulator tests on all three builds (8 Keep Screen); normal build
+`1077b651…` and probe build `edcf5bde…` unchanged.
