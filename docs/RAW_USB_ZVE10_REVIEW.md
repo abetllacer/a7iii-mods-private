@@ -222,3 +222,17 @@ Then byte reads of `+0x590` and the users of the published values.
   territory (unverified `Sequence_Movie`-side changes; this class of change broke 24p before). It would force HD
   through the 4K path and change sensor timing, with no known RAW data path at the end. Not proposed.
 - In-rules offline work on RAW is at its limit: every remaining step needs a write to Sony's movie state on the camera.
+
+## Status: parked (2026-12-24, owner: "park it there. we will continue it soon.")
+
+No camera test was run. Nothing for RAW is on the camera or in any pack.
+
+When it continues, the agreed order (each step run by the owner):
+1. Read-only: run `research/tenbit/isp_reg_dump` (extended with W0 `0xF3002380` +0x00/+0x04/+0x10/+0x24/+0x2C, the
+   fields Sony's own dump `0x6377AE24` reads) in movie standby and REC, to see whether W0 ever runs. Worst case: a
+   hang, fixed with a battery pull.
+2. Only if the owner relaxes "no unknown hardware register writes" and "no assumed-free RAM": arm W0/RdcW0 once into
+   a buffer proven free, with stock check, readback and full restore.
+3. Only if the owner relaxes "no new background threads": USB streaming (ZV-E10 style, about 68 MB/s for HD 30p cRAW;
+   whether the A7 III's USB link can carry that is unknown).
+Not proposed: switching Sony's `RawOut` flag (part 4: no path to W0, forces HD through the 4K path).
