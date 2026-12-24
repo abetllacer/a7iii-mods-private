@@ -24,6 +24,11 @@ Every other mod and the launcher are hud_noscan's. Emulator: 82 Cinema HUD tests
 EV steps, fallback to exposure comp, blink past ±2.0, log limit, faster refresh with Hide).
 **Not camera-tested yet.**
 
+## Result (2026-12-24, owner)
+
+Camera-tested: "it worked". The owner could not fetch the logs this time, so there are no `hud_exp_mm` lines to check
+(the meter-shown flag in P / A / S and ISO AUTO is confirmed only by what the owner saw).
+
 ## Camera steps (about 10 minutes)
 
 ### 1. Prepare

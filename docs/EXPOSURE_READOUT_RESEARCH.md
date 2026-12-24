@@ -732,3 +732,5 @@ Log `hud_exp_mm` = 0x19d << 24 | 0x1a0 << 16 | 0x19f (low 16 bits), at most 120 
 CinemaHUD.mod `cecd2dfd` (38332 B), 82 emulator tests. Test pack `experimental/hud_meter` = hud_noscan with only this
 module changed. Not known yet (the camera test will show): 0x19d in P / A / S and with ISO AUTO.
 
+
+Camera result 2026-12-24: owner "it worked" (logs not fetched).
