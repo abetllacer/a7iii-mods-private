@@ -25,7 +25,7 @@ Only for XAVC S 4K with **4K Output Sel. = Memory Card+HDMI** (Sony's normal set
 |---|---|---|
 | Cinema HUD | `cecd2dfd…` (h11) | `d307ef5b…` (h12) |
 | `MLV2.TAR` | `fcd9f8a5…` | `964c0775…` (440320 B) |
-| Launcher (PC side) | slow: about 37 s per load | quiet-USB fix: about 8–10 s (updated 12-24, see below) |
+| Launcher (PC side) | slow: about 37 s per load | quiet-USB fix: 7.8 s on the camera (12-24, see below) |
 
 Every other mod is hud_meter's. Emulator: 89 Cinema HUD tests pass (7 new: menu item and relocations, only the three
 sites change, Off and Cinema HUD OFF restore the exact bytes, unexpected bytes → nothing written, someone else's patch
@@ -43,7 +43,10 @@ stops at once ("usb_gone" in the log) and the unmount is then skipped. Same uplo
 `libJit.so` and `manifest.json` are byte-for-byte the files loaded on 12-24 (`964c0775…`). Offline: 11 new launcher tests
 (`tools/cinema/test_launcher_quiet_usb.py`) plus the receipt, old-pack and base launcher suites pass. On the next load
 expect: about 8–10 s in all, the first receipt lines, then `NOTE: the camera's receipt was not read or not finished`
-(normal: the camera has not finished writing it by then) and `SUCCESS`. Not camera-checked yet.
+(normal: the camera has not finished writing it by then) and `SUCCESS`.
+**Camera-checked 2026-12-24 (owner load after a Full Cold Reset):** 7.76 s from USB detect to service stop (was 37.0 s);
+old-pack check found no receipt (0x10000006), upload 1.8 s, one receipt read at +3.0 s after usb_ready (first 2 lines),
+unmount OK, exit code 0.
 
 ## Camera steps (about 15 minutes, needs your HDMI monitor)
 
