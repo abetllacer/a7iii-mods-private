@@ -231,3 +231,22 @@ Load: steps 1–2 above (Full Cold Reset, then load). Then, HDMI cable unplugged
     the same.
 12. Unplug HDMI. **MODS → Cinema HUD → HDMI 4K Info+Face → Off.** Set HDMI Info. Display back as you like.
 13. **MENU → Setup → USB Connection → Mass Storage**, connect USB, fetch the logs (step 4 above).
+
+### Re-test result (log `camera_logs/20261224_194311`, not committed)
+
+Owner: no face AF in 4K; in 1080p the face is detected. The log:
+- line-out type (group 6 id 7) = **4 from 4.7 s to the end**: HDMI stayed plugged the whole session, so steps 7–9
+  (unplug, item On, plug) did not happen;
+- 50.2 s item On (`hud_hdmi_on 0x2a`), 55.4 s group 0x0c id 0x0b 0 → 1; 108.2 s Keep Screen (stock bytes back),
+  115.9 s → 0; 118.0 s Off → On, 123.7 s → 1; 140.8 s camera screen off (step 11, Info On). So Sony re-runs
+  enterConcurrentHdmiMode about 5 s after each menu close, and patch site 1 (info layer 1) takes effect even with HDMI
+  plugged. Info Off kept the camera screen on (group 0x20 = 1) until step 11.
+
+Offline (libObj 4.04, value-name switch +0xb1e32c emulated): `0x23d9` 4K_MOVIE_BODYREC_RECOGNITION_RSRC_ACQUIRE,
+`0x23da` ..._RSRC_RELEASE (values of `0xc0a0`); `0xc0a1` values `0x23db` FACTOR_4K, `0x23dc` 4K_MOVIE, `0x23dd`
+4K_MOVIE_BODYREC, `0x23de` 4K_MOVIE_BODYREC_RSRC_RELEASE, `0x23df` 4K_MOVIE_BODYREC_PROXY. klauckter's site 3 rule is
+"resource RELEASE → factor = RSRC_RELEASE". Other rules also set `0xc0a1` (triggers `0x573`, `0x575`, `0x4cb` and two
+more near +0xb50cba / +0xb50e38, not named yet). Sony sends the ACQUIRE / RELEASE pair at +0xa98ea4 (message
+0x7500 / 0x761c). A forced value set while HDMI was already plugged most likely stays until Sony checks again (HDMI
+plugged, mode change), which fits "switch only with HDMI unplugged". Next: re-test with the unplug / On / plug order and
+a 4K check without HDMI; if face AF still fails, a read-only build that logs `0xc0a0` / `0xc0a1`.
