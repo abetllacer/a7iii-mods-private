@@ -173,11 +173,12 @@ struct hud_state {
     int16_t  ex_wb_mode;            /* WB mode code ("@M00B" 0x13 id 0x138), -1 = not read */
     uint16_t ex_wb_t;               /* id 0x141: colour temperature / 100 K */
     int16_t  ex_pp;                 /* picture profile ("model/CAMERA" 0x4a id 0x275): 0 Off, 1..10; -1 = not read */
-    uint16_t ex_pad;
+    int8_t   ex_mm_v;               /* h11: Sony's meter ("@M00B" 0x2f id 0x19f) in steps, clamped to +-127 */
+    uint8_t  ex_mm_st;              /* h11: 0 = Sony shows no meter (EV = exposure comp), 1 = 1/3 EV steps, 2 = 1/2 */
     uint32_t ex_rec;                /* record setting (movie model 0x0a): 0x206 << 16 | 0x207 << 8 | 0x200; ~0 = not read */
     int16_t  ex_bat;                /* battery % ("model/POWER" 1 id 0x10c, as Sony's battery icon); -1 = not available */
     uint8_t  ex_bat_bad;            /* 1 = the list did not take the request element: no more battery reads this ON */
-    uint8_t  ex_bat_pad;
+    uint8_t  ex_mm_logs;            /* h11: meter log lines this ON (EX_MM_LOG_MAX) */
     int32_t  ex_ss_num, ex_ss_den, ex_iso_code, ex_iso, ex_ap[3], ex_ev, ex_ev_step;
     uint16_t ex_rects, ex_max_ms;   /* rectangles in the last strip, slowest strip draw (ms) this log window */
     uint32_t ex_draws;
@@ -398,6 +399,7 @@ void hud_post_render_cb(void)
     }
     s->pr_calls++;
     RH->tvis = 0u;                          /* h8: set again if the recording timer is drawn below */
+    RH->mm = 0u;                            /* h11: set again if the strip shows Sony's meter below */
     /* Red frame clean-up: Sony repaints only what changed, so lines we stop drawing would stay on the LCD. */
     if (s->frame_shown && !s->want.frame_t) {
         s->frame_shown = 0u;
@@ -516,6 +518,7 @@ __attribute__((used)) void hud_render_hook(void)
         if (!rh->full_ms || now - rh->full_ms >= RH_GAP_MS) {
             if (tmr && tm->drawn != (now - tm->t0) / 1000u + 1u) why |= 2u;
             if (rh->live && now - s->last_step_ms >= RH_BEAT_MS) why |= 4u;
+            if (rh->live && rh->mm && now - s->last_step_ms >= RH_MM_BEAT_MS) why |= 8u;   /* h11: the meter */
             if (why) {
                 if (*pend == 0u) *pend = 1u;
                 rh->full_ms = now ? now : 1u;
@@ -803,6 +806,8 @@ __attribute__((used)) void hud_life(int on)
     s->ex_rec = 0xffffffffu;
     s->ex_bat = -1;
     s->ex_bat_bad = 0u;
+    s->ex_mm_v = 0;
+    s->ex_mm_st = s->ex_mm_logs = 0u;
     tm_reset();
     rh_reset();
     si_on();

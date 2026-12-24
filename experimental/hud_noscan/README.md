@@ -20,6 +20,14 @@ red frame / blink are the same code as v6 (camera test h9). The HUD just does le
 Every other mod is v6's own bytes. Emulator: 77 Cinema HUD tests pass, including a new one that fails if the HUD
 opens any scan file, logs a scan line, or reads any Sony setting group other than the five it draws from.
 
+## Result (2026-12-24 13:04, owner)
+
+Camera-tested: "its good". Logs `camera_logs/20261224_130358`: this pack loaded (receipt MLV2 `ebf2e2c7…`, hooks stock
+before load), no `cinema_sc` files and no `hud_sc` lines, the `hud_exp_*` values followed the owner's changes (shutter
+1/40 → 1/160, EV +1.0 → 0.0, ISO 800, WB, PP8, battery 70%), Sony Info passes as in h9.
+Owner's next request: the EV scale should follow the camera's **meter** (like Sony's M.M.), not only the exposure
+compensation dial. That work is h11.
+
 ## Camera steps (about 5 minutes)
 
 ### 1. Prepare

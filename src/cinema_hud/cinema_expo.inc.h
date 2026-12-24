@@ -32,7 +32,13 @@
  *   - White balance: "@M00B" group 0x13: id 0x138 = WB mode, id 0x141 = colour temperature / 100 K (what Sony's
  *     WrapperWhiteBalance::getWhiteBalance reads; mode codes as it maps them, see ex_fmt_wb). Drawn right of ISO.
  *   - Picture profile, record setting and battery for the top bar: the ids below, found on the camera with a
- *     settings scan in tests c-f (12-23). h10 removed that scan: it was a diagnostic and wrote log files. */
+ *     settings scan in tests c-f (12-23). h10 removed that scan: it was a diagnostic and wrote log files.
+ *   - h11, the meter (owner 12-24: the EV scale should follow the exposure like Sony's own metering, not only the
+ *     exposure comp dial): "@M00B" group 0x2f, read the way Sony's live-view exposure icon reads it
+ *     (ACT_IconExposureCompensation, viewUnified2 4.04 +0x515c0c / +0x515844 / +0x5158e4, offline): id 0x19d = 0 when
+ *     Sony shows its meter (M.M.); id 0x19f = the meter in steps; id 0x1a0 = the step (1 = 1/3 EV, scale -6..+6;
+ *     2 = 1/2 EV, -4..+4). Past the ends (+-7 / +-5 and beyond) Sony shows +-2.0 and blinks it. The strip does the
+ *     same: Sony's meter when Sony shows one, the exposure comp otherwise. Not camera-tested yet. */
 #include "expo_font.h"
 
 #define EX_READ_MS   100u
@@ -49,6 +55,8 @@
 #define BAT_NEED     (MR_NEED | (1u << 14) | (1u << 19) | (1u << 20) | (1u << 21))
 #define MR_NEED      ((1u << 8) | (1u << 16) | (1u << 17) | (1u << 18))   /* getModelInfo + ParamList ctor/dtor/get */
 #define MR_MAX       96u               /* list elements walked at most */
+#define EX_MM_LOG_MAX 120u             /* h11: meter log lines per ON (the meter moves with the light) */
+#define EX_MM_BLINK_MS 625u            /* h11: off the scale: shown / hidden phases (Sony's own blink is 0x271 = 625) */
 
 /* h7: our own recording timer in the top bar ("STBY 0:00:00" grey, a red dot and the running time white while
  * recording). Counted from when the HUD sees the recording start (the 4 Hz isMovieRecording query), so it can run up
@@ -80,12 +88,15 @@ _Static_assert(sizeof(struct tm_state) <= TM_BYTES, "timer state must fit its BS
  *          repaint showed (a signature of every rectangle, gpu_fill_rect): Sony may have shown only part of it;
  *   bit 1: recording with the timer on screen, and its second is no longer the one drawn;
  *   bit 2: Hide applies (movie view, no menu) and Sony has not rendered for RH_BEAT_MS (the HUD's step then runs:
- *          recording start / stop, values, battery).
+ *          recording start / stop, values, battery);
+ *   bit 3 (h11): the same, after RH_MM_BEAT_MS, while the strip shows Sony's meter (it moves with the light; Sony's own
+ *          meter is hidden then, so nothing else makes Sony render).
  * At most one every RH_GAP_MS. No log, no file; the clock is read only when bit 1 or 2 can apply. */
 #define RH_OFF      (TM_OFF + TM_BYTES)
 #define RH_BYTES    64u
 #define RH_GAP_MS   150u
 #define RH_BEAT_MS  500u
+#define RH_MM_BEAT_MS 250u
 #define RH_SEED     2166136261u
 struct rh_state {
     uint32_t calls, forced, why;       /* render hook calls / whole-screen repaints asked / their reasons, this log window */
@@ -97,6 +108,7 @@ struct rh_state {
     uint32_t total;                    /* render hook calls this ON */
     uint32_t full_now;                 /* 1 = this render repaints the whole screen (Sony's count was not 0 after the hook) */
     uint32_t pre, pre_hid;             /* h9: hide passes before Sony draws / items they hid, this log window */
+    uint32_t mm;                       /* h11: 1 = the last strip showed Sony's meter */
 };
 _Static_assert(sizeof(struct rh_state) <= RH_BYTES, "render hook state must fit its BSS part");
 #define RH ((volatile struct rh_state *)(__smod_bss + RH_OFF))
@@ -418,6 +430,36 @@ static void ex_bat_read(volatile struct hud_state *s, int first)
     s->ex_bat = (int16_t)pct;
 }
 
+/* h11: Sony's meter, "@M00B" group 0x2f (see the top): shown (ex_mm_st 1 or 2) only when id 0x19d is 0 and the step is
+ * 1/3 or 1/2 EV, as Sony's icon decides. Logged raw: 0x19d << 24 | 0x1a0 << 16 | 0x19f (0xff / 0xffff = missing), at
+ * most EX_MM_LOG_MAX lines per ON. */
+static void ex_mm_read(volatile struct hud_state *s, int first)
+{
+    uint32_t f = 0xffu, st = 0xffu, raw = 0xffffu;
+    int32_t v = 0;
+    uint8_t ns = 0u;
+    const char *m = (s->ex_fp & MR_NEED) == MR_NEED ? mr_model(s, 0u) : (const char *)0;
+    struct mr_list pl;
+    if (m && mr_open(&pl, m, 0x2fu)) {
+        const uint32_t *a = mr_find(&pl, 0x19du), *b = mr_find(&pl, 0x19fu), *c = mr_find(&pl, 0x1a0u);
+        if (a) f = a[4] & 0xffu;
+        if (c) st = c[4] & 0xffu;
+        if (b) { v = (int32_t)b[4]; raw = b[4] & 0xffffu; }
+        if (a && a[4] == 0u && b && c && (c[4] == 1u || c[4] == 2u)) ns = (uint8_t)c[4];
+    }
+    if (m) mr_close(&pl);
+    if (v > 127) v = 127;
+    if (v < -127) v = -127;
+    if (!ns) v = 0;
+    uint32_t lv = (f << 24) | (st << 16) | raw;
+    if ((first || ns != s->ex_mm_st || (int8_t)v != s->ex_mm_v) && s->ex_mm_logs < EX_MM_LOG_MAX) {
+        s->ex_mm_logs++;
+        ex_log1(s, 1, "hud_exp_mm", lv);
+    }
+    s->ex_mm_st = ns;
+    s->ex_mm_v = (int8_t)v;
+}
+
 /* Read every getter whose fingerprint matched (UI thread, inside postRender). Logs the raw values when they change. */
 static void ex_read(volatile struct hud_state *s)
 {
@@ -452,6 +494,7 @@ static void ex_read(volatile struct hud_state *s)
     s->ex_iso_code = v[2]; s->ex_iso = v[3];
     s->ex_ap[0] = v[4]; s->ex_ap[1] = v[5]; s->ex_ap[2] = v[6];
     s->ex_ev = v[7]; s->ex_ev_step = v[8];
+    ex_mm_read(s, first);                                   /* h11: every read: the meter moves with the light */
     if (n % EX_WB_N == 0u) ex_wb_read(s, first);
     if (n % EX_BAT_N == 0u) ex_bat_read(s, first);
 }
@@ -504,16 +547,39 @@ static char *ex_fmt_iso(char *p, int32_t code, int32_t iso)
     return ex_num(p, (uint32_t)iso);
 }
 
-static char *ex_fmt_ev(char *p, int32_t b)                /* 1/3 EV steps (camera 12-23: step 2, +-6 at +-2.0) */
+static char *ex_fmt_ev10(char *p, int32_t t10)           /* signed tenths of an EV: "0.0", "+1.3", "-0.5" */
 {
-    if (b == 0) return ex_put(p, "0.0");
-    uint32_t a = (uint32_t)(b < 0 ? -b : b);
-    uint32_t e10 = (a * 10u + 1u) / 3u;
-    *p++ = b < 0 ? '-' : '+';
+    if (t10 == 0) return ex_put(p, "0.0");
+    uint32_t e10 = (uint32_t)(t10 < 0 ? -t10 : t10);
+    *p++ = t10 < 0 ? '-' : '+';
     p = ex_num(p, e10 / 10u);
     *p++ = '.';
     *p++ = (char)('0' + e10 % 10u);
     return p;
+}
+
+/* h11: what the EV scale shows: Sony's meter when Sony shows one (clamped to +-2.0, off = 1 past the ends), else the
+ * exposure comp. Returns 0 when there is nothing to show (no meter, EV getter not 4.04). *px = marker offset from the
+ * centre (15 px per 1/3 EV, 22.5 per 1/2), *t10 = the value in tenths of an EV. */
+static int ex_ev_show(volatile const struct hud_state *s, int *px, int32_t *t10, int *off)
+{
+    *off = 0;
+    if (s->ex_mm_st == 1u || s->ex_mm_st == 2u) {
+        int third = s->ex_mm_st == 1u, lim = third ? 6 : 4, v = s->ex_mm_v;
+        if (v > lim) { v = lim; *off = 1; }
+        if (v < -lim) { v = -lim; *off = 1; }
+        *px = third ? EX_EV_PX * v : (3 * EX_EV_PX * v) / 2;
+        *t10 = third ? (v < 0 ? -(int32_t)(((uint32_t)(-v) * 10u + 1u) / 3u) : (int32_t)(((uint32_t)v * 10u + 1u) / 3u))
+                     : (int32_t)v * 5;
+        return 1;
+    }
+    if (!(s->ex_fp & (1u << 6))) return 0;
+    int e = s->ex_ev < -EX_EV_MAX ? -EX_EV_MAX : s->ex_ev > EX_EV_MAX ? EX_EV_MAX : (int)s->ex_ev;
+    int32_t a = s->ex_ev < 0 ? -s->ex_ev : s->ex_ev;
+    *px = EX_EV_PX * e;
+    *t10 = (int32_t)(((uint32_t)a * 10u + 1u) / 3u);
+    if (s->ex_ev < 0) *t10 = -*t10;
+    return 1;
 }
 
 /* White balance label from Sony's mode code ("@M00B" 0x13 id 0x138) as WrapperWhiteBalance::getWhiteBalance maps it:
@@ -579,7 +645,9 @@ static int ex_build(volatile const struct hud_state *s, char *buf)
     p = (b & (1u << 5)) ? ex_fmt_iris(p, s->ex_ap[0]) : ex_put(p, "F--");
     p = ex_put(p, "  *  ");
     p = ex_fmt_iso(p, s->ex_iso_code, s->ex_iso);
-    if (b & (1u << 6)) { p = ex_put(p, "  *  "); p = ex_fmt_ev(p, s->ex_ev); }
+    int px, off;
+    int32_t t10;
+    if (ex_ev_show(s, &px, &t10, &off)) { p = ex_put(p, "  *  "); p = ex_fmt_ev10(p, t10); }
     if (ex_wb_on(s)) { p = ex_put(p, "  *  "); p = ex_fmt_wb(p, s->ex_wb_mode, s->ex_wb_t); }
     *p = 0;
     return (int)(p - buf);
@@ -668,11 +736,12 @@ static int ex_draw_scale(void *canvas, volatile const struct hud_state *s, int y
     gpu_fill_rect(canvas, cx + 90 + 7, ly, 5, 1, &EX_GREY);
     gpu_fill_rect(canvas, cx + 90 + 9, ly - 2, 1, 5, &EX_GREY);
     n += 3;
-    if (s->ex_fp & (1u << 6)) {
-        int e = s->ex_ev < -EX_EV_MAX ? -EX_EV_MAX : s->ex_ev > EX_EV_MAX ? EX_EV_MAX : (int)s->ex_ev;
-        int mx = cx + EX_EV_PX * e;
+    int px, off;
+    int32_t t10;
+    if (ex_ev_show(s, &px, &t10, &off) && !(off && (cs_now_ms() / EX_MM_BLINK_MS) & 1u)) {   /* h11: off: blink */
+        int mx = cx + px;
         for (int i = 0; i < 5; i++) gpu_fill_rect(canvas, mx - i, ly + 8 + i, 2 * i + 1, 1, &EX_AMBER);
-        *ex_fmt_ev(l, s->ex_ev) = 0;
+        *ex_fmt_ev10(l, t10) = 0;
         n += 5 + ex_draw_text(canvas, mx - ex_text_w(l, 0) / 2, y0 + b + 4, l, 0, &EX_AMBER, &EX_AMBER);
     }
     return n;
@@ -783,6 +852,7 @@ static void ex_draw(void *canvas, volatile struct hud_state *s)
         n += ex_draw_text(canvas, CD_W / 2 - ex_text_w(line, 0) / 2, y0 + (h - 14) / 2, line, 0, &EX_WHITE, &EX_GREY);
     }
     if (ex_top_on(s)) n += ex_draw_top(canvas, s);
+    RH->mm = s->ex_mm_st ? 1u : 0u;                         /* h11: the render hook refreshes a meter more often */
     uint32_t ms = cs_now_ms() - t0;
     s->ex_rects = (uint16_t)n;
     if (ms > s->ex_max_ms) s->ex_max_ms = (uint16_t)(ms > 0xffffu ? 0xffffu : ms);

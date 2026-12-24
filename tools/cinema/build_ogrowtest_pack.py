@@ -581,6 +581,34 @@ if "--noscan" in sys.argv[1:]:
             "Launcher: v6's (receipt fix + old-pack check) without the 16 cinema_sc fetch lines.",
             "Every other entry is v6's own bytes."]
 
+if "--meter" in sys.argv[1:]:
+    # Test pack 2026-12-24 (hud_meter): hud_noscan (camera-OK 12-24 13:04) with Cinema HUD h11: the EV scale follows
+    # Sony's meter (owner: "the exposure metering should be responsive to the exposure like the normal metering").
+    # Private: never pushed. hud_noscan's launcher is copied as it is.
+    OUT = ROOT / "experimental" / "hud_meter"
+    VERSION = "hud-meter-20261224"
+    BASE = ROOT / "experimental" / "hud_noscan"
+    BASE_TAR_SHA = "ebf2e2c7dbd6100261caea2a3dd70d97501f6bcd3c9b458893be41c537762b1e"
+    NAME = "CinemaHUD.mod"
+    NEW = ROOT / "src" / "cinema_hud" / "build" / NAME
+    NEW_SHA = "cecd2dfd5210c570cd9d320d0be06d7e02a6585c84b9aec2bb7b64997e129126"     # h11
+    SHIPPED_SHA = "572a0a513f95870bf75b62679a53efea221126438e8e7cb4538829b925c3b232"  # h10 in hud_noscan
+    SCAN_LOGS = False
+    RECEIPT_FIX = False
+    STALE_CHECK = False
+    KEEP = KEEP + ["opengate_hdfront", "opengate_hd60", "opengate_hd", "final_update_v3", "opengate_hd120",
+                   "opengate_hd120b", "opengate_hd120c", "opengate_hd120d", "hud_redframe", "hud_blink",
+                   "opengate_hd120e", "opengate_hd120f", "final_update_v4", "opengate_f120", "final_update_v5",
+                   "hud_pendfix", "expo_info", "final_update_v6", "hud_noscan"]
+    INFO = ["Test pack 2026-12-24 (hud_meter, 12 mods) = test pack hud_noscan (v6 + h10, camera-OK) with CinemaHUD.mod"
+            " 572a0a51 -> cecd2dfd (h11): the EV scale follows Sony's meter when Sony shows one (M.M.), else the"
+            " exposure comp as before.",
+            "Meter: Sony's \"@M00B\" group 0x2f, read the way Sony's live-view exposure icon reads it (id 0x19d = 0:"
+            " meter shown; id 0x19f: meter in steps; id 0x1a0: 1 = 1/3 EV, 2 = 1/2 EV). Past +-2.0 the marker sits at"
+            " the end and blinks (625 ms), like Sony's. With Sony Info: Hide the screen is refreshed every 250 ms while"
+            " the meter shows (else 500 ms). Read-only; one more getModelInfo per 100 ms read. Not camera-tested.",
+            "Every other entry is hud_noscan's own bytes."]
+
 EXTRA = globals().get("EXTRA", [])
 RECEIPT_FIX = globals().get("RECEIPT_FIX", False)
 

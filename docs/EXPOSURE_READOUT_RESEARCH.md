@@ -711,4 +711,24 @@ layout check, 1120 bytes of BSS) is gone from Cinema HUD: the top bar reads its 
 77 emulator tests (new test 44: no scan file, no scan line, only those five groups). Test pack
 `experimental/hud_noscan` = v6 with only this module changed; its steps also ask for the return-flash check
 (MENU / Fn / Playback with Sony Info: Hide) that h9 did not cover.
+Camera result 2026-12-24 13:04: owner "its good"; logs show no scan files or lines and every value following the
+owner's changes.
+
+## h11: the EV scale follows Sony's meter (2026-12-24, offline, not camera-tested)
+
+Owner (after h10): the EV scale should respond to the exposure like Sony's own metering, not only to the exposure comp
+dial. Sony's live-view exposure icon (ACT_IconExposureCompensation, viewUnified2 4.04) reads "@M00B" group 0x2f:
+- +0x515844 reads ids 0x19d, 0x19f, 0x1a0; +0x5158e4 turns them into a "gap": 0x19d == 1 -> none; step 0x1a0 = 1
+  (1/3 EV): 0x19f = +-7 -> gap 1 / 2, beyond -> 4 / 3, -6..+6 -> 0; step 2 (1/2 EV): the same at +-5, -4..+4 in range;
+- +0x515c0c: 0x19d == 0 -> the icon shows the meter 0x19f (range -6..+6 or -4..+4, clamped; out of range ->
+  blink 0x271 through +0x569cf8); 0x19d == 1 -> another label; else hidden.
+- Other ids the icon reads, for reference: 0x287 (group 0x51) = EV step setting (CmnViewModelWrpCameraEvStep), 0x1b8 =
+  shutter, 0x1aa = flash mode, 0x22a = external strobe, 0x288 (group 0x52) = a blink condition.
+Cinema HUD h11 reads group 0x2f at every value read (100 ms) with the same model reader: meter shown when 0x19d == 0 and
+the step is 1 or 2; the marker at 15 px per 1/3 EV (22.5 per 1/2), clamped to +-2.0 and blinking in 625 ms phases when
+off the scale; the micro line shows +-2.0 without blinking. Otherwise the exposure comp as before. With Hide, the
+render hook's heartbeat runs after 250 ms instead of 500 while the meter shows (reason bit 3 = 8 in `hud_rh`).
+Log `hud_exp_mm` = 0x19d << 24 | 0x1a0 << 16 | 0x19f (low 16 bits), at most 120 lines per ON.
+CinemaHUD.mod `cecd2dfd` (38332 B), 82 emulator tests. Test pack `experimental/hud_meter` = hud_noscan with only this
+module changed. Not known yet (the camera test will show): 0x19d in P / A / S and with ISO AUTO.
 

@@ -191,11 +191,12 @@ def ex_text(x, y, t, cap, col, dot=EX_GREY):
     return out
 
 
-def expo_rects(line, y0, ev=None, wb=None, top=None, py=60):
+def expo_rects(line, y0, ev=None, wb=None, top=None, py=60, mx=None):
     """The strip exactly as cinema_expo.inc.h draws it. line = the micro line ("A  *  B  *  C[  *  D]"); a strip of 52+
     rows gets layout H (EV scale) from the same values, a shorter one the micro line itself. ev = EV steps for the
     marker (default: from the line's last value). wb = white balance label (right of ISO / end of the micro line).
-    top = (record label, PP label or None, battery %): design H's top bar over rows 0..py-1, drawn last (test f)."""
+    top = (record label, PP label or None, battery %): design H's top bar over rows 0..py-1, drawn last (test f).
+    mx = the marker's offset from the centre in px (h11: Sony's meter in 1/2 EV steps), instead of 15 x ev."""
     h = 480 - y0
     out = [("rect", EX_BLACK, (0, y0, 640, h))]
     if h < 52:
@@ -225,7 +226,7 @@ def expo_rects(line, y0, ev=None, wb=None, top=None, py=60):
             ("rect", EX_GREY, (cx + 99, ly - 2, 1, 5))]
     if lbl is not None:
         e = round(float(lbl) * 3) if ev is None else ev
-        mx = cx + 15 * max(-6, min(6, e))
+        mx = cx + (15 * max(-6, min(6, e)) if mx is None else mx)
         out += [("rect", EX_AMBER, (mx - i, ly + 8 + i, 2 * i + 1, 1)) for i in range(5)]
         out += ex_text(mx - ex_w(lbl, 14) // 2, y0 + b + 4, lbl, 14, EX_AMBER, EX_AMBER)
     return expo_top(out, top, py, y0)
@@ -1768,12 +1769,14 @@ class TestExposureInfo(unittest.TestCase):
         self.assertEqual(c.gfx_events[1], ("begin", 0))
         self.assertEqual(c.gfx_events[-1], ("end",))
         self.assertTrue(all(c.ex_calls[i] == 1 for i in range(1, 8)), c.ex_calls)
-        self.assertEqual((c.ex_calls[8], c.ex_calls[16], c.ex_calls[17]), (4, 4, 4),
-                         "WB, PP, record setting, battery queries; lists freed")
+        self.assertEqual((c.ex_calls[8], c.ex_calls[16], c.ex_calls[17]), (5, 5, 5),
+                         "meter (h11), WB, PP, record setting, battery queries; lists freed")
         self.assertEqual((c.ex_calls[9], c.ex_calls[10], c.ex_calls[11]), (1, 1, 0),
                          "record setting: movie model name only (no scan, still model not asked)")
-        self.assertEqual(c.gmi_calls, [("@M00B", 0x13), ("model/CAMERA", 0x4a), ("@M0D4", 0x0a), ("model/POWER", 0)])
+        self.assertEqual(c.gmi_calls, [("@M00B", 0x2f), ("@M00B", 0x13), ("model/CAMERA", 0x4a), ("@M0D4", 0x0a),
+                                       ("model/POWER", 0)])
         self.assertIn("hud_exp_pp ffffffff", c.log, "group absent: PP not read")
+        self.assertIn("hud_exp_mm ffffffff", c.log, "h11: meter group absent: the exposure comp is shown")
         self.assertEqual(c.pl_live, [])
         for tag, val in (("hud_exp_ss", 0x00010032), ("hud_exp_iso", 0x002e0320), ("hud_exp_ap", 0x011800b4),
                          ("hud_exp_ap3", 2200), ("hud_exp_ev", 0x00010003), ("hud_exp_wb", 0xffff0000)):
@@ -1888,15 +1891,15 @@ class TestExposureInfo(unittest.TestCase):
         self.assertEqual(sum(1 for x in c.log if x.startswith(("hud_exp_iso", "hud_exp_ev"))), 2,
                          "a shutter change logs only the shutter")
         tags = ("hud_exp_ss ", "hud_exp_iso ", "hud_exp_ap ", "hud_exp_ap3 ", "hud_exp_ev ", "hud_exp_wb ", "hud_exp_pp ",
-                "hud_exp_rec ", "hud_exp_bat ")
+                "hud_exp_rec ", "hud_exp_bat ", "hud_exp_mm ")
         before = sum(1 for x in c.log if x.startswith(tags))
-        self.assertEqual(before, 10, "first read: 5 values + WB + PP + record + battery, then 1 line for the shutter")
+        self.assertEqual(before, 11, "first read: 5 values + meter + WB + PP + record + battery, then the shutter")
         for k in range(450):                      # the value log stops at 400 lines per ON
             c.ex["ssd"] = 200 + k
             self.draw(c, dt=120)
         self.assertEqual(sum(1 for x in c.log if x.startswith(tags)), 400, "all value lines share 400")
-        self.assertIn("hud_exp_ss 0001024d", c.log, "390 more shutter changes fit (1/200 .. 1/589)")
-        self.assertNotIn("hud_exp_ss 0001024e", c.log)
+        self.assertIn("hud_exp_ss 0001024c", c.log, "389 more shutter changes fit (1/200 .. 1/588)")
+        self.assertNotIn("hud_exp_ss 0001024d", c.log)
 
     def test_38_red_frame_stays_on_top(self):
         c = self.on(cfg=(2, 0, 0, 0, 1))
@@ -1998,7 +2001,7 @@ class TestExposureInfo(unittest.TestCase):
 
     def test_44_no_settings_scan(self):
         """h10: the test c-f settings scan is gone. Many reads, gaps like a menu visit, every group Sony has filled:
-        the HUD asks only for its five groups, opens no scan file and logs no scan lines."""
+        the HUD asks only for its six groups (h11: the meter), opens no scan file and logs no scan lines."""
         c = self.on()
         c.model.update({("@M00B", 0x13): self.WB,
                         ("@M00B", 0x18): [(0x154, 1, 3), (0x155, 1, 7)],
@@ -2010,9 +2013,10 @@ class TestExposureInfo(unittest.TestCase):
         self.power(c)
         for k in range(80):
             self.draw(c, dt=5000 if k in (20, 50) else 110)
-        allowed = {("@M00B", 0x13), ("model/CAMERA", 0x4a), ("@M0D4", 0x0a), ("model/POWER", 0), ("model/POWER", 1)}
+        allowed = {("@M00B", 0x2f), ("@M00B", 0x13), ("model/CAMERA", 0x4a), ("@M0D4", 0x0a), ("model/POWER", 0),
+                   ("model/POWER", 1)}
         self.assertTrue(c.gmi_calls)
-        self.assertLessEqual(set(c.gmi_calls), allowed, "only the five groups the HUD draws from")
+        self.assertLessEqual(set(c.gmi_calls), allowed, "only the six groups the HUD draws from")
         self.assertFalse([p for p in c.opened if "cinema_sc" in p])
         self.assertFalse([p for p in c.fs if "cinema_sc" in p])
         self.assertFalse([x for x in c.log if x.startswith("hud_sc")], "no scan lines in the HUD log")
@@ -2167,6 +2171,97 @@ class TestExposureInfo(unittest.TestCase):
         self.assertEqual(c.pl_live, [])
         self.assertEqual(sum(1 for x in c.gmi_calls if x == ("model/POWER", 0)), 1)
 
+    # ---- h11: Sony's meter ("@M00B" 0x2f: 0x19d = 0 shown, 0x19f = steps, 0x1a0 = 1 thirds / 2 halves) ----
+    @staticmethod
+    def meter(v, step=1, flag=0):
+        return [(0x19d, 1, flag), (0x19f, 1, v & 0xffffffff), (0x1a0, 1, step)]
+
+    def draw_at(self, c, t):
+        c.now_ms = t
+        c.gfx_events.clear()
+        c.post_render()
+        return strip_events(c)
+
+    def test_54_meter_drives_the_scale(self):
+        """Sony shows its meter (M.M.): the marker and value follow the meter, not the exposure comp (+0.3 here)."""
+        for v, lbl in ((4, "+1.3"), (-2, "-0.7"), (0, "0.0"), (6, "+2.0"), (-6, "-2.0"), (1, "+0.3"), (-5, "-1.7")):
+            with self.subTest(v=v):
+                c = self.on()
+                c.model[("@M00B", 0x2f)] = self.meter(v)
+                self.assertEqual(self.draw(c), expo_rects(f"1/50  *  F2.8  *  ISO 800  *  {lbl}", 420, ev=v))
+                self.assertIn(f"hud_exp_mm {(1 << 16) | (v & 0xffff):08x}", c.log)
+        for v, lbl, mx in ((3, "+1.5", 67), (-3, "-1.5", -67), (1, "+0.5", 22), (-1, "-0.5", -22), (4, "+2.0", 90),
+                           (-4, "-2.0", -90), (2, "+1.0", 45)):
+            with self.subTest(halves=v):
+                c = self.on()
+                c.model[("@M00B", 0x2f)] = self.meter(v, step=2)
+                self.assertEqual(self.draw(c), expo_rects(f"1/50  *  F2.8  *  ISO 800  *  {lbl}", 420, mx=mx))
+
+    def test_55_meter_not_shown_falls_back_to_exposure_comp(self):
+        """Only when Sony's icon would show the meter: id 0x19d = 0 and a 1/3 or 1/2 step, all three ids present."""
+        for ents in (self.meter(4, flag=1), self.meter(4, flag=2), self.meter(4, step=0), self.meter(4, step=3),
+                     [(0x19d, 1, 0), (0x1a0, 1, 1)], [(0x19f, 1, 4), (0x1a0, 1, 1)], [(0x19d, 1, 0), (0x19f, 1, 4)],
+                     []):
+            with self.subTest(ents=ents):
+                c = self.on()
+                c.model[("@M00B", 0x2f)] = ents
+                self.assertEqual(self.draw(c), expo_rects(self.LINE, 420), "the exposure comp (+0.3)")
+        c = self.on()
+        c.model[("@M00B", 0x2f)] = self.meter(4, flag=1)
+        self.draw(c)
+        self.assertIn("hud_exp_mm 01010004", c.log, "raw: flag << 24 | step << 16 | meter")
+        c = self.on(ex_bad=(12,))                          # "@M00B" name not 4.04: the meter group is never asked
+        c.model[("@M00B", 0x2f)] = self.meter(4)
+        self.assertEqual(self.draw(c), expo_rects(self.LINE, 420))
+        self.assertNotIn(("@M00B", 0x2f), c.gmi_calls)
+        c = self.on(ex_bad=(6,))                           # no EV getter, but Sony shows its meter: the meter
+        c.model[("@M00B", 0x2f)] = self.meter(-2)
+        self.assertEqual(self.draw(c), expo_rects("1/50  *  F2.8  *  ISO 800  *  -0.7", 420, ev=-2))
+        c.model[("@M00B", 0x2f)] = self.meter(-2, flag=1)
+        self.assertEqual(self.draw(c, dt=120), expo_rects("1/50  *  F2.8  *  ISO 800", 420), "neither: no marker")
+        self.assertEqual(c.pl_live, [], "every list freed")
+
+    def test_56_meter_off_the_scale_blinks(self):
+        """Past +-2.0 (7 thirds / 5 halves and beyond) Sony shows +-2.0 and blinks it: the marker sits at the end and
+        is drawn in 625 ms phases. The micro line (Open Gate centred) shows +-2.0 without blinking."""
+        for v, step, lbl, ev in ((7, 1, "+2.0", 6), (12, 1, "+2.0", 6), (-7, 1, "-2.0", -6), (-127, 1, "-2.0", -6),
+                                 (5, 2, "+2.0", 6), (-9, 2, "-2.0", -6), (300, 1, "+2.0", 6)):
+            with self.subTest(v=v, step=step):
+                c = self.on()
+                c.model[("@M00B", 0x2f)] = self.meter(v, step)
+                on = expo_rects(f"1/50  *  F2.8  *  ISO 800  *  {lbl}", 420, ev=ev)
+                off = expo_rects("1/50  *  F2.8  *  ISO 800", 420)
+                self.assertEqual(self.draw_at(c, 625 * 4 + 10), on)
+                self.assertEqual(self.draw_at(c, 625 * 5 + 10), off)
+                self.assertEqual(self.draw_at(c, 625 * 6 + 300), on)
+                self.assertEqual(self.draw_at(c, 625 * 7 + 600), off)
+        c = Cam(cfg=[0, 0, 0, 0, 1], in_scene=0)
+        c.set_og(OG_R726)
+        c.set_dsq(DSQ_CTX_ON)
+        c.set_top(TOP_CTX_STOCK)
+        c.model[("@M00B", 0x2f)] = self.meter(9)
+        c.call("hud_life", 1)
+        c.call("hud_step", 100)
+        line = "1/50  *  F2.8  *  ISO 800  *  +2.0"
+        self.assertEqual(self.draw_at(c, 625 * 4 + 10), expo_rects(line, 454))
+        self.assertEqual(self.draw_at(c, 625 * 5 + 10), expo_rects(line, 454), "the micro line does not blink")
+        c.model[("@M00B", 0x2f)] = self.meter(-1, 2)
+        self.assertEqual(self.draw_at(c, 625 * 6 + 10), expo_rects("1/50  *  F2.8  *  ISO 800  *  -0.5", 454))
+
+    def test_57_meter_log_capped(self):
+        c = self.on()
+        c.model[("@M00B", 0x2f)] = self.meter(0)
+        self.draw(c)
+        self.draw(c, dt=120)
+        self.assertEqual([x for x in c.log if x.startswith("hud_exp_mm")], ["hud_exp_mm 00010000"], "unchanged: once")
+        for k in range(200):                       # the meter moving with the light
+            c.model[("@M00B", 0x2f)] = self.meter((k % 13) - 6)
+            self.draw(c, dt=110)
+        mm = [x for x in c.log if x.startswith("hud_exp_mm")]
+        self.assertEqual(len(mm), 120, "at most 120 meter lines per ON")
+        self.assertIn("hud_exp_mm 0001fffa", mm, "negative: the low 16 bits")
+        self.assertEqual(sum(1 for x in c.log if x.startswith("hud_exp_ss")), 1, "other values still logged")
+
     def test_53_battery_cadence_and_layouts(self):
         c = self.on()
         self.full(c, pct=72)
@@ -2270,8 +2365,52 @@ class TestExposureInfo(unittest.TestCase):
     RH_OFF = 16 + 256 + 2304 + 3264 + 64             # struct rh_state in the BSS (cinema_expo.inc.h RH_OFF)
 
     def rh(self, c):
-        k = ("calls", "forced", "why", "sig", "sig_last", "want", "full_ms", "tvis", "live", "total", "full_now")
-        return dict(zip(k, struct.unpack("<11I", c.uc.mem_read(c.bss + self.RH_OFF, 44))))
+        k = ("calls", "forced", "why", "sig", "sig_last", "want", "full_ms", "tvis", "live", "total", "full_now", "pre",
+             "pre_hid", "mm")
+        return dict(zip(k, struct.unpack("<14I", c.uc.mem_read(c.bss + self.RH_OFF, 56))))
+
+    def test_86_meter_refreshed_faster_with_hide(self):
+        """h11: with Hide on, Sony's own meter is hidden, so nothing makes Sony render when the light changes. While the
+        strip shows the meter, the render hook's heartbeat comes after 250 ms instead of 500 (reason bit 3)."""
+        def forced(c, t0, t1):
+            out = []
+            for t in range(t0, t1, 10):
+                c.now_ms = t
+                if c.render():
+                    out.append(t)
+            return out
+        c = self.on(cfg=(0, 0, 0, 0, 1, 1))
+        self.full(c)
+        c.model[("@M00B", 0x2f)] = TestExposureInfo.meter(3)
+        c.now_ms = 200
+        self.assertTrue(c.render(dirty=True))
+        c.now_ms = 210
+        self.assertTrue(c.render(), "a new drawing: the whole screen")
+        ts = forced(c, 220, 2220)
+        self.assertGreaterEqual(len(ts), 7, ts)
+        self.assertTrue(all(b - a >= 250 for a, b in zip(ts, ts[1:])), ts)
+        self.assertEqual(ts[0], 450, "250 ms after our last step (200)")
+        self.assertTrue(self.rh(c)["why"] & 8, "reason bit 3: the meter")
+        self.assertEqual(self.rh(c)["mm"], 1)
+        c = self.on(cfg=(0, 0, 0, 0, 1, 1))                   # Sony shows no meter: the 500 ms heartbeat only
+        self.full(c)
+        c.model[("@M00B", 0x2f)] = TestExposureInfo.meter(3, flag=1)
+        c.now_ms = 200
+        c.render(dirty=True)
+        c.now_ms = 210
+        c.render()
+        ts = forced(c, 220, 2220)
+        self.assertEqual(ts[0], 700, ts)
+        self.assertTrue(all(b - a >= 500 for a, b in zip(ts, ts[1:])), ts)
+        self.assertFalse(self.rh(c)["why"] & 8)
+        c = self.on(cfg=(0, 0, 0, 0, 1, 0))                   # Show: Sony's meter makes Sony render: no heartbeat
+        self.full(c)
+        c.model[("@M00B", 0x2f)] = TestExposureInfo.meter(3)
+        c.now_ms = 200
+        c.render(dirty=True)
+        c.now_ms = 210
+        c.render()
+        self.assertEqual(forced(c, 220, 2220), [])
 
     def test_82_render_hook_repaints_what_changed(self):
         """h8: Sony renders, and shows, only what changed on its own screen (camera h7: the timer was drawn 11 times in
