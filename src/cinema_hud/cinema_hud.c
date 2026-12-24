@@ -1,7 +1,7 @@
 /* cinema_hud.c -> CinemaHUD.mod ("Cinema HUD"). Sony A7 III (ILCE-7M3 FW 4.04), SMOD v2 with a submenu.
  * EXPERIMENTAL (cinema-update branch). Display only: draws via Sony's GPU GraphicsEngine::postRender callback
- * inside Sony's offscreen GLES frame BEFORE the Display Transfer blit into 0xfe33a000 (zero blink, zero
- * /dev/mem writes, zero .text hooks).
+ * inside Sony's offscreen GLES frame BEFORE the Display Transfer blit into 0xfe33a000 (zero blink, zero .text hooks).
+ * One /dev/mem write route, only for the Focus Frame option (below): 28 halfwords of one av-cam RAM data page.
  *
  * Features (only what stock firmware lacks):
  *   - Recording red frame (thin / medium / thick, optional blink) while the camera reports MOVIE RECORDING.
@@ -58,6 +58,9 @@
  *   - HDMI 4K Info+Face (2026-12-24, h12, EXPERIMENTAL, not camera-tested in Cinema HUD): klauckter's three patches
  *     from issue #13 (shooting info, face tracking and the face frame on an HDMI monitor in XAVC S 4K), with
  *     readback, rollback and R-X pages added; see cinema_hdmi.inc.h.
+ *   - Focus Frame (2026-12-24, h13, EXPERIMENTAL, not camera-tested): Sony's idle (grey) AF frame drawn yellow, by
+ *     changing the colour of its two run tables in av-cam RAM (MapGen), with full stock check, readback, rollback and
+ *     restore of only this mod's values; see cinema_ffc.inc.h.
  */
 #include <stdint.h>
 #include "../cinema_common/cinema_sys.h"
@@ -76,10 +79,11 @@
 #define HUD_MAGIC  0x48554433u   /* "HUD3" (GPU postRender layout) */
 
 /* Submenu option bytes at __smod_bss + 0 (pack: --submenu-bss-off 0), in item order. */
-enum { CFG_FRAME, CFG_BLINK, CFG_SOCIAL, CFG_AREA, CFG_EXPO, CFG_SONY, CFG_HDMI, CFG_N };   /* Guide Area: 0 Auto, 1 16:9 video, 2 Open Gate;
+enum { CFG_FRAME, CFG_BLINK, CFG_SOCIAL, CFG_AREA, CFG_EXPO, CFG_SONY, CFG_HDMI, CFG_FOCUS, CFG_N };   /* Guide Area: 0 Auto, 1 16:9 video, 2 Open Gate;
                                                                        * Exposure Info: 0 Off, 1 On (micro line);
                                                                        * Sony Info: 0 Show, 1 Hide;
-                                                                       * HDMI 4K Info+Face: 0 Off, 1 On */
+                                                                       * HDMI 4K Info+Face: 0 Off, 1 On;
+                                                                       * Focus Frame: 0 Stock, 1 Yellow */
 #define STATE_OFF 16u
 
 /* GraphicsEngine postRender callback slot offsets (verified in ILCE-7M3 FW 4.04 libObj.so +0x5e1426). */
@@ -147,6 +151,8 @@ struct hud_state {
     uint8_t allow_log;      /* last want.social logged (hud_allow) */
     uint8_t  hdmi;          /* h12 HDMI 4K Info+Face: 0 = stock (or not ours), 1 = patched by this mod, 2 = refused */
     uint8_t  hdmi_seen;     /* h12: the menu value last acted on (0 Off, 1 On) */
+    uint8_t  ffc;           /* h13 Focus Frame: 0 = Sony's grey (or not ours), 1 = recoloured by this mod, 2 = refused */
+    uint8_t  ffc_seen;      /* h13: the menu value last acted on (0 Stock, 1 Yellow) */
     uint32_t q_ok;          /* 1 = isMovieRecording holds the 4.04 bytes */
     uint32_t pr_ok;         /* 1 = postRender holds the 4.04 bytes */
     uint32_t gfxeng;        /* GraphicsEngine* where we registered postRender callback */
@@ -379,6 +385,7 @@ static void gpu_outline(void *canvas, int x, int y, int w, int h, int t, const h
 #include "cinema_expo.inc.h"
 #include "cinema_sonyinfo.inc.h"
 #include "cinema_hdmi.inc.h"
+#include "cinema_ffc.inc.h"
 
 /* Renders that ask Sony for a whole-screen repaint once the red frame goes off (Sony renders about 1-3 times a second
  * in movie standby; its dirty ring holds a few entries). */
@@ -764,6 +771,8 @@ __attribute__((used)) void hud_life(int on)
         if (s->magic == HUD_MAGIC && s->on) si_apply(s, 1);   /* Sony's items we hid come back (Sony's setMode) */
         if (s->magic == HUD_MAGIC && s->hdmi == 1u) hdmi_set(s, 0);   /* h12: stock bytes back, only if ours */
         s->hdmi_seen = 0u;
+        if (s->magic == HUD_MAGIC && s->ffc == 1u) ffc_set(s, 0);     /* h13: Sony's grey back, only if ours */
+        s->ffc_seen = 0u;
         if (s->tile_ge) {   /* tiles grey out first */
             fnt_unpublish((uint8_t *)(uintptr_t)s->tile_ge, FNT_TILE_GRID);
             fnt_unpublish((uint8_t *)(uintptr_t)s->tile_ge, FNT_TILE_GUIDES);
@@ -837,6 +846,8 @@ __attribute__((used)) void hud_life(int on)
     s->clr_n = 0u;
     s->hdmi_seen = CFG(CFG_HDMI) == 1u ? 1u : 0u;
     if (s->hdmi_seen) hdmi_set(s, 1);                     /* h12: HDMI 4K Info+Face was left On */
+    s->ffc_seen = CFG(CFG_FOCUS) == 1u ? 1u : 0u;
+    if (s->ffc_seen) ffc_set(s, 1);                       /* h13: Focus Frame was left Yellow */
     s->on = 1u;
     __sync_synchronize();
     pr_register(s);
@@ -846,7 +857,7 @@ __attribute__((used)) void hud_life(int on)
         fnt_publish((uint8_t *)(uintptr_t)s->gfxeng, FNT_TILE_GRID,
                     (uint32_t)(uintptr_t)&hud_grid_get, (uint32_t)(uintptr_t)&hud_grid_set);
     }
-    cs_log(HUD_LOG, "hud_on", ((uint32_t)CFG(CFG_HDMI) << 24) | ((uint32_t)CFG(CFG_SONY) << 20) | ((uint32_t)CFG(CFG_EXPO) << 16) | ((uint32_t)CFG(CFG_AREA) << 12) | ((uint32_t)CFG(CFG_FRAME) << 8) |
+    cs_log(HUD_LOG, "hud_on", ((uint32_t)CFG(CFG_FOCUS) << 28) | ((uint32_t)CFG(CFG_HDMI) << 24) | ((uint32_t)CFG(CFG_SONY) << 20) | ((uint32_t)CFG(CFG_EXPO) << 16) | ((uint32_t)CFG(CFG_AREA) << 12) | ((uint32_t)CFG(CFG_FRAME) << 8) |
                               ((uint32_t)CFG(CFG_BLINK) << 4) | CFG(CFG_SOCIAL));
 }
 
@@ -865,6 +876,11 @@ __attribute__((used)) void hud_cfg(int reason)
     if (hw != s->hdmi_seen) {
         s->hdmi_seen = hw;
         hdmi_set(s, hw);
+    }
+    uint8_t fw = CFG(CFG_FOCUS) == 1u ? 1u : 0u;          /* h13: Focus Frame, acted on only when it changes */
+    if (fw != s->ffc_seen) {
+        s->ffc_seen = fw;
+        ffc_set(s, fw);
     }
     si_apply(s, 0);                                       /* Sony Info / Exposure Info may have changed */
     int redraw = og_update(s, cs_now_ms()) && s->guide;   /* Guide Area may have changed */

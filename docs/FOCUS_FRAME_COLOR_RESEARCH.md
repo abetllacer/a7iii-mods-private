@@ -76,19 +76,41 @@ Safety facts for a recolour of the idle frame:
 - No forbidden address in the range, and no other mod's footprint (`tools/opengate/og_footprints.py`) in it.
 - A battery pull reloads av-cam from flash: stock again.
 
-## Proposed Cinema HUD option (not built)
+## The Cinema HUD option (design)
 
 - A "Focus Frame" menu item: Stock or a colour. It applies as soon as it is picked: no mod OFF/ON, no power switch
   cycle.
 - Write route: Open Gate's camera-proven one. `/dev/mem` without O_SYNC (Normal WBWA shareable, coherent with
   av-cam readers), one 4 KiB `mmap2` per page, every PA checked against the av-cam memory reservation, no scan.
 - Before the first store, every byte of each table it touches (outline included) must match 4.04 stock (FNV-1a and a
-  per-halfword compare), or hold this mod's colour (then it adopts). Anything else: refuse, write nothing, log.
+  per-halfword compare). Built: if both tables already hold the colour and this mod did not put it there, it is
+  left alone and never restored (`hud_ffc_other`). Anything else: refuse, write nothing, log.
 - Aligned u16 stores, dmb, readback. On any mismatch: roll back in reverse (only halfwords still holding this mod's
   colour), log, stop. No retry.
 - Stock, or Cinema HUD OFF: restore only halfwords holding this mod's colour; anything else is logged and left alone.
 - No hook, no new thread; menu thread only.
 - `og_footprints.py` must list the new Cinema HUD footprint (today it says Cinema HUD never writes av-cam memory).
+
+## Built: Cinema HUD h13, test pack hud_focus (2026-12-24, not camera-tested)
+
+Owner: "Recolour Sony's frames", then "Idle frame only" and the colour "Yellow".
+- Menu: MODS → Cinema HUD → **Focus Frame: Stock | Yellow** (8th item = the loader's maximum, default Stock). Yellow =
+  RGBA4444 0xfe0f (the HUD's guide yellow, 255/232/0).
+- Writes only the 14 + 14 grey colour halfwords of the thick (0x64743d88) and thin (0x647439b8) idle tables, PA page
+  0x04743000. The whole of both tables (370 bytes each, 46 runs, end marker) is compared with 4.04 first.
+- Before opening that page for writing, the four MapGen stubs on page 0x03765000 (0x63765f5c / f50 / f08 / ee4: `ldr`
+  + `add pc` + literal to the table, `b.w` to the drawer) are compared read-only (O_RDONLY, PROT_READ).
+- Files: `tools/cinema/gen_ffc_sites.py` reads av-cam and writes `src/cinema_hud/cinema_ffc_sites.h` (`--check`
+  compares); the logic is `src/cinema_hud/cinema_ffc.inc.h`; log tags `hud_ffc_on/off/fw/open/map/bad/other/rollback/
+  left`. On = `0000000a` (both tables ours), Off = `00000005` (both stock).
+- Emulator (`test_cinema_hud_unicorn.py`, class TestFocusFrame, real 4.04 page bytes): 9 new tests, 98 in all pass.
+- `tools/opengate/og_footprints.py` now lists "Cinema HUD Focus Frame" (2 × 370 bytes): no byte and no page shared with
+  Pro 422 Advanced, 6K, Face Track 120p, Film Sims 3D (and its guard), Arri Curves or any Open Gate mode; no forbidden
+  address.
+- Pack `experimental/hud_focus` = hud_hdmi4k with CinemaHUD.mod `338e8537…`; `MLV2.TAR` `aee55da9…`. Camera steps in its
+  README.
+- Open questions for the camera test: does the colour change at once or only on the next frame redraw; which focus
+  areas use the two tables (thick vs thin); EVF and HDMI.
 
 ## Routes
 

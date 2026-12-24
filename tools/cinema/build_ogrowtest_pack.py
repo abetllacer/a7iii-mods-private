@@ -650,6 +650,39 @@ if "--hdmi4k" in sys.argv[1:]:
             " answers over USB, so a load takes about 8-10 s instead of about 37 s. The files sent to the camera are"
             " unchanged."]
 
+if "--focus" in sys.argv[1:]:
+    # Test pack 2026-12-24 (hud_focus): hud_hdmi4k with Cinema HUD h13: an 8th menu item "Focus Frame" (Stock|Yellow)
+    # that recolours Sony's idle AF frame (two MapGen run tables in av-cam RAM, docs/FOCUS_FRAME_COLOR_RESEARCH.md).
+    # Owner: "Recolour Sony's frames", then "Idle frame only", colours "Yellow". Private: never pushed.
+    OUT = ROOT / "experimental" / "hud_focus"
+    VERSION = "hud-focus-20261224"
+    BASE = ROOT / "experimental" / "hud_hdmi4k"
+    BASE_TAR_SHA = "964c07757340388721b77f7df0e56b52423d50d679f488651d78b3225978920c"
+    NAME = "CinemaHUD.mod"
+    NEW = ROOT / "src" / "cinema_hud" / "build" / NAME
+    NEW_SHA = "338e85379254f43f5db7e3eac0e21c13b6f1d4cd551b03542f518fae0ec7cf13"     # h13
+    SHIPPED_SHA = "d307ef5b1ae2eb96251e794575cbcb6f02dab60fb5ec24aba2e2173997600316"  # h12 in hud_hdmi4k
+    SCAN_LOGS = False
+    RECEIPT_FIX = False
+    STALE_CHECK = False
+    QUIET_USB = True          # already in hud_hdmi4k's launcher (idempotent)
+    KEEP = KEEP + ["opengate_hdfront", "opengate_hd60", "opengate_hd", "final_update_v3", "opengate_hd120",
+                   "opengate_hd120b", "opengate_hd120c", "opengate_hd120d", "hud_redframe", "hud_blink",
+                   "opengate_hd120e", "opengate_hd120f", "final_update_v4", "opengate_f120", "final_update_v5",
+                   "hud_pendfix", "expo_info", "final_update_v6", "hud_noscan", "hud_meter", "hud_hdmi4k"]
+    INFO = ["Test pack 2026-12-24 (hud_focus, 12 mods) = test pack hud_hdmi4k with CinemaHUD.mod d307ef5b -> 338e8537"
+            " (h13): new menu item MODS > Cinema HUD > Focus Frame (Stock|Yellow, default Stock).",
+            "Yellow = Sony's own idle (grey) AF frame drawn yellow (RGBA4444 0xfe0f, the HUD's guide yellow; the black"
+            " outline stays). av-cam's MapGen draws that frame from two run tables in av-cam RAM (thick: OSD type 0x1e;"
+            " thin: 0x1f, 0x24, 0x25) and re-reads the colour on every draw: 28 halfwords on one page (PA 0x04743000),"
+            " data, not code (no power switch cycle), not hardware registers.",
+            "Rules: the four MapGen stubs pointing at the tables must hold the 4.04 bytes (read-only page 0x03765000);"
+            " every byte of both tables must be stock before the first store (fail closed); Open Gate's /dev/mem"
+            " route (O_RDWR|O_CLOEXEC, no O_SYNC, one 4 KiB map); readback with rollback; Stock / Cinema HUD OFF put"
+            " Sony's grey back only where this mod put yellow. No overlap with any other mod (og_footprints).",
+            "98 emulator tests (9 new). Not camera-tested.",
+            "Every other entry, and the launcher, are hud_hdmi4k's own bytes."]
+
 EXTRA = globals().get("EXTRA", [])
 RECEIPT_FIX = globals().get("RECEIPT_FIX", False)
 

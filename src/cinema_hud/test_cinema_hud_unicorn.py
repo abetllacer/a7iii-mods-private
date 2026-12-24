@@ -120,6 +120,33 @@ TOP_VA, TOP_PA = 0x55200000, 0x03a6e000       # a19: page holding Open Gate a9's
 TOP_CTX_STOCK = bytes.fromhex("012b3bd1408a122171f706f3")    # at +0x928; +0x92A..D = 3bd1 408a / 12d0 3ae0 (top)
 TOP_CTX_ON = bytes.fromhex("012b12d03ae0122171f706f3")
 HD_VA, HD_PA = 0x55300000, 0x03e15000         # HD Open Gate's fhd_dfe_drv words at +0x7d0 / +0x810 (read-only)
+# h13 Focus Frame: the real 4.04 av-cam pages (MapGen's idle-frame run tables; the four MapGen stubs, read only)
+AVCAM_BIN = LIB_DIR.parents[2] / "a7m3_inputs" / "av-cam.bin"
+AV_BASE, AV_PA_DELTA = 0x635C6000, 0x60000000
+FFC_VA, FFC_PA = 0x55400000, 0x04743000
+FFC_CODE_VA, FFC_CODE_PA = 0x55500000, 0x03765000
+FFC_TAB_OFFS = (0xd88, 0x9b8)                 # thick (OSD type 0x1e), thin (0x1f, 0x24, 0x25)
+FFC_GREY, FFC_YELLOW = 0xaaaf, 0xfe0f
+_AV = AVCAM_BIN.read_bytes()
+FFC_PAGE0 = _AV[FFC_PA + AV_PA_DELTA - AV_BASE:FFC_PA + AV_PA_DELTA - AV_BASE + 0x1000]
+FFC_CODE0 = _AV[FFC_CODE_PA + AV_PA_DELTA - AV_BASE:FFC_CODE_PA + AV_PA_DELTA - AV_BASE + 0x1000]
+del _AV
+
+
+def _ffc_grey():
+    """Page offsets of the grey colour halfwords, parsed here from the image (not from the mod's header)."""
+    out = []
+    for t in FFC_TAB_OFFS:
+        p = t
+        while struct.unpack_from("<H", FFC_PAGE0, p)[0] != 0xffff:
+            if struct.unpack_from("<H", FFC_PAGE0, p + 6)[0] == FFC_GREY:
+                out.append(p + 6)
+            p += 8
+    return sorted(out)
+
+
+FFC_GREY_OFFS = _ffc_grey()
+assert len(FFC_GREY_OFFS) == 28, len(FFC_GREY_OFFS)
 HD_STOCK = (0x00080470, 0x00060470)
 HD_FHD = (0x00080540, 0x00060540)              # HD 24p / 30p / 60p (+208 rows)
 HD_F120 = (0x00080524, 0x00060524)             # HD 120p (+180 rows)
@@ -397,6 +424,11 @@ class Cam:
         uc.mem_map(DSQ_VA, 0x1000, UC_PROT_READ)     # a13: desqueeze branch page, READ-ONLY as well
         uc.mem_map(TOP_VA, 0x1000, UC_PROT_READ)     # a19: top site page, READ-ONLY as well
         uc.mem_map(HD_VA, 0x1000, UC_PROT_READ)      # HD Open Gate words page, READ-ONLY as well
+        uc.mem_map(FFC_VA, 0x1000, UC_PROT_READ | UC_PROT_WRITE)   # h13: idle-frame tables (checked by snapshots)
+        uc.mem_write(FFC_VA, FFC_PAGE0)
+        uc.mem_map(FFC_CODE_VA, 0x1000, UC_PROT_ALL)
+        uc.mem_write(FFC_CODE_VA, FFC_CODE0)
+        uc.mem_protect(FFC_CODE_VA, 0x1000, UC_PROT_READ)          # h13: MapGen stubs page, READ-ONLY
         uc.mem_map(GFXENG_VA, 0x1000, UC_PROT_ALL)
         uc.mem_map(CANVAS_VA, 0x1000, UC_PROT_ALL)
         uc.mem_map(LIVE_VU + 0x2ed000, 0x2000, UC_PROT_READ | UC_PROT_EXEC)
@@ -514,6 +546,9 @@ class Cam:
         self.top_maps = []
         self.hd_maps = []
         self.set_hd(HD_STOCK)
+        self.ffc_maps = []        # (open flags, prot, length) of every Focus Frame table-page map
+        self.ffc_code_maps = []   # same for the MapGen stubs page
+        self.ffc_fail = self.ffc_code_fail = False
 
         uc.hook_add(UC_HOOK_INTR, self._svc)
         for i, (a, _) in EX_FN.items():
@@ -715,6 +750,31 @@ class Cam:
             self.render_draws += 1
             return self.post_render()
         return False
+
+    def ffc_page(self):
+        return bytes(self.uc.mem_read(FFC_VA, 0x1000))
+
+    def ffc_put(self, off, data):
+        self.uc.mem_write(FFC_VA + off, data)
+
+    def ffc_code_put(self, off, data):
+        self.uc.mem_protect(FFC_CODE_VA, 0x1000, UC_PROT_ALL)
+        self.uc.mem_write(FFC_CODE_VA + off, data)
+        self.uc.mem_protect(FFC_CODE_VA, 0x1000, UC_PROT_READ)
+
+    def ffc_spoil_at_dmb(self, off, value):
+        """After the first store into the table page, the next dmb finds one halfword not holding what was stored
+        (a store that did not stick). A code hook, not a memory hook (see the note at the hook setup)."""
+        state = {"done": False}
+
+        def hook(uc, addr, size, _):
+            if state["done"] or bytes(uc.mem_read(addr, 4)) != b"\xbf\xf3\x5b\x8f":   # dmb ish
+                return
+            if self.ffc_page() != FFC_PAGE0:
+                state["done"] = True
+                uc.mem_write(FFC_VA + off, struct.pack("<H", value))
+        self.uc.hook_add(UC_HOOK_CODE, hook, begin=MOD_BASE, end=MOD_BASE + self.code_size)
+        return state
 
     def submenu(self):
         raw, p = self.raw, self.smnu_pos
@@ -955,6 +1015,12 @@ class Cam:
             elif (pgoff << 12) == DSQ_PA:
                 self.dsq_maps.append((self.files[fd][3], prot, length))
                 ret = DSQ_VA
+            elif (pgoff << 12) == FFC_PA:
+                self.ffc_maps.append((self.files[fd][3], prot, length))
+                ret = 0xfffffff3 if self.ffc_fail else FFC_VA
+            elif (pgoff << 12) == FFC_CODE_PA:
+                self.ffc_code_maps.append((self.files[fd][3], prot, length))
+                ret = 0xfffffff3 if self.ffc_code_fail else FFC_CODE_VA
             elif (pgoff << 12) == AVCAM_PA:
                 self.avcam_maps.append((self.files[fd][3], prot, length))
                 ret = 0xfffffff3 if self.avcam_fail else AVCAM_VA   # -ENOMEM when asked to fail
@@ -1069,7 +1135,7 @@ class TestCinemaHudGpu(unittest.TestCase):
         self.assertEqual(cfg_off, 0)
         self.assertEqual([lbl for lbl, _, _ in items],
                          ["Red Frame", "Frame Blink", "Social Guide", "Guide Area", "Exposure Info", "Sony Info",
-                          "HDMI 4K Info+Face"])
+                          "HDMI 4K Info+Face", "Focus Frame"])
         self.assertEqual(items[3], ("Guide Area", 0, ["Auto", "16:9 video", "Open Gate 3:2"]))
         self.assertEqual(items[4], ("Exposure Info", 0, ["Off", "On"]))
         self.assertEqual(items[5], ("Sony Info", 0, ["Show", "Hide"]), "default Show: Sony's items stay")
@@ -3584,6 +3650,151 @@ class TestHdmi4K(unittest.TestCase):
         c.set_cfg(self.ON)
         c.call("hud_life", 1)
         self.assertEqual(c.hdmi_read(), HDMI_TGT, "the next try works")
+
+class TestFocusFrame(unittest.TestCase):
+    """h13 Focus Frame (cinema_ffc.inc.h): Sony's idle AF frame yellow, 28 halfwords of one av-cam RAM page."""
+    STOCK = [2, 0, 0, 0, 0, 0, 0, 0]
+    YELLOW = [2, 0, 0, 0, 0, 0, 0, 1]
+
+    @staticmethod
+    def diff(a, b):
+        return [k for k in range(0, 0x1000, 2) if a[k:k + 2] != b[k:k + 2]]
+
+    @staticmethod
+    def yellow_page():
+        pg = bytearray(FFC_PAGE0)
+        for k in FFC_GREY_OFFS:
+            struct.pack_into("<H", pg, k, FFC_YELLOW)
+        return bytes(pg)
+
+    def test_70_menu_default_stock(self):
+        c = Cam()
+        items = c.submenu()[3]
+        self.assertEqual(len(items), 8, "8 items: the loader's maximum")
+        self.assertEqual(items[7], ("Focus Frame", 0, ["Stock", "Yellow"]), "default Stock")
+        self.assertEqual(c.defaults()[7], 0)
+
+    def test_71_stock_never_opens_for_write(self):
+        c = Cam(cfg=self.STOCK)
+        c.call("hud_life", 1)
+        c.call("hud_cfg", 2)
+        c.call("hud_life", 0)
+        self.assertEqual((c.ffc_maps, c.ffc_code_maps), ([], []), "Stock: no map of either page")
+        self.assertEqual(c.ffc_page(), FFC_PAGE0)
+        self.assertFalse(any(x.startswith("hud_ffc") for x in c.log), c.log)
+
+    def test_72_yellow_changes_only_the_28_grey_runs(self):
+        c = Cam(cfg=self.YELLOW)
+        c.call("hud_life", 1)
+        self.assertEqual(self.diff(FFC_PAGE0, c.ffc_page()), FFC_GREY_OFFS, "only the grey colour halfwords")
+        self.assertEqual(c.ffc_page(), self.yellow_page())
+        self.assertEqual(c.ffc_maps, [(0x80002, 3, 4096)], "O_RDWR|O_CLOEXEC (no O_SYNC), PROT_READ|WRITE, 1 page")
+        self.assertEqual(c.ffc_code_maps, [(0x80000, 1, 4096)], "stubs: O_RDONLY, PROT_READ, 1 page")
+        self.assertIn((FFC_VA, 4096), c.munmaps)
+        self.assertIn((FFC_CODE_VA, 4096), c.munmaps)
+        self.assertIn("hud_ffc_on 0000000a", c.log)
+        self.assertEqual(c.bad_writes, [])
+        c.call("hud_cfg", 2)                               # same value again: nothing new
+        self.assertEqual(len(c.ffc_maps), 1)
+
+    def test_73_stock_and_off_put_sony_grey_back(self):
+        c = Cam(cfg=self.STOCK)
+        c.call("hud_life", 1)
+        c.set_cfg(self.YELLOW)
+        c.call("hud_cfg", 2)
+        self.assertEqual(c.ffc_page(), self.yellow_page())
+        c.set_cfg(self.STOCK)
+        c.call("hud_cfg", 2)
+        self.assertEqual(c.ffc_page(), FFC_PAGE0, "Stock: Sony's page exactly as before")
+        self.assertIn("hud_ffc_off 00000005", c.log)
+        c.set_cfg(self.YELLOW)
+        c.call("hud_cfg", 2)
+        self.assertEqual(c.ffc_page(), self.yellow_page())
+        c.call("hud_life", 0)
+        self.assertEqual(c.ffc_page(), FFC_PAGE0, "Cinema HUD OFF puts Sony's grey back")
+        c.call("hud_life", 1)
+        self.assertEqual(c.ffc_page(), self.yellow_page(), "ON again with Yellow left in the menu")
+        c.call("hud_life", 0)
+        self.assertEqual(c.ffc_page(), FFC_PAGE0)
+        for flags, prot, length in c.ffc_maps:
+            self.assertEqual((flags, prot, length), (0x80002, 3, 4096))
+        self.assertEqual(len(c.ffc_code_maps), len(c.ffc_maps), "the stubs are checked before every map")
+
+    def test_74_anything_but_stock_writes_nothing(self):
+        cases = {
+            "outline run moved": (FFC_TAB_OFFS[0] + 2, b"\x01\x00"),
+            "thin table end": (FFC_TAB_OFFS[1] + 46 * 8, b"\x00\x00"),
+            "one grey run another colour": (FFC_GREY_OFFS[5], struct.pack("<H", 0x0d0f)),
+            "one grey run already yellow": (FFC_GREY_OFFS[20], struct.pack("<H", FFC_YELLOW)),
+        }
+        for label, (off, data) in cases.items():
+            c = Cam(cfg=self.YELLOW)
+            c.ffc_put(off, data)
+            before = c.ffc_page()
+            c.call("hud_life", 1)
+            self.assertEqual(c.ffc_page(), before, label)
+            self.assertTrue(any(x.startswith("hud_ffc_bad ") for x in c.log), (label, c.log))
+            c.set_cfg(self.STOCK)
+            c.call("hud_cfg", 2)
+            c.call("hud_life", 0)
+            self.assertEqual(c.ffc_page(), before, label + ": Stock / OFF write nothing either")
+            self.assertEqual(len(c.ffc_maps), 1, label)
+
+    def test_75_someone_elses_yellow_is_left_alone(self):
+        c = Cam(cfg=self.YELLOW)
+        c.ffc_put(0, self.yellow_page())
+        c.call("hud_life", 1)
+        self.assertIn("hud_ffc_other 0000000a", c.log)
+        c.set_cfg(self.STOCK)
+        c.call("hud_cfg", 2)
+        c.call("hud_life", 0)
+        self.assertEqual(c.ffc_page(), self.yellow_page(), "not ours: never put back by this mod")
+
+    def test_76_stubs_must_be_4_04(self):
+        for off in (0xf5c, 0xf50 + 8, 0xf08 + 4, 0xee4 + 11):          # each of the four stubs
+            c = Cam(cfg=self.YELLOW)
+            c.ffc_code_put(off, bytes([FFC_CODE0[off] ^ 0x01]))
+            c.call("hud_life", 1)
+            self.assertEqual(c.ffc_maps, [], "the table page is never opened")
+            self.assertEqual(c.ffc_page(), FFC_PAGE0)
+            self.assertIn("hud_ffc_fw 00000000", c.log)
+
+    def test_77_map_failures_write_nothing(self):
+        c = Cam(cfg=self.YELLOW)
+        c.ffc_code_fail = True
+        c.call("hud_life", 1)
+        self.assertIn("hud_ffc_fw 00000002", c.log)
+        self.assertEqual((c.ffc_maps, c.ffc_page()), ([], FFC_PAGE0))
+        c = Cam(cfg=self.YELLOW)
+        c.ffc_fail = True
+        c.call("hud_life", 1)
+        self.assertIn("hud_ffc_map fffffff3", c.log)
+        self.assertEqual(c.ffc_page(), FFC_PAGE0)
+        self.assertNotIn((FFC_VA, 4096), c.munmaps, "nothing to unmap after a failed map")
+        c.ffc_fail = False
+        c.set_cfg(self.STOCK)
+        c.call("hud_cfg", 2)
+        c.set_cfg(self.YELLOW)
+        c.call("hud_cfg", 2)
+        self.assertEqual(c.ffc_page(), self.yellow_page(), "a later pick works")
+
+    def test_78_readback_mismatch_rolls_back(self):
+        c = Cam(cfg=self.STOCK)
+        c.call("hud_life", 1)
+        st = c.ffc_spoil_at_dmb(FFC_GREY_OFFS[0], FFC_GREY)     # thin table's first grey run did not stick
+        c.set_cfg(self.YELLOW)
+        c.call("hud_cfg", 2)
+        self.assertTrue(st["done"])
+        self.assertEqual(c.ffc_page(), FFC_PAGE0, "rolled back to Sony's grey")
+        self.assertIn("hud_ffc_rollback 00000205", c.log, "after write: thick yellow (2), thin mixed; then both stock (5)")
+        self.assertFalse(any(x.startswith("hud_ffc_on") for x in c.log))
+        c.call("hud_life", 0)
+        self.assertEqual(c.ffc_page(), FFC_PAGE0, "OFF: nothing of ours left")
+        self.assertEqual(len(c.ffc_maps), 1)
+        c.set_cfg(self.YELLOW)
+        c.call("hud_life", 1)
+        self.assertEqual(c.ffc_page(), self.yellow_page(), "the next try works")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
