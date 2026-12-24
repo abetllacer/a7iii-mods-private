@@ -295,3 +295,13 @@ push it only acts on the rec models. libObj's ModelDisplay code (+0x538970..+0x5
 (Bkup_Write 121 / Backup_write 164 callers elsewhere in libObj). Both lineout / screen values are type 1 in camera run 2
 (Sony's getLineOutType reads type 1, e[4]). 123 emulator tests on all three builds (8 Keep Screen); normal build
 `1077b651…` and probe build `edcf5bde…` unchanged.
+
+**Keep Screen camera run (hud_keepscreen, 2026-12-24): the request moves Sony's info, it does not power the camera
+screen.** hud_ds_fp 0000071f, hud_ds_st 04000101 (lineout 4, screen 0, Info 1, b63 1), one send at 185.5 s; group 0x0c
+id 0x1200600b went 1 → 0 at 186.1 s (it went 0 → 1 at the HDMI plug with Info On, and back to 1 at the unplug);
+hud_ds_fail at 188.8 s (group 0x20 screen value stayed 0). Owner: the monitor lost Sony's info (clean picture), camera
+screen stayed black. So {0x12006010: 0 / 1} routes the OSD away from / to the line out; the camera screen's power comes
+from elsewhere. Next candidate: viewUnified2 +0x2d26bc (run by enter / exit before the request when lineout == 4;
+reads +0x2d1810 / +0x2d1834 / +0x2d1858 / +0x2d1c64 / +0x2d187c, logs, then +0x2d13b4 with literal ids). Design fault
+found: after hud_ds_fail Keep Screen did not undo by itself (only on option Off), so the monitor stayed clean until
+the HDMI unplug; fix = undo after a fail. Details: `experimental/hud_keepscreen/README.md`.

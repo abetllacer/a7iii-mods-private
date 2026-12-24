@@ -161,3 +161,43 @@ Then tell me:
 - `hud_ds_send`, then `hud_ds_ok` (screen came on) or `hud_ds_fail` (it didn't);
 - `hud_ds_undo 00000001` at step 9;
 - the probe's `hud_dp_m` / `hud_dp_v` lines: which other display values moved with our request.
+
+## Camera result (2026-12-24, log `camera_logs/20261224_192604`)
+
+**Owner's notes:**
+- step 5: camera screen black (stock);
+- step 6: camera screen black;
+- "9.": the monitor shows **no info, just the picture**; camera screen still black.
+
+**Timeline from the log** (seconds since Cinema HUD ON):
+
+| Time | What happened |
+|---|---|
+| 0 | `hud_ds_fp 0000071f`: every Sony piece is the 4.04 bytes |
+| 67.6 | camera screen value (group 0x20) → 0, HDMI plugged with Info On (line-out type → 4 at 70.1) |
+| 70.4 | group 0x0c id 0x1200600b → 1 |
+| 101.9 | HDMI 4K Info+Face → **On** (the HDMI 4K patches, `hud_hdmi_on 0x2a` = all patched) |
+| 142.7–157.0 | recording (with the HDMI 4K patches, not Keep Screen) |
+| 180.5 | HDMI 4K Info+Face → **Keep Screen** (`hud_hdmi_off 0x15` = patches all back to stock) |
+| 181.6 | `hud_ds_st 04000101`: HDMI connected, screen off, Info On, Bkup 0x01070b63 = 1 (every condition holds) |
+| 185.5 | `hud_ds_send 1`: Sony's request {0x12006010: 0}, once |
+| 186.1 | group 0x0c id 0x1200600b → **0** (Sony's display model took the request) |
+| 188.8 | `hud_ds_fail 0`: camera screen still off. No retry (as designed) |
+| 230.6 | HDMI unplugged (line-out type → 0 at 233.5); group 0x0c → 1 at 233.9; camera screen → 1 at 234.9 |
+
+The item was never set back to Off, so no undo was sent (no `hud_ds_undo`).
+
+**What it means:**
+- The request worked as a request: Sony's display model processed it within 0.6 s.
+- Its effect is the one you saw: Sony's **info left the monitor** (clean picture). The camera screen stayed off.
+- So {0x12006010: 0/1} decides **where Sony's info goes** (monitor or not). It does **not** power the camera screen.
+- In Sony's own Info Off sequence, another step runs just before this request (viewUnified2 +0x2d26bc, run only with
+  HDMI connected). This test skipped it. It is the next candidate for what powers the camera screen.
+
+**Fault in my design:** after `hud_ds_fail`, Keep Screen should put Sony's state back by itself. It only does that
+when you set the item back to Off, so the monitor stayed without info until you unplugged HDMI. Nothing was saved:
+- unplugging HDMI brought everything back (screen value 1 at 234.9 s);
+- the next HDMI plug with Info On gets Sony's own request again;
+- a battery pull resets everything.
+
+Next build: undo by itself after a fail.
