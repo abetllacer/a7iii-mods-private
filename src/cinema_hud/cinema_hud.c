@@ -58,9 +58,10 @@
  *   - HDMI 4K Info+Face (2026-12-24, h12, EXPERIMENTAL, not camera-tested in Cinema HUD): klauckter's three patches
  *     from issue #13 (shooting info, face tracking and the face frame on an HDMI monitor in XAVC S 4K), with
  *     readback, rollback and R-X pages added; see cinema_hdmi.inc.h.
- *   - Focus Frame (2026-12-24, h13, EXPERIMENTAL, not camera-tested): Sony's idle (grey) AF frame drawn yellow, by
+ *   - Focus Frame (2026-12-24, h13b, EXPERIMENTAL, not camera-tested): Sony's idle (grey) AF frame drawn yellow, by
  *     changing the colour of its two run tables in av-cam RAM (MapGen), with full stock check, readback, rollback and
- *     restore of only this mod's values; see cinema_ffc.inc.h.
+ *     restore of only this mod's values; see cinema_ffc.inc.h. h13 (cacheable write) reached RAM as seen from Linux
+ *     but the frame stayed grey on the camera; h13b writes through the O_SYNC alias (as Film Sims 3D).
  */
 #include <stdint.h>
 #include "../cinema_common/cinema_sys.h"

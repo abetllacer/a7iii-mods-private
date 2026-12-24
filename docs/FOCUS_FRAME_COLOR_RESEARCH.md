@@ -112,6 +112,23 @@ Owner: "Recolour Sony's frames", then "Idle frame only" and the colour "Yellow".
 - Open questions for the camera test: does the colour change at once or only on the next frame redraw; which focus
   areas use the two tables (thick vs thin); EVF and HDMI.
 
+## Camera test h13 and next try h13b (2026-12-24)
+
+- **h13 (hud_focus): the frame stayed grey.** Log `experimental/hud_focus/camera_logs/20261224_160417`:
+  `hud_ffc_on 0000000a` ×3 (every value written and read back), `hud_ffc_off 00000005` ×3, no refusal. The owner's
+  earlier stock photo shows the idle frame as four light corner marks, which fits the two corner tables.
+- h13 wrote through the cacheable /dev/mem view (Open Gate's "wb" route). Its readback shows only what the Linux core
+  sees. Open Gate's own values are read by av-cam later, at a mode change. Film Sims 3D writes the same av-cam data
+  area (vtables 0x64725618 / 0x64725638, EC dir 0x647293a0) through the **O_SYNC** view, and its hooks and looks act
+  live. So the likeliest cause is that the new colour didn't reach the memory av-cam reads; the camera can't prove
+  this directly.
+- **h13b (hud_focus_b):** /dev/mem `O_RDWR|O_SYNC|O_CLOEXEC` (Open Gate's `OG_DEVMEM_OSYNC` flags) behind Open Gate's
+  `mmap.debug` gate (`mmdbg=0` in all 224 Open Gate log lines), dsb after the stores, readback from memory,
+  `hud_ffc_off <before << 8 | after>`. CinemaHUD `727f5513…`, `MLV2.TAR` `cdaf23dc…`.
+- Second possibility, covered by the same test: MapGen draws the frame once and keeps it. The test steps go through
+  actions that make it draw again (moving the frame, focus area, Playback, mode dial, EVF, power switch OFF/ON) and
+  note the first one that shows yellow.
+
 ## Routes
 
 1. **Recolour Sony's own frames (av-cam side).** True recolour of every AF frame, likely on HDMI too.

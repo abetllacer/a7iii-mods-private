@@ -683,6 +683,41 @@ if "--focus" in sys.argv[1:]:
             "98 emulator tests (9 new). Not camera-tested.",
             "Every other entry, and the launcher, are hud_hdmi4k's own bytes."]
 
+if "--focusb" in sys.argv[1:]:
+    # Test pack 2026-12-24 (hud_focus_b): hud_hdmi4k with Cinema HUD h13b. Camera test of hud_focus (h13): every value
+    # written and read back (hud_ffc_on 0000000a x3) but the frame stayed grey ("nope. still stock"). h13b writes
+    # through the O_SYNC alias (Film Sims 3D's route in the same av-cam data area) behind Open Gate's mmap.debug gate,
+    # dsb after the stores; hud_ffc_off now logs the state before the restore too. Private: never pushed.
+    OUT = ROOT / "experimental" / "hud_focus_b"
+    VERSION = "hud-focus-b-20261224"
+    BASE = ROOT / "experimental" / "hud_hdmi4k"
+    BASE_TAR_SHA = "964c07757340388721b77f7df0e56b52423d50d679f488651d78b3225978920c"
+    NAME = "CinemaHUD.mod"
+    NEW = ROOT / "src" / "cinema_hud" / "build" / NAME
+    NEW_SHA = "727f5513cbf08ca530b209a008d215a513e4ecd7c8ed2d8a3b94faa4f682ae9e"     # h13b
+    SHIPPED_SHA = "d307ef5b1ae2eb96251e794575cbcb6f02dab60fb5ec24aba2e2173997600316"  # h12 in hud_hdmi4k
+    SCAN_LOGS = False
+    RECEIPT_FIX = False
+    STALE_CHECK = False
+    QUIET_USB = True          # already in hud_hdmi4k's launcher (idempotent)
+    KEEP = KEEP + ["opengate_hdfront", "opengate_hd60", "opengate_hd", "final_update_v3", "opengate_hd120",
+                   "opengate_hd120b", "opengate_hd120c", "opengate_hd120d", "hud_redframe", "hud_blink",
+                   "opengate_hd120e", "opengate_hd120f", "final_update_v4", "opengate_f120", "final_update_v5",
+                   "hud_pendfix", "expo_info", "final_update_v6", "hud_noscan", "hud_meter", "hud_hdmi4k",
+                   "hud_focus"]
+    INFO = ["Test pack 2026-12-24 (hud_focus_b, 12 mods) = test pack hud_hdmi4k with CinemaHUD.mod d307ef5b -> 727f5513"
+            " (h13b): menu item MODS > Cinema HUD > Focus Frame (Stock|Yellow, default Stock).",
+            "hud_focus (h13) camera test: hud_ffc_on 0000000a three times (all 28 values written and read back), but"
+            " the frame stayed grey. h13 wrote through the cacheable /dev/mem alias, so its readback only showed the"
+            " Linux core's own copy.",
+            "h13b: /dev/mem O_RDWR|O_SYNC|O_CLOEXEC (Open Gate's OG_DEVMEM_OSYNC flags; Film Sims 3D's route, whose"
+            " live hooks and look changes sit in the same av-cam data area), only when"
+            " /sys/module/mmap/parameters/debug reads 0 (hud_ffc_mmdbg otherwise; every camera log so far: mmdbg=0);"
+            " dsb after the stores, readback through the non-cacheable map. hud_ffc_off <before << 8 | after>.",
+            "Same tables, same 28 halfwords, same checks, rollback and restore as h13. 99 emulator tests (10 Focus"
+            " Frame). Not camera-tested.",
+            "Every other entry, and the launcher, are hud_hdmi4k's own bytes."]
+
 EXTRA = globals().get("EXTRA", [])
 RECEIPT_FIX = globals().get("RECEIPT_FIX", False)
 

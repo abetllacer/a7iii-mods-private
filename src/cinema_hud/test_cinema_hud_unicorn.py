@@ -549,6 +549,7 @@ class Cam:
         self.ffc_maps = []        # (open flags, prot, length) of every Focus Frame table-page map
         self.ffc_code_maps = []   # same for the MapGen stubs page
         self.ffc_fail = self.ffc_code_fail = False
+        self.mmdbg = b"0\n"      # /sys/module/mmap/parameters/debug (every camera log so far: mmdbg=0)
 
         uc.hook_add(UC_HOOK_INTR, self._svc)
         for i, (a, _) in EX_FN.items():
@@ -763,12 +764,12 @@ class Cam:
         self.uc.mem_protect(FFC_CODE_VA, 0x1000, UC_PROT_READ)
 
     def ffc_spoil_at_dmb(self, off, value):
-        """After the first store into the table page, the next dmb finds one halfword not holding what was stored
+        """After the first store into the table page, the next dsb finds one halfword not holding what was stored
         (a store that did not stick). A code hook, not a memory hook (see the note at the hook setup)."""
         state = {"done": False}
 
         def hook(uc, addr, size, _):
-            if state["done"] or bytes(uc.mem_read(addr, 4)) != b"\xbf\xf3\x5b\x8f":   # dmb ish
+            if state["done"] or bytes(uc.mem_read(addr, 4)) != b"\xbf\xf3\x4f\x8f":   # dsb sy
                 return
             if self.ffc_page() != FFC_PAGE0:
                 state["done"] = True
@@ -984,7 +985,14 @@ class Cam:
             self.opened.append(path)
             fd = self.next_fd
             self.next_fd += 1
-            self.files[fd] = [path, self._maps() if path == "/proc/self/maps" else b"", 0, r[1]]
+            body = self._maps() if path == "/proc/self/maps" else b""
+            if path == "/sys/module/mmap/parameters/debug":
+                if self.mmdbg is None:
+                    ret = 0xfffffffe   # -ENOENT
+                    uc.reg_write(UC_ARM_REG_R0, ret)
+                    return
+                body = self.mmdbg
+            self.files[fd] = [path, body, 0, r[1]]
             ret = fd
         elif n == 3:  # read
             f = self.files[r[0]]
@@ -3688,7 +3696,8 @@ class TestFocusFrame(unittest.TestCase):
         c.call("hud_life", 1)
         self.assertEqual(self.diff(FFC_PAGE0, c.ffc_page()), FFC_GREY_OFFS, "only the grey colour halfwords")
         self.assertEqual(c.ffc_page(), self.yellow_page())
-        self.assertEqual(c.ffc_maps, [(0x80002, 3, 4096)], "O_RDWR|O_CLOEXEC (no O_SYNC), PROT_READ|WRITE, 1 page")
+        self.assertEqual(c.ffc_maps, [(0x181002, 3, 4096)], "h13b: O_RDWR|O_SYNC|O_CLOEXEC, PROT_READ|WRITE, 1 page")
+        self.assertIn("/sys/module/mmap/parameters/debug", c.opened, "Open Gate's mmap.debug gate, read first")
         self.assertEqual(c.ffc_code_maps, [(0x80000, 1, 4096)], "stubs: O_RDONLY, PROT_READ, 1 page")
         self.assertIn((FFC_VA, 4096), c.munmaps)
         self.assertIn((FFC_CODE_VA, 4096), c.munmaps)
@@ -3706,7 +3715,7 @@ class TestFocusFrame(unittest.TestCase):
         c.set_cfg(self.STOCK)
         c.call("hud_cfg", 2)
         self.assertEqual(c.ffc_page(), FFC_PAGE0, "Stock: Sony's page exactly as before")
-        self.assertIn("hud_ffc_off 00000005", c.log)
+        self.assertIn("hud_ffc_off 00000a05", c.log, "before: both yellow in memory; after: both stock")
         c.set_cfg(self.YELLOW)
         c.call("hud_cfg", 2)
         self.assertEqual(c.ffc_page(), self.yellow_page())
@@ -3717,7 +3726,7 @@ class TestFocusFrame(unittest.TestCase):
         c.call("hud_life", 0)
         self.assertEqual(c.ffc_page(), FFC_PAGE0)
         for flags, prot, length in c.ffc_maps:
-            self.assertEqual((flags, prot, length), (0x80002, 3, 4096))
+            self.assertEqual((flags, prot, length), (0x181002, 3, 4096))
         self.assertEqual(len(c.ffc_code_maps), len(c.ffc_maps), "the stubs are checked before every map")
 
     def test_74_anything_but_stock_writes_nothing(self):
@@ -3794,6 +3803,31 @@ class TestFocusFrame(unittest.TestCase):
         c.set_cfg(self.YELLOW)
         c.call("hud_life", 1)
         self.assertEqual(c.ffc_page(), self.yellow_page(), "the next try works")
+
+
+    def test_79_mmap_debug_gate(self):
+        """h13b: the O_SYNC route only when mmap.debug reads 0 (Open Gate's gate); otherwise /dev/mem is never opened."""
+        for val, want in ((b"1\n", "hud_ffc_mmdbg 00000031"), (b"", "hud_ffc_mmdbg ffffffff"),
+                          (None, "hud_ffc_mmdbg ffffffff"), (b"01", "hud_ffc_mmdbg 00000030")):
+            c = Cam(cfg=self.YELLOW)
+            c.mmdbg = val
+            c.call("hud_life", 1)
+            self.assertIn(want, c.log, (val, c.log))
+            self.assertEqual(c.ffc_maps, [], val)
+            self.assertEqual(c.ffc_page(), FFC_PAGE0, val)
+            c.mmdbg = b"0"
+            c.set_cfg(self.STOCK)
+            c.call("hud_cfg", 2)
+            c.set_cfg(self.YELLOW)
+            c.call("hud_cfg", 2)
+            self.assertEqual(c.ffc_page(), self.yellow_page(), (val, "a later pick with mmap.debug 0 works"))
+            c.mmdbg = b"1\n"
+            c.set_cfg(self.STOCK)
+            c.call("hud_cfg", 2)
+            self.assertEqual(c.ffc_page(), self.yellow_page(), (val, "no restore through a refused route"))
+            c.mmdbg = b"0\n"
+            c.call("hud_life", 0)
+            self.assertEqual(c.ffc_page(), FFC_PAGE0, (val, "the next OFF restores"))
 
 
 if __name__ == "__main__":

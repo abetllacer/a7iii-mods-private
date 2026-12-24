@@ -39,7 +39,11 @@ Every other mod is hud_hdmi4k's. Emulator, run on the real 4.04 av-cam bytes: 98
 - a refused map → nothing written;
 - a failed readback → rollback.
 
-**Not camera-tested.**
+**Camera test 2026-12-24 (log `camera_logs/20261224_160417`, not in git): the frame stayed grey.** Owner: "nope.
+still stock". The log shows `hud_ffc_on 0000000a` three times (all 28 values written and read back as yellow) and
+`hud_ffc_off 00000005` each time; no refusal, no rollback. The write reached memory as the Linux side sees it, but
+the camera core didn't draw yellow. Likely cause: the cached /dev/mem view (see `../hud_focus_b/README.md`). Next
+try: **hud_focus_b** (h13b, O_SYNC write).
 
 ## Camera steps (about 10 minutes)
 
