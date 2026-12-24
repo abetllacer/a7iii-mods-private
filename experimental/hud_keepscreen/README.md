@@ -250,3 +250,12 @@ more near +0xb50cba / +0xb50e38, not named yet). Sony sends the ACQUIRE / RELEAS
 0x7500 / 0x761c). A forced value set while HDMI was already plugged most likely stays until Sony checks again (HDMI
 plugged, mode change), which fits "switch only with HDMI unplugged". Next: re-test with the unplug / On / plug order and
 a 4K check without HDMI; if face AF still fails, a read-only build that logs `0xc0a0` / `0xc0a1`.
+
+### Short check result: works (log `camera_logs/20261224_195432`, same session, not committed)
+
+Owner: **face AF works in 4K with HDMI** when the item is switched On with HDMI unplugged and HDMI is plugged in
+afterwards. The log: 230.2 s HDMI unplugged (line-out 4 → 0); 280.7 s item set On (`hud_hdmi_on 0x2a`, HDMI out);
+337.7 s HDMI plugged (line-out → 4), 341.1 s camera screen on (Info Off, concurrent mode), 351.7 s group 0x0c id 0x0b
+→ 1 (patched enterConcurrentHdmiMode, info layer 1). So the order matters: Sony settles the 4K face block when HDMI is
+plugged in, and klauckter's rule change (site 3) must already be in place then. **Use: HDMI unplugged → HDMI 4K
+Info+Face On → plug HDMI.** Camera-verified on the owner's A7 III, 2026-12-24 (XAVC S 4K 24p, Info Off).
