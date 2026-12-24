@@ -174,3 +174,42 @@ README: stock first, then On, then Exposure Info + Sony Info: Hide on HDMI, then
    its input picture in that mode (the LCD goes dark with 4K + HDMI)?
 3. No unknown hardware register writes: if the 2160p overlay is a display-hardware limit, the route is 1080p HDMI
    output with the overlay while the card records 4K.
+
+## Owner's HDMI photos and "keep the camera screen on" (2026-12-24 evening)
+
+**Owner's setup:** a Desview monitor, XAVC S HD 24p, MENU → Setup → HDMI Settings: HDMI Resolution 1080p,
+24p/60p Output 60p, **HDMI Info. Display On**, TC Output On, REC Control On, CTRL FOR HDMI On. The camera was running
+a Cinema HUD pack with Exposure Info On and a Sony Info: Hide style (the top-bar audio meter only draws with Hide, so
+most likely `hud_audio`, h14). No logs.
+
+**What the photos show:**
+- **Our Cinema HUD drawing reaches the HDMI monitor.** On the monitor: our top bar (`HD 24P`, `STBY 0:00:00`, our
+  audio meter, `PP8`, battery `41%`) and our short strip (`1/125 · F2.8 · ISO 10000 · +2.0 · 4100K`). This is the
+  micro line that `cinema_expo.inc.h` draws when there is little room under the picture. This answers the open
+  question in `FOCUS_FRAME_COLOR_RESEARCH.md` ("Our own UI on HDMI"): with HDMI Info. Display On, our drawing goes
+  to the monitor.
+- **Sony Info: Hide does not reach the HDMI screen.** Sony's histogram, its audio meter (bottom right) and the focus
+  frame still show on the monitor. HDMI uses its own layouts, and our hide walks only the LCD/EVF widget trees.
+- **The camera screen is black.** This is Sony's normal behaviour. Sony's help guide for HDMI Info. Display says that
+  with On "nothing is displayed on the camera's monitor". With Off, the camera screen keeps the picture and the info,
+  and the monitor gets a clean picture.
+
+**Owner's goal:** in 1080p with HDMI Info. Display On, keep the picture (and our UI) on the camera screen too.
+
+**Offline so far (libObj.so 4.04):**
+- ObjDisplay keeps the display output as a 3-bit value read from parameter `0x2003`: bit 0 = Panel (camera screen),
+  bit 1 = EVF, bit 2 = LINE (HDMI). It sets one flag per output: object `+0x55` Panel, `+0x56` EVF, `+0x57` Line
+  (code at `+0xd15bf8..+0xd15c72`; log strings `[ObjDisplay]PARAMID_DISP_OUT [%x] Panel [%x]  Evf [%x] Line [%x]`).
+- So Sony's display code is built to have more than one output on. It is **not** shown yet that the camera screen can
+  get the picture and the UI layer while HDMI also has the UI layer. With Info Off the chip already drives the camera
+  screen (picture + UI) and HDMI (clean picture) at the same time, so two video outputs are not the problem. The open
+  question is the UI layer.
+- Not found yet: which code picks "LINE only" when HDMI Info. Display is On. Parameter id `0x2003` appears at 247
+  places in libObj, so it needs a targeted trace (from the HDMI Info. Display setting, or from the OSD panel-out
+  commands `MSGID_OSD_PANELOUT_CMD` and `ExecCommandVdfDispSetPanelOut`).
+- viewUnified2's `CmnViewDisplayDeviceControl::enter/exitConcurrentHdmiMode` (where issue #13's first patch sits)
+  send model/DISPLAY parameter `0x12006010` (0 or 1) and the @M00B face-frame target `0x36f` (3 or 7). They look
+  like the 4K "card + HDMI" path, not the HD Info On path.
+
+**Workaround today, no mod:** HDMI Info. Display **Off**. The camera screen keeps the picture, Sony's info and our
+Cinema HUD, and the monitor shows a clean picture (its own tools still work).
