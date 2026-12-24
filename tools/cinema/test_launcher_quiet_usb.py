@@ -22,7 +22,7 @@ from launcher_stale_check import add_stale_check  # noqa: E402
 from launcher_quiet_usb import stop_on_usb_gone, READ_NEW, CLEAN_NEW  # noqa: E402
 
 V5 = ROOT / "experimental" / "final_update_v5"
-PACK = ROOT / "experimental" / "hud_hdmi4k"
+PACKS = ("hud_hdmi4k", "final_update_v6")      # packs built with QUIET_USB
 EARLY = b"A7M3_RAM_LAUNCH_START pid=765 kit=/tmp_bt/kit\nA7M3_RAM_PRE preload=absent\n"
 # The launcher's own waits with poll_sleep=0.5: service-mode poll, settle after it, before the upload, after usb_ready.
 BASE_SLEEPS = [0.5, 2.0, 1.5, 3.0]
@@ -165,12 +165,13 @@ class QuietUsb(unittest.TestCase):
             stop_on_usb_gone((V5 / "run_a7m3_ram_test.py").read_text())    # no receipt fix in it
 
 
-@unittest.skipUnless((PACK / "run_a7m3_ram_test.py").exists(), "pack not built")
-class PackLauncher(unittest.TestCase):
+class PackLauncher:
+    PACK: Path
+
     def run_main(self, cam):
         with tempfile.TemporaryDirectory() as d:
             for f in ("MLV2.TAR", "libJit.so", "run_a7m3_ram_test.py"):
-                shutil.copy2(PACK / f, Path(d) / f)
+                shutil.copy2(self.PACK / f, Path(d) / f)
             R = load(Path(d) / "run_a7m3_ram_test.py", "launcher_pack_quiet_" + str(id(cam)))
             R.load_usb_stack = lambda p: cam.stack()
             out, err = io.StringIO(), io.StringIO()
@@ -180,7 +181,7 @@ class PackLauncher(unittest.TestCase):
             return rc, out.getvalue(), err.getvalue()
 
     def test_pack_has_the_fix(self):
-        text = (PACK / "run_a7m3_ram_test.py").read_text()
+        text = (self.PACK / "run_a7m3_ram_test.py").read_text()
         self.assertIn(READ_NEW, text)
         self.assertIn(CLEAN_NEW, text)
         self.assertIn("def probe_old_receipt(", text, "stale check kept")
@@ -199,6 +200,13 @@ class PackLauncher(unittest.TestCase):
         rc, out, err = self.run_main(cam)
         self.assertEqual(rc, 3)
         self.assertIn("STOPPED, nothing uploaded", err)
+
+
+for _name in PACKS:
+    _pack = ROOT / "experimental" / _name
+    _cls = type(f"Pack_{_name}", (PackLauncher, unittest.TestCase), {"PACK": _pack})
+    globals()[_cls.__name__] = unittest.skipUnless((_pack / "run_a7m3_ram_test.py").exists(), "pack not built")(_cls)
+del _name, _pack, _cls
 
 
 if __name__ == "__main__":

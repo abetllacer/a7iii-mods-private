@@ -541,6 +541,7 @@ if "--final6" in sys.argv[1:]:
                    "opengate_hd120e", "opengate_hd120f", "final_update_v4", "opengate_f120", "final_update_v5",
                    "hud_pendfix", "expo_info"]
     RECEIPT_FIX = True
+    QUIET_USB = True          # 12-24 owner "Yes, update v6": the camera-checked faster launcher (hud_hdmi4k 7.76 s)
     INFO = ["Final build 2026-12-24 (v6, 12 mods) = final build 2026-12-23c (v5, owner-verified) with CinemaHUD.mod"
             " 2eda7b20 -> 8ebde067 (Exposure Info + Sony Info + rec timer + clean-up through Sony's redraw count) and"
             " the launcher's receipt read fixed + old-pack check. See README.md.",
@@ -551,7 +552,11 @@ if "--final6" in sys.argv[1:]:
             "Settings scan (diagnostic) still in this module: with Exposure Info On, not while recording, Sony's own"
             " setting groups are read and changes written to /tmp_bt/mods/cinema_sc0..15.log (RAM, about 15 kB each,"
             " at most 16 files, then it stops).",
-            "Every other entry is v5's own bytes."]
+            "Every other entry is v5's own bytes.",
+            "Launcher update 2026-12-24 (PC side only, the files sent to the camera are unchanged): the quiet-USB fix"
+            " (tools/cinema/launcher_quiet_usb.py): --run reads the camera's receipt once and skips the unmount once"
+            " the camera no longer answers over USB. Camera-checked with test pack hud_hdmi4k: a load took 7.76 s"
+            " instead of 37.0 s."]
 
 if "--noscan" in sys.argv[1:]:
     # Test pack 2026-12-24 (hud_noscan): v6 with the settings scan removed from Cinema HUD (owner: "okay go").

@@ -18,8 +18,14 @@ v5 (the 2026-12-23c build you verified), **one mod and the launcher changed**:
 - **Launcher** (`run_a7m3_ram_test.py`): `--run` now shows the camera's receipt, and **stops before uploading** if the
   camera is still running a pack from before (the battery didn't come out).
 
-`MLV2.TAR`, `libJit.so` and the launcher are byte for byte the test pack `experimental/expo_info` that you ran on
-2026-12-24 at 03:28 (camera test h9: no Sony flash at DISP, Frame Blink blinking the whole recording).
+`MLV2.TAR` and `libJit.so` are byte for byte the test pack `experimental/expo_info` that you ran on 2026-12-24 at 03:28
+(camera test h9: no Sony flash at DISP, Frame Blink blinking the whole recording).
+
+**Launcher update (2026-12-24, later the same day; PC side only).** Loading took about 37 s because `--run` kept
+retrying the receipt read after the camera had stopped answering over USB. The launcher now reads the receipt once and
+skips the final unmount when the camera no longer answers, so a load takes **about 8 s**. Camera-checked with test pack
+`experimental/hud_hdmi4k` (7.76 s instead of 37.0 s, clean unmount); this launcher is the same apart from the pinned
+checksums and v6's 16 scan-log names. `MLV2.TAR`, `libJit.so` and `manifest.json` did not change.
 
 Every other mod is byte for byte the same as v5.
 
@@ -66,7 +72,8 @@ Every other mod is byte for byte the same as v5.
 - **Red frame clean-up through Sony's own redraw count.** When the frame goes off, Sony repaints the whole screen once,
   so no frame lines stay on the LCD.
 - **Launcher:** `--run` prints the camera's receipt at the end, and stops with `STOPPED, nothing uploaded` if the
-  camera is still running an older pack (see section 3).
+  camera is still running an older pack (see section 3). A load takes about 8 s (it was about 37 s before the launcher
+  update above).
 
 ### Since v4 (2026-12-23b)
 - **Face Track 120p with Open Gate.** Turn Face Track 120p ON and use Open Gate in XAVC S HD 120p (or any other Open
@@ -133,8 +140,9 @@ From this folder (`mods_menu_custom_opengate/experimental/final_update_v6`):
 sudo ../../../mods_menu_custom/.venv/bin/python run_a7m3_ram_test.py --run --pmca-dir ~/Movies/Sony-A7III-10bit-Research/mods_menu_custom
 ```
 Type `YES` when asked. The first lines must show `MLV2.TAR: 440320 B sha256=feb16a0f…`.
-- At the end it prints `--- Camera receipt ---` with two lines: that's normal. `CAMERA REFUSED`: stop and fetch the
-  logs.
+- After the upload it finishes in a few seconds (about 8 s in all). At the end it prints `--- Camera receipt ---` with
+  two lines and `NOTE: the camera's receipt was not read or not finished`: both are normal (the camera has not finished
+  writing its receipt by then), followed by `SUCCESS`. `CAMERA REFUSED`: stop and fetch the logs.
 - `STOPPED, nothing uploaded`: the camera is still running a pack from before (the battery didn't come out). Nothing
   was sent. Do the Full Cold Reset with the battery out, check there's no MODS tab, then run it again.
 
