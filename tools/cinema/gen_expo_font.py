@@ -5,7 +5,8 @@ Glyphs come from our own stroke font in gen_expo_design.py (no third-party font 
 cap 14 px / stroke 2.4 px (micro line, EV label), cap 16 px / stroke 2.6 px (layout H values) and cap 12 px /
 stroke 2.2 px (the top bar). Each glyph becomes a list of solid rectangles
 (per-row runs, stacked when the same run repeats on the next row), the way GraphicsContext3DOGL::fillRect
-draws them on the camera. '*' in a C string stands for the middle dot separator.
+draws them on the camera. h18: each glyph also gets its dark edge (EXF*_EOFF / EXF*_ERECT: the glyph grown 1 px all
+round), drawn under the glyph when Exposure Info is see-through (Sony Info: Hide). '*' in a C string stands for the middle dot separator.
 
 Usage: python3 gen_expo_font.py [out.h]
 """
@@ -60,6 +61,38 @@ def glyph_rects(ch, CAP, SW):
     return adv, [tuple(r) for r in rects]
 
 
+def edge_rects(rects):
+    """h18 see-through: the glyph grown by 1 px all round (its dark edge, drawn first, then the glyph over it), as few
+    solid rectangles as a greedy cover finds (each step: the rectangle that covers the most uncovered pixels of the
+    top-left uncovered pixel's row span; overlaps allowed). Deterministic."""
+    px = {(x + i, y + j) for x, y, w, h in rects for i in range(w) for j in range(h)}
+    grown = {(x + dx, y + dy) for x, y in px for dx in (-1, 0, 1) for dy in (-1, 0, 1)}
+    left, out = set(grown), []
+    while left:
+        x0, y0 = min(left, key=lambda p: (p[1], p[0]))
+        xl = x0
+        while (xl - 1, y0) in grown:
+            xl -= 1
+        xr = x0
+        while (xr + 1, y0) in grown:
+            xr += 1
+        best = None
+        for xs in range(xl, x0 + 1):
+            for xe in range(x0, xr + 1):
+                h = 0
+                while all((x, y0 + h) in grown for x in range(xs, xe + 1)):
+                    h += 1
+                new = sum(1 for x in range(xs, xe + 1) for y in range(y0, y0 + h) if (x, y) in left)
+                if best is None or new > best[0]:
+                    best = (new, xs, y0, xe - xs + 1, h)
+        _, x, y, w, h = best
+        out.append((x, y, w, h))
+        left -= {(i, j) for i in range(x, x + w) for j in range(y, y + h)}
+    for x, y, w, h in out:
+        assert -9 <= x < 121 and -9 <= y < 121 and 0 < w < 128 and 0 < h < 128, (x, y, w, h)
+    return out
+
+
 def main():
     out = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else HERE.parents[1] / "src" / "cinema_hud" / "expo_font.h"
     lines = [
@@ -74,12 +107,17 @@ def main():
     ]
     for CAP, SW in SIZES:
         offs, flat, advs = [0], [], []
+        eoffs, eflat = [0], []
         for ch in CHARS:
             adv, rs = glyph_rects(ch, CAP, SW)
             advs.append(adv)
             for r in rs:
                 flat.extend(r)
             offs.append(offs[-1] + len(rs))
+            es = edge_rects(rs)
+            for r in es:
+                eflat.extend(r)
+            eoffs.append(eoffs[-1] + len(es))
         pre = f"EXF{CAP}"
         lines += [
             f"/* cap {CAP} px, stroke {SW} px: {offs[-1]} rectangles */",
@@ -92,7 +130,17 @@ def main():
             vals = flat[a * 4:b * 4]
             lines.append(f"    /* '{ch}' */ " + ", ".join(str(v) for v in vals) + ("," if vals else ""))
         lines += ["};"]
-        print(f"cap {CAP}: {len(CHARS)} glyphs, {offs[-1]} rectangles")
+        lines += [
+            f"/* cap {CAP} px, h18 dark edge (glyph grown 1 px, drawn under it): {eoffs[-1]} rectangles */",
+            f"static const uint16_t {pre}_EOFF[EXF_N + 1] = {{ " + ", ".join(str(o) for o in eoffs) + " };",
+            f"static const int8_t {pre}_ERECT[] = {{",
+        ]
+        for i, ch in enumerate(CHARS):
+            a, b = eoffs[i], eoffs[i + 1]
+            vals = eflat[a * 4:b * 4]
+            lines.append(f"    /* '{ch}' */ " + ", ".join(str(v) for v in vals) + ("," if vals else ""))
+        lines += ["};"]
+        print(f"cap {CAP}: {len(CHARS)} glyphs, {offs[-1]} rectangles, edge {eoffs[-1]}")
     lines += ["#endif", ""]
     out.write_text("\n".join(lines))
     print(out)

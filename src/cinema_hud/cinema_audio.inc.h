@@ -270,9 +270,14 @@ static int am_draw_top(void *canvas, volatile const struct hud_state *s, int xr_
     }
     a->drawn = 1u;
     (void)s;
-    if (st == 1u) return am_draw_seg(canvas, a, x, y);
-    if (st == 2u) return am_draw_lines(canvas, a, x, y);
-    return am_draw_fly(canvas, a, x, y, strip);
+    int n = 0;
+    if (ex_see()) {                                      /* h18 see-through: one dark backing, 1 px round the meter */
+        gpu_fill_rect(canvas, x - 1, st == 3u ? y - 1 : y, w + 2, 12, &EX_BLACK);
+        n = 1;
+    }
+    if (st == 1u) return n + am_draw_seg(canvas, a, x, y);
+    if (st == 2u) return n + am_draw_lines(canvas, a, x, y);
+    return n + am_draw_fly(canvas, a, x, y, strip);
 }
 
 /* Each strip draw starts with no meter drawn (the top bar may be off). */

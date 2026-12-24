@@ -1,4 +1,4 @@
-/* h17 Both Screens: TEST BUILD ONLY (build_cinema_hud.py --hdinfo = the h15b display probe + this). EXPERIMENTAL.
+/* h17 Both Screens (h17c timing): TEST BUILD ONLY (build_cinema_hud.py --hdinfo = the h15b display probe + this). EXPERIMENTAL.
  *
  * Owner (2026-12-24): in 1080p with an HDMI monitor, the camera screen must stay on AND the monitor must show the info.
  * Sony's choice (viewUnified4 4.04 +0xfd3ac, viewUnified2 enter / exitConcurrentHdmiMode, see
@@ -12,8 +12,9 @@
  * value of the 7th item, this build only; it leaves the HDMI 4K patches off): while HDMI is connected (line-out type
  * 4), Bkup 0x01070a47 == 0 (Info Off), Bkup 0x01070b63 == 1 (Sony's own send condition), Bkup 0x01070ee6 == 0 (4K
  * Output Sel. as in klauckter's patch), Sony reports the camera screen on (group 0x20 id 0x1200600b == 1) and the info
- * layer off (group 0x0c id 0x1200600b == 0; camera runs: it follows every {0x12006010} request) for DS_SETTLE_MS, and
- * not recording: one call of Sony's own helper +0x2d196c ({0x12006010: 1}, what Sony itself sends at HDMI unplug).
+ * layer off (group 0x0c id 0x1200600b == 0; camera runs: it follows every {0x12006010} request) for DS_SETTLE_MS
+ * (h17b/h17c; h17 also waited for the end of a recording): one call of Sony's own helper +0x2d196c ({0x12006010: 1},
+ * what Sony itself sends at HDMI unplug).
  * "@M00B" (face frame destination) is left as Sony sets it (3).
  *   - Judged DS_CHECK_MS later: layer read on at any poll since = hud_ds_ok.
  *   - Sony sets the layer back to 0 on its own: about 1.5 s after each DISP press and about 5 s after each menu (camera
@@ -21,6 +22,12 @@
  *     (live-view items tracked by Sony Info, menu, recording, HDMI / Info / screen state) has been still for
  *     DS_QUIET_MS. h17 judged a request that a later DISP press undid as failed and stopped for good: the camera run's
  *     info never came back after DISP. Now a request whose window saw Sony's screen change is hud_ds_skip, not a fail.
+ *   - h17c (camera run hud_hdinfo_b, 2026-12-24: the info came back 4-5 s after each DISP press and menu, and not at
+ *     all while recording; owner: too slow, and it must come back while recording): Sony's own reset comes ~1.1-1.5 s
+ *     after DISP and ~1.3-2.7 s after REC starts; after it we waited 0.5 s polls + 2 s quiet + 1 s settle + 3 s gap. Now
+ *     DS_POLL_MS 150 (the render hook steps the HUD that often while we wait: RH bit 5), DS_SETTLE_MS 300,
+ *     DS_QUIET_MS 500, DS_GAP_MS 1000, and recording no longer waits: the same request Sony itself sends at HDMI
+ *     unplug, also while recording (klauckter's camera-tested 4K patch has Sony's own enter send it at REC start).
  *   - Guards: at least DS_GAP_MS between requests, at most DS_SEND_MAX per HDMI connection. A real fail (layer never
  *     on, Sony's screen unchanged) = hud_ds_fail and a DS_BACK_MS pause; DS_FAIL_MAX fails in a row = hud_ds_stop
  *     (nothing more until HDMI, Info, the camera screen or the option changes). Sony turning the layer off with no
@@ -39,11 +46,11 @@ extern const uint32_t hud_ds_api[] __attribute__((visibility("hidden")));
 
 #define DS_OFF        (DP_OFF + DP_BYTES)
 #define DS_BYTES      64u
-#define DS_POLL_MS    500u
-#define DS_SETTLE_MS  1000u               /* h17b: the layer must read 0 this long before we ask */
-#define DS_QUIET_MS   2000u               /* h17b: and Sony's screen must be still this long (its reset: ~1.5 s after DISP) */
-#define DS_CHECK_MS   3000u               /* a request is judged this long after it */
-#define DS_GAP_MS     3000u
+#define DS_POLL_MS    150u                /* h17c: was 500 (the render hook steps the HUD this often while we wait) */
+#define DS_SETTLE_MS  300u                /* h17c (h17b 1000): the layer must read 0 this long before we ask */
+#define DS_QUIET_MS   500u                /* h17c (h17b 2000): and Sony's screen must be still this long */
+#define DS_CHECK_MS   1500u               /* a request is judged this long after it (h17b 3000) */
+#define DS_GAP_MS     1000u               /* h17c (h17b 3000) */
 #define DS_WIN_MS     8000u               /* h17b: a reset this soon after a screen change is Sony's (DISP, menu ~5 s) */
 #define DS_BACK_MS    30000u              /* h17b: pause after a fail or DS_FLAP_MAX resets with no screen change */
 #define DS_FAIL_MAX   3u
@@ -225,10 +232,12 @@ static void ds_step(volatile struct hud_state *s, uint32_t now)
     if (CFG(CFG_HDMI) != 2u) {                               /* not Both Screens: undo ours once, then stay idle */
         if (d->sent) ds_undo(d, now);
         ds_rest(d);
+        RH->ds = 0u;
         return;
     }
     if (d->poll_ms && now - d->poll_ms < DS_POLL_MS) return;
     d->poll_ms = now;
+    RH->ds = 0u;                                             /* h17c: set again below only while we wait to send */
     if (!now) now = 1u;                                      /* 0 marks "no time" below */
     uint32_t lot, scr, info, b63, ly, oss;
     uint32_t st = ds_read(&lot, &scr, &info, &b63);
@@ -249,6 +258,7 @@ static void ds_step(volatile struct hud_state *s, uint32_t now)
     if (!ds_cond(lot, scr, info, b63, oss)) { ds_rest(d); return; }   /* Info On, other settings, screen off: Sony's way */
     if (d->check) {                                          /* judge the last request */
         if (ly == 1u) d->seen_on = 1u;
+        if (!d->seen_on) RH->ds = 1u;                        /* h17c: step soon until a poll sees it on (no false fail) */
         if (now - d->send_ms >= DS_CHECK_MS) {
             d->check = 0u;
             if (d->seen_on) { d->fails = 0u; ds_log(d, now, "hud_ds_ok", ly); }
@@ -257,7 +267,7 @@ static void ds_step(volatile struct hud_state *s, uint32_t now)
             else { d->back_ms = now; ds_log(d, now, "hud_ds_fail", d->fails); }
         }
     }
-    if (ly != 0u || s->rec) {                                /* layer on (or not read), or recording: wait */
+    if (ly != 0u) {                                          /* layer on (or not read): wait (h17c: recording too) */
         d->was_on = (ly == 1u);
         d->cond_ms = 0u;
         return;
@@ -270,16 +280,18 @@ static void ds_step(volatile struct hud_state *s, uint32_t now)
             else { d->back_ms = now; ds_log(d, now, "hud_ds_flap", d->rounds); }
         }
         d->was_on = 0u;
+        RH->ds = d->stopped ? 0u : 1u;                       /* h17c: step again soon */
         return;
     }
     if (d->stopped || d->check) return;
-    if (now - d->cond_ms < DS_SETTLE_MS) return;
-    if (d->ev_ms && now - d->ev_ms < DS_QUIET_MS) return;
     if (d->back_ms && now - d->back_ms < DS_BACK_MS) return;
     if (d->sends >= DS_SEND_MAX) {
         if (!d->maxed) { d->maxed = 1u; ds_logk(d, now, "hud_ds_max", d->sends); }
         return;
     }
+    RH->ds = 1u;                                             /* h17c: only time is left to wait: step again soon */
+    if (now - d->cond_ms < DS_SETTLE_MS) return;
+    if (d->ev_ms && now - d->ev_ms < DS_QUIET_MS) return;
     if (d->send_ms && now - d->send_ms < DS_GAP_MS) return;
     ((ds_req_t)(uintptr_t)hud_ds_api[1])();
     d->sends++;
@@ -288,5 +300,5 @@ static void ds_step(volatile struct hud_state *s, uint32_t now)
     d->seen_on = 0u;
     d->send_ms = now;
     d->back_ms = 0u;
-    ds_log(d, now, "hud_ds_send", d->sends);
+    ds_log(d, now, "hud_ds_send", d->sends);                 /* RH->ds stays 1: step soon until the layer reads on */
 }

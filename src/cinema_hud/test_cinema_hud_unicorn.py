@@ -273,7 +273,11 @@ def _load_expo_fonts():
         body = re.sub(r"/\*.*?\*/", "", re.search(rf"EXF{cap}_RECT\[\] = \{{(.*?)\}};", t, re.S).group(1), flags=re.S)
         flat = [int(x) for x in re.findall(r"-?\d+", body)]
         rects = [[tuple(flat[r * 4:r * 4 + 4]) for r in range(off[i], off[i + 1])] for i in range(len(chars))]
-        fonts[cap] = (adv, rects)
+        eoff = [int(x) for x in re.search(rf"EXF{cap}_EOFF\[EXF_N \+ 1\] = \{{([^}}]*)\}}", t).group(1).split(",")]
+        ebody = re.sub(r"/\*.*?\*/", "", re.search(rf"EXF{cap}_ERECT\[\] = \{{(.*?)\}};", t, re.S).group(1), flags=re.S)
+        eflat = [int(x) for x in re.findall(r"-?\d+", ebody)]
+        erects = [[tuple(eflat[r * 4:r * 4 + 4]) for r in range(eoff[i], eoff[i + 1])] for i in range(len(chars))]
+        fonts[cap] = (adv, rects, erects)
     return chars, fonts
 
 
@@ -286,9 +290,20 @@ def ex_w(t, cap):
     return w - 3 if t and w > 3 else w
 
 
-def ex_text(x, y, t, cap, col, dot=EX_GREY):
-    adv, rects = EXF_FONTS[cap]
+def edges(group):
+    """h18 see-through: a group's 1 px black edges (each rectangle grown by 1 px), all before the group itself."""
+    return [("rect", EX_BLACK, (x - 1, y - 1, w + 2, h + 2)) for _, _, (x, y, w, h) in group] + group
+
+
+def ex_text(x, y, t, cap, col, dot=EX_GREY, see=False):
+    adv, rects, erects = EXF_FONTS[cap]
     out = []
+    if see:                                    # h18: every glyph's dark edge first (EXF*_ERECT), then the glyphs
+        xe = x
+        for ch in t:
+            i = EXF_CHARS.index(ch)
+            out += [("rect", EX_BLACK, (xe + rx, y + ry, rw, rh)) for rx, ry, rw, rh in erects[i]]
+            xe += adv[i]
     for ch in t:
         i = EXF_CHARS.index(ch)
         c = dot if ch == "*" else col
@@ -297,45 +312,52 @@ def ex_text(x, y, t, cap, col, dot=EX_GREY):
     return out
 
 
-def expo_rects(line, y0, ev=None, wb=None, top=None, py=60, mx=None):
+def expo_rects(line, y0, ev=None, wb=None, top=None, py=60, mx=None, see=None):
     """The strip exactly as cinema_expo.inc.h draws it. line = the micro line ("A  *  B  *  C[  *  D]"); a strip of 52+
     rows gets layout H (EV scale) from the same values, a shorter one the micro line itself. ev = EV steps for the
     marker (default: from the line's last value). wb = white balance label (right of ISO / end of the micro line).
     top = (record label, PP label or None, battery %): design H's top bar over rows 0..py-1, drawn last (test f).
-    mx = the marker's offset from the centre in px (h11: Sony's meter in 1/2 EV steps), instead of 15 x ev."""
+    mx = the marker's offset from the centre in px (h11: Sony's meter in 1/2 EV steps), instead of 15 x ev.
+    see = h18 see-through (Sony Info: Hide): no black strip or band, black edges first; default: Hide = a top bar with
+    a timer (4-tuple top)."""
+    if see is None:
+        see = bool(top) and len(top) > 3
     h = 480 - y0
-    out = [("rect", EX_BLACK, (0, y0, 640, h))]
+    out = [] if see else [("rect", EX_BLACK, (0, y0, 640, h))]
     if h < 52:
         if wb:
             line = line + "  *  " + wb
-        return expo_top(out + ex_text(320 - ex_w(line, 14) // 2, y0 + (h - 14) // 2, line, 14, EX_WHITE), top, py, y0)
+        return expo_top(out + ex_text(320 - ex_w(line, 14) // 2, y0 + (h - 14) // 2, line, 14, EX_WHITE, see=see),
+                        top, py, y0, see)
     parts = line.split("  *  ")
     sh, ir, iso = parts[:3]
     lbl = parts[3] if len(parts) > 3 else None
     b = (h - 52) // 2
     yv, ly, cx = y0 + b + 22, y0 + b + 30, 320
-    out += ex_text(18, yv, sh, 16, EX_WHITE)
-    out += ex_text(18 + ex_w(sh, 16) + 20, yv, ir, 16, EX_WHITE)
+    out += ex_text(18, yv, sh, 16, EX_WHITE, see=see)
+    out += ex_text(18 + ex_w(sh, 16) + 20, yv, ir, 16, EX_WHITE, see=see)
     xr = 640 - 18
     if wb:
         xr -= ex_w(wb, 16)
-        out += ex_text(xr, yv, wb, 16, EX_WHITE)
+        out += ex_text(xr, yv, wb, 16, EX_WHITE, see=see)
         xr -= 20
-    out += ex_text(xr - ex_w(iso, 16), yv, iso, 16, EX_WHITE)
-    out.append(("rect", EX_GREY, (cx - 90, ly, 181, 1)))
+    out += ex_text(xr - ex_w(iso, 16), yv, iso, 16, EX_WHITE, see=see)
+    scale = [("rect", EX_GREY, (cx - 90, ly, 181, 1))]
     for k in range(-6, 7):                         # -2..+2 EV, 15 px per 1/3 EV
         if k % 3 == 0:
-            out.append(("rect", EX_WHITE if k == 0 else EX_GREY, (cx + 15 * k, ly - 5, 1, 11)))
+            scale.append(("rect", EX_WHITE if k == 0 else EX_GREY, (cx + 15 * k, ly - 5, 1, 11)))
         else:
-            out.append(("rect", EX_DIM, (cx + 15 * k, ly - 2, 1, 5)))
-    out += [("rect", EX_GREY, (cx - 102, ly, 5, 1)), ("rect", EX_GREY, (cx + 97, ly, 5, 1)),
-            ("rect", EX_GREY, (cx + 99, ly - 2, 1, 5))]
+            scale.append(("rect", EX_DIM, (cx + 15 * k, ly - 2, 1, 5)))
+    scale += [("rect", EX_GREY, (cx - 102, ly, 5, 1)), ("rect", EX_GREY, (cx + 97, ly, 5, 1)),
+              ("rect", EX_GREY, (cx + 99, ly - 2, 1, 5))]
+    out += edges(scale) if see else scale
     if lbl is not None:
         e = round(float(lbl) * 3) if ev is None else ev
         mx = cx + (15 * max(-6, min(6, e)) if mx is None else mx)
-        out += [("rect", EX_AMBER, (mx - i, ly + 8 + i, 2 * i + 1, 1)) for i in range(5)]
-        out += ex_text(mx - ex_w(lbl, 14) // 2, y0 + b + 4, lbl, 14, EX_AMBER, EX_AMBER)
-    return expo_top(out, top, py, y0)
+        mark = [("rect", EX_AMBER, (mx - i, ly + 8 + i, 2 * i + 1, 1)) for i in range(5)]
+        out += edges(mark) if see else mark
+        out += ex_text(mx - ex_w(lbl, 14) // 2, y0 + b + 4, lbl, 14, EX_AMBER, EX_AMBER, see=see)
+    return expo_top(out, top, py, y0, see)
 
 
 EX_RED = (0xe8, 0x2c, 0x2c, 255)
@@ -345,21 +367,23 @@ def ex_hms(sec):
     return f"{min(9, sec // 3600)}:{sec // 60 % 60:02d}:{sec % 60:02d}"
 
 
-def expo_timer(x, y, rec_sec=None):
-    """h7 rec timer: "STBY 0:00:00" grey (rec_sec None), else an 8 x 8 red dot and the time white. x None = centred."""
+def expo_timer(x, y, rec_sec=None, see=True):
+    """h7 rec timer: "STBY 0:00:00" grey (rec_sec None), else an 8 x 8 red dot and the time white. x None = centred.
+    Drawn only with Hide, so see-through (h18) by default."""
     t = "STBY " + ex_hms(0) if rec_sec is None else ex_hms(rec_sec)
     w = ex_w(t, 12) + (0 if rec_sec is None else 13)
     if x is None:
         x = 320 - w // 2
     out = []
     if rec_sec is not None:
-        out += [("rect", EX_RED, r) for r in ((x + 2, y + 2, 4, 1), (x + 1, y + 3, 6, 1), (x, y + 4, 8, 4),
-                                               (x + 1, y + 8, 6, 1), (x + 2, y + 9, 4, 1))]
+        dot = [("rect", EX_RED, r) for r in ((x + 2, y + 2, 4, 1), (x + 1, y + 3, 6, 1), (x, y + 4, 8, 4),
+                                              (x + 1, y + 8, 6, 1), (x + 2, y + 9, 4, 1))]
+        out += edges(dot) if see else dot
         x += 13
-    return out + ex_text(x, y, t, 12, EX_GREY if rec_sec is None else EX_WHITE, EX_DIM)
+    return out + ex_text(x, y, t, 12, EX_GREY if rec_sec is None else EX_WHITE, EX_DIM, see=see)
 
 
-def expo_top(out, top, py, y0):
+def expo_top(out, top, py, y0, see=False):
     """py >= 26: black band above the picture; py 0 (Open Gate Top): a row inside the strip at y0 + 4 ("Top A").
     top = (record label, PP label or None, battery %[, timer: seconds recording or None = standby]). h8: the timer is
     drawn only with Sony Info: Hide, so a 3-tuple (Show) has none."""
@@ -370,20 +394,22 @@ def expo_top(out, top, py, y0):
     rec_sec = top[3] if timer else None
     if py >= 26:
         y, xl, xr = (py - 12) // 2 + 2, 16, 640 - 16
-        out = out + [("rect", EX_BLACK, (0, 0, 640, py))]
+        if not see:
+            out = out + [("rect", EX_BLACK, (0, 0, 640, py))]
     else:
         y, xl, xr = y0 + 4, 20, 640 - 18
-    out = out + ex_text(xl, y, left, 12, EX_GREY, EX_DIM)
+    out = out + ex_text(xl, y, left, 12, EX_GREY, EX_DIM, see=see)
     if timer:
-        out += expo_timer(None if py >= 26 else xl + ex_w(left, 12) + 16, y, rec_sec)
+        out += expo_timer(None if py >= 26 else xl + ex_w(left, 12) + 16, y, rec_sec, see=see)
     q = f"{pct}%"
     xq = xr - ex_w(q, 12)
     xb = xq - 30
-    out += ex_text(xq, y, q, 12, EX_GREY, EX_DIM)
-    out += [("rect", EX_GREY, r) for r in ((xb, y, 22, 1), (xb, y + 10, 22, 1), (xb, y, 1, 11), (xb + 21, y, 1, 11),
-                                           (xb + 22, y + 3, 2, 5), (xb + 2, y + 2, max(1, (18 * pct + 50) // 100), 7))]
+    out += ex_text(xq, y, q, 12, EX_GREY, EX_DIM, see=see)
+    bat = [("rect", EX_GREY, r) for r in ((xb, y, 22, 1), (xb, y + 10, 22, 1), (xb, y, 1, 11), (xb + 21, y, 1, 11),
+                                          (xb + 22, y + 3, 2, 5), (xb + 2, y + 2, max(1, (18 * pct + 50) // 100), 7))]
+    out += edges(bat) if see else bat
     if pp:
-        out += ex_text(xb - 22 - ex_w(pp, 12), y, pp, 12, EX_GREY, EX_DIM)
+        out += ex_text(xb - 22 - ex_w(pp, 12), y, pp, 12, EX_GREY, EX_DIM, see=see)
     return out
 
 
@@ -3059,7 +3085,10 @@ class TestSonyInfo(unittest.TestCase):
         c.now_ms += 200
         c.gfx_events.clear()
         c.post_render()
-        self.assertEqual(strip_events(c), expo_rects(TestExposureInfo.LINE, 420))
+        ev = strip_events(c)
+        self.assertEqual(ev, expo_rects(TestExposureInfo.LINE, 420, see=True))
+        self.assertFalse([e for e in ev if e[1] == EX_BLACK and e[2][2] >= 200],
+                         "h18: Hide is see-through: no black strip, only 1 px edges")
 
     def test_70_destroyed_items_forgotten(self):
         c = self.on()
@@ -3139,7 +3168,7 @@ class TestSonyInfo(unittest.TestCase):
         c.post_render()
         ev = strip_events(c)
         self.assertTrue(any(e[1] == COL_YELLOW for e in ev), "guide drawn")
-        self.assertTrue(set(expo_rects(TestExposureInfo.LINE, 420)) <= set(ev), "strip drawn")
+        self.assertTrue(set(expo_rects(TestExposureInfo.LINE, 420, see=True)) <= set(ev), "strip drawn")
         self.assertIn("hud_allow 00000003", c.log)
         c.movie_view = 0                                    # not the movie rec view (photo mode)
         self.step(c, 2)
@@ -3147,7 +3176,7 @@ class TestSonyInfo(unittest.TestCase):
         c.post_render()
         ev = strip_events(c)
         self.assertTrue(any(e[1] == COL_YELLOW for e in ev), "guide still drawn")
-        self.assertFalse(set(expo_rects(TestExposureInfo.LINE, 420)) & set(ev), "no strip outside the movie view")
+        self.assertFalse(set(expo_rects(TestExposureInfo.LINE, 420, see=True)) & set(ev), "no strip outside the movie view")
         self.assertIn("hud_allow 00000001", c.log)
         c.movie_view, c.pb_base = 1, 0x80                   # a playback view open
         self.step(c, 2)
@@ -3159,13 +3188,14 @@ class TestSonyInfo(unittest.TestCase):
         self.step(c, 2)
         c.gfx_events.clear()
         c.post_render()
-        self.assertTrue(set(expo_rects(TestExposureInfo.LINE, 420)) <= set(strip_events(c)), "back after Playback")
+        self.assertTrue(set(expo_rects(TestExposureInfo.LINE, 420, see=True)) <= set(strip_events(c)), "back after Playback")
         c = self.on(si_bad=("movst",))                     # getters not 4.04: as before
         c.pb_base = 0x80
         self.step(c, 2)
         c.gfx_events.clear()
         c.post_render()
-        self.assertTrue(set(expo_rects(TestExposureInfo.LINE, 420)) <= set(strip_events(c)), "getters unused")
+        self.assertTrue(set(expo_rects(TestExposureInfo.LINE, 420, see=False)) <= set(strip_events(c)),
+                        "getters unused; h18: Hide cannot hide Sony's items, so the black strip stays")
         self.assertEqual(c.si_calls["movst"] + c.si_calls["pbbase"], 0)
 
     # ---- test h4: Sony's widget tree walk ----
@@ -3991,12 +4021,13 @@ def am_col(i):
     return EX_RED if i >= 14 else EX_AMBER if i >= 12 else EX_WHITE
 
 
-def am_rects(style, xpp, y, strip, lv, pk):
+def am_rects(style, xpp, y, strip, lv, pk, see=True):
     """h14: our audio meter exactly as cinema_audio.inc.h draws it, right-aligned left of PP (xpp = PP's left edge).
-    style 1 Segments, 2 Lines, 3 Butterfly (compact in the Open Gate Top row); lv / pk = (CH1, CH2) steps 0..15."""
+    style 1 Segments, 2 Lines, 3 Butterfly (compact in the Open Gate Top row); lv / pk = (CH1, CH2) steps 0..15.
+    see (h18, default: the meter is drawn only with Hide): one dark backing first, 1 px round the meter."""
     w = {1: 59, 2: 59, 3: 61 if strip else 93}[style]
     x = xpp - (8 if strip else 16) - w
-    out = []
+    out = [("rect", EX_BLACK, (x - 1, y - 1 if style == 3 else y, w + 2, 12))] if see else []
     if style == 1:
         for c in (0, 1):
             for i in range(1, 16):
@@ -4128,6 +4159,46 @@ class TestAudioMeter(unittest.TestCase):
         c.audio(a=(1100, 450), b=(1100, 450))
         self.assertEqual(self.draw(c, 110), base + am_rects(1, am_xpp(60), 26, False, (10, 4), (10, 4)))
         self.assertEqual(sum(1 for i, _ in c.bk_calls if i in AM_THR), 15, "thresholds read once per ON")
+
+    def test_91b_see_through_with_hide(self):
+        """h18 (owner 2026-12-24: on the HDMI monitor, Both Screens, our black bars covered the picture; "transparent
+        like the sony stock"): with Hide no black strip and no black band in any layout; every glyph, line and icon has
+        its 1 px black edge drawn before it (and nothing else is black but the meter's backing). With Show both stay."""
+        for style in (1, 2, 3):
+            for name, dsq, top, y0, py in (("16:9", None, None, 420, 60), ("centred", DSQ_CTX_ON, None, 454, 26),
+                                            ("LV Top", DSQ_CTX_ON, TOP_CTX_ON, 428, 0)):
+                with self.subTest(style=style, layout=name):
+                    c = Cam(cfg=[0, 0, 0, 0, 1, style], in_scene=0, audio=True)
+                    if name != "16:9":
+                        c.set_og(OG_R726)
+                    if dsq:
+                        c.set_dsq(dsq)
+                    if top:
+                        c.set_top(top)
+                    c.call("hud_life", 1)
+                    c.call("hud_step", 100)
+                    self.ex.full(c)
+                    c.audio(a=(1250, 650), b=(1450, 900))
+                    ev = self.draw(c)
+                    blacks = [e for e in ev if e[1] == EX_BLACK]
+                    self.assertTrue(blacks)
+                    self.assertFalse([e for e in blacks if e[2][3] > 20 or e[2][2] > 183 or e[2][2] * e[2][3] > 95 * 12],
+                                     "only 1 px edges and the meter's backing: no strip, no band")
+                    dark = set()                                  # every coloured rectangle sits on black drawn before
+                    for e in ev:
+                        x, y, w, h = e[2]
+                        cells = {(i, j) for i in range(x - 1, x + w + 1) for j in range(y - 1, y + h + 1)}
+                        if e[1] == EX_BLACK:
+                            dark |= {(i, j) for i in range(x, x + w) for j in range(y, y + h)}
+                        else:
+                            self.assertFalse(cells - dark, f"{e}: its 1 px edge is drawn before it")
+                    self.assertLess(len(ev), 1000, f"{len(ev)} rectangles")
+        c = self.on(sony=0)                                   # Show: Sony's icons sit there, so the black stays
+        ev = self.draw(c)
+        self.assertEqual(ev[0], ("rect", EX_BLACK, (0, 420, 640, 60)))
+        self.assertIn(("rect", EX_BLACK, (0, 0, 640, 60)), ev)
+        n_show, n_hide = len(ev), len(self.draw(self.on()))
+        print(f"\n  h18 rectangles, 16:9 + top bar: Show {n_show}, Hide (see-through + meter) {n_hide}")
 
     def test_92_three_styles_in_every_layout(self):
         """Hide: Segments / Lines / Butterfly in 16:9 video, Open Gate Centred (band above), squeezed, and Open Gate
@@ -4769,9 +4840,9 @@ class TestBothScreens(unittest.TestCase):
     def test_115_one_request_after_settle_then_ok(self):
         c = self.on()
         self.state(c)
-        self.steps(c, 2000)
-        self.assertEqual(c.ds_calls, [], "Sony's screen must be still 2 s first (plug-in counts as a change)")
-        self.steps(c, 1000)
+        self.steps(c, 500)
+        self.assertEqual(c.ds_calls, [], "h17c: layer off 0.3 s, Sony's screen still 0.5 s (plug-in counts as a change)")
+        self.steps(c, 300)
         self.assertEqual(self.kinds(c), [self.SEND])
         self.steps(c, 30000)
         self.assertEqual(self.kinds(c), [self.SEND], "the layer came on: nothing more")
@@ -4786,7 +4857,7 @@ class TestBothScreens(unittest.TestCase):
         self.steps(c, 10000)
         self.assertEqual(self.kinds(c), [self.SEND])
         self.assertIn("hud_ds_fail 00000001", c.log)
-        self.steps(c, 25000)
+        self.steps(c, 20000)
         self.assertEqual(len(c.ds_calls), 1, "a fail pauses 30 s")
         self.steps(c, 80000)
         self.assertEqual(len(c.ds_calls), 3)
@@ -4829,12 +4900,15 @@ class TestBothScreens(unittest.TestCase):
             self.assertEqual(c.ds_calls, [], gone)
         c = self.on()
         self.state(c)
-        c.rec = 1                                    # recording: waits
-        self.steps(c, 20000)
-        self.assertEqual(c.ds_calls, [])
-        c.rec = 0
-        self.steps(c, 4000)
-        self.assertEqual(self.kinds(c), [self.SEND], "after recording")
+        c.rec = 1                                    # h17c: recording no longer waits (owner: info while recording)
+        self.steps(c, 1000)
+        self.assertEqual(self.kinds(c), [self.SEND], "while recording")
+        self.assertIn("hud_rec 00000001", c.log)
+        self.steps(c, 1500)
+        self.layer(c, 0)                             # Sony turns it off ~1.3-2.7 s after REC starts (camera run)
+        self.steps(c, 800)
+        self.assertEqual(self.kinds(c), [self.SEND, self.SEND], "back within 0.8 s, still recording")
+        self.assertNotIn("hud_ds_flap", " ".join(c.log), "REC start is a screen change: Sony's reset, not a flap")
 
     def test_118_undo_only_after_ours(self):
         c = self.on()
@@ -4875,7 +4949,7 @@ class TestBothScreens(unittest.TestCase):
             self.steps(c, 3000, dt=250)
         times = [t for _, t in c.ds_calls]
         self.assertEqual(len(times), 200, "at most 200 requests per HDMI connection")
-        self.assertTrue(all(b - a >= 3000 for a, b in zip(times, times[1:])), times)
+        self.assertTrue(all(b - a >= 1000 for a, b in zip(times, times[1:])), times)
         self.assertIn("hud_ds_max 000000c8", c.log)
         self.assertNotIn("hud_ds_flap", " ".join(c.log), "resets after a screen change are Sony's")
         self.state(c, lot=0, ly=1)                   # unplugged: a new connection starts fresh
@@ -4911,25 +4985,27 @@ class TestBothScreens(unittest.TestCase):
             self.disp(c)
             self.steps(c, 1500)
             self.layer(c, 0)
+            t0 = c.now_ms
             self.steps(c, 3000)
             self.assertEqual(len(c.ds_calls), n, "info back after DISP")
+            self.assertLessEqual(c.ds_calls[-1][1] - t0, 500, "h17c: within 0.5 s of Sony's reset (h17b: 4-5 s)")
             self.assertEqual(c.model[("model/DISPLAY", 0x0c)][0][2], 1)
         sends = [t for _, t in c.ds_calls]
-        self.assertTrue(all(b - a >= 3000 for a, b in zip(sends, sends[1:])))
+        self.assertTrue(all(b - a >= 1000 for a, b in zip(sends, sends[1:])))
         # the camera run: a request lands, more DISP presses undo it before a poll sees it on
         c = self.on()
         c.ds_effect = False
         self.state(c)
-        self.steps(c, 2500)
+        self.steps(c, 700)
         self.assertEqual(len(c.ds_calls), 1)
         c.ds_effect = True                           # Sony handles the next request
         self.disp(c)
-        self.steps(c, 1000)
+        self.steps(c, 400)
         self.disp(c)
         self.steps(c, 3000)
         self.assertIn("hud_ds_skip 00000000", c.log)
         self.assertNotIn("hud_ds_fail", " ".join(c.log), "undone by Sony's screen change: not a fail")
-        self.assertEqual(len(c.ds_calls), 2, "sent again 2 s after the last DISP press")
+        self.assertEqual(len(c.ds_calls), 2, "sent again after the last DISP press")
         self.assertEqual(c.model[("model/DISPLAY", 0x0c)][0][2], 1)
         # a burst of presses: one request, 2 s after the last one
         c = self.on()
@@ -4938,9 +5014,9 @@ class TestBothScreens(unittest.TestCase):
         self.layer(c, 0)
         for _ in range(6):
             self.disp(c)
-            self.steps(c, 700)
-        self.assertEqual(len(c.ds_calls), 1, "nothing while DISP is pressed")
-        self.steps(c, 2500)
+            self.steps(c, 300)
+        self.assertEqual(len(c.ds_calls), 1, "nothing while DISP is pressed faster than every 0.5 s")
+        self.steps(c, 1000)
         self.assertEqual(len(c.ds_calls), 2)
 
     def test_122_resets_with_no_screen_change_pause_then_stop(self):
@@ -4971,6 +5047,45 @@ class TestBothScreens(unittest.TestCase):
         self.layer(c, 0)
         self.steps(c, 20000)
         self.assertEqual(len(c.ds_calls), n, "stopped stays stopped")
+
+    def test_123_quick_steps_while_waiting(self):
+        """h17c: the HUD step runs only inside a render. While Both Screens waits to put the info back (layer off), the
+        render hook asks for a repaint 150 ms after the last step (reason bit 5), so the request goes out within ~0.7 s
+        instead of at Sony's next render; once the layer is on, no more repaints of ours (Show: no other beat)."""
+        def forced(c, t0, t1):
+            out = []
+            for t in range(t0, t1, 10):
+                c.now_ms = t
+                if c.render():
+                    out.append(t)
+            return out
+        def rh(c):
+            return struct.unpack("<16I", c.uc.mem_read(c.bss + TestExposureInfo.RH_OFF, 64))
+        c = self.on()
+        self.state(c)
+        c.now_ms = 100
+        self.assertTrue(c.render(dirty=True))        # Sony renders once by itself: the step sees HDMI, layer off
+        ts = forced(c, 110, 4000)
+        self.assertTrue(ts and ts[0] <= 260, ts)
+        self.assertEqual(len(c.ds_calls), 1, ts)
+        sent = c.ds_calls[0][1]
+        self.assertLessEqual(sent, 900, ts)
+        self.assertTrue(all(b - a >= 150 for a, b in zip(ts, ts[1:])), ts)
+        self.assertEqual([t for t in ts if t > sent + 200], [], f"layer on: no more repaints of ours {ts}")
+        self.assertTrue(rh(c)[2] & 32, "reason bit 5")
+        self.assertEqual(rh(c)[15], 0, "waiting flag off")
+        self.layer(c, 0)                             # Sony's reset with no render of its own: we still notice
+        c.now_ms = 4100
+        c.render(dirty=True)
+        ts = forced(c, 4110, 6000)
+        self.assertEqual(len(c.ds_calls), 2, ts)
+        self.assertLessEqual(c.ds_calls[1][1] - 4100, 700, ts)
+        c = self.on(cfg=[2, 0, 0, 0, 0, 0, 1, 0])     # not Both Screens: never a beat of ours
+        self.state(c)
+        c.now_ms = 100
+        c.render(dirty=True)
+        self.assertEqual(forced(c, 110, 3000), [110], "only the first drawing's one repaint (every build)")
+        self.assertFalse(rh(c)[2] & 32)
 
 
 if __name__ == "__main__":

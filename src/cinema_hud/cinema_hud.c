@@ -538,13 +538,19 @@ __attribute__((used)) void hud_render_hook(void)
         rh->pre_hid += h;
     }
     uint32_t tmr = tm->t0 && rh->tvis;
-    if (rh->want || tmr || rh->live) {                          /* else nothing changes by itself: no clock read */
+#if HUD_DSCREEN
+    uint32_t dsw = rh->ds;                                      /* h17c: Both Screens waiting */
+#else
+    uint32_t dsw = 0u;
+#endif
+    if (rh->want || tmr || rh->live || dsw) {                   /* else nothing changes by itself: no clock read */
         uint32_t now = cs_now_ms(), why = rh->want ? 1u : 0u;
         if (!rh->full_ms || now - rh->full_ms >= RH_GAP_MS) {
             if (tmr && tm->drawn != (now - tm->t0) / 1000u + 1u) why |= 2u;
             if (rh->live && now - s->last_step_ms >= RH_BEAT_MS) why |= 4u;
             if (rh->live && rh->mm && now - s->last_step_ms >= RH_MM_BEAT_MS) why |= 8u;   /* h11: the meter */
             if (rh->live && rh->am && now - s->last_step_ms >= RH_AM_BEAT_MS) why |= 16u;  /* h14: audio meter */
+            if (dsw && now - s->last_step_ms >= RH_DS_BEAT_MS) why |= 32u;                /* h17c: Both Screens */
             if (why) {
                 if (*pend == 0u) *pend = 1u;
                 rh->full_ms = now ? now : 1u;

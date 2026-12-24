@@ -1,6 +1,7 @@
 /* cinema_expo.inc.h: Cinema HUD "Exposure Info", included by cinema_hud.c after the GPU helpers.
  * EXPERIMENTAL, not camera-tested. Draws our own exposure readout over the bottom of the LCD, where Sony's exposure
- * line sits, in an opaque black strip below the picture:
+ * line sits, below the picture: in an opaque black strip with Sony Info: Show; h18: see-through (no strip, 1 px black
+ * edges on every glyph, line and icon, like Sony's own info) with Sony Info: Hide:
  *   - layout H "EV scale" (owner's pick 2026-12-23) when the strip has >= 52 rows (16:9 video, Open Gate LV Top):
  *     shutter + iris left, ISO + white balance right (16 px white), a -2..+2 EV scale in the middle with an amber
  *     marker and value;
@@ -91,7 +92,9 @@ _Static_assert(sizeof(struct tm_state) <= TM_BYTES, "timer state must fit its BS
  *          recording start / stop, values, battery);
  *   bit 3 (h11): the same, after RH_MM_BEAT_MS, while the strip shows Sony's meter (it moves with the light; Sony's own
  *          meter is hidden then, so nothing else makes Sony render);
- *   bit 4 (h14): the same, after RH_AM_BEAT_MS, while our audio meter shows sound (cinema_audio.inc.h).
+ *   bit 4 (h14): the same, after RH_AM_BEAT_MS, while our audio meter shows sound (cinema_audio.inc.h);
+ *   bit 5 (h17c, Both Screens test build only): after RH_DS_BEAT_MS while Both Screens waits to put the HDMI info back
+ *          (the HUD step, which runs only inside a render, checks Sony's info layer then; cinema_hdinfo.inc.h).
  * At most one every RH_GAP_MS. No log, no file; the clock is read only when bit 1 or 2 can apply. */
 #define RH_OFF      (TM_OFF + TM_BYTES)
 #define RH_BYTES    64u
@@ -99,6 +102,7 @@ _Static_assert(sizeof(struct tm_state) <= TM_BYTES, "timer state must fit its BS
 #define RH_BEAT_MS  500u
 #define RH_MM_BEAT_MS 250u
 #define RH_AM_BEAT_MS 150u                /* h14: audio meter with sound on it (RH_GAP_MS still applies) */
+#define RH_DS_BEAT_MS 150u                /* h17c: Both Screens waiting (RH_GAP_MS still applies) */
 #define RH_SEED     2166136261u
 struct rh_state {
     uint32_t calls, forced, why;       /* render hook calls / whole-screen repaints asked / their reasons, this log window */
@@ -112,6 +116,7 @@ struct rh_state {
     uint32_t pre, pre_hid;             /* h9: hide passes before Sony draws / items they hid, this log window */
     uint32_t mm;                       /* h11: 1 = the last strip showed Sony's meter */
     uint32_t am;                       /* h14: 1 = the last top bar showed our audio meter with sound on it */
+    uint32_t ds;                       /* h17c: 1 = Both Screens waits to put the HDMI info back (test build only) */
 };
 _Static_assert(sizeof(struct rh_state) <= RH_BYTES, "render hook state must fit its BSS part");
 #define RH ((volatile struct rh_state *)(__smod_bss + RH_OFF))
@@ -678,7 +683,33 @@ static int ex_text_w(const char *t, int big)
     return last && w > 3 ? w - 3 : w;                       /* the last glyph's trailing gap is about 3 px */
 }
 
-/* Draw text with its top-left at (x, y); returns the number of rectangles. */
+static const hud_gpu_color_t EX_BLACK = { 0x00u, 0x00u, 0x00u, 0xffu };
+static const hud_gpu_color_t EX_WHITE = { 0xecu, 0xecu, 0xecu, 0xffu };
+static const hud_gpu_color_t EX_GREY = { 0x8cu, 0x8cu, 0x8cu, 0xffu };
+static const hud_gpu_color_t EX_DIM = { 0x3au, 0x3au, 0x3au, 0xffu };
+static const hud_gpu_color_t EX_AMBER = { 0xffu, 0xb2u, 0x28u, 0xffu };
+
+/* h18 see-through (owner 2026-12-24: on the HDMI monitor, Both Screens, our black bars covered the picture; "transparent
+ * like the sony stock"): with Sony Info: Hide (Sony's own items hidden, so nothing of Sony's is under ours) no black
+ * strip and no black top band; every glyph, line and icon gets a 1 px black edge instead, drawn before it (Sony's own
+ * info looks like this). On the camera screen these rows are the black letterbox anyway. With Show the black stays:
+ * Sony's icons sit in those rows and would show through our text. Opaque colours only (a18: see-through colours
+ * blend onto themselves in Sony's buffer). */
+static int ex_see(void)
+{
+    return HUD_HIDE() && (S->si_ok & 1u);
+}
+
+/* One rectangle of a group drawn in two passes (h18): pass 0 its black edge (1 px all round), pass 1 itself. A group
+ * runs pass 0 for every rectangle first, so no edge covers a neighbour. Without see-through only pass 1 runs. */
+static void ex_pr(void *canvas, int pass, int x, int y, int w, int h, const hud_gpu_color_t *c)
+{
+    if (pass) gpu_fill_rect(canvas, x, y, w, h, c);
+    else      gpu_fill_rect(canvas, x - 1, y - 1, w + 2, h + 2, &EX_BLACK);
+}
+
+/* Draw text with its top-left at (x, y); returns the number of rectangles. h18: see-through draws every glyph's dark
+ * edge (EXF*_ERECT) first, then the glyphs. */
 static int ex_draw_text(void *canvas, int x, int y, const char *t, int big,
                         const hud_gpu_color_t *fg, const hud_gpu_color_t *dot)
 {
@@ -686,6 +717,21 @@ static int ex_draw_text(void *canvas, int x, int y, const char *t, int big,
     const uint16_t *off = big == 2 ? EXF12_OFF : big ? EXF16_OFF : EXF14_OFF;
     const int8_t *rect = big == 2 ? EXF12_RECT : big ? EXF16_RECT : EXF14_RECT;
     int n = 0;
+    if (ex_see()) {
+        const uint16_t *eo = big == 2 ? EXF12_EOFF : big ? EXF16_EOFF : EXF14_EOFF;
+        const int8_t *er = big == 2 ? EXF12_ERECT : big ? EXF16_ERECT : EXF14_ERECT;
+        int xe = x;
+        for (const char *p = t; *p; p++) {
+            int i = ex_idx(*p);
+            if (i < 0) continue;
+            for (int r = eo[i]; r < eo[i + 1]; r++) {
+                const int8_t *q = &er[r * 4];
+                gpu_fill_rect(canvas, xe + q[0], y + q[1], q[2], q[3], &EX_BLACK);
+                n++;
+            }
+            xe += adv[i];
+        }
+    }
     for (; *t; t++) {
         int i = ex_idx(*t);
         if (i < 0) continue;
@@ -708,12 +754,6 @@ static int ex_strip_y(int og)
     return y > CD_H - EX_MIN_H ? CD_H - EX_MIN_H : y;
 }
 
-static const hud_gpu_color_t EX_BLACK = { 0x00u, 0x00u, 0x00u, 0xffu };
-static const hud_gpu_color_t EX_WHITE = { 0xecu, 0xecu, 0xecu, 0xffu };
-static const hud_gpu_color_t EX_GREY = { 0x8cu, 0x8cu, 0x8cu, 0xffu };
-static const hud_gpu_color_t EX_DIM = { 0x3au, 0x3au, 0x3au, 0xffu };
-static const hud_gpu_color_t EX_AMBER = { 0xffu, 0xb2u, 0x28u, 0xffu };
-
 /* Layout H "EV scale" in a strip of h >= 52 rows at y0: "1/50  F2.8" left, "ISO 800  AWB" right (16 px), between them
  * a -2..+2 EV scale (45 px per EV, ticks every 1/3 EV) with an amber marker and the value above it. -2..+2 is the
  * movie-mode range: Sony's own movie code stops exposure comp at +-6 thirds, and on the camera (12-23) the dial's
@@ -735,31 +775,36 @@ static int ex_draw_scale(void *canvas, volatile const struct hud_state *s, int y
         xr -= 20;
     }
     n += ex_draw_text(canvas, xr - ex_text_w(r, 1), yv, r, 1, &EX_WHITE, &EX_GREY);
-    gpu_fill_rect(canvas, cx - 90, ly, 181, 1, &EX_GREY);
-    n++;
-    for (int k = -EX_EV_MAX; k <= EX_EV_MAX; k++) {
-        if (k % 3 == 0) gpu_fill_rect(canvas, cx + EX_EV_PX * k, ly - 5, 1, 11, k ? &EX_GREY : &EX_WHITE);
-        else            gpu_fill_rect(canvas, cx + EX_EV_PX * k, ly - 2, 1, 5, &EX_DIM);
-        n++;
+    int p0 = ex_see() ? 0 : 1;
+    for (int pass = p0; pass < 2; pass++) {                           /* h18: edges first when see-through */
+        ex_pr(canvas, pass, cx - 90, ly, 181, 1, &EX_GREY);
+        for (int k = -EX_EV_MAX; k <= EX_EV_MAX; k++) {
+            if (k % 3 == 0) ex_pr(canvas, pass, cx + EX_EV_PX * k, ly - 5, 1, 11, k ? &EX_GREY : &EX_WHITE);
+            else            ex_pr(canvas, pass, cx + EX_EV_PX * k, ly - 2, 1, 5, &EX_DIM);
+        }
+        ex_pr(canvas, pass, cx - 90 - 12, ly, 5, 1, &EX_GREY);       /* '-' and '+' at the ends */
+        ex_pr(canvas, pass, cx + 90 + 7, ly, 5, 1, &EX_GREY);
+        ex_pr(canvas, pass, cx + 90 + 9, ly - 2, 1, 5, &EX_GREY);
+        n += 1 + 2 * EX_EV_MAX + 1 + 3;
     }
-    gpu_fill_rect(canvas, cx - 90 - 12, ly, 5, 1, &EX_GREY);          /* '-' and '+' at the ends */
-    gpu_fill_rect(canvas, cx + 90 + 7, ly, 5, 1, &EX_GREY);
-    gpu_fill_rect(canvas, cx + 90 + 9, ly - 2, 1, 5, &EX_GREY);
-    n += 3;
     int px, off;
     int32_t t10;
     if (ex_ev_show(s, &px, &t10, &off) && !(off && (cs_now_ms() / EX_MM_BLINK_MS) & 1u)) {   /* h11: off: blink */
         int mx = cx + px;
-        for (int i = 0; i < 5; i++) gpu_fill_rect(canvas, mx - i, ly + 8 + i, 2 * i + 1, 1, &EX_AMBER);
+        for (int pass = p0; pass < 2; pass++) {
+            for (int i = 0; i < 5; i++) ex_pr(canvas, pass, mx - i, ly + 8 + i, 2 * i + 1, 1, &EX_AMBER);
+            n += 5;
+        }
         *ex_fmt_ev10(l, t10) = 0;
-        n += 5 + ex_draw_text(canvas, mx - ex_text_w(l, 0) / 2, y0 + b + 4, l, 0, &EX_AMBER, &EX_AMBER);
+        n += ex_draw_text(canvas, mx - ex_text_w(l, 0) / 2, y0 + b + 4, l, 0, &EX_AMBER, &EX_AMBER);
     }
     return n;
 }
 
 /* Design H top bar, 12 px grey: "HD 24P" left; "PP8", a battery outline filled to the level and "72%" right. Drawn
  * only while the battery % reads (ex_bat >= 0).
- *  - band above the picture (16:9 video rows 0..59, Open Gate Centred rows 0..25): black, covers Sony's top icons;
+ *  - band above the picture (16:9 video rows 0..59, Open Gate Centred rows 0..25): black, covers Sony's top icons
+ *    (h18: see-through with Hide, where Sony's icons are hidden);
  *  - Open Gate Top (picture from row 0): a row inside the 52-row strip, above the values (owner's pick "Top A"). */
 /* "0:00:00" (hours capped at 9). */
 static char *ex_fmt_hms(char *p, uint32_t sec)
@@ -789,12 +834,14 @@ static int ex_draw_timer(void *canvas, int x, int y)
     int w = ex_text_w(t, 2) + (rec ? 8 + 5 : 0), n = 0;
     if (x < 0) x = CD_W / 2 - w / 2;
     if (rec) {
-        gpu_fill_rect(canvas, x + 2, y + 2, 4, 1, &EX_RED);     /* an 8 x 8 dot */
-        gpu_fill_rect(canvas, x + 1, y + 3, 6, 1, &EX_RED);
-        gpu_fill_rect(canvas, x, y + 4, 8, 4, &EX_RED);
-        gpu_fill_rect(canvas, x + 1, y + 8, 6, 1, &EX_RED);
-        gpu_fill_rect(canvas, x + 2, y + 9, 4, 1, &EX_RED);
-        n = 5;
+        for (int pass = ex_see() ? 0 : 1; pass < 2; pass++) {    /* an 8 x 8 dot (h18: edge first) */
+            ex_pr(canvas, pass, x + 2, y + 2, 4, 1, &EX_RED);
+            ex_pr(canvas, pass, x + 1, y + 3, 6, 1, &EX_RED);
+            ex_pr(canvas, pass, x, y + 4, 8, 4, &EX_RED);
+            ex_pr(canvas, pass, x + 1, y + 8, 6, 1, &EX_RED);
+            ex_pr(canvas, pass, x + 2, y + 9, 4, 1, &EX_RED);
+            n += 5;
+        }
         x += 8 + 5;
         if (tm->last_ms && now - tm->last_ms > tm->gap_max) tm->gap_max = now - tm->last_ms;
         tm->last_ms = now ? now : 1u;
@@ -815,13 +862,13 @@ static int ex_top_on(volatile const struct hud_state *s)
 static int ex_draw_top(void *canvas, volatile const struct hud_state *s)
 {
     char l[16], r[12], q[8];
-    int py = cg_pic_y((int)s->og), n = 1, y, xl, xr;
+    int py = cg_pic_y((int)s->og), n = 0, y, xl, xr, see = ex_see();
     if (py >= EX_TOP_MIN) {
         y = (py - 12) / 2 + 2;
         xl = 16;
         xr = CD_W - 16;
-        gpu_fill_rect(canvas, 0, 0, CD_W, py, &EX_BLACK);
-    } else {                                   /* in the strip (already black), lined up with shutter and WB */
+        if (!see) { gpu_fill_rect(canvas, 0, 0, CD_W, py, &EX_BLACK); n = 1; }   /* h18: see-through: no band */
+    } else {                                   /* in the strip (black, or see-through), lined up with shutter and WB */
         y = ex_strip_y((int)s->og) + 4;
         xl = 20;
         xr = CD_W - 18;
@@ -834,14 +881,16 @@ static int ex_draw_top(void *canvas, volatile const struct hud_state *s)
     *ex_put(ex_num(q, (uint32_t)s->ex_bat), "%") = 0;
     int xq = xr - ex_text_w(q, 2), xb = xq - 6 - 24;
     n += ex_draw_text(canvas, xq, y, q, 2, &EX_GREY, &EX_DIM);
-    gpu_fill_rect(canvas, xb, y, 22, 1, &EX_GREY);              /* battery outline 22 x 11 with its nub */
-    gpu_fill_rect(canvas, xb, y + 10, 22, 1, &EX_GREY);
-    gpu_fill_rect(canvas, xb, y, 1, 11, &EX_GREY);
-    gpu_fill_rect(canvas, xb + 21, y, 1, 11, &EX_GREY);
-    gpu_fill_rect(canvas, xb + 22, y + 3, 2, 5, &EX_GREY);
     int lv = (18 * (int)s->ex_bat + 50) / 100;
-    gpu_fill_rect(canvas, xb + 2, y + 2, lv < 1 ? 1 : lv, 7, &EX_GREY);
-    n += 6;
+    for (int pass = see ? 0 : 1; pass < 2; pass++) {             /* battery outline 22 x 11 with its nub */
+        ex_pr(canvas, pass, xb, y, 22, 1, &EX_GREY);
+        ex_pr(canvas, pass, xb, y + 10, 22, 1, &EX_GREY);
+        ex_pr(canvas, pass, xb, y, 1, 11, &EX_GREY);
+        ex_pr(canvas, pass, xb + 21, y, 1, 11, &EX_GREY);
+        ex_pr(canvas, pass, xb + 22, y + 3, 2, 5, &EX_GREY);
+        ex_pr(canvas, pass, xb + 2, y + 2, lv < 1 ? 1 : lv, 7, &EX_GREY);
+        n += 6;
+    }
     int xpp = xb;
     if (s->ex_pp >= 0) {
         *ex_fmt_pp(r, s->ex_pp) = 0;
@@ -855,8 +904,8 @@ static int ex_draw_top(void *canvas, volatile const struct hud_state *s)
 static void ex_draw(void *canvas, volatile struct hud_state *s)
 {
     uint32_t t0 = cs_now_ms();
-    int y0 = ex_strip_y((int)s->og), h = CD_H - y0, n = 1;
-    gpu_fill_rect(canvas, 0, y0, CD_W, h, &EX_BLACK);
+    int y0 = ex_strip_y((int)s->og), h = CD_H - y0, n = 0;
+    if (!ex_see()) { gpu_fill_rect(canvas, 0, y0, CD_W, h, &EX_BLACK); n = 1; }   /* h18: see-through: no strip */
     if (h >= EX_SCALE_H) {
         n += ex_draw_scale(canvas, s, y0, h);
     } else {

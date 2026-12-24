@@ -348,3 +348,19 @@ good, so the info never came back. h17b (`cinema_hdinfo.inc.h`, pack `experiment
 which changed exactly at DISP presses and menus in the run, plus menu flag, recording, HDMI / Info / screen state) is
 still for 2 s; a request whose window saw a screen change is `hud_ds_skip`; real fails pause 30 s and stop after 3;
 resets with no screen change pause after 3 and stop after 3 pauses; 200 requests per connection. Not camera-tested.
+
+**h17b camera run (hud_hdinfo_b, 2026-12-24, log 20261224_203036) and h17c / h18.** h17b works: after every DISP press
+and menu the info came back (6 sends, all `hud_ds_ok`, no fail / skip / flap / stop). Delays: Sony resets the layer
+~1.1-1.5 s after DISP and ~1.3-2.7 s after REC start (128.5 s for REC at 127.2 s; 154.2 s for REC at 151.5 s); h17b then
+waited for its 500 ms poll, 2 s of quiet, 1 s of settle and the 3 s gap, so the info came back 4-5 s after DISP and
+not at all while recording (it never sent with `rec` set). Owner photos at step 10 (Exposure Info On + Sony Info Hide):
+**our own Cinema HUD UI is mirrored to the monitor** in the same 4:3 box, with our black top band and strip over the
+16:9 picture. h17c (pack `experimental/hud_hdinfo_c`, CinemaHUD.mod `cd269820…`): poll 150 ms, settle 300 ms, quiet
+500 ms, gap 1 s, judge after 1.5 s, sends while recording too (the same request Sony sends at HDMI unplug; klauckter's
+camera-tested 4K patch has Sony's enter send it at REC start). The HUD step runs only inside a render, so while Both
+Screens waits (layer off, or a request not yet seen on) the render hook asks for a repaint 150 ms after the last step
+(reason bit 5, `RH->ds`). h18 (normal build too, `e5fc9077…`): with Sony Info: Hide, Exposure Info is see-through: no
+black strip or band, every glyph on its 1 px black edge (`EXF*_ERECT` in expo_font.h, greedy cover of the glyph grown
+by 1 px), lines / battery / REC dot in two passes (edges first), the audio meter on one dark backing; with Show the black
+stays (Sony's icons sit there). 16:9 + top bar + meter: 839 rectangles (Show 376; h14 on camera ~555). Not
+camera-tested.

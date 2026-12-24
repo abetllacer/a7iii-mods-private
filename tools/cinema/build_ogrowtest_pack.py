@@ -937,6 +937,44 @@ if "--hdinfo-b" in sys.argv[1:]:
             " write. 134 emulator tests (11 Both Screens). Not camera-tested.",
             "Every other entry, and the launcher, are hud_audio's own bytes."]
 
+if "--hdinfo-c" in sys.argv[1:]:
+    # Test pack 2026-12-24 (hud_hdinfo_c): hud_audio with Cinema HUD h17c + h18. Camera run of hud_hdinfo_b: the info
+    # came back after DISP and menus (no fails) but 4-5 s later and not while recording; our own Exposure Info showed on
+    # the monitor with black bars over the picture ("so ugly"). h17c: faster re-send, also while recording; h18:
+    # Exposure Info see-through with Sony Info: Hide. Private: never pushed.
+    OUT = ROOT / "experimental" / "hud_hdinfo_c"
+    VERSION = "hud-hdinfo-c-20261224"
+    BASE = ROOT / "experimental" / "hud_audio"
+    BASE_TAR_SHA = "5d54b59d13eb9907c117f8a278685bed3c51cce3110e0c068b06944527405b25"
+    NAME = "CinemaHUD.mod"
+    NEW = ROOT / "src" / "cinema_hud" / "build_hdinfo" / NAME
+    NEW_SHA = "cd2698202a21501f8e546c8324718a533dfe09e5390c54fd7b4b22ee2289e163"     # h17c + h18 Both Screens test build
+    SHIPPED_SHA = "1077b6516a2250f89c428b445bf2c38a12d409f853ec44d2adad11e685fea188"  # h14 in hud_audio
+    SCAN_LOGS = False
+    RECEIPT_FIX = False
+    STALE_CHECK = False
+    QUIET_USB = True          # already in hud_audio's launcher (idempotent)
+    KEEP = KEEP + ["opengate_hdfront", "opengate_hd60", "opengate_hd", "final_update_v3", "opengate_hd120",
+                   "opengate_hd120b", "opengate_hd120c", "opengate_hd120d", "hud_redframe", "hud_blink",
+                   "opengate_hd120e", "opengate_hd120f", "final_update_v4", "opengate_f120", "final_update_v5",
+                   "hud_pendfix", "expo_info", "final_update_v6", "hud_noscan", "hud_meter", "hud_hdmi4k",
+                   "hud_focus", "hud_focus_b", "hud_audio", "hud_dispprobe", "hud_dispprobe_b", "hud_keepscreen",
+                   "hud_hdinfo", "hud_hdinfo_b"]
+    INFO = ["Test pack 2026-12-24 (hud_hdinfo_c, 12 mods) = test pack hud_audio with CinemaHUD.mod 1077b651 ->"
+            " cd269820 (h17c + h18, TEST BUILD ONLY). Menu as hud_hdinfo_b: MODS > Cinema HUD > HDMI 4K Info+Face >"
+            " Both Screens.",
+            "h17c: Both Screens re-sends Sony's own {0x12006010: 1} request (viewUnified2 4.04 +0x2d196c) 0.3 s after"
+            " Sony turns the HDMI info layer off and once Sony's screen is still for 0.5 s (h17b: 1 s and 2 s), at most"
+            " one per 1 s (h17b 3 s), polled every 150 ms (render hook reason bit 5 steps the HUD while it waits), and"
+            " also while recording (h17b waited for the end). Judged 1.5 s later. Fail / flap / stop / cap guards and"
+            " the undo as hud_hdinfo_b.",
+            "h18: Exposure Info see-through with Sony Info: Hide (no black strip, no black top band; every glyph, line"
+            " and icon drawn on its own 1 px black edge, the audio meter on a small dark backing). With Show the black"
+            " strip and band stay (Sony's icons sit there). Also in the normal build (e5fc9077), not in any final pack.",
+            "No /dev/mem, no code patch, no backup write. 136 emulator tests (12 Both Screens, 1 see-through). Not"
+            " camera-tested.",
+            "Every other entry, and the launcher, are hud_audio's own bytes."]
+
 EXTRA = globals().get("EXTRA", [])
 RECEIPT_FIX = globals().get("RECEIPT_FIX", False)
 
