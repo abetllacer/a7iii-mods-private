@@ -2,6 +2,7 @@ Test pack 2026-12-24 (hud_hdmi4k, 12 mods) = test pack hud_meter (v6 + h10 + h11
 On = klauckter's three patches (private repo issue #13, Hdmi4K8.mod, GPL-3.0, reviewed 12-24: binary = source): in XAVC S 4K with HDMI the info layer stays on (viewUnified2 +0x2d2b3c), the face frame is drawn on HDMI too (+0x2d2b8a, destination 3 -> 7), and libObj's 4K + HDMI face rule is off (+0xb49448).
 Added in Cinema HUD: all 118 bytes checked first (fail closed), never restores a patch it did not make, readback with rollback, pages back to R-X, Off / Cinema HUD OFF put the stock bytes back. 89 emulator tests. Not camera-tested in Cinema HUD.
 Every other entry is hud_meter's own bytes.
+Launcher (PC side only): hud_meter's, plus the quiet-USB fix (tools/cinema/launcher_quiet_usb.py): --run reads the camera's receipt once instead of up to 3 times and skips the unmount once the camera no longer answers over USB, so a load takes about 8-10 s instead of about 37 s. The files sent to the camera are unchanged.
 base: experimental/hud_meter/MLV2.TAR fcd9f8a53371a4df3135e63b75107fabdaa00424276ed26f8c9651177311a216
 MLV2.TAR  440320 B  964c07757340388721b77f7df0e56b52423d50d679f488651d78b3225978920c
 libJit.so 17116 B  dcb3709539dae267462a4a3aa5683a3f46330f0f88cb382a8baa659b8054ef1d

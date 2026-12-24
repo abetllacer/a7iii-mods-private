@@ -63,6 +63,7 @@ import build_custom_pack as bcp  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from launcher_receipt_fix import fix_receipt_read  # noqa: E402
 from launcher_stale_check import add_stale_check  # noqa: E402
+from launcher_quiet_usb import stop_on_usb_gone  # noqa: E402
 
 OUT = ROOT / "experimental" / "opengate_hdfront"
 VERSION = "opengate-hd24-frontend-a12u"
@@ -624,6 +625,7 @@ if "--hdmi4k" in sys.argv[1:]:
     SCAN_LOGS = False
     RECEIPT_FIX = False
     STALE_CHECK = False
+    QUIET_USB = True          # 12-24 owner "Fix it": --run reads the receipt once, no 30 s of USB timeouts
     KEEP = KEEP + ["opengate_hdfront", "opengate_hd60", "opengate_hd", "final_update_v3", "opengate_hd120",
                    "opengate_hd120b", "opengate_hd120c", "opengate_hd120d", "hud_redframe", "hud_blink",
                    "opengate_hd120e", "opengate_hd120f", "final_update_v4", "opengate_f120", "final_update_v5",
@@ -637,7 +639,11 @@ if "--hdmi4k" in sys.argv[1:]:
             "Added in Cinema HUD: all 118 bytes checked first (fail closed), never restores a patch it did not make,"
             " readback with rollback, pages back to R-X, Off / Cinema HUD OFF put the stock bytes back. 89 emulator"
             " tests. Not camera-tested in Cinema HUD.",
-            "Every other entry is hud_meter's own bytes."]
+            "Every other entry is hud_meter's own bytes.",
+            "Launcher (PC side only): hud_meter's, plus the quiet-USB fix (tools/cinema/launcher_quiet_usb.py): --run"
+            " reads the camera's receipt once instead of up to 3 times and skips the unmount once the camera no longer"
+            " answers over USB, so a load takes about 8-10 s instead of about 37 s. The files sent to the camera are"
+            " unchanged."]
 
 EXTRA = globals().get("EXTRA", [])
 RECEIPT_FIX = globals().get("RECEIPT_FIX", False)
@@ -747,6 +753,8 @@ def main():
         runner = fix_receipt_read(runner)
     if globals().get("STALE_CHECK"):
         runner = add_stale_check(runner)
+    if globals().get("QUIET_USB"):
+        runner = stop_on_usb_gone(runner)
     (OUT / "run_a7m3_ram_test.py").write_text(runner)
     lines = INFO + [
              f"base: experimental/{BASE.name}/MLV2.TAR {BASE_TAR_SHA}",

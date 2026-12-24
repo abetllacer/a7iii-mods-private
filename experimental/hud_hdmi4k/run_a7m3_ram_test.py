@@ -334,7 +334,9 @@ def execute_ram_launch(
                 events.append({"t": _utc_now(), "event": "libjit_deleted"})
             except Exception as exc:  # noqa: BLE001
                 events.append({"t": _utc_now(), "event": f"cleanup_delete_error: {exc!r}"})
-        if mounted:
+        if mounted and any(e.get("event") == "usb_gone" for e in events):
+            events.append({"t": _utc_now(), "event": "cleanup_umount_skipped: the camera no longer answers over USB"})
+        elif mounted:
             try:
                 jiritsu_cmd(senser, JIRITSU_MOUNT, b"\x00\x01", events)
                 events.append({"t": _utc_now(), "event": "unmounted"})
@@ -383,20 +385,21 @@ RECEIPT_BAD = ("A7M3_RAM_REFUSED", "A7M3_RAM_NOT_READY", "A7M3_RAM_USB_TIMEOUT",
 
 def read_receipt(senser, events: list[dict], *, poll_sleep: float = 0.5) -> str | None:
     """Read-only: the camera's /tmp_bt/mlv2/receipt with the 3-byte GET_FILE2 body of --fetch-logs (a 1-byte body is
-    rejected with 0x10000201). Up to 3 reads, 2 s apart, until the receipt has a final line."""
+    rejected with 0x10000201). One read, 3 s after usb_ready: a few seconds later the camera stops answering over USB
+    (it leaves service mode to start the mods), so later reads only waited for USB timeouts (about 5 s each, measured
+    on four loads 2026-12-24). A read with no answer over USB stops at once and logs "usb_gone"."""
     text, errors = None, []
-    for attempt in range(3):
-        if attempt and poll_sleep > 0:
-            time.sleep(2.0)
-        for via in FETCH_VIAS:
-            try:
-                jiritsu_cmd(senser, JIRITSU_SET_FILE_PATH,
-                            b"\x00" + (via + "/tmp_bt/mlv2/receipt").encode("ascii") + b"\x00", events)
-                text = jiritsu_cmd(senser, JIRITSU_GET_FILE2, GET_FILE2_ARGS, events).decode("utf-8", errors="replace")
-                break
-            except Exception as exc:  # noqa: BLE001 - non-fatal: the camera may still be busy
-                errors.append(f"{via}: {exc.status:#010x}" if isinstance(exc, JiritsuStatus) else f"{via}: {exc!r}")
-        if text is not None and any(m in text for m in RECEIPT_OK + RECEIPT_BAD):
+    for via in FETCH_VIAS:
+        try:
+            jiritsu_cmd(senser, JIRITSU_SET_FILE_PATH,
+                        b"\x00" + (via + "/tmp_bt/mlv2/receipt").encode("ascii") + b"\x00", events)
+            text = jiritsu_cmd(senser, JIRITSU_GET_FILE2, GET_FILE2_ARGS, events).decode("utf-8", errors="replace")
+            break
+        except JiritsuStatus as exc:  # the camera answered (for example: no such file): try the other path form
+            errors.append(f"{via}: {exc.status:#010x}")
+        except Exception as exc:  # noqa: BLE001 - no answer over USB: the camera has left service mode
+            errors.append(f"{via}: {exc!r}")
+            events.append({"t": _utc_now(), "event": "usb_gone"})
             break
     if text is None:
         events.append({"t": _utc_now(), "event": "receipt_read_skipped: " + "; ".join(errors)})

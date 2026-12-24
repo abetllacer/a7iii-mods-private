@@ -25,6 +25,7 @@ Only for XAVC S 4K with **4K Output Sel. = Memory Card+HDMI** (Sony's normal set
 |---|---|---|
 | Cinema HUD | `cecd2dfd…` (h11) | `d307ef5b…` (h12) |
 | `MLV2.TAR` | `fcd9f8a5…` | `964c0775…` (440320 B) |
+| Launcher (PC side) | slow: about 37 s per load | quiet-USB fix: about 8–10 s (updated 12-24, see below) |
 
 Every other mod is hud_meter's. Emulator: 89 Cinema HUD tests pass (7 new: menu item and relocations, only the three
 sites change, Off and Cinema HUD OFF restore the exact bytes, unexpected bytes → nothing written, someone else's patch
@@ -32,6 +33,17 @@ left alone, refused page access → nothing written, failed readback → rollbac
 **Not camera-tested in Cinema HUD yet.** Known limits from klauckter's test: the info area on the monitor is 4:3, not
 the full 16:9 width, and the face frame can sit slightly beside the face. Face AF accuracy, long recordings and heat
 were not tested by them: **start with short clips**.
+
+**Launcher update (2026-12-24, PC side only).** Owner: "why installing the mods now takes too long?" Since the
+receipt fix (issue #7), `--run` read the camera's receipt up to 3 times, 2 s apart. About 3 s after the upload the camera
+stops answering over USB (it leaves service mode to start the mods), so the second and third reads and the final unmount
+each waited for a USB timeout of about 5 s: about 29 s extra on every load since expo_info (receipt logs of expo_info,
+hud_noscan, hud_meter and this pack). The launcher now reads once, as the launchers up to v4 did; a read with no answer
+stops at once ("usb_gone" in the log) and the unmount is then skipped. Same uploads, writes and deletes; `MLV2.TAR`,
+`libJit.so` and `manifest.json` are byte-for-byte the files loaded on 12-24 (`964c0775…`). Offline: 11 new launcher tests
+(`tools/cinema/test_launcher_quiet_usb.py`) plus the receipt, old-pack and base launcher suites pass. On the next load
+expect: about 8–10 s in all, the first receipt lines, then `NOTE: the camera's receipt was not read or not finished`
+(normal: the camera has not finished writing it by then) and `SUCCESS`. Not camera-checked yet.
 
 ## Camera steps (about 15 minutes, needs your HDMI monitor)
 
