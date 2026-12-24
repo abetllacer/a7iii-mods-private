@@ -187,3 +187,38 @@ when RAW is precompressed in the imager." It sets `RdcImage+0x60` (encType) to 1
 only after verification, owner decision). What Sony's code does with RawOut = 1 on a body that has no RAW output is
 unknown. The offsets `+0x590/+0x594/+0x598` appear in about 70 places each (other structures too), so finding the real
 readers needs pointer tracking from `0x640E13C4`, not an offset search.
+
+## Read-only study, part 4: what Sony's code does with RawOut (2026-12-24, offline)
+
+Method: every PIC load of the settings table `0x64356128` (246, all in `0x6394xxxx..0x6395xxxx`) and of the app object
+`0x640E0998` (262) was followed into the objects, and every load/store of a RAW field listed (scratch tracker, offline).
+Then byte reads of `+0x590` and the users of the published values.
+
+**The chain.**
+1. **Request:** `app.RawOut` (`0x640E0998+0x40`) and `app.RawSize` (`+0x44`). No direct store to them was found: they
+   are probably filled in bulk from a settings message. Not traced further.
+2. **Gate** (`0x63952FCC`): `tgt.RawOut = (tgt+0x68F & 0x20) ? app.RawOut : 0`. Byte `tgt+0x68F` is a feature-flags
+   byte; Sony tests bits `0x01/0x02/0x08/0x10/0x20/0xC0` of it in about 12 places (`0x6393xxxx`, `0x6394F242`,
+   `0x638EEF16`). It is `0x00` in 49 of 51 dumps. The other two show different data across the whole `+0x680..+0x6A0`
+   area; one of them is a stock HD 60p state whose repeat dump shows `0x00`, so these look like mid-update snapshots.
+3. `tgt.IsRawOut = (tgt.RawOut == 1)`, `tgt.RawSize = app.RawSize` (same function).
+4. **Sensor shutter rate** (`0x6395331C`): with IsRawOut on, `RawSize ≠ 0` sets `ShsFr` (`tgt+0x60`) to 0; RawSize 0 with
+   ImgFr 8 or 9 takes `ShsFr` from the table `0x63E2FAC0`.
+5. **Copy to vd** (`0x6395380E`): RawOut / IsRawOut / RawSize go to `tgt+0x594/+0x590/+0x598`. A change posts event
+   `0x203E` (`0x6396A2DC(4, 0x203E)`). The globals `0x64688AFA` / `0x6435644C` are only this function's last-value
+   copies (C++ static guards), not a hand-off.
+6. **CamCore "use the 4K path?"** (`0x637F6F74`, 9 callers in CamCore movie code `0x637CE566..0x637F8682`, through a
+   second table `0x64213860` with the same layout): returns 1 if Size is 4 (4K), else `IsRawOut && RawSize == 1`. So RAW
+   out with RawSize 1 would send an HD format down CamCore's 4K path.
+7. **Five mode dispatchers** (`0x639BF568`, `0x639C33BE`, `0x639C3B04`, `0x639C3E32`, `0x639C481C`): `IsRawOut == 1`
+   picks a different byte pair (`+0x10C/+0x10D`) than the normal ones (`+0x36/+0x3A`, `+0x34`, `+0xE10/+0xE11`). What
+   these bytes are was not traced.
+
+**What it means.**
+- Sony's movie code does react to RawOut: other sensor shutter-rate choice, CamCore's 4K path, other parameter pairs.
+- **No traced path from IsRawOut reaches the W0 port or the RdcW0 compressor.** The link between the movie RAW flag
+  and the `rawOut` image of part 3 is not found.
+- Switching it on would mean writing Sony's movie settings (`app.RawOut` and the flag bit). That is AGENTS.md rule 3
+  territory (unverified `Sequence_Movie`-side changes; this class of change broke 24p before). It would force HD
+  through the 4K path and change sensor timing, with no known RAW data path at the end. Not proposed.
+- In-rules offline work on RAW is at its limit: every remaining step needs a write to Sony's movie state on the camera.
