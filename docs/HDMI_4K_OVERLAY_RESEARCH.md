@@ -305,3 +305,26 @@ from elsewhere. Next candidate: viewUnified2 +0x2d26bc (run by enter / exit befo
 reads +0x2d1810 / +0x2d1834 / +0x2d1858 / +0x2d1c64 / +0x2d187c, logs, then +0x2d13b4 with literal ids). Design fault
 found: after hud_ds_fail Keep Screen did not undo by itself (only on option Off), so the monitor stayed clean until
 the HDMI unplug; fix = undo after a fail. Details: `experimental/hud_keepscreen/README.md`.
+
+**Offline dig after the Keep Screen run (2026-12-24): what powers the camera screen, and a better route.**
+- enterConcurrentHdmiMode (+0x2d2b10) and exitConcurrentHdmiMode (+0x2d2a88) start the same way: state =
+  (+0x2d125c lineout4, +0x2d190c Bkup 0x01070b63 == 1, +0x2d193c Bkup 0x01070a47 == 1) → +0x40e924 → value →
+  +0x2d1444(this, value). +0x40e924 ignores lineout4: b63 == 0 or Info On → (1, 0, 0); Info Off → (0, 1, 1); the
+  middle field (0 Info On / 1 Info Off) goes to +0x2d1444. Then enter: if !Info && b63: [+0x2d26bc if lineout4],
+  {0x12006010: 0} unless arg, {"@M00B" 0x36f: 3}; exit: if b63: [+0x2d26bc if lineout4], {0x12006010: 1}, {0x36f: 7}.
+- +0x2d1444 reads Bkup tables 0x01070cd7 / 0x01070cd6 (and 0x01070cdb / 0x010708bb / 0x01070cd3), for 1 forces fields,
+  for 0 copies the user's table back, **Bkup_Write**s them, then requestModelExecute("model/DISPLAY", 0x40,
+  {0x12006043: 1}). Off-limits (backup writes).
+- +0x2d26bc: touch pad areas (CmnViewTPAreaEnableUtil), CmnPanelCommonPattern::getPanelDisplayPattern, reads Bkup
+  0x01070795 / 0x010708b8 / 0x01070172 / 0x010708e0, one Bkup_Write; +0x2d2298 = "setDispDirAndPatLCDEVF" (LCD / EVF
+  direction and pattern, eye sensor), 6 Bkup_Writes and 2 requests. Both off-limits (backup writes).
+- "@M00B" = Sony's camera model (libObj alias table next to modelCamera.so / ModelCameraToInstance). 0x36f (face frame
+  destination, klauckter patch 2: 3 → 7) is a camera-model param; its handler is not checked for backup writes yet.
+- **The route that fits the evidence:** klauckter's 4K patch keeps Sony's concurrent mode (enter(false): camera screen
+  + HDMI, as with Info Off) and only sends {0x12006010: 1} instead of 0, and the HDMI shows the info (4:3 area) while
+  the camera screen stays on. The Keep Screen run showed {0x12006010} is the HDMI info layer. So for 1080p: **HDMI Info.
+  Display Off** (Sony keeps the camera screen on) **+ Sony's own {0x12006010: 1}** (helper +0x2d196c, already
+  fingerprinted in h16) = info on the monitor and the camera screen on, with no code patch and no backup write on our
+  side. Face frame on the monitor would also need {0x36f: 7} (+0x2d1a5c): a later step, after checking modelCamera.
+- Open: group 0x0c id 0x1200600b followed our {0} (1 → 0) but did not drop at Info Off in run 2 and rose at the HDMI
+  unplug here, so it is a "taken" hint, not a trigger.
