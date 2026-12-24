@@ -336,3 +336,15 @@ info layer (group 0x0c id 0x1200600b) off for 2 s, not recording → Sony's own 
 value klauckter's 4K patch sends in the same mode. Judged after 3 s; re-armed when Sony resets the layer after a menu
 (at most 40 per HDMI connection, 3 s apart); undone with +0x2d1a0c. No code patch, no backup write. 131 emulator
 tests pass on all four builds; normal / probe / Keep Screen builds unchanged. Not camera-tested.
+
+**Both Screens camera run (hud_hdinfo, 2026-12-24, log 20261224_200835) and h17b.** Camera screen + Sony's info on
+the monitor: works (send 1 at +5 s after plug-in, `hud_ds_ok`). The info sits in a 4:3 box over the full 16:9 picture
+(owner): Sony appears to mirror the camera screen's info layout; the 16:9 monitor layout belongs to Sony's HDMI-only
+mode, whose layout switches (+0x2d1444, +0x2d26bc, +0x2d2298) write backup, so not usable as they are. DISP: Sony
+resets the layer ~1.5 s after each press (`hud_si_t` change at 116.2 s, `hud_ds_ly 0` at 117.9 s); h17's next request
+(120.3 s) was undone by further presses before a 500 ms poll saw it on, was judged `hud_ds_fail`, and h17 stopped for
+good, so the info never came back. h17b (`cinema_hdinfo.inc.h`, pack `experimental/hud_hdinfo_b`, CinemaHUD.mod
+`a3ec8e83…`): re-sends whenever the layer reads off for 1 s and Sony's screen (Sony Info's tracked live-view items,
+which changed exactly at DISP presses and menus in the run, plus menu flag, recording, HDMI / Info / screen state) is
+still for 2 s; a request whose window saw a screen change is `hud_ds_skip`; real fails pause 30 s and stop after 3;
+resets with no screen change pause after 3 and stop after 3 pauses; 200 requests per connection. Not camera-tested.

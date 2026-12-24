@@ -15,10 +15,16 @@
  * layer off (group 0x0c id 0x1200600b == 0; camera runs: it follows every {0x12006010} request) for DS_SETTLE_MS, and
  * not recording: one call of Sony's own helper +0x2d196c ({0x12006010: 1}, what Sony itself sends at HDMI unplug).
  * "@M00B" (face frame destination) is left as Sony sets it (3).
- *   - Judged DS_CHECK_MS later: layer 1 = hud_ds_ok; still 0 = hud_ds_fail, and no more requests until HDMI or a
- *     setting changes, or the option is set again (no blind retries).
- *   - Sony setting the layer back to 0 later (its enter runs again about 5 s after each menu) is a new event: at most
- *     DS_SEND_MAX requests per HDMI connection, at least DS_GAP_MS apart.
+ *   - Judged DS_CHECK_MS later: layer read on at any poll since = hud_ds_ok.
+ *   - Sony sets the layer back to 0 on its own: about 1.5 s after each DISP press and about 5 s after each menu (camera
+ *     run hud_hdinfo, 2026-12-24). h17b: a new request follows once the layer reads 0 for DS_SETTLE_MS and Sony's screen
+ *     (live-view items tracked by Sony Info, menu, recording, HDMI / Info / screen state) has been still for
+ *     DS_QUIET_MS. h17 judged a request that a later DISP press undid as failed and stopped for good: the camera run's
+ *     info never came back after DISP. Now a request whose window saw Sony's screen change is hud_ds_skip, not a fail.
+ *   - Guards: at least DS_GAP_MS between requests, at most DS_SEND_MAX per HDMI connection. A real fail (layer never
+ *     on, Sony's screen unchanged) = hud_ds_fail and a DS_BACK_MS pause; DS_FAIL_MAX fails in a row = hud_ds_stop
+ *     (nothing more until HDMI, Info, the camera screen or the option changes). Sony turning the layer off with no
+ *     screen change, DS_FLAP_MAX times = hud_ds_flap and a DS_BACK_MS pause; DS_FLAP_MAX such pauses = hud_ds_stop.
  *   - Undo: option set away from Both Screens, or Cinema HUD OFF, while the same conditions hold and the layer is 1:
  *     one call of Sony's own helper +0x2d1a0c ({0x12006010: 0} = Sony's own Info Off state).
  *   - HDMI unplugged / Info On: Sony sends its own requests; nothing of ours is left to undo.
@@ -27,17 +33,23 @@
  * No /dev/mem, no code patch, no backup write: Sony's own request, through Sony's own code, in RAM only.
  * Log (at most DS_LOG_MAX lines per ON): hud_ds_t <ms since ON> before each event, hud_ds_st <line-out type << 24 |
  * screen << 16 | Info << 8 | Bkup 0x01070b63> and hud_ds_ly <layer << 8 | 4K Output Sel.> on change (ff = not read),
- * hud_ds_send <sends>, hud_ds_ok / hud_ds_fail <layer>, hud_ds_max, hud_ds_undo <1 sent, 0 not needed>. */
+ * hud_ds_send <sends>, hud_ds_ok <layer>, hud_ds_skip <layer>, hud_ds_fail <fails in a row>, hud_ds_flap <pauses>,
+ * hud_ds_stop <count>, hud_ds_max, hud_ds_undo <1 sent, 0 not needed>. */
 extern const uint32_t hud_ds_api[] __attribute__((visibility("hidden")));
 
 #define DS_OFF        (DP_OFF + DP_BYTES)
 #define DS_BYTES      64u
 #define DS_POLL_MS    500u
-#define DS_SETTLE_MS  2000u               /* Sony's screen-off must hold this long before we ask (no race with Sony) */
+#define DS_SETTLE_MS  1000u               /* h17b: the layer must read 0 this long before we ask */
+#define DS_QUIET_MS   2000u               /* h17b: and Sony's screen must be still this long (its reset: ~1.5 s after DISP) */
 #define DS_CHECK_MS   3000u               /* a request is judged this long after it */
 #define DS_GAP_MS     3000u
-#define DS_SEND_MAX   40u               /* h17: per HDMI connection (Sony resets the layer after each menu) */
-#define DS_LOG_MAX    400u              /* h17: 40 sends x ~8 lines fit */
+#define DS_WIN_MS     8000u               /* h17b: a reset this soon after a screen change is Sony's (DISP, menu ~5 s) */
+#define DS_BACK_MS    30000u              /* h17b: pause after a fail or DS_FLAP_MAX resets with no screen change */
+#define DS_FAIL_MAX   3u
+#define DS_FLAP_MAX   3u
+#define DS_SEND_MAX   200u                /* h17b: per HDMI connection (one per DISP press / menu) */
+#define DS_LOG_MAX    600u
 #define DS_ID_INFO    0x01070a47u         /* Bkup: HDMI Info. Display (Sony's == 1 test, viewUnified2 +0x2d193c) */
 #define DS_ID_B63     0x01070b63u         /* Bkup: Sony's enter / exit send their screen request only when == 1 */
 #define DS_ID_LOT     0x12006007u         /* model/DISPLAY group 6: line-out type (4 = HDMI connected) */
@@ -51,9 +63,12 @@ extern const uint32_t hud_ds_api[] __attribute__((visibility("hidden")));
 struct ds_state {
     uint32_t fp, t0, logs, tms;
     uint32_t poll_ms, cond_ms, send_ms, st;
-    uint8_t sends, sent, check, failed;
-    uint8_t maxed, pad[3];
     uint32_t ly;            /* h17: last (info layer << 8 | 4K Output Sel.) logged */
+    uint32_t sig, ev_ms;    /* h17b: Sony's screen signature (ds_sig), when it last changed (0 = not yet) */
+    uint32_t back_ms;       /* h17b: pause start (0 = none) */
+    uint8_t sends, sent, check, stopped;
+    uint8_t maxed, fails, flaps, rounds;   /* h17b: fails in a row; resets with no screen change; flap pauses */
+    uint8_t seen_on, was_on, pad[2];       /* h17b: layer read on since the request; layer read on last poll */
 };
 _Static_assert(sizeof(struct ds_state) <= DS_BYTES, "Both Screens state must fit its BSS part");
 #define DS ((volatile struct ds_state *)(__smod_bss + DS_OFF))
@@ -77,9 +92,13 @@ static const uint8_t DS_FP_INFO[4] = { 0x47, 0x0a, 0x07, 0x01 };   /* +0x2d1968 
 static const uint8_t DS_FP_B63[4]  = { 0x63, 0x0b, 0x07, 0x01 };   /* +0x2d1938 */
 static const uint8_t DS_FP_LOT[4]  = { 0x07, 0x60, 0x00, 0x12 };   /* +0x2d1280 */
 
-static void ds_log(volatile struct ds_state *d, uint32_t now, const char *tag, uint32_t v)
+/* h17b: ordinary lines stop DS_LOG_KEEP short of DS_LOG_MAX, which stay for the key ones (stop, max, undo). */
+#define DS_LOG_KEEP   16u
+#define ds_log(d, now, tag, v)  ds_log_n(d, now, tag, v, DS_LOG_MAX - DS_LOG_KEEP)
+#define ds_logk(d, now, tag, v) ds_log_n(d, now, tag, v, DS_LOG_MAX)
+static void ds_log_n(volatile struct ds_state *d, uint32_t now, const char *tag, uint32_t v, uint32_t lim)
 {
-    if (d->logs + 2u > DS_LOG_MAX) return;
+    if (d->logs + 2u > lim) return;
     if (d->tms != now) { d->tms = now; d->logs++; cs_log(HUD_LOG, "hud_ds_t", now - d->t0); }
     d->logs++;
     cs_log(HUD_LOG, tag, v);
@@ -103,6 +122,7 @@ static void ds_on(volatile struct hud_state *s)
     d->t0 = cs_now_ms();
     d->st = 0xffffffffu;
     d->ly = 0xffffffffu;
+    d->sig = 0xffffffffu;                                    /* h17b: the first poll counts as a screen change */
     cs_log(HUD_LOG, "hud_ds_fp", b);
 }
 
@@ -173,10 +193,28 @@ static void ds_undo(volatile struct ds_state *d, uint32_t now)
     ds_note(d, now, st, l);
     if (ds_cond(lot, scr, info, b63, oss) && ly == 1u) {
         ((ds_req_t)(uintptr_t)hud_ds_api[0])();
-        ds_log(d, now, "hud_ds_undo", 1u);
+        ds_logk(d, now, "hud_ds_undo", 1u);
     } else {
-        ds_log(d, now, "hud_ds_undo", 0u);
+        ds_logk(d, now, "hud_ds_undo", 0u);
     }
+}
+
+/* h17b: Sony's screen signature: live-view items Sony Info tracks (they change with each DISP press and menu; the
+ * camera run showed them still between presses), Cinema HUD's menu flag, recording, and the HDMI / Info / screen state. */
+static uint32_t ds_sig(volatile struct hud_state *s, uint32_t lot, uint32_t scr, uint32_t info)
+{
+    volatile struct si_state *si = SI;
+    return (si->trk_n & 0xffffu) | ((si->full & 0xffu) << 16) | ((s->busy & 1u) << 24) | ((s->rec & 1u) << 25) |
+           ((lot == 4u) << 26) | ((scr == 1u) << 27) | ((info == 0u) << 28);
+}
+
+/* Conditions left (or the option): a new start, sends per connection kept. */
+static void ds_rest(volatile struct ds_state *d)
+{
+    d->sent = d->check = d->stopped = 0u;
+    d->fails = d->flaps = d->rounds = 0u;
+    d->seen_on = d->was_on = 0u;
+    d->cond_ms = d->back_ms = 0u;
 }
 
 /* From hud_step (Sony's UI thread, inside postRender, outside the scene), every HUD step while ON. */
@@ -186,39 +224,60 @@ static void ds_step(volatile struct hud_state *s, uint32_t now)
     if ((d->fp & DS_NEED) != DS_NEED) return;
     if (CFG(CFG_HDMI) != 2u) {                               /* not Both Screens: undo ours once, then stay idle */
         if (d->sent) ds_undo(d, now);
-        d->cond_ms = 0u;
-        d->failed = 0u;
-        d->check = 0u;
+        ds_rest(d);
         return;
     }
     if (d->poll_ms && now - d->poll_ms < DS_POLL_MS) return;
     d->poll_ms = now;
+    if (!now) now = 1u;                                      /* 0 marks "no time" below */
     uint32_t lot, scr, info, b63, ly, oss;
     uint32_t st = ds_read(&lot, &scr, &info, &b63);
     uint32_t l = ds_ly(&ly, &oss);
     ds_note(d, now, st, l);
+    uint32_t sig = ds_sig(s, lot, scr, info);
+    if (sig != d->sig) {                                     /* Sony's screen changed: it may reset the layer itself */
+        d->sig = sig;
+        d->ev_ms = now;
+        d->flaps = d->rounds = 0u;
+        d->back_ms = 0u;
+    }
     if (lot != 4u) {                                         /* HDMI unplugged: a new connection starts fresh */
-        d->sent = d->check = d->failed = d->maxed = 0u;
-        d->sends = 0u;
+        ds_rest(d);
+        d->sends = d->maxed = 0u;
+        return;
+    }
+    if (!ds_cond(lot, scr, info, b63, oss)) { ds_rest(d); return; }   /* Info On, other settings, screen off: Sony's way */
+    if (d->check) {                                          /* judge the last request */
+        if (ly == 1u) d->seen_on = 1u;
+        if (now - d->send_ms >= DS_CHECK_MS) {
+            d->check = 0u;
+            if (d->seen_on) { d->fails = 0u; ds_log(d, now, "hud_ds_ok", ly); }
+            else if (d->ev_ms && (int32_t)(d->ev_ms - d->send_ms) > 0) ds_log(d, now, "hud_ds_skip", ly);
+            else if (++d->fails >= DS_FAIL_MAX) { d->stopped = 1u; ds_logk(d, now, "hud_ds_stop", d->fails); }
+            else { d->back_ms = now; ds_log(d, now, "hud_ds_fail", d->fails); }
+        }
+    }
+    if (ly != 0u || s->rec) {                                /* layer on (or not read), or recording: wait */
+        d->was_on = (ly == 1u);
         d->cond_ms = 0u;
         return;
     }
-    if (!ds_cond(lot, scr, info, b63, oss)) {                /* Info On, other settings, or screen off: Sony's way */
-        d->sent = d->check = d->failed = 0u;
-        d->cond_ms = 0u;
+    if (!d->cond_ms) {                                       /* the layer just read 0 */
+        d->cond_ms = now;
+        if (d->was_on && d->sent && !(d->ev_ms && now - d->ev_ms <= DS_WIN_MS) && ++d->flaps >= DS_FLAP_MAX) {
+            d->flaps = 0u;                                   /* Sony keeps turning it off with no screen change */
+            if (++d->rounds >= DS_FLAP_MAX) { d->stopped = 1u; ds_logk(d, now, "hud_ds_stop", d->rounds); }
+            else { d->back_ms = now; ds_log(d, now, "hud_ds_flap", d->rounds); }
+        }
+        d->was_on = 0u;
         return;
     }
-    if (d->check && now - d->send_ms >= DS_CHECK_MS) {       /* judge the last request */
-        d->check = 0u;
-        if (ly == 1u) ds_log(d, now, "hud_ds_ok", ly);
-        else { d->failed = 1u; ds_log(d, now, "hud_ds_fail", ly); }
-    }
-    if (ly != 0u || s->rec) { d->cond_ms = 0u; return; }     /* layer on (or not read), or recording: wait */
-    if (d->failed || d->check) return;
-    if (!d->cond_ms) { d->cond_ms = now; return; }
+    if (d->stopped || d->check) return;
     if (now - d->cond_ms < DS_SETTLE_MS) return;
+    if (d->ev_ms && now - d->ev_ms < DS_QUIET_MS) return;
+    if (d->back_ms && now - d->back_ms < DS_BACK_MS) return;
     if (d->sends >= DS_SEND_MAX) {
-        if (!d->maxed) { d->maxed = 1u; ds_log(d, now, "hud_ds_max", d->sends); }
+        if (!d->maxed) { d->maxed = 1u; ds_logk(d, now, "hud_ds_max", d->sends); }
         return;
     }
     if (d->send_ms && now - d->send_ms < DS_GAP_MS) return;
@@ -226,7 +285,8 @@ static void ds_step(volatile struct hud_state *s, uint32_t now)
     d->sends++;
     d->sent = 1u;
     d->check = 1u;
+    d->seen_on = 0u;
     d->send_ms = now;
-    d->cond_ms = 0u;
+    d->back_ms = 0u;
     ds_log(d, now, "hud_ds_send", d->sends);
 }

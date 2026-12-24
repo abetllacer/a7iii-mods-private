@@ -898,6 +898,45 @@ if "--hdinfo" in sys.argv[1:]:
             " /dev/mem, no code patch, no backup write. 131 emulator tests (8 Both Screens). Not camera-tested.",
             "Every other entry, and the launcher, are hud_audio's own bytes."]
 
+if "--hdinfo-b" in sys.argv[1:]:
+    # Test pack 2026-12-24 (hud_hdinfo_b): hud_audio with Cinema HUD h17b. Camera run of hud_hdinfo: both screens on
+    # (camera screen + Sony's info on the monitor, in a 4:3 box over the 16:9 picture), but after a DISP press the
+    # info never came back: Sony resets the layer ~1.5 s after DISP, our next request was undone by more DISP presses
+    # and judged failed, and h17 stopped for good. h17b sends again once Sony's screen is still. Private: never pushed.
+    OUT = ROOT / "experimental" / "hud_hdinfo_b"
+    VERSION = "hud-hdinfo-b-20261224"
+    BASE = ROOT / "experimental" / "hud_audio"
+    BASE_TAR_SHA = "5d54b59d13eb9907c117f8a278685bed3c51cce3110e0c068b06944527405b25"
+    NAME = "CinemaHUD.mod"
+    NEW = ROOT / "src" / "cinema_hud" / "build_hdinfo" / NAME
+    NEW_SHA = "a3ec8e83cb0da897a611830ff96c3cbbce448e98fc68788219737b6e858b7574"     # h17b Both Screens test build
+    SHIPPED_SHA = "1077b6516a2250f89c428b445bf2c38a12d409f853ec44d2adad11e685fea188"  # h14 in hud_audio
+    SCAN_LOGS = False
+    RECEIPT_FIX = False
+    STALE_CHECK = False
+    QUIET_USB = True          # already in hud_audio's launcher (idempotent)
+    KEEP = KEEP + ["opengate_hdfront", "opengate_hd60", "opengate_hd", "final_update_v3", "opengate_hd120",
+                   "opengate_hd120b", "opengate_hd120c", "opengate_hd120d", "hud_redframe", "hud_blink",
+                   "opengate_hd120e", "opengate_hd120f", "final_update_v4", "opengate_f120", "final_update_v5",
+                   "hud_pendfix", "expo_info", "final_update_v6", "hud_noscan", "hud_meter", "hud_hdmi4k",
+                   "hud_focus", "hud_focus_b", "hud_audio", "hud_dispprobe", "hud_dispprobe_b", "hud_keepscreen",
+                   "hud_hdinfo"]
+    INFO = ["Test pack 2026-12-24 (hud_hdinfo_b, 12 mods) = test pack hud_audio with CinemaHUD.mod 1077b651 ->"
+            " a3ec8e83 (h17b = h17 Both Screens with the re-send fix, TEST BUILD ONLY). Menu as hud_hdinfo: MODS >"
+            " Cinema HUD > HDMI 4K Info+Face > Both Screens.",
+            "Both Screens as in hud_hdinfo: with HDMI connected, Info Off, Bkup 0x01070b63 = 1, 4K Output Sel. = 0 and"
+            " the camera screen on, Sony's own viewUnified2 4.04 helper +0x2d196c ({0x12006010: 1}, what Sony sends at"
+            " HDMI unplug) when Sony has turned the HDMI info layer off. h17b: Sony turns it off ~1.5 s after each DISP"
+            " press and ~5 s after each menu (camera run hud_hdinfo); a new request follows once the layer reads off"
+            " for 1 s and Sony's screen (live-view items, menu, recording, HDMI / Info / screen state) is still for 2 s.",
+            "Guards: 3 s between requests, at most 200 per HDMI connection. A request whose 3 s window saw Sony's screen"
+            " change is hud_ds_skip (not a fail). A real fail (layer never on, screen unchanged): hud_ds_fail and a 30 s"
+            " pause; 3 in a row: hud_ds_stop. Sony turning it off 3 times with no screen change: hud_ds_flap and a 30 s"
+            " pause; 3 pauses: hud_ds_stop. Stopped until HDMI, Info, the camera screen or the option changes.",
+            "Undo and fail-closed checks as hud_hdinfo (hud_ds_fp 0000071f). No /dev/mem, no code patch, no backup"
+            " write. 134 emulator tests (11 Both Screens). Not camera-tested.",
+            "Every other entry, and the launcher, are hud_audio's own bytes."]
+
 EXTRA = globals().get("EXTRA", [])
 RECEIPT_FIX = globals().get("RECEIPT_FIX", False)
 

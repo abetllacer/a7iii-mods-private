@@ -4708,8 +4708,9 @@ class TestKeepScreen(unittest.TestCase):
 @unittest.skipUnless(HDINFO, "h17 Both Screens: CINEMA_HUD_BUILD=build_hdinfo (test build only)")
 class TestBothScreens(unittest.TestCase):
     """h17 (cinema_hdinfo.inc.h): with HDMI connected and Info Off (Sony: camera screen + HDMI, info layer off), Sony's own
-    info layer request {0x12006010: 1} (helper +0x2d196c, "off" in ds_calls), once per event, judged, undone with Sony's
-    own Info Off request {0x12006010: 0} (helper +0x2d1a0c, "on" in ds_calls)."""
+    info layer request {0x12006010: 1} (helper +0x2d196c, "off" in ds_calls), judged, sent again after Sony's own resets
+    (h17b: DISP / menu = a change of Sony's screen), undone with Sony's own Info Off request {0x12006010: 0} (helper
+    +0x2d1a0c, "on" in ds_calls)."""
     BOTH = [2, 0, 0, 0, 0, 0, 2, 0]   # Red Frame Medium, HDMI 4K Info+Face = Both Screens
     SEND, UNDO = "off", "on"
 
@@ -4736,6 +4737,15 @@ class TestBothScreens(unittest.TestCase):
     def ds(self, c):
         return [x for x in c.log if x.startswith("hud_ds") and not x.startswith("hud_ds_t ")]
 
+    def disp(self, c):
+        """h17b: Sony's screen changes (a DISP press, a menu): it builds a new live-view item (Sony Info tracks it)."""
+        self.wid = getattr(self, "wid", 0x5000) + 1
+        w = c.widget(SI_VT[self.wid % 14], self.wid, 1)
+        self.assertEqual(c.set_mode(w, 2), 2)
+
+    def layer(self, c, v):
+        c.model[("model/DISPLAY", 0x0c)] = [(0x1200600b, 1, v)]
+
     def kinds(self, c):
         return [k for k, _ in c.ds_calls]
 
@@ -4760,7 +4770,7 @@ class TestBothScreens(unittest.TestCase):
         c = self.on()
         self.state(c)
         self.steps(c, 2000)
-        self.assertEqual(c.ds_calls, [], "Sony's layer-off must hold 2 s first")
+        self.assertEqual(c.ds_calls, [], "Sony's screen must be still 2 s first (plug-in counts as a change)")
         self.steps(c, 1000)
         self.assertEqual(self.kinds(c), [self.SEND])
         self.steps(c, 30000)
@@ -4769,18 +4779,37 @@ class TestBothScreens(unittest.TestCase):
                                       "hud_ds_send 00000001", "hud_ds_ly 00000100", "hud_ds_ok 00000001"])
         self.assertEqual(c.pl_live, [], "every list it opened is closed")
 
-    def test_116_no_effect_fails_once_no_blind_retry(self):
+    def test_116_no_effect_pauses_then_stops_after_three(self):
         c = self.on()
         c.ds_effect = False
         self.state(c)
-        self.steps(c, 60000)
+        self.steps(c, 10000)
         self.assertEqual(self.kinds(c), [self.SEND])
-        self.assertIn("hud_ds_fail 00000000", c.log)
-        self.state(c, info=1, scr=0)                 # Info On: Sony's way; ours re-arms
+        self.assertIn("hud_ds_fail 00000001", c.log)
+        self.steps(c, 25000)
+        self.assertEqual(len(c.ds_calls), 1, "a fail pauses 30 s")
+        self.steps(c, 80000)
+        self.assertEqual(len(c.ds_calls), 3)
+        self.assertIn("hud_ds_fail 00000002", c.log)
+        self.assertIn("hud_ds_stop 00000003", c.log)
+        self.disp(c)                                 # stopped: even Sony's screen changes don't re-arm it
+        self.steps(c, 60000)
+        self.assertEqual(len(c.ds_calls), 3)
+        self.state(c, info=1, scr=0)                 # Info On: Sony's way; ours starts again
         self.steps(c, 1000)
         self.state(c)
         self.steps(c, 4000)
-        self.assertEqual(self.kinds(c), [self.SEND, self.SEND])
+        self.assertEqual(len(c.ds_calls), 4)
+
+    def test_116b_a_screen_change_ends_a_pause(self):
+        c = self.on()
+        c.ds_effect = False
+        self.state(c)
+        self.steps(c, 6000)
+        self.assertIn("hud_ds_fail 00000001", c.log)
+        self.disp(c)
+        self.steps(c, 3000)
+        self.assertEqual(len(c.ds_calls), 2, "Sony's screen changed: no 30 s wait")
 
     def test_117_only_when_every_condition_holds(self):
         for cfg, st in (([2, 0, 0, 0, 0, 0, 0, 0], {}), ([2, 0, 0, 0, 0, 0, 1, 0], {}),
@@ -4836,21 +4865,24 @@ class TestBothScreens(unittest.TestCase):
         c.call("hud_life", 0)
         self.assertEqual(self.kinds(c), [self.SEND], "Sony's own Info On path: nothing of ours to undo")
 
-    def test_119_sony_resets_the_layer_capped_per_connection(self):
+    def test_119_sony_resets_after_menus_capped_per_connection(self):
         c = self.on()
         self.state(c)
-        for _ in range(45):                          # Sony's enter after each menu: layer back to 0 every 6 s
-            self.steps(c, 6000)
-            c.model[("model/DISPLAY", 0x0c)] = [(0x1200600b, 1, 0)]
+        for _ in range(205):                         # a menu: Sony's screen changes, its enter resets the layer 5 s later
+            self.disp(c)
+            self.steps(c, 5000, dt=250)
+            self.layer(c, 0)
+            self.steps(c, 3000, dt=250)
         times = [t for _, t in c.ds_calls]
-        self.assertEqual(len(times), 40, "at most 40 requests per HDMI connection")
+        self.assertEqual(len(times), 200, "at most 200 requests per HDMI connection")
         self.assertTrue(all(b - a >= 3000 for a, b in zip(times, times[1:])), times)
-        self.assertIn("hud_ds_max 00000028", c.log)
+        self.assertIn("hud_ds_max 000000c8", c.log)
+        self.assertNotIn("hud_ds_flap", " ".join(c.log), "resets after a screen change are Sony's")
         self.state(c, lot=0, ly=1)                   # unplugged: a new connection starts fresh
         self.steps(c, 1000)
         self.state(c)
         self.steps(c, 3000)
-        self.assertEqual(len(c.ds_calls), 41)
+        self.assertEqual(len(c.ds_calls), 201)
 
     def test_120_no_files_no_mem_no_backup_writes(self):
         c = self.on()
@@ -4868,6 +4900,77 @@ class TestBothScreens(unittest.TestCase):
         self.assertTrue(all(i in (0x01070a47, 0x01070b63, 0x01070ee6) or 0x0107069f <= i <= 0x010706ad or i == 0x010703d0
                             for i, _ in c.bk_calls), "Bkup_Read only (no write stub exists here)")
         self.assertEqual(c.pl_live, [])
+
+
+    def test_121_disp_resets_info_comes_back(self):
+        c = self.on()
+        self.state(c)
+        self.steps(c, 6000)
+        self.assertEqual(len(c.ds_calls), 1)
+        for n in range(2, 6):                        # each DISP press: Sony resets the layer ~1.5 s later
+            self.disp(c)
+            self.steps(c, 1500)
+            self.layer(c, 0)
+            self.steps(c, 3000)
+            self.assertEqual(len(c.ds_calls), n, "info back after DISP")
+            self.assertEqual(c.model[("model/DISPLAY", 0x0c)][0][2], 1)
+        sends = [t for _, t in c.ds_calls]
+        self.assertTrue(all(b - a >= 3000 for a, b in zip(sends, sends[1:])))
+        # the camera run: a request lands, more DISP presses undo it before a poll sees it on
+        c = self.on()
+        c.ds_effect = False
+        self.state(c)
+        self.steps(c, 2500)
+        self.assertEqual(len(c.ds_calls), 1)
+        c.ds_effect = True                           # Sony handles the next request
+        self.disp(c)
+        self.steps(c, 1000)
+        self.disp(c)
+        self.steps(c, 3000)
+        self.assertIn("hud_ds_skip 00000000", c.log)
+        self.assertNotIn("hud_ds_fail", " ".join(c.log), "undone by Sony's screen change: not a fail")
+        self.assertEqual(len(c.ds_calls), 2, "sent again 2 s after the last DISP press")
+        self.assertEqual(c.model[("model/DISPLAY", 0x0c)][0][2], 1)
+        # a burst of presses: one request, 2 s after the last one
+        c = self.on()
+        self.state(c)
+        self.steps(c, 6000)
+        self.layer(c, 0)
+        for _ in range(6):
+            self.disp(c)
+            self.steps(c, 700)
+        self.assertEqual(len(c.ds_calls), 1, "nothing while DISP is pressed")
+        self.steps(c, 2500)
+        self.assertEqual(len(c.ds_calls), 2)
+
+    def test_122_resets_with_no_screen_change_pause_then_stop(self):
+        c = self.on()
+        self.state(c)
+        self.steps(c, 9000)                          # plug-in was a screen change: 8 s window over
+        for _ in range(3):                           # Sony turns it off again by itself, screen unchanged
+            self.layer(c, 0)
+            self.steps(c, 9000)
+        self.assertIn("hud_ds_flap 00000001", c.log)
+        n = len(c.ds_calls)
+        self.layer(c, 0)
+        self.steps(c, 20000)
+        self.assertEqual(len(c.ds_calls), n, "paused 30 s")
+        self.disp(c)                                 # a screen change ends the pause
+        self.steps(c, 3000)
+        self.assertEqual(len(c.ds_calls), n + 1)
+        c = self.on()
+        self.state(c)
+        self.steps(c, 9000)
+        for _ in range(40):
+            self.layer(c, 0)
+            self.steps(c, 9000)
+        self.assertIn("hud_ds_stop 00000003", c.log)
+        self.assertLessEqual(len(c.ds_calls), 10, "three pauses, then stopped")
+        n = len(c.ds_calls)
+        self.disp(c)
+        self.layer(c, 0)
+        self.steps(c, 20000)
+        self.assertEqual(len(c.ds_calls), n, "stopped stays stopped")
 
 
 if __name__ == "__main__":
