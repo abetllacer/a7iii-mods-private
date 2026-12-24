@@ -1,5 +1,11 @@
 # HDMI info overlay + face box over HDMI during internal 4K (research, 2026-12-24)
 
+> **Parked (owner, 2026-12-24):** "save it for now". Repo issue #13 ("HDMI 4K Info+Face: shooting info and face
+> tracking on an external monitor in XAVC S 4K (camera-tested, source included)") covers this feature; it has not
+> been reviewed here yet. Nothing was built. To resume: review issue #13's source against the findings below
+> (OSD layout switch, face AF block), then build a guarded test kit on top of final_update_v6.
+
+
 Owner's goal (2026-12-24): while recording **XAVC S 4K internally**, the HDMI output shows Sony's **full info
 overlay** and **face detection with the tracking box**. Private research; nothing built yet.
 
