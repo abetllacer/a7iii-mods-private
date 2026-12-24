@@ -254,6 +254,7 @@ DS_REAL = [_lib_bytes("viewUnified2.so", off, n) for _, off, n in DS_PARTS]
 DS_PAGE = LIVE_VU + 0x2d1000
 DS_SCREEN_ON, DS_HDMI_ONLY = DS_PARTS[0][0], DS_PARTS[1][0]
 DSCREEN = "hud_ds_api" in SYMS["symbols"]
+HDINFO = DSCREEN and b"Both Screens" in (BUILD / "CinemaHUD.mod").read_bytes()   # h17: build_hdinfo vs build_dscreen
 AM_THR = [0x0107069f + i for i in range(15)]   # Bkup_Read ids of the 15 step thresholds
 AM_SHOW = 0x010703d0                           # Sony's show byte
 HDMI_TGT = [bytes.fromhex(t) for _, _, _, t in HDMI_SITES]
@@ -733,7 +734,9 @@ class Cam:
         assert uc.reg_read(UC_ARM_REG_CPSR) & 0x20, "Thumb code: entered with the Thumb bit set"
         on = addr == DS_SCREEN_ON
         self.ds_calls.append(("on" if on else "off", self.now_ms))
-        if self.ds_effect:
+        if self.ds_effect and HDINFO:                # h17: group 0x0c id 0x1200600b follows the info layer request
+            self.model[("model/DISPLAY", 0x0c)] = [(0x1200600b, 1, 0 if on else 1)]
+        elif self.ds_effect:
             self.model[("model/DISPLAY", 0x20)] = [(0x1200600b, 1, 1 if on else 0)]
         uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
 
@@ -3689,7 +3692,7 @@ class TestHdmi4K(unittest.TestCase):
 
     def test_60_menu_relocs_default_off(self):
         c = Cam()
-        self.assertEqual(c.submenu()[3][6], ("HDMI 4K Info+Face", 0, ["Off", "On"] + (["Keep Screen"] if DSCREEN else [])),
+        self.assertEqual(c.submenu()[3][6], ("HDMI 4K Info+Face", 0, ["Off", "On"] + (["Both Screens"] if HDINFO else ["Keep Screen"] if DSCREEN else [])),
                          "default Off (h16 test build: + Keep Screen)")
         base = SYMS["symbols"]["hud_hdmi_api"]
         rel = {off: (lib, old) for off, lib, old in c.relocs}
@@ -4510,7 +4513,7 @@ class TestDisplayProbe(unittest.TestCase):
         self.assertEqual(c.pl_live, [], "every list it opened is closed")
 
 
-@unittest.skipUnless(DSCREEN, "h16 Keep Screen: CINEMA_HUD_BUILD=build_dscreen (test build only)")
+@unittest.skipUnless(DSCREEN and not HDINFO, "h16 Keep Screen: CINEMA_HUD_BUILD=build_dscreen (test build only)")
 class TestKeepScreen(unittest.TestCase):
     """h16 (cinema_dscreen.inc.h): with HDMI connected and Info On, Sony's own "camera screen + HDMI" request (the one
     Sony sends for Info Off), once per event, judged, undone with Sony's own Info On request."""
@@ -4698,6 +4701,171 @@ class TestKeepScreen(unittest.TestCase):
         self.assertTrue(all(fl & 3 == 0 and prot == 1 for fl, prot, _ in c.avcam_maps),
                         "only Cinema HUD's existing read-only Open Gate reads")
         self.assertTrue(all(i in (0x01070a47, 0x01070b63) or 0x0107069f <= i <= 0x010706ad or i == 0x010703d0
+                            for i, _ in c.bk_calls), "Bkup_Read only (no write stub exists here)")
+        self.assertEqual(c.pl_live, [])
+
+
+@unittest.skipUnless(HDINFO, "h17 Both Screens: CINEMA_HUD_BUILD=build_hdinfo (test build only)")
+class TestBothScreens(unittest.TestCase):
+    """h17 (cinema_hdinfo.inc.h): with HDMI connected and Info Off (Sony: camera screen + HDMI, info layer off), Sony's own
+    info layer request {0x12006010: 1} (helper +0x2d196c, "off" in ds_calls), once per event, judged, undone with Sony's
+    own Info Off request {0x12006010: 0} (helper +0x2d1a0c, "on" in ds_calls)."""
+    BOTH = [2, 0, 0, 0, 0, 0, 2, 0]   # Red Frame Medium, HDMI 4K Info+Face = Both Screens
+    SEND, UNDO = "off", "on"
+
+    def on(self, cfg=BOTH, **kw):
+        kw.setdefault("dscreen", True)
+        c = Cam(cfg=cfg, dprobe=True, audio=True, **kw)
+        c.call("hud_life", 1)
+        return c
+
+    def steps(self, c, ms, dt=50):
+        for _ in range(ms // dt):
+            c.now_ms += dt
+            c.call("hud_step", c.now_ms)
+
+    @staticmethod
+    def state(c, lot=4, info=0, b63=1, scr=1, ly=0, oss=0):
+        c.model[("model/DISPLAY", 6)] = [(0x12006007, 1, lot)]
+        c.model[("model/DISPLAY", 0x20)] = [(0x1200600b, 1, scr)]
+        c.model[("model/DISPLAY", 0x0c)] = [(0x1200600b, 1, ly)]
+        c.bkup[0x01070a47] = bytes([info])
+        c.bkup[0x01070b63] = bytes([b63])
+        c.bkup[0x01070ee6] = bytes([oss])
+
+    def ds(self, c):
+        return [x for x in c.log if x.startswith("hud_ds") and not x.startswith("hud_ds_t ")]
+
+    def kinds(self, c):
+        return [k for k, _ in c.ds_calls]
+
+    def test_113_parts_and_menu(self):
+        c = Cam(dscreen=True)
+        words = struct.unpack("<5I", c.uc.mem_read(MOD_BASE + SYMS["symbols"]["hud_ds_api"], 20))
+        self.assertEqual(list(words), [DS_PARTS[0][0] | 1, DS_PARTS[1][0] | 1] + [a for a, _, _ in DS_PARTS[2:]])
+        self.assertEqual((DS_REAL[0][26], DS_REAL[1][26]), (0, 1), "+0x2d1a0c sends 0, +0x2d196c sends 1")
+        self.assertEqual(c.submenu()[3][6], ("HDMI 4K Info+Face", 0, ["Off", "On", "Both Screens"]))
+        c = self.on()
+        self.assertIn("hud_ds_fp 0000071f", c.log)
+
+    def test_114_any_bad_part_never_requests(self):
+        for bad in ({"ds_bad": (0,)}, {"ds_bad": (1,)}, {"ds_bad": (2,)}, {"ds_bad": (3,)}, {"ds_bad": (4,)},
+                    {"dscreen": False}, {"dp_bad": (10,)}, {"am_bad": ("bk",)}, {"ex_bad": (8,)}):
+            c = self.on(**bad)
+            self.state(c)
+            self.steps(c, 20000)
+            self.assertEqual(c.ds_calls, [], bad)
+
+    def test_115_one_request_after_settle_then_ok(self):
+        c = self.on()
+        self.state(c)
+        self.steps(c, 2000)
+        self.assertEqual(c.ds_calls, [], "Sony's layer-off must hold 2 s first")
+        self.steps(c, 1000)
+        self.assertEqual(self.kinds(c), [self.SEND])
+        self.steps(c, 30000)
+        self.assertEqual(self.kinds(c), [self.SEND], "the layer came on: nothing more")
+        self.assertEqual(self.ds(c), ["hud_ds_fp 0000071f", "hud_ds_st 04010001", "hud_ds_ly 00000000",
+                                      "hud_ds_send 00000001", "hud_ds_ly 00000100", "hud_ds_ok 00000001"])
+        self.assertEqual(c.pl_live, [], "every list it opened is closed")
+
+    def test_116_no_effect_fails_once_no_blind_retry(self):
+        c = self.on()
+        c.ds_effect = False
+        self.state(c)
+        self.steps(c, 60000)
+        self.assertEqual(self.kinds(c), [self.SEND])
+        self.assertIn("hud_ds_fail 00000000", c.log)
+        self.state(c, info=1, scr=0)                 # Info On: Sony's way; ours re-arms
+        self.steps(c, 1000)
+        self.state(c)
+        self.steps(c, 4000)
+        self.assertEqual(self.kinds(c), [self.SEND, self.SEND])
+
+    def test_117_only_when_every_condition_holds(self):
+        for cfg, st in (([2, 0, 0, 0, 0, 0, 0, 0], {}), ([2, 0, 0, 0, 0, 0, 1, 0], {}),
+                        (self.BOTH, {"lot": 0}), (self.BOTH, {"lot": 5}), (self.BOTH, {"info": 1}),
+                        (self.BOTH, {"info": 2}), (self.BOTH, {"b63": 0}), (self.BOTH, {"scr": 0}),
+                        (self.BOTH, {"oss": 1}), (self.BOTH, {"ly": 1})):
+            c = self.on(cfg=cfg)
+            self.state(c, **st)
+            self.steps(c, 20000)
+            self.assertEqual(c.ds_calls, [], (cfg[6], st))
+        for gone in (("model", ("model/DISPLAY", 0x0c)), ("model", ("model/DISPLAY", 0x20)),
+                     ("bkup", 0x01070a47), ("bkup", 0x01070ee6)):
+            c = self.on()
+            self.state(c)
+            del getattr(c, gone[0])[gone[1]]         # a value not readable: never guessed
+            self.steps(c, 20000)
+            self.assertEqual(c.ds_calls, [], gone)
+        c = self.on()
+        self.state(c)
+        c.rec = 1                                    # recording: waits
+        self.steps(c, 20000)
+        self.assertEqual(c.ds_calls, [])
+        c.rec = 0
+        self.steps(c, 4000)
+        self.assertEqual(self.kinds(c), [self.SEND], "after recording")
+
+    def test_118_undo_only_after_ours(self):
+        c = self.on()
+        self.state(c)
+        self.steps(c, 6000)
+        c.set_cfg([2, 0, 0, 0, 0, 0, 0, 0])
+        c.call("hud_cfg", 2)
+        self.steps(c, 3000)
+        self.assertEqual(self.kinds(c), [self.SEND, self.UNDO], "Sony's Info Off request, once")
+        self.assertIn("hud_ds_undo 00000001", c.log)
+        self.steps(c, 20000)
+        self.assertEqual(len(c.ds_calls), 2)
+        c = self.on(cfg=[2, 0, 0, 0, 0, 0, 0, 0])    # never Both Screens: nothing to undo
+        self.state(c)
+        self.steps(c, 3000)
+        c.call("hud_life", 0)
+        self.assertEqual(c.ds_calls, [])
+        c = self.on()                                # Cinema HUD OFF after ours: undone once
+        self.state(c)
+        self.steps(c, 6000)
+        c.call("hud_life", 0)
+        self.assertEqual(self.kinds(c), [self.SEND, self.UNDO])
+        c = self.on()                                # Info On by the user after ours: Sony's, nothing to undo
+        self.state(c)
+        self.steps(c, 6000)
+        self.state(c, info=1, scr=0, ly=1)
+        self.steps(c, 1000)
+        c.call("hud_life", 0)
+        self.assertEqual(self.kinds(c), [self.SEND], "Sony's own Info On path: nothing of ours to undo")
+
+    def test_119_sony_resets_the_layer_capped_per_connection(self):
+        c = self.on()
+        self.state(c)
+        for _ in range(45):                          # Sony's enter after each menu: layer back to 0 every 6 s
+            self.steps(c, 6000)
+            c.model[("model/DISPLAY", 0x0c)] = [(0x1200600b, 1, 0)]
+        times = [t for _, t in c.ds_calls]
+        self.assertEqual(len(times), 40, "at most 40 requests per HDMI connection")
+        self.assertTrue(all(b - a >= 3000 for a, b in zip(times, times[1:])), times)
+        self.assertIn("hud_ds_max 00000028", c.log)
+        self.state(c, lot=0, ly=1)                   # unplugged: a new connection starts fresh
+        self.steps(c, 1000)
+        self.state(c)
+        self.steps(c, 3000)
+        self.assertEqual(len(c.ds_calls), 41)
+
+    def test_120_no_files_no_mem_no_backup_writes(self):
+        c = self.on()
+        self.state(c)
+        before = bytes(c.uc.mem_read(DS_PAGE, 0x1000))
+        self.steps(c, 30000)
+        c.set_cfg([2, 0, 0, 0, 0, 0, 0, 0])
+        c.call("hud_cfg", 2)
+        self.steps(c, 1000)
+        self.assertEqual(bytes(c.uc.mem_read(DS_PAGE, 0x1000)), before)
+        self.assertEqual(set(c.fs), {"/tmp_bt/mods/cinema_hud.log"}, "no /dev/mem, no other file")
+        self.assertEqual(c.ffc_maps + c.ffc_code_maps, [], "no Focus Frame write route")
+        self.assertTrue(all(fl & 3 == 0 and prot == 1 for fl, prot, _ in c.avcam_maps),
+                        "only Cinema HUD's existing read-only Open Gate reads")
+        self.assertTrue(all(i in (0x01070a47, 0x01070b63, 0x01070ee6) or 0x0107069f <= i <= 0x010706ad or i == 0x010703d0
                             for i, _ in c.bk_calls), "Bkup_Read only (no write stub exists here)")
         self.assertEqual(c.pl_live, [])
 

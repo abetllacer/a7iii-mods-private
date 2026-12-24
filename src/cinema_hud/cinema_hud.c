@@ -393,7 +393,9 @@ static void gpu_outline(void *canvas, int x, int y, int w, int h, int t, const h
 #if HUD_DPROBE
 #include "cinema_dprobe.inc.h"         /* h15: read-only display probe, test build only (build_cinema_hud.py --dprobe) */
 #endif
-#if HUD_DSCREEN
+#if HUD_HDINFO
+#include "cinema_hdinfo.inc.h"         /* h17: Both Screens test, test build only (build_cinema_hud.py --hdinfo) */
+#elif HUD_DSCREEN
 #include "cinema_dscreen.inc.h"        /* h16: Keep Screen test, test build only (build_cinema_hud.py --dscreen) */
 #endif
 

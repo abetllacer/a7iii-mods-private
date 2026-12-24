@@ -328,3 +328,11 @@ the HDMI unplug; fix = undo after a fail. Details: `experimental/hud_keepscreen/
   side. Face frame on the monitor would also need {0x36f: 7} (+0x2d1a5c): a later step, after checking modelCamera.
 - Open: group 0x0c id 0x1200600b followed our {0} (1 → 0) but did not drop at Info Off in run 2 and rose at the HDMI
   unplug here, so it is a "taken" hint, not a trigger.
+
+**Both Screens test built (h17, 2026-12-24).** `src/cinema_hud/cinema_hdinfo.inc.h`, `build_cinema_hud.py --hdinfo`,
+test pack `experimental/hud_hdinfo` (MLV2.TAR `0b4b69f9…`, CinemaHUD.mod `c1702b9b…`). HDMI 4K Info+Face gets a third
+value, Both Screens: with HDMI connected, Info Off, Bkup 0x01070b63 = 1, 4K Output Sel. 0, camera screen on and the
+info layer (group 0x0c id 0x1200600b) off for 2 s, not recording → Sony's own helper +0x2d196c ({0x12006010: 1}), the
+value klauckter's 4K patch sends in the same mode. Judged after 3 s; re-armed when Sony resets the layer after a menu
+(at most 40 per HDMI connection, 3 s apart); undone with +0x2d1a0c. No code patch, no backup write. 131 emulator
+tests pass on all four builds; normal / probe / Keep Screen builds unchanged. Not camera-tested.
