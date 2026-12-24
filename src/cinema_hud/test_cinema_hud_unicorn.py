@@ -16,7 +16,7 @@ from unicorn import (
     Uc, UC_ARCH_ARM, UC_MODE_THUMB, UC_HOOK_INTR, UC_HOOK_CODE,
     UC_HOOK_MEM_WRITE_PROT, UC_HOOK_MEM_WRITE, UC_PROT_READ, UC_PROT_WRITE, UC_PROT_EXEC, UC_PROT_ALL,
 )
-from unicorn.arm_const import (
+from unicorn.arm_const import (UC_ARM_REG_CPSR, 
     UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3, UC_ARM_REG_R4,
     UC_ARM_REG_R5, UC_ARM_REG_R7, UC_ARM_REG_SP, UC_ARM_REG_LR, UC_ARM_REG_PC,
 )
@@ -198,6 +198,16 @@ def _lib_bytes(lib, off, n):
 
 
 HDMI_STOCK = [_lib_bytes(lib, off, len(bytes.fromhex(t)) ) for _, lib, off, t in HDMI_SITES]
+# h14 audio meter: the two model names Sony's meter widget queries and the PLT stub it calls for
+# BackupManager::Bkup_Read(int, void *) (ARM code), real viewUnified2.so 4.04 bytes
+AM_PARTS = {"alm": (LIVE_VU + 0x743a5e, _lib_bytes("viewUnified2.so", 0x743a5e, 24)),
+            "mic": (LIVE_VU + 0x72619c, _lib_bytes("viewUnified2.so", 0x72619c, 10)),
+            "bk": (LIVE_VU + 0x159c54, _lib_bytes("viewUnified2.so", 0x159c54, 12))}
+assert AM_PARTS["alm"][1] == b"model/AUDIO_LEVEL_METER\0" and AM_PARTS["mic"][1] == b"model/MIC\0"
+assert AM_PARTS["bk"][1] == bytes.fromhex("07c68fe28aca8ce288f6bce5")
+AM_BKUP = AM_PARTS["bk"][0]
+AM_THR = [0x0107069f + i for i in range(15)]   # Bkup_Read ids of the 15 step thresholds
+AM_SHOW = 0x010703d0                           # Sony's show byte
 HDMI_TGT = [bytes.fromhex(t) for _, _, _, t in HDMI_SITES]
 HEAP_VA, INST_VA, NAME_VA = 0x56000000, 0x56ff0000, 0x56ff1000   # Sony heap stand-in, model-tree instance, names
 EX_BLACK, EX_WHITE, EX_GREY = (0, 0, 0, 255), (0xec, 0xec, 0xec, 255), (0x8c, 0x8c, 0x8c, 255)
@@ -378,7 +388,7 @@ def outline(col, r):
 
 class Cam:
     def __init__(self, cfg=None, isrec_fp=True, postrender_fp=True, existing_cb=0, in_scene=0, redraw_fp=True,
-                 pend_fp=True, render_fp=True, ex_bad=(), si_bad=()):
+                 pend_fp=True, render_fp=True, ex_bad=(), si_bad=(), audio=False, am_bad=()):
         raw = MOD.read_bytes()
         (self.magic, ver, self.flags, name, csz, fnv, self.bss_size, self.on_off, self.off_off,
          self.nh) = struct.unpack_from("<III32sIIIIII", raw, 0)
@@ -441,6 +451,13 @@ class Cam:
             uc.mem_map(LIVE_VU + pg, sz, UC_PROT_READ | UC_PROT_EXEC)   # Exposure Info getters
 
         uc.mem_map(HEAP_VA, 0x1000000, UC_PROT_READ | UC_PROT_WRITE)   # Sony's heap: lists, elements, names
+        for pg in (0x743000, 0x726000, 0x159000):              # h14: audio meter names and the Bkup_Read stub
+            uc.mem_map(LIVE_VU + pg, 0x1000, UC_PROT_READ | UC_PROT_EXEC)
+        if audio:                                              # absent by default: the older tests draw no meter
+            for k, (a, b) in AM_PARTS.items():
+                uc.mem_write(a, b if k not in am_bad else b"\x00" * len(b))
+        self.bkup = {}            # h14: Bkup_Read id -> bytes it returns (absent = the read fails)
+        self.bk_calls = []        # (id, buffer) of every Bkup_Read call
         for pg, lib, off in HDMI_PAGES:                         # h12: the HDMI patch pages, real 4.04 bytes, R-X
             uc.mem_map(pg, 0x1000, UC_PROT_READ | UC_PROT_EXEC)
             uc.mem_write(pg, _lib_bytes(lib, off, 0x1000))
@@ -557,6 +574,7 @@ class Cam:
         for i, (a, _) in MR_OBJ.items():
             uc.hook_add(UC_HOOK_CODE, self._mr_obj, begin=a, end=a + 1, user_data=i)
         uc.hook_add(UC_HOOK_CODE, self._isrec, begin=ISREC, end=ISREC + 1)
+        uc.hook_add(UC_HOOK_CODE, self._bkup, begin=AM_BKUP, end=AM_BKUP + 1)
         for a in (SI_MOVST, SI_PBBASE, OBJ_GETPARENT, OBJ_SETMODE + 12, OBJ_WDTOR + 12, OBJ_PREVSIB, OBJ_NEXTSIB,
                   OBJ_FIRSTCH):
             uc.hook_add(UC_HOOK_CODE, self._si_api, begin=a, end=a + 1)
@@ -630,6 +648,38 @@ class Cam:
             uc.mem_write(ret, (self.movie_name if i == 10 else self.still_name).encode() + b"\0")
         uc.reg_write(UC_ARM_REG_R0, ret & 0xffffffff)
         uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
+
+    def _bkup(self, uc, addr, size, _):
+        """BackupManager::Bkup_Read(int id, void *buf) through Sony's PLT stub (entered in ARM state): 0 = read."""
+        r0, r1 = uc.reg_read(UC_ARM_REG_R0), uc.reg_read(UC_ARM_REG_R1)
+        assert not (uc.reg_read(UC_ARM_REG_CPSR) & 0x20), "the stub is ARM code: entered with blx to an even address"
+        assert HEAP_VA > r1 >= STACK_TOP - 0x20000, "a buffer on the mod's stack"
+        self.bk_calls.append((r0, r1))
+        b = self.bkup.get(r0)
+        if b is not None:
+            uc.mem_write(r1, b)
+        uc.reg_write(UC_ARM_REG_R0, 0 if b is not None else 0xffffffff)
+        uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
+
+    def audio(self, a=(0, 0), b=(0, 0), thr=None, mic=6, rule=(1, 1)):
+        """Sony's meter values: ids 0x104 (group 2) and 0x105 (group 3) as {CH1, CH2} data blocks, the 15 backup
+        thresholds, the mic type and the show rule (backup byte, group 1 id 0x101)."""
+        thr = thr if thr is not None else [100 * (i + 1) for i in range(15)]
+        for i, t in enumerate(thr):
+            if t is None:
+                self.bkup.pop(AM_THR[i], None)
+            else:
+                self.bkup[AM_THR[i]] = struct.pack("<H", t)
+        self.bkup[AM_SHOW] = bytes([rule[0]])
+        for grp, eid, v in ((2, 0x104, a), (3, 0x105, b)):
+            if v is None:
+                self.model.pop(("model/AUDIO_LEVEL_METER", grp), None)
+                continue
+            blk = self._alloc(8)
+            self.uc.mem_write(blk, struct.pack("<HHI", v[0], v[1], 4))
+            self.model[("model/AUDIO_LEVEL_METER", grp)] = [(eid, 6, blk)]
+        self.model[("model/AUDIO_LEVEL_METER", 1)] = [(0x101, 1, rule[1])]
+        self.model[("model/MIC", 7)] = [(0x1200c006, 1, mic)]
 
     def _rd32(self, a):
         return struct.unpack("<I", self.uc.mem_read(a, 4))[0]
@@ -1121,14 +1171,16 @@ class TestCinemaHudGpu(unittest.TestCase):
                           (0x068a25f8, bytes.fromhex("98b50446094b00af094a7b44")),
                           (OBJ_RENDER_IN - LIVE_OBJ + REF_OBJ, RENDER_IN_FP)])
         self.assertTrue(c.flags & 8, "auto-on: the loader switches it ON when the pack loads")
-        self.assertEqual(len(c.relocs), 121)
+        self.assertEqual(len(c.relocs), 124)
         libs = [lib for _, lib, _ in c.relocs]
-        self.assertEqual(libs.count("viewUnified2.so"), 92)
+        self.assertEqual(libs.count("viewUnified2.so"), 95)
         olds = [old for _, _, old in c.relocs]
         for a, _ in EX_FN.values():
             self.assertIn((a - LIVE_VU + REF_VU) | 1, olds, f"getter {a - LIVE_VU:#x}")
         for a, _ in EX_STR.values():
             self.assertIn(a - LIVE_VU + REF_VU, olds, f"model name {a - LIVE_VU:#x} (data: no Thumb bit)")
+        for a, _ in AM_PARTS.values():   # h14: two names (data) and the Bkup_Read stub (ARM: no Thumb bit either)
+            self.assertIn(a - LIVE_VU + REF_VU, olds, f"audio meter part {a - LIVE_VU:#x}")
         self.assertEqual(libs.count("libObj.so"), 29)
         self.assertIn((OBJ_RTAB - LIVE_OBJ + REF_OBJ) | 1, olds, "h8: render's call, replayed")
         self.assertIn((OBJ_RENDER_BACK - LIVE_OBJ + REF_OBJ) | 1, olds, "h8: render's return point")
@@ -1146,7 +1198,8 @@ class TestCinemaHudGpu(unittest.TestCase):
                           "HDMI 4K Info+Face", "Focus Frame"])
         self.assertEqual(items[3], ("Guide Area", 0, ["Auto", "16:9 video", "Open Gate 3:2"]))
         self.assertEqual(items[4], ("Exposure Info", 0, ["Off", "On"]))
-        self.assertEqual(items[5], ("Sony Info", 0, ["Show", "Hide"]), "default Show: Sony's items stay")
+        self.assertEqual(items[5], ("Sony Info", 0, ["Show", "Hide: Segments", "Hide: Lines", "Hide: Butterfly"]),
+                         "default Show: Sony's items stay; h14: each Hide draws our audio meter in its own style")
 
     def test_02_register_and_unregister_postrender(self):
         c = Cam()
@@ -3828,6 +3881,294 @@ class TestFocusFrame(unittest.TestCase):
             c.mmdbg = b"0\n"
             c.call("hud_life", 0)
             self.assertEqual(c.ffc_page(), FFC_PAGE0, (val, "the next OFF restores"))
+
+
+
+def am_col(i):
+    return EX_RED if i >= 14 else EX_AMBER if i >= 12 else EX_WHITE
+
+
+def am_rects(style, xpp, y, strip, lv, pk):
+    """h14: our audio meter exactly as cinema_audio.inc.h draws it, right-aligned left of PP (xpp = PP's left edge).
+    style 1 Segments, 2 Lines, 3 Butterfly (compact in the Open Gate Top row); lv / pk = (CH1, CH2) steps 0..15."""
+    w = {1: 59, 2: 59, 3: 61 if strip else 93}[style]
+    x = xpp - (8 if strip else 16) - w
+    out = []
+    if style == 1:
+        for c in (0, 1):
+            for i in range(1, 16):
+                lit = i <= lv[c] or i == pk[c]
+                out.append(("rect", am_col(i) if lit else EX_DIM, (x + (i - 1) * 4, y + 1 + c * 6, 3, 4)))
+    elif style == 2:
+        L = 59
+        for c in (0, 1):
+            yy, wd = y + 2 + c * 6, lv[c] * L // 15
+            out += [("rect", EX_DIM, (x, yy + 1, L, 1)), ("rect", EX_RED, (x + L - 8, yy + 1, 8, 1))]
+            w1, w2 = min(wd, L - 16), min(wd, L - 8)
+            if w1 > 0:
+                out.append(("rect", EX_WHITE, (x, yy, w1, 2)))
+            if w2 > L - 16:
+                out.append(("rect", EX_AMBER, (x + L - 16, yy, w2 - (L - 16), 2)))
+            if wd > L - 8:
+                out.append(("rect", EX_RED, (x + L - 8, yy, wd - (L - 8), 2)))
+            if pk[c]:
+                out.append(("rect", am_col(pk[c]), (x + pk[c] * L // 15 - 1, yy - 1, 1, 4)))
+    else:
+        pitch, bw, cx = (2, 1, x + 30) if strip else (3, 2, x + 46)
+        out.append(("rect", EX_GREY, (cx, y, 1, 10)))
+        for i in range(1, 16):
+            for c in (0, 1):
+                lit = i <= lv[c] or i == pk[c]
+                xx = cx - pitch * i - (bw - 1) if c == 0 else cx + pitch * i
+                out.append(("rect", am_col(i) if lit else EX_DIM, (xx, y + 3, bw, 4)))
+    return out
+
+
+def am_xpp(py, pp="PP8", pct=72):
+    """Left edge of the PP label in design H's top bar (band: right margin 16; Open Gate Top row: 18)."""
+    xr = 640 - 16 if py >= 26 else 640 - 18
+    xb = xr - ex_w(f"{pct}%", 12) - 30
+    return xb - 22 - ex_w(pp, 12) if pp else xb
+
+
+def am_bounds(rects):
+    xs = [r[2][0] for r in rects] + [r[2][0] + r[2][2] for r in rects]
+    ys = [r[2][1] for r in rects] + [r[2][1] + r[2][3] for r in rects]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+class TestAudioMeter(unittest.TestCase):
+    """h14: with Sony Info: Hide, Sony's own CH1 / CH2 meter is hidden; Cinema HUD draws its own in design H's top bar,
+    from the same values Sony's meter widget reads (model/AUDIO_LEVEL_METER groups 2 and 3, ids 0x104 / 0x105, and the
+    15 step thresholds from Bkup_Read), in standby too (owner, 2026-12-24)."""
+    LINE = TestExposureInfo.LINE
+    STEPS = [100 * (i + 1) for i in range(15)]
+    RH_OFF = TestExposureInfo.RH_OFF
+
+    def setUp(self):
+        self.ex = TestExposureInfo("test_30_default_off_reads_nothing")   # its top-bar value helpers
+
+    def on(self, sony=1, audio=True, expo=1, **kw):
+        c = Cam(cfg=[0, 0, 0, 0, expo, sony], in_scene=0, audio=audio, **kw)
+        c.call("hud_life", 1)
+        c.call("hud_step", 100)
+        self.ex.full(c)
+        return c
+
+    def draw(self, c, dt=200):
+        c.now_ms += dt
+        c.gfx_events.clear()
+        c.post_render()
+        return strip_events(c)
+
+    def am_lines(self, c):
+        return [x for x in c.log if x.startswith("hud_am")]
+
+    def am_calls(self, c):
+        return [g for g in c.gmi_calls if g[0] in ("model/AUDIO_LEVEL_METER", "model/MIC")]
+
+    def test_90_hook_parts_are_sonys_4_04_bytes(self):
+        """The three parts in the build are Sony's: the two names the meter widget queries (viewUnified2 +0x4a17b8,
+        +0x4a1738) and the PLT stub of BackupManager::Bkup_Read(int, void *) it calls (+0x4a19ce, +0x4a18d8)."""
+        vu = (LIB_DIR / "viewUnified2.so").read_bytes()
+        from elftools.elf.elffile import ELFFile
+        with (LIB_DIR / "viewUnified2.so").open("rb") as f:
+            elf = ELFFile(f)
+            rel = elf.get_section_by_name(".rel.plt")
+            dsym = elf.get_section_by_name(".dynsym")
+            got = {dsym.get_symbol(r["r_info_sym"]).name: r["r_offset"] for r in rel.iter_relocations()}
+        self.assertEqual(vu[0x159c54:0x159c60], AM_PARTS["bk"][1])
+        # add ip, pc, #0x700000; add ip, ip, #0x8a000; ldr pc, [ip, #0x688]!  ->  the GOT slot of Bkup_Read
+        self.assertEqual(0x159c54 + 8 + 0x700000 + 0x8a000 + 0x688, got["_ZN13BackupManager9Bkup_ReadEiPv"])
+        for at in (0x4a19ce, 0x4a18d8):                       # Sony's own calls go to this very stub (blx: ARM)
+            h1, h2 = struct.unpack_from("<HH", vu, at)
+            self.assertEqual(h1 >> 11, 0x1e)
+            self.assertEqual(h2 >> 11, 0x1d, f"{at:#x}: blx (to ARM)")
+        self.assertEqual(vu.find(b"model/AUDIO_LEVEL_METER\0"), 0x743a5e)
+        self.assertEqual(vu[0x72619c:0x7261a6], b"model/MIC\0")
+        ids = struct.unpack_from("<15I", vu, 0x758178)
+        self.assertEqual(list(ids), AM_THR, "the widget's 15 threshold ids (+0x4a19a0 reads table +0x758178)")
+
+    def test_91_segments_follow_sonys_steps(self):
+        """Raw values become Sony's steps (+0x4a1738): the highest step whose threshold is below the value; the bar is
+        the lower of the two ids' steps, the lit peak mark the higher. In standby, with Hide only."""
+        c = self.on()
+        c.audio(a=(350, 150), b=(1250, 650), thr=self.STEPS)
+        ev = self.draw(c)
+        base = expo_rects(self.LINE, 420, wb="AWB", top=("HD 24P", "PP8", 72, None))
+        meter = am_rects(1, am_xpp(60), 26, False, (3, 1), (12, 6))
+        self.assertEqual(ev, base + meter)
+        x0, y0, x1, y1 = am_bounds(meter)
+        self.assertLessEqual(y1, 60, "inside the bar, above the picture")
+        tm = expo_timer(None, 26)
+        self.assertGreater(x0, am_bounds(tm)[2] + 16, "clear of the centred timer")
+        self.assertLess(x1, am_xpp(60), "left of PP")
+        self.assertIn("hud_am_fp 0000000f", c.log)
+        self.assertEqual([i for i, _ in c.bk_calls], AM_THR + [AM_SHOW], "thresholds once, then Sony's show byte")
+        thr = [x for x in self.am_lines(c) if x.startswith("hud_am_thr")]
+        self.assertEqual(thr, [f"hud_am_thr {(i << 16) | t:08x}" for i, t in enumerate(self.STEPS)])
+        for want in ("hud_am_rule 00010001", "hud_am_mic 00000006", "hud_am_s 015e0096", "hud_am_p 04e2028a",
+                     "hud_am_e 00000000"):
+            self.assertIn(want, c.log)
+        self.assertEqual((c.pl_live, c.el_live), ([], set()), "every list destructed")
+        for a, b, lv, pk, mic in (((1600, 0), (1600, 0), (15, 0), (15, 0), 6),     # step 15 only with mic type 6
+                                  ((1600, 0), (1600, 0), (14, 0), (14, 0), 0),
+                                  ((0, 1300), (50, 100), (0, 0), (0, 12), 6),       # 50 and 100 light nothing
+                                  ((1500, 1500), (1501, 1501), (14, 14), (15, 15), 6)):
+            with self.subTest(a=a, b=b, mic=mic):
+                c = self.on()
+                c.audio(a=a, b=b, mic=mic)
+                self.assertEqual(self.draw(c), base + am_rects(1, am_xpp(60), 26, False, lv, pk))
+        c = self.on()                                         # it moves: a later read redraws the new steps
+        c.audio()
+        self.assertEqual(self.draw(c), base + am_rects(1, am_xpp(60), 26, False, (0, 0), (0, 0)), "silence: all dim")
+        c.audio(a=(1100, 450), b=(1100, 450))
+        self.assertEqual(self.draw(c, 110), base + am_rects(1, am_xpp(60), 26, False, (10, 4), (10, 4)))
+        self.assertEqual(sum(1 for i, _ in c.bk_calls if i in AM_THR), 15, "thresholds read once per ON")
+
+    def test_92_three_styles_in_every_layout(self):
+        """Hide: Segments / Lines / Butterfly in 16:9 video, Open Gate Centred (band above), squeezed, and Open Gate
+        LV Top (the info row inside the strip, where Butterfly is compact): never over the picture, never over the
+        timer, the amber EV value (at +2.0) or PP."""
+        for style in (1, 2, 3):
+            for name, dsq, top, y0, py in (("16:9", None, None, 420, 60), ("centred", DSQ_CTX_ON, None, 454, 26),
+                                            ("LV Top", DSQ_CTX_ON, TOP_CTX_ON, 428, 0),
+                                            ("squeezed", None, None, 420, 60)):
+                with self.subTest(style=style, layout=name):
+                    c = Cam(cfg=[0, 0, 0, 0, 1, style], in_scene=0, audio=True)
+                    if name != "16:9":
+                        c.set_og(OG_R726)
+                    if dsq:
+                        c.set_dsq(dsq)
+                    if top:
+                        c.set_top(top)
+                    c.call("hud_life", 1)
+                    c.call("hud_step", 100)
+                    self.ex.full(c)
+                    c.ex["ev"], c.ex["evs"] = 6, 3                    # +2.0: the EV value at its rightmost
+                    c.audio(a=(1250, 650), b=(1450, 900))
+                    ev = self.draw(c)
+                    line = "1/50  *  F2.8  *  ISO 800  *  +2.0"
+                    base = expo_rects(line, y0, wb="AWB", top=("HD 24P", "PP8", 72, None), py=py)
+                    y = (py - 12) // 2 + 2 if py >= 26 else y0 + 4
+                    meter = am_rects(style, am_xpp(py), y, py < 26, (12, 6), (14, 8))
+                    self.assertEqual(ev, base + meter)
+                    x0, my0, x1, my1 = am_bounds(meter)
+                    pic = (py, y0 if py else 428)
+                    self.assertTrue(my1 <= pic[0] or my0 >= pic[1], f"meter rows {my0}..{my1} vs picture {pic}")
+                    self.assertLess(x1, am_xpp(py) - 4, "left of PP")
+                    if py >= 26:
+                        self.assertGreater(x0, am_bounds(expo_timer(None, y))[2] + 8, "clear of the centred timer")
+                    else:
+                        amber = [e for e in base if e[1] == EX_AMBER and y0 + 4 <= e[2][1] < y0 + 18]
+                        self.assertTrue(amber)
+                        self.assertGreater(x0, am_bounds(amber)[2] + 4, "right of the EV value at +2.0")
+
+    def test_93_show_off_and_bad_parts_read_nothing(self):
+        """With Show (Sony's own meter), Exposure Info Off, or any part not Sony's 4.04 bytes: no meter, no Bkup_Read,
+        no audio model query. Missing or broken values: the meter stays, silent."""
+        c = self.on(sony=0)
+        c.audio(a=(900, 900), b=(900, 900))
+        self.assertEqual(self.draw(c), expo_rects(self.LINE, 420, wb="AWB", top=("HD 24P", "PP8", 72)))
+        self.assertEqual((c.bk_calls, self.am_calls(c)), ([], []))
+        c = self.on(expo=0)
+        c.audio(a=(900, 900), b=(900, 900))
+        self.assertEqual(self.draw(c), [])
+        self.assertEqual((c.bk_calls, self.am_calls(c)), ([], []))
+        base = expo_rects(self.LINE, 420, wb="AWB", top=("HD 24P", "PP8", 72, None))
+        for bad, fp in (("alm", 0xe), ("mic", 0xd), ("bk", 0xb)):
+            with self.subTest(bad=bad):
+                c = self.on(am_bad=(bad,))
+                c.audio(a=(900, 900), b=(900, 900))
+                self.assertEqual(self.draw(c), base, "Exposure Info as before, no meter")
+                self.assertIn(f"hud_am_fp {fp:08x}", c.log)
+                self.assertEqual((c.bk_calls, self.am_calls(c)), ([], []))
+        c = self.on(audio=False)                              # the older harness: no parts at all
+        self.assertIn("hud_am_fp 00000008", c.log)
+        silent = base + am_rects(1, am_xpp(60), 26, False, (0, 0), (0, 0))
+        c = self.on()                                         # Sony has no meter values (e.g. audio recording off)
+        c.audio(a=None, b=None)
+        self.assertEqual(self.draw(c), silent)
+        c = self.on()                                         # thresholds unreadable: never lit
+        c.audio(a=(0xffff, 0xffff), b=(0xffff, 0xffff), thr=[None] * 15)
+        self.assertEqual(self.draw(c), silent)
+        self.assertIn("hud_am_thr 000effff", c.log)
+        c = self.on()                                         # a data pointer that is not one: not read
+        c.audio()
+        for grp, eid in ((2, 0x104), (3, 0x105)):
+            c.model[("model/AUDIO_LEVEL_METER", grp)] = [(eid, 6, 0x1235)]
+        self.assertEqual(self.draw(c), silent)
+        c = self.on()                                         # the right id with another type: ParamList::get says no
+        c.audio()
+        c.model[("model/AUDIO_LEVEL_METER", 2)] = [(0x104, 1, 1200)]
+        self.assertEqual(self.draw(c), silent)
+        c = self.on()                                         # PP absent: right-aligned left of the battery
+        c.audio(a=(500, 500), b=(500, 500))
+        c.model.pop(("model/CAMERA", 0x4a))
+        self.assertEqual(self.draw(c), expo_rects(self.LINE, 420, wb="AWB", top=("HD 24P", None, 72, None)) +
+                         am_rects(1, am_xpp(60, pp=None), 26, False, (4, 4), (4, 4)))
+
+    def rh(self, c):
+        k = ("calls", "forced", "why", "sig", "sig_last", "want", "full_ms", "tvis", "live", "total", "full_now", "pre",
+             "pre_hid", "mm", "am")
+        return dict(zip(k, struct.unpack("<15I", c.uc.mem_read(c.bss + self.RH_OFF, 60))))
+
+    def test_94_render_hook_beat_while_sound(self):
+        """Sony's meter is hidden, so nothing makes Sony render when the sound changes: while our meter shows sound, the
+        render hook asks for a repaint 150 ms after our last step (reason bit 4); in silence the 500 ms beat only."""
+        def forced(c, t0, t1):
+            out = []
+            for t in range(t0, t1, 10):
+                c.now_ms = t
+                if c.render():
+                    out.append(t)
+            return out
+        c = self.on()
+        c.audio(a=(900, 900), b=(900, 900))
+        c.now_ms = 200
+        self.assertTrue(c.render(dirty=True))
+        c.now_ms = 210
+        self.assertTrue(c.render(), "a new drawing: the whole screen")
+        ts = forced(c, 220, 2220)
+        self.assertEqual(ts[0], 360, ts)
+        self.assertTrue(all(b - a >= 150 for a, b in zip(ts, ts[1:])), ts)
+        self.assertGreaterEqual(len(ts), 10, ts)
+        self.assertTrue(self.rh(c)["why"] & 16, "reason bit 4: the audio meter")
+        self.assertEqual(self.rh(c)["am"], 1)
+        c = self.on()                                         # silence: the Hide heartbeat only
+        c.audio()
+        c.now_ms = 200
+        c.render(dirty=True)
+        c.now_ms = 210
+        c.render()
+        ts = forced(c, 220, 2220)
+        self.assertEqual(ts[0], 700, ts)
+        self.assertTrue(all(b - a >= 500 for a, b in zip(ts, ts[1:])), ts)
+        self.assertEqual(self.rh(c)["am"], 0)
+        c = self.on(sony=0)                                   # Show: Sony's own meter, no beat from us
+        c.audio(a=(900, 900), b=(900, 900))
+        c.now_ms = 200
+        c.render(dirty=True)
+        c.now_ms = 210
+        c.render()
+        self.assertEqual(forced(c, 220, 2220), [])
+
+    def test_95_logs_capped_and_windowed(self):
+        """Per ON: 15 threshold lines, a capped number of sample lines; every 10 s window: reads, highest raw values."""
+        c = self.on()
+        for k in range(400):
+            c.audio(a=(100 + k, 200), b=(300 + k, 400))
+            self.draw(c, 110)
+        lines = self.am_lines(c)
+        self.assertLessEqual(sum(1 for x in lines if x.startswith(("hud_am_s ", "hud_am_p ", "hud_am_rule", "hud_am_mic",
+                                                                   "hud_am_e "))), 80)
+        n = [x for x in lines if x.startswith("hud_am_n ")]
+        self.assertGreaterEqual(len(n), 3, lines[-12:])
+        r, d = int(n[0].split()[1], 16) >> 16, int(n[0].split()[1], 16) & 0xffff
+        self.assertEqual(r, d, "every read found both blocks")
+        self.assertGreaterEqual(r, 80, "about 9 reads a second")
+        self.assertTrue(any(x.startswith("hud_am_mx ") for x in lines))
+        self.assertTrue(any(x.startswith("hud_am_pmx ") for x in lines))
 
 
 if __name__ == "__main__":

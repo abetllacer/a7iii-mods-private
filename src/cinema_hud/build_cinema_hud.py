@@ -23,9 +23,10 @@ BIONZ_ROOT = pathlib.Path(
 MOD_LD = BIONZ_ROOT / "tools/native_camera/mlv2/mod_v2.ld"
 REF_LAYOUT = BIONZ_ROOT / "tools/native_camera/mlv2/reference_layout_ilce7m3.txt"
 BAD_RELOCS = {2, 24, 25, 26, 27, 21, 22, 38, 96}   # 96 R_ARM_GOT_PREL: an address through an unrelocated GOT word
-BSS = 16 + 256 + 2304 + 3264 + 64 + 64  # 8 option bytes (+pad), struct hud_state, Sony Info event log (SI_BYTES),
-                                        # h4 tree walk state (ST_BYTES), h7 rec timer (TM_BYTES), h8 render hook
-                                        # state (RH_BYTES). h10: the Exposure Info scan state (1120) is gone.
+BSS = 16 + 256 + 2304 + 3264 + 64 + 64 + 96  # 8 option bytes (+pad), struct hud_state, Sony Info event log
+                                        # (SI_BYTES), h4 tree walk state (ST_BYTES), h7 rec timer (TM_BYTES), h8 render
+                                        # hook state (RH_BYTES), h14 audio meter (AM_BYTES). h10: the Exposure Info
+                                        # scan state (1120) is gone.
 
 SUBMENU = [
     "Red Frame:2:Off|Thin|Medium|Thick",
@@ -33,7 +34,7 @@ SUBMENU = [
     "Social Guide:0:Off|1:1|4:5|9:16",          # the loader allows 6 options: combos are on the Fn tile only
     "Guide Area:0:Auto|16:9 video|Open Gate 3:2",
     "Exposure Info:0:Off|On",
-    "Sony Info:0:Show|Hide",                     # test h8: hide Sony's own movie live-view items (cinema_sonyinfo.inc.h)
+    "Sony Info:0:Show|Hide: Segments|Hide: Lines|Hide: Butterfly",   # h8 hide; h14 our audio meter (cinema_audio.inc.h)
     "HDMI 4K Info+Face:0:Off|On",                # h12: klauckter's issue #13 patches (cinema_hdmi.inc.h)
     "Focus Frame:0:Stock|Yellow",                # h13: Sony's idle AF frame colour (cinema_ffc.inc.h); 8 = the loader's max
 ]
@@ -117,8 +118,8 @@ def main():
     meta = json.loads(run(cmd, cwd=BIONZ_ROOT))
     assert meta.get("hooks") == 3, meta
     relocs = meta.get("reloc_words", [])
-    assert len(relocs) == 121, (f"expected 121 relocated words (92 viewUnified2: 18 + 2 Sony Info getters + 70 class "
-                               f"vtables + 2 HDMI sites; 29 libObj: 8 tree walk +: 13 + getParent + its helper + setMode "
+    assert len(relocs) == 124, (f"expected 124 relocated words (95 viewUnified2: 18 + 3 audio meter + 2 Sony Info "
+                               f"getters + 70 class vtables + 2 HDMI sites; 29 libObj: 8 tree walk +: 13 + getParent + its helper + setMode "
                                f"return + ~Widget GOT and return + render's call and return + 1 HDMI site), got {relocs}")
     syms = symbols(elf_out)
     missing = [e for e in EXPORTS if e not in syms]

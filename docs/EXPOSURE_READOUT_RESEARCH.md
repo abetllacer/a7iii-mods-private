@@ -734,3 +734,33 @@ module changed. Not known yet (the camera test will show): 0x19d in P / A / S an
 
 
 Camera result 2026-12-24: owner "it worked" (logs not fetched).
+
+## h14: our own audio meter with Hide (2026-12-24, offline, not camera-tested)
+
+Owner: "when sony info is hidden, we also hidden the audio channels. we need to draw our own audio channel indicator."
+All three mock-up designs approved; shown always with Hide, in standby too. The menu is at the loader's 8 items, so the
+designs are Hide options: **Sony Info: Show | Hide: Segments | Hide: Lines | Hide: Butterfly** (1..3 = Hide).
+
+Sony's meter, offline (viewUnified2.so 4.04, ACT_AudioLevelMeter):
+- `+0x4a17b8` update: Sony's getModelInfo wrapper `+0x2db19c` on `"model/AUDIO_LEVEL_METER"` (string `+0x743a5e`);
+  group 2 id 0x104 and group 3 id 0x105, both type 6 (element +0x10 = pointer to two halfwords: CH1, CH2; accessor
+  `+0x1618c0` = `ldr r0,[r0,#0x10]`). CH1's bar gets (0x104[0], 0x105[0]), CH2's (0x104[1], 0x105[1]); `+0x5b2040`
+  stores them at +0x808 / +0x80a (level / peak, not proven which).
+- `+0x4a1738` raw -> steps: highest i (0..14) with threshold[i] < raw, result i + 1; i = 14 only when `"model/MIC"`
+  (`+0x72619c`) group 7 id 0x1200c006 == 6.
+- `+0x4a19a0` thresholds: preset 0xffff, then `BackupManager::Bkup_Read(id, &u16)` (PLT `+0x159c54`, ARM, GOT slot
+  `+0x8e42e4`; static: r0 = id, r1 = buffer, 0 = read) for ids `0x0107069f + i` (table `+0x758178`).
+- `+0x4a18c0` show rule: Bkup_Read(0x010703d0) byte == 1 and group 1 id 0x101 == 1, else setDispState(false) on the
+  four children. Not proven that 0x010703d0 is the Audio Level Display setting.
+- `requestModelExecute("model/AUDIO_LEVEL_METER", 0xf01)` in setInitForRec is a model load: not called by the mod.
+
+Cinema HUD h14 (`src/cinema_hud/cinema_audio.inc.h`): hud_vu_api [18] / [19] the two names, [20] the PLT stub,
+fingerprinted (`hud_am_fp` 0xf = draw). Reads only with Hide, in the Exposure Info read (100 ms): both blocks, null
+and pointer checks; thresholds once per ON; mic type and show rule every 3rd read (rule logged only). Bar = lower of the
+two step counts, peak mark = higher. Drawn in design H's top bar, right-aligned 16 px (band) / 8 px (Open Gate Top
+row) left of PP (or the battery); Butterfly compact (61 px) in the Open Gate Top row so it clears the EV label at +2.0.
+Render hook bit 4 (0x10): a repaint 150 ms after the last step while the meter shows sound. Logs: `hud_am_fp`,
+`hud_am_thr` x15, `hud_am_rule`, `hud_am_mic`, `hud_am_e`, `hud_am_s` / `hud_am_p` (raw), every 10 s `hud_am_n`,
+`hud_am_mx`, `hud_am_pmx`; at most 80 sample lines per ON.
+CinemaHUD.mod `1077b651` (47324 B), 105 emulator tests (6 new). Test pack `experimental/hud_audio` = hud_hdmi4k with
+only this module changed. Open: whether Sony fills the values with Audio Level Display or Audio Recording off.

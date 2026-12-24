@@ -30,6 +30,10 @@ hud_vu_api:
     /* Exposure Info battery (test f): the request element Sony's battery icon (ACT_IconBattery, +0x5037d4) builds */
     .word 0x144cd7f5   /* [16] +0x1617f5 parameter clone: new(0x14) + [17] from (*src)+0x10 (no symbol) */
     .word 0x144cd7cd   /* [17] +0x1617cd integer parameter ctor (fingerprint only, never called directly) */
+    /* h14 audio meter (cinema_audio.inc.h): the names Sony's meter widget queries, and its Bkup_Read PLT stub */
+    .word 0x14aafa5e   /* [18] +0x743a5e "model/AUDIO_LEVEL_METER" (data) */
+    .word 0x14a9219c   /* [19] +0x72619c "model/MIC" (data) */
+    .word 0x144c5c54   /* [20] +0x159c54 PLT stub of BackupManager::Bkup_Read(int, void *) (ARM, no Thumb bit) */
 
 /* libObj.so (ILCE-7M3 4.04, ref base 0x062c0000) GPU / GraphicsEngine API table, relocated by RLC1.
  *   [0] +0x5e1079 Thumb  ux::gfxeng::GraphicsEngine::sys_getInstance()

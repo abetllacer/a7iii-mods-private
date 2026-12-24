@@ -90,13 +90,15 @@ _Static_assert(sizeof(struct tm_state) <= TM_BYTES, "timer state must fit its BS
  *   bit 2: Hide applies (movie view, no menu) and Sony has not rendered for RH_BEAT_MS (the HUD's step then runs:
  *          recording start / stop, values, battery);
  *   bit 3 (h11): the same, after RH_MM_BEAT_MS, while the strip shows Sony's meter (it moves with the light; Sony's own
- *          meter is hidden then, so nothing else makes Sony render).
+ *          meter is hidden then, so nothing else makes Sony render);
+ *   bit 4 (h14): the same, after RH_AM_BEAT_MS, while our audio meter shows sound (cinema_audio.inc.h).
  * At most one every RH_GAP_MS. No log, no file; the clock is read only when bit 1 or 2 can apply. */
 #define RH_OFF      (TM_OFF + TM_BYTES)
 #define RH_BYTES    64u
 #define RH_GAP_MS   150u
 #define RH_BEAT_MS  500u
 #define RH_MM_BEAT_MS 250u
+#define RH_AM_BEAT_MS 150u                /* h14: audio meter with sound on it (RH_GAP_MS still applies) */
 #define RH_SEED     2166136261u
 struct rh_state {
     uint32_t calls, forced, why;       /* render hook calls / whole-screen repaints asked / their reasons, this log window */
@@ -109,6 +111,7 @@ struct rh_state {
     uint32_t full_now;                 /* 1 = this render repaints the whole screen (Sony's count was not 0 after the hook) */
     uint32_t pre, pre_hid;             /* h9: hide passes before Sony draws / items they hid, this log window */
     uint32_t mm;                       /* h11: 1 = the last strip showed Sony's meter */
+    uint32_t am;                       /* h14: 1 = the last top bar showed our audio meter with sound on it */
 };
 _Static_assert(sizeof(struct rh_state) <= RH_BYTES, "render hook state must fit its BSS part");
 #define RH ((volatile struct rh_state *)(__smod_bss + RH_OFF))
@@ -177,7 +180,7 @@ static void tm_kick(volatile struct hud_state *s)
     volatile struct tm_state *tm = TM;
     if (!tm->t0) return;
     tm->hooks++;
-    if (!s->redraw_ok || CFG(CFG_EXPO) != 1u || CFG(CFG_SONY) != 1u || !tm->drawn) return;   /* Hide: few renders */
+    if (!s->redraw_ok || CFG(CFG_EXPO) != 1u || !HUD_HIDE() || !tm->drawn) return;   /* Hide: few renders */
     uint32_t now = cs_now_ms();
     if (tm->drawn == (now - tm->t0) / 1000u + 1u) return;      /* the second on screen is still right */
     if (tm->kick_ms && now - tm->kick_ms < TM_KICK_MS) return;
@@ -185,6 +188,12 @@ static void tm_kick(volatile struct hud_state *s)
     tm->kicks++;
     ((void (*)(void))hud_obj_api[7])();
 }
+
+/* h14: the audio meter (cinema_audio.inc.h, included after this file). */
+static void am_read(volatile struct hud_state *s, uint32_t n);
+static int am_draw_top(void *canvas, volatile const struct hud_state *s, int xr_pp, int y, int strip);
+static uint32_t am_live(void);
+static void am_begin(void);
 
 static const uint8_t EX_FP_SS[38] = {
     0x90, 0xb5, 0x87, 0xb0, 0x00, 0xaf, 0x00, 0x21, 0x38, 0x1d, 0x77, 0xf6, 0xf4, 0xe8, 0x0f, 0x48, 0x35, 0x21, 0x3a,
@@ -497,6 +506,7 @@ static void ex_read(volatile struct hud_state *s)
     ex_mm_read(s, first);                                   /* h11: every read: the meter moves with the light */
     if (n % EX_WB_N == 0u) ex_wb_read(s, first);
     if (n % EX_BAT_N == 0u) ex_bat_read(s, first);
+    if (HUD_HIDE()) am_read(s, n);                          /* h14: our audio meter (Hide only) */
 }
 
 /* ---- text ---- */
@@ -819,7 +829,7 @@ static int ex_draw_top(void *canvas, volatile const struct hud_state *s)
     }
     *ex_fmt_rec(l, s->ex_rec) = 0;
     n += ex_draw_text(canvas, xl, y, l, 2, &EX_GREY, &EX_DIM);
-    if (CFG(CFG_SONY) == 1u)                   /* h8: with Show, Sony's own STBY / timer is on screen */
+    if (HUD_HIDE())                            /* h8: with Show, Sony's own STBY / timer is on screen */
         n += ex_draw_timer(canvas, py >= EX_TOP_MIN ? -1 : xl + ex_text_w(l, 2) + 16, y);   /* band: centred; strip: after */
     *ex_put(ex_num(q, (uint32_t)s->ex_bat), "%") = 0;
     int xq = xr - ex_text_w(q, 2), xb = xq - 6 - 24;
@@ -832,10 +842,13 @@ static int ex_draw_top(void *canvas, volatile const struct hud_state *s)
     int lv = (18 * (int)s->ex_bat + 50) / 100;
     gpu_fill_rect(canvas, xb + 2, y + 2, lv < 1 ? 1 : lv, 7, &EX_GREY);
     n += 6;
+    int xpp = xb;
     if (s->ex_pp >= 0) {
         *ex_fmt_pp(r, s->ex_pp) = 0;
-        n += ex_draw_text(canvas, xb - 22 - ex_text_w(r, 2), y, r, 2, &EX_GREY, &EX_DIM);
+        xpp = xb - 22 - ex_text_w(r, 2);
+        n += ex_draw_text(canvas, xpp, y, r, 2, &EX_GREY, &EX_DIM);
     }
+    if (HUD_HIDE()) n += am_draw_top(canvas, s, xpp, y, py < EX_TOP_MIN);   /* h14: with Show, Sony's meter is there */
     return n;
 }
 
@@ -851,8 +864,10 @@ static void ex_draw(void *canvas, volatile struct hud_state *s)
         ex_build(s, line);
         n += ex_draw_text(canvas, CD_W / 2 - ex_text_w(line, 0) / 2, y0 + (h - 14) / 2, line, 0, &EX_WHITE, &EX_GREY);
     }
+    am_begin();
     if (ex_top_on(s)) n += ex_draw_top(canvas, s);
     RH->mm = s->ex_mm_st ? 1u : 0u;                         /* h11: the render hook refreshes a meter more often */
+    RH->am = am_live();                                     /* h14: and a moving audio meter */
     uint32_t ms = cs_now_ms() - t0;
     s->ex_rects = (uint16_t)n;
     if (ms > s->ex_max_ms) s->ex_max_ms = (uint16_t)(ms > 0xffffu ? 0xffffu : ms);

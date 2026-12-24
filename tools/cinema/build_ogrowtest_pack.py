@@ -718,6 +718,45 @@ if "--focusb" in sys.argv[1:]:
             " Frame). Not camera-tested.",
             "Every other entry, and the launcher, are hud_hdmi4k's own bytes."]
 
+if "--audio" in sys.argv[1:]:
+    # Test pack 2026-12-24 (hud_audio): hud_hdmi4k with Cinema HUD h14: our own CH1 / CH2 audio meter in design H's top
+    # bar while Sony Info is Hide (Sony's own meter is one of the items Hide takes away). Owner: "we need to draw our own
+    # audio channel indicator"; all three designs approved, so Sony Info becomes Show | Hide: Segments | Hide: Lines |
+    # Hide: Butterfly; shown always with Hide, in standby too. Includes h13b's Focus Frame item. Private: never pushed.
+    OUT = ROOT / "experimental" / "hud_audio"
+    VERSION = "hud-audio-20261224"
+    BASE = ROOT / "experimental" / "hud_hdmi4k"
+    BASE_TAR_SHA = "964c07757340388721b77f7df0e56b52423d50d679f488651d78b3225978920c"
+    NAME = "CinemaHUD.mod"
+    NEW = ROOT / "src" / "cinema_hud" / "build" / NAME
+    NEW_SHA = "1077b6516a2250f89c428b445bf2c38a12d409f853ec44d2adad11e685fea188"     # h14
+    SHIPPED_SHA = "d307ef5b1ae2eb96251e794575cbcb6f02dab60fb5ec24aba2e2173997600316"  # h12 in hud_hdmi4k
+    SCAN_LOGS = False
+    RECEIPT_FIX = False
+    STALE_CHECK = False
+    QUIET_USB = True          # already in hud_hdmi4k's launcher (idempotent)
+    KEEP = KEEP + ["opengate_hdfront", "opengate_hd60", "opengate_hd", "final_update_v3", "opengate_hd120",
+                   "opengate_hd120b", "opengate_hd120c", "opengate_hd120d", "hud_redframe", "hud_blink",
+                   "opengate_hd120e", "opengate_hd120f", "final_update_v4", "opengate_f120", "final_update_v5",
+                   "hud_pendfix", "expo_info", "final_update_v6", "hud_noscan", "hud_meter", "hud_hdmi4k",
+                   "hud_focus", "hud_focus_b"]
+    INFO = ["Test pack 2026-12-24 (hud_audio, 12 mods) = test pack hud_hdmi4k with CinemaHUD.mod d307ef5b -> 1077b651"
+            " (h14): MODS > Cinema HUD > Sony Info is now Show | Hide: Segments | Hide: Lines | Hide: Butterfly"
+            " (default Show). Each Hide hides Sony's items as before (h9-h11) and draws our own CH1 / CH2 audio meter in"
+            " that style in design H's top bar, left of PP, in standby and while recording.",
+            "Values: what Sony's own meter widget reads (viewUnified2 4.04 +0x4a17b8): getModelInfo(\"model/AUDIO_LEVEL"
+            "_METER\", 2 / 3) ids 0x104 / 0x105 (two halfwords each, CH1 and CH2), turned into Sony's 15 steps against"
+            " the 15 thresholds Sony's widget reads with BackupManager::Bkup_Read(0x0107069f + i) (+0x4a19a0), step 15"
+            " only when model/MIC group 7 id 0x1200c006 == 6 (+0x4a1738). Read-only calls, through Sony's own"
+            " functions and Bkup_Read's own PLT stub (+0x159c54). Sony's show rule (backup 0x010703d0 + group 1 id"
+            " 0x101) is logged only: the owner wants the meter always with Hide.",
+            "Fail closed: both names and the stub's 12 bytes must be Sony's 4.04 bytes (hud_am_fp 0000000f), else no"
+            " meter and none of these calls. No writes to Sony memory or settings. While the meter shows sound the"
+            " render hook asks Sony for a repaint every 150 ms (reason bit 4); in silence the 500 ms Hide beat.",
+            "Also in this build: h13b's Focus Frame item (Stock|Yellow, default Stock; camera: still grey) and h12's"
+            " HDMI 4K Info+Face (default Off). 105 emulator tests (6 audio meter). Not camera-tested.",
+            "Every other entry, and the launcher, are hud_hdmi4k's own bytes."]
+
 EXTRA = globals().get("EXTRA", [])
 RECEIPT_FIX = globals().get("RECEIPT_FIX", False)
 

@@ -200,6 +200,8 @@ struct hud_state {
 _Static_assert(sizeof(struct hud_state) + STATE_OFF <= 16 + 256, "hud_state must fit the BSS");
 #define S ((volatile struct hud_state *)(__smod_bss + STATE_OFF))
 #define CFG(i) (__smod_bss[(i)])
+/* Sony Info: 0 Show, 1..3 Hide with our audio meter as Segments / Lines / Butterfly (h14). */
+#define HUD_HIDE() (CFG(CFG_SONY) >= 1u && CFG(CFG_SONY) <= 3u)
 
 /* First 16 bytes of WrapperSettingUtil::isMovieRecording in viewUnified2.so 4.04 (sha256 f561a1e5...):
  * push {r7,lr}; movs r2,#0x16; add r7,sp,#0; movs r3,#3; pop.w {r7,lr}; b.w isInhOn@plt. */
@@ -384,6 +386,7 @@ static void gpu_outline(void *canvas, int x, int y, int w, int h, int t, const h
 }
 
 #include "cinema_expo.inc.h"
+#include "cinema_audio.inc.h"
 #include "cinema_sonyinfo.inc.h"
 #include "cinema_hdmi.inc.h"
 #include "cinema_ffc.inc.h"
@@ -533,6 +536,7 @@ __attribute__((used)) void hud_render_hook(void)
             if (tmr && tm->drawn != (now - tm->t0) / 1000u + 1u) why |= 2u;
             if (rh->live && now - s->last_step_ms >= RH_BEAT_MS) why |= 4u;
             if (rh->live && rh->mm && now - s->last_step_ms >= RH_MM_BEAT_MS) why |= 8u;   /* h11: the meter */
+            if (rh->live && rh->am && now - s->last_step_ms >= RH_AM_BEAT_MS) why |= 16u;  /* h14: audio meter */
             if (why) {
                 if (*pend == 0u) *pend = 1u;
                 rh->full_ms = now ? now : 1u;
@@ -613,6 +617,7 @@ static void pr_log(volatile struct hud_state *s, uint32_t now)
             rh->pre = rh->pre_hid = 0u;
         }
     }
+    am_log_window();     /* h14: audio meter reads and highest raw levels */
     if (s->ex_draws) {   /* Exposure Info cost: rectangles per strip, slowest strip (ms), strips drawn */
         uint32_t dn = s->ex_draws > 0xffu ? 0xffu : s->ex_draws;
         cs_log(HUD_LOG, "hud_exp_cost", ((uint32_t)s->ex_rects << 16) | ((uint32_t)(s->ex_max_ms & 0xffu) << 8) | dn);
@@ -828,6 +833,7 @@ __attribute__((used)) void hud_life(int on)
     s->ex_mm_st = s->ex_mm_logs = 0u;
     tm_reset();
     rh_reset();
+    am_on(s);                                  /* h14: audio meter parts (logs hud_am_fp) */
     si_on();
     s->si_ok = si_check_fp();
     cs_log(HUD_LOG, "hud_si_fp", s->si_ok);    /* 7 = Sony Info can hide (bit 0), log ancestors (bit 1), walk (bit 2) */

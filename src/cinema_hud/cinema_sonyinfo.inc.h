@@ -372,7 +372,7 @@ __attribute__((used)) void hud_wdtor(uint32_t w)
 
 static int si_wanted(volatile struct hud_state *s)
 {
-    if (CFG(CFG_SONY) != 1u || CFG(CFG_EXPO) != 1u || (s->ex_fp & EX_NEED) != EX_NEED) return 0;
+    if (!HUD_HIDE() || CFG(CFG_EXPO) != 1u || (s->ex_fp & EX_NEED) != EX_NEED) return 0;
     if (!((uint32_t (*)(void))hud_si_api[0])()) return 0;        /* Sony's movie rec view not open */
     return ((uint32_t (*)(void))hud_si_api[1])() ? 0 : 1;        /* a playback view is open */
 }
