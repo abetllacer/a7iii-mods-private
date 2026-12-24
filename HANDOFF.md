@@ -1,8 +1,396 @@
-# Handoff — A7 III MODS: final build v5 (Full HD Open Gate 24/30/60/120p), all private — 2026-12-23 17:10 +08:00
+# Handoff — A7 III MODS: final v6 + Cinema HUD h10–h14 test packs, all private — 2026-12-24 18:00 +08:00
 
-**This section is the current state. Where it differs from older sections below, this one wins.** The section
-"Previous handoff (2026-12-22 18:40)" below is still correct for everything not mentioned here: Fn Tiles internals,
-LCD desqueeze sites, False Color, Arri Curves, LCD Check, and the older walls.
+**This section is the current state. Where it differs from older sections below, this one wins.**
+- The section "Previous handoff (2026-12-23 17:10)" below is still correct for everything not mentioned here:
+  - Open Gate a15c (HD 24/30/60/120p, auto switch, Face Track 120p);
+  - the GitHub state and the 2027 release plan;
+  - the Open Gate test environment variables;
+  - the private share for the owner's colleague;
+  - the v5 test list.
+- The section "Previous handoff (2026-12-22 18:40)" covers Fn Tiles, LCD desqueeze, False Color, Arri Curves and the
+  older walls.
+
+**Read these first, in this order:**
+1. `../AGENTS.md` in the research folder. Hard rules: RAM-only, verify stock bytes, read back, never flash.
+2. This section.
+3. `experimental/final_update_v6/README.md`, the user guide for the current final pack. It covers install, Open
+   Gate, Exposure Info / Sony Info, known limits and a camera test status table.
+4. The research notes of the feature you touch (§0.3).
+5. The README of the newest test pack, `experimental/hud_audio/README.md`. **Its camera result is the first thing to
+   collect** (§1).
+
+**Paths:**
+- `<repo>` = this repository (`mods_menu_custom_opengate`, a git worktree).
+- `<research>` = the folder that holds it (`Sony-A7III-10bit-Research`, not a git repository).
+- `~` = the owner's home folder.
+
+---
+
+## 0. Map: where everything is
+
+### 0.1 Git
+
+| What | Where | State |
+|---|---|---|
+| Working branch | `experimental/opengate-r726` in `<repo>` | local tip = the commit of this handoff, right after **`50168f9`** (h14); **133 commits not pushed** (everything since `89934f0`) |
+| GitHub | `abetllacer/a7iii-mods-private`, remote `origin`. **The repo is PUBLIC despite its name.** | unchanged since 12-23: `main` = `b7ace77`, release `final-update-v2`, branch `experimental/opengate-r726` = `89934f0` |
+| Owner's main checkout | `<research>/mods_menu_custom` | **holds the owner's uncommitted work. Never edit, commit or switch it.** Its `.venv` runs the camera launcher. |
+| Untracked on purpose | `experimental/opengate_hd120f/lv180_vs_photo.png` | an image made from an owner photo: never commit |
+
+**Push rule (owner, 2026-12-23), still in force:** "Do not push anything to the github okay. This must stay private
+first."
+- **Nothing was pushed on 12-24.** Everything below is local only.
+- Every push, PR, issue reply, release or post needs the owner's **fresh, explicit yes** for that one action.
+- Never offer a push unless the owner raises it.
+- Commit trailer: `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
+
+### 0.2 Packs (`MLV2.TAR` + `libJit.so`, RAM-only; each folder has `SHA256SUMS`, `BUILD_INFO.txt`, `README.md`)
+
+All checked 2026-12-24 18:00: `shasum -a 256 -c SHA256SUMS` passes in every folder below.
+
+**Protected packs (never rebuild or change):**
+- production `<repo>/MLV2.TAR`;
+- `experimental/cinema_update/`;
+- `experimental/final_update/`;
+- `experimental/final_update_v2/` (public);
+- v3, v4, v5 (private).
+
+**Current final pack:**
+
+| Folder | MLV2.TAR sha256 | What |
+|---|---|---|
+| **`experimental/final_update_v6/`** | **`feb16a0f358111e305b66a534c280d2d3aef2c4683ae534894d1f9b888898b00`** (440320 B), libJit `049696c9…` | v5 + Cinema HUD **`8ebde067`** (h9). **Private.** Byte-identical to the owner-tested h9 pack `expo_info`. |
+
+- **h9 adds:** Exposure Info, Sony Info: Hide, our own rec timer, the red-frame clean-up through Sony's redraw count,
+  and Frame Blink fixed.
+- **Launcher:** the quiet-USB fix (load about 8 s instead of 37 s), plus the receipt fix and the old-pack check.
+- **Menu defaults:** Exposure Info Off and Sony Info Show, so at load it behaves like v5.
+
+**v6 contents** (MODS order): Pro 422 Advanced `39aac775`, **Cinema HUD `8ebde067`**, Face Track 120p `9af3f91d`,
+Film Sims 3D `f7e604d1`, Recipe Lab `9896e093`, Arri Curves `9996a4d1`, Full Touch Menu `24ec76dc`, 6K 24p/30p
+`462a18e6`, Mods Tab Look `d3c6cf78`, Open Gate 3:2 `636dce7f` (a15c), False Color `00bf3ad3`, Fn Tiles `3b665e15`.
+That is 12 mods, the loader's limit.
+
+**Cinema HUD test packs since v6.** Every mod is v6's except Cinema HUD. All private.
+
+| Pack | Cinema HUD | MLV2.TAR | What's new | Camera |
+|---|---|---|---|---|
+| `expo_info` | h9 `8ebde067` | `feb16a0f…` | tests a…h9 of Exposure Info / Sony Info (history in its README) | h9 verified 12-24 03:28 |
+| `hud_noscan` | h10 `572a0a51` | `ebf2e2c7…` | the settings scan (diagnostic) removed | OK 12-24 13:04 (log `20261224_130358`) |
+| `hud_meter` | h11 `cecd2dfd` | `fcd9f8a5…` | EV scale follows Sony's light meter, not only the comp dial | owner "it worked" (no logs) |
+| `hud_hdmi4k` | h12 `d307ef5b` | `964c0775…` | **HDMI 4K Info+Face** item (issue #13 patches); quiet-USB launcher | load 7.76 s verified; **HDMI feature not camera-tested** |
+| `hud_focus` | h13 `338e8537` | `aee55da9…` | **Focus Frame: Stock / Yellow** item | **failed:** frame stayed grey (log `20261224_160417`) |
+| `hud_focus_b` | h13b `727f5513` | `cdaf23dc…` | Focus Frame writes through O_SYNC | **failed:** still grey (log `20261224_161727`) |
+| **`hud_audio`** | **h14 `1077b651`** | **`5d54b59d…`** (450560 B) | **our own audio meter** in 3 styles with Sony Info: Hide | **not tested yet; the owner said "I'll run it"** |
+
+Each later Cinema HUD contains everything before it. h14 holds h11's meter, h12's HDMI item (default Off) and h13b's
+Focus Frame item (default Stock, does not work).
+
+**Builder:** `tools/cinema/build_ogrowtest_pack.py <flag>`, run from `<repo>` with the re_venv Python (§0.4).
+- Flags since 12-23: `--expo`, `--final6`, `--noscan`, `--meter`, `--hdmi4k`, `--focus`, `--focusb`, `--audio`.
+- Each flag pins the new module's sha256 and checks that every protected and kept pack is unchanged (its `KEEP`
+  list). A new pack needs a new flag block: copy `--audio`'s block, then update `OUT`, `NEW_SHA`, `INFO` and add the
+  previous pack to `KEEP`.
+- Packs built with the quiet-USB launcher go into `PACKS` in `tools/cinema/test_launcher_quiet_usb.py`.
+
+### 0.3 Sources, tests and notes
+
+**Cinema HUD** (`src/cinema_hud/`, plus shared code in `src/cinema_common/`):
+
+| File | What |
+|---|---|
+| `cinema_hud.c` | life cycle, step, postRender drawing, render hook, logs, menu config |
+| `cinema_expo.inc.h` | Exposure Info: Sony getters and model reads, strip (layout H), design H top bar, rec timer, render-hook state |
+| `cinema_sonyinfo.inc.h` | Sony Info: Hide (setMode hook, widget tree walk, 70 item kinds, label hides, before-draw pass) |
+| `cinema_audio.inc.h` | h14 audio meter (new) |
+| `cinema_hdmi.inc.h` | h12 HDMI 4K Info+Face |
+| `cinema_ffc.inc.h` | h13b Focus Frame |
+| `cinema_hud_trampoline.S` | Sony addresses: `hud_vu_api[0..20]` (viewUnified2), `hud_obj_api[]` (libObj), hook entries. The build asserts **124** relocated words. |
+| `build_cinema_hud.py` | build: SUBMENU, BSS size, hooks |
+| `test_cinema_hud_unicorn.py` | **105 tests, all OK 12-24.** Run without `-I` (it imports siblings). |
+
+**Cinema HUD menu in h14** (8 items, the loader's maximum per mod):
+1. Red Frame (Off / Thin / Medium / Thick)
+2. Frame Blink
+3. Social Guide
+4. Guide Area
+5. Exposure Info (Off / On)
+6. **Sony Info (Show / Hide: Segments / Hide: Lines / Hide: Butterfly)**
+7. HDMI 4K Info+Face (Off / On)
+8. Focus Frame (Stock / Yellow)
+
+v6 (h9) has only the first six, with Sony Info = Show / Hide. Loader limits: 6 options per item, labels of at most 17
+characters.
+
+**Launcher tests** (`tools/cinema/`), all OK 12-24:
+- `test_launcher_receipt_fix.py` 10;
+- `test_launcher_stale_check.py` 8;
+- `test_launcher_quiet_usb.py` 23;
+- `test_shutter_angle.py` 6.
+
+**Other mods:** not changed since 12-23. The test counts in the 12-23 section stand (Open Gate 113 with its env vars,
+Fn Tiles 18, False Color 64, Arri Curves 14).
+
+**Design tools** (`tools/cinema/`): `gen_expo_font.py` (our own stroke font), `gen_expo_design.py` (strip/top-bar
+previews), `gen_ffc_sites.py` (Focus Frame table sites), `launcher_*.py` (launcher patches applied by the builder).
+
+**Research notes** (`docs/`):
+- `EXPOSURE_READOUT_RESEARCH.md`: Exposure Info, Sony Info, timer, render hook, meter h11, **audio meter h14**. The
+  log tags are explained there.
+- `FOCUS_FRAME_COLOR_RESEARCH.md`: MapGen tables, h13/h13b results, routes, the HDMI own-UI question.
+- `HDMI_4K_OVERLAY_RESEARCH.md`: HDMI layouts, issue #13 review, h12.
+- `RAW_USB_ZVE10_REVIEW.md`: ZV-E10 RAW plugin review and the A7 III read-only study (parked).
+- `SLOG3_LOW_ISO_RESEARCH.md`: stopped (§4).
+
+### 0.4 Firmware, tools, external sources
+
+Same as the 12-23 section §0.4:
+- firmware 4.04 libraries are in `<research>/emulator/a7m3_extracted_404/usr/lib/` (read-only, never commit);
+- `av-cam.bin` is in `<research>/emulator/a7m3_inputs/` (VA base `0x635C6000`);
+- the RE Python is `<research>/research/tools/re_venv/bin/python` (unicorn, capstone, pyelftools; use `-I` for helper
+  scripts);
+- the packer/linker is the `bionz-x-research` checkout named in `BIONZ_ROOT` of each build script.
+
+**Disassembly helpers:**
+- The small scripts used on 12-24 lived in a session scratchpad and may be gone: `sodis.py` (Thumb disassembly at a
+  library address), `fnstr.py`, `so_refs.py`, `pltname.py`.
+- Rewrite them with capstone + pyelftools if needed.
+- Library addresses in notes are file offsets = virtual addresses of the `.so`. Reference bases for the loader:
+  viewUnified2 `0x1436c000`, libObj `0x062c0000`.
+
+**Read-only RAW probe** (outside the repo): `<research>/research/tenbit/raw_probe/` (built, never run on the camera)
+and `<research>/research/tenbit/isp_reg_dump/` (gated, never run).
+
+### 0.5 Camera runs (the owner does every camera and sudo step)
+
+From the pack folder, e.g. `<repo>/experimental/hud_audio`:
+```bash
+sudo ../../../mods_menu_custom/.venv/bin/python run_a7m3_ram_test.py --run --pmca-dir ~/Movies/Sony-A7III-10bit-Research/mods_menu_custom
+sudo ../../../mods_menu_custom/.venv/bin/python run_a7m3_ram_test.py --fetch-logs --pmca-dir ~/Movies/Sony-A7III-10bit-Research/mods_menu_custom
+```
+
+**Before loading, always do a Full Cold Reset:**
+- power OFF, battery out;
+- power switch ON 5 s, then OFF;
+- wait 10 s, battery in, power ON;
+- MENU must show **no MODS tab**.
+
+The power switch alone keeps the mods in RAM: only a battery pull returns the camera to stock.
+
+**What the launcher reports:**
+- `STOPPED, nothing uploaded`: an older pack is still running. The owner must pull the battery and load again (the
+  old-pack check).
+- A load takes about 8 s with the quiet-USB launcher.
+- Logs land in `<pack>/camera_logs/<time>/` (gitignored): `cinema_hud.log`, `mod_loader.log` and the other mods'
+  logs.
+
+**After loading:** unplug USB, mode dial to Movie, press **MENU once and close it** (the mods start there).
+
+**How to write instructions for the owner:**
+- exact button and menu paths, numbered, short;
+- the owner changes PP with a custom key, so name every way you mean;
+- Open Gate ON/OFF and Record Setting changes **from Playback**;
+- NTSC only;
+- the owner sends photos and short answers, and often skips steps: ask focused questions with AskUserQuestion when a
+  log can't answer.
+
+---
+
+## 1. Current Goal
+
+**Collect the owner's camera result for `hud_audio` (Cinema HUD h14, our own CH1/CH2 audio meter).**
+- The owner said "I'll run it" at about 17:55 on 12-24. No result has come back yet.
+- Steps and what to look for: `experimental/hud_audio/README.md`.
+- Logs will be in `experimental/hud_audio/camera_logs/<time>/`.
+
+**Then:** the Focus Frame decision the owner put on hold: "Check it on HDMI" or "Draw our own frame" (§5).
+
+## 2. Camera & Hardware State
+
+- Last camera run with logs: 12-24 16:17, `hud_focus_b`, log `experimental/hud_focus_b/camera_logs/20261224_161727`.
+- The camera may now hold `hud_audio` (if the owner loaded it) or `hud_focus_b` in RAM.
+- Firmware 4.04, NTSC, LCD 640×480. The owner's FEELWORLD HDMI monitor exists, but the owner was away from the camera
+  for part of 12-24.
+
+## 3. What Was Done & Verified (2026-12-23 evening … 12-24)
+
+### 3.1 Exposure Info + Sony Info (Cinema HUD h1 → h9, now in v6)
+
+**Design:** our own original layout. The owner rejected an FX3-like tile grid ("someone might say we copied").
+- **Layout H:** a strip under the picture with shutter, aperture, an EV scale −2..+2 with an amber marker and value,
+  ISO and WB. Above it, a top bar with record format/fps, our rec timer, PP and battery %.
+- **Open Gate:** "Top A" puts the info row inside the strip; "Centred A" uses the band above the picture.
+
+**Values:** all read-only, from Sony's own UI getters and Sony's model query
+(`CmnViewModelIfWrapper::getModelInfo` + `ParamList`).
+- Exposure comp is limited to ±2 EV in movie mode (Sony's limit).
+
+**Sony Info: Hide:**
+- a `setMode` hook in libObj;
+- a walk of the LCD's widget tree with 70 item kinds;
+- label hides for the leftover `0:00`;
+- a hide pass before Sony draws a new screen, which removed the DISP flash.
+
+**Rendering:**
+- Sony renders only dirty areas, so our drawing would not reach the LCD on its own (h7: the timer stuck).
+- A render hook sets Sony's libObj "full redraws pending" byte (`+0x12f3430`). This is the issue #12 method, now
+  camera-verified.
+- It does so at most every 150 ms, when our drawing changed, when the timer's second changed, or as a heartbeat with
+  Hide.
+
+**Camera-verified (v6 README §7):**
+- h8: only our UI; the timer counts every second.
+- h9: no DISP flash; Frame Blink blinks the whole recording.
+- f/g: the top bar and battery are exact; the Open Gate placements are right.
+- The red frame clears after recording.
+
+### 3.2 h10, h11
+
+- **h10:** the settings scan (a diagnostic) is gone. Camera OK.
+- **h11:** the EV marker follows Sony's light meter (`@M00B` group 0x2f; 0x19d = 0 means the meter is shown, 0x19f =
+  the value in steps, 0x1a0 = the step size). Otherwise it follows the comp dial. Owner: "it worked".
+
+### 3.3 HDMI 4K Info+Face (h12)
+
+- The owner wanted Sony's info and the face box over HDMI while recording internal 4K 24p.
+- Outside contribution issue #13 (klauckter, GPL-3.0): reviewed offline from the zip the owner downloaded.
+  `Hdmi4K8.mod` is byte-identical to our rebuild of its source.
+- **h12 puts its 3 patches into Cinema HUD** (owner: "Into Cinema HUD"), with:
+  - a full stock check before writing;
+  - readback with rollback;
+  - pages set back to R-X;
+  - a restore on Off and on Cinema HUD OFF.
+- **Never tested on the camera with HDMI.** Owner: "Later".
+
+### 3.4 Launcher quiet-USB fix
+
+- `--run` reads the camera's receipt once and skips the unmount once the camera no longer answers.
+- Camera-checked: 7.76 s instead of 37.0 s. It is in v6 and in every pack from `hud_hdmi4k` on.
+
+### 3.5 RAW recording (ZV-E10 plugin) — parked
+
+- The plugin's method needs hardware register writes, RAM assumed free, RTOS hooks and a thread. All of these break
+  our rules.
+- Read-only study done (4 parts): the W0 port is verified at `0xF3002380`; Sony's movie RawOut fields are 0 in all
+  51 old dumps; no path from RawOut to W0 was found.
+- **Parked by the owner:** "park it there. we will continue it soon."
+- Agreed resume order:
+  1. a read-only register dump with W0 fields during movie;
+  2. arm W0/RdcW0 once, **only if** the owner relaxes the register/RAM rules;
+  3. USB streaming, only if the owner relaxes the thread rule.
+- **Don't propose flipping RawOut.**
+
+### 3.6 Focus Frame colour (h13, h13b) — fails on camera
+
+- **Goal:** recolour Sony's idle (grey) AF frame. The owner chose "Idle frame only" in "Yellow".
+- **Offline:** av-cam's MapGen draws corner frames from RGBA4444 run tables in av-cam RAM (28 halfwords). h13 changes
+  them with full checks, readback and rollback.
+- **Camera:**
+  - h13 (cached `/dev/mem`) and h13b (O_SYNC, a dsb, readback from memory) both wrote and read back yellow
+    (`hud_ffc_on 0000000a`);
+  - **the LCD frame stayed grey both times.**
+- **Likeliest reason:** MapGen's map is not what the LCD shows (maybe HDMI only).
+- **Don't try a third write route.** Options are in §5.
+
+### 3.7 Our own audio meter (h14) — built, not camera-tested
+
+- **Why:** the owner asked: "when sony info is hidden, we also hidden the audio channels. we need to draw our own
+  audio channel indicator."
+- **Owner's choices:** all three mock-ups approved; shown always with Hide, in standby too.
+- **Design:** the menu is full, so the styles are Hide options: **Sony Info: Show / Hide: Segments / Hide: Lines /
+  Hide: Butterfly**.
+- **Values:** exactly what Sony's own meter widget reads (viewUnified2 4.04, offline):
+  - `getModelInfo("model/AUDIO_LEVEL_METER", 2 / 3)` ids 0x104 / 0x105, type 6, each pointing to two halfwords
+    (CH1, CH2);
+  - steps = the highest i with threshold[i] < raw;
+  - 15 thresholds from `BackupManager::Bkup_Read(0x0107069f + i)`, called through viewUnified2's own PLT stub
+    `+0x159c54` (ARM);
+  - step 15 only when `model/MIC` group 7 id 0x1200c006 == 6.
+- **Fail closed:** the two names and the stub's bytes are fingerprinted (`hud_am_fp 0000000f` = all OK). Nothing is
+  written.
+- **Drawing:** in the top bar, left of PP. Butterfly is compact in the Open Gate Top row. While sound shows, the
+  render hook asks for a repaint every 150 ms (reason bit 4 = 0x10 in `hud_rh`).
+- **Not known until the camera test:** whether Sony fills the values when Audio Level Display or Audio Recording is
+  off. The README steps check it.
+- Details and log tags: `docs/EXPOSURE_READOUT_RESEARCH.md`, section "h14".
+
+### 3.8 Not researched yet
+
+The owner's question "is it possible that in the HDMI out, we also load our own custom ui?" was asked before the Focus
+Frame work and is not researched. First idea, in the Focus Frame doc's last section: a camera look with Cinema HUD on
+and HDMI connected.
+
+## 4. Walls / dead ends (do not retry)
+
+- **S-Log3 below ISO 800:** a safety classifier stopped the firmware tracing. **Do not resume it.** If the owner asks,
+  say it was stopped.
+- **Focus Frame by MapGen tables:** cached and O_SYNC writes both reach memory and change nothing on the LCD. No third
+  write route.
+- **Sony Info: Hide, what failed:**
+  - one `setMode` call (h, h2);
+  - class-only hides (h3: only the EVF went clean);
+  - hiding without a before-draw pass (the DISP flash).
+  The working method is h9: tree walk + label hides + before-draw pass. The EVF and LCD have different widget trees.
+- **Drawing without the render hook:** Sony shows only the areas it marked dirty itself, so our drawing goes stale.
+  Keep the full-redraws byte method.
+- **No syscalls or logs inside hooks** (setMode, ~Widget, render). Test 66 checks this. Reads and logs run in
+  postRender only.
+- **Movie-mode exposure comp** stops at ±2.0 EV. The scale is −2..+2 on purpose.
+- **RAW:** see §3.5. Real RAW needs rule changes only the owner can make.
+- **HDMI 2160p overlay:** not pursued (the stock baseline was 1080p HDMI).
+- **Limits:** the loader takes 12 mods per pack, 8 menu items per mod, 6 options per item, labels of at most 17
+  characters. Never NULL the postRender slot on OFF.
+- Everything in the 12-23 and 12-22 sections' §4 still holds.
+
+## 5. Exact Next Steps (owner decides; ask first)
+
+1. **`hud_audio` camera result.**
+   - Fetch or read `experimental/hud_audio/camera_logs/<newest>/cinema_hud.log`.
+   - Check: `hud_am_fp 0000000f`; 15 × `hud_am_thr` (sane, rising values); `hud_am_rule` / `hud_am_mic`;
+     `hud_am_s` / `hud_am_p` (raw values with sound); `hud_am_n` (reads = reads with values); `hud_am_mx` /
+     `hud_am_pmx`; reason bit 0x10 in `hud_rh` while talking; no errors.
+   - Match these to the owner's answers: the same steps as Sony's meter? Laggy? Overlaps? Moving with Audio
+     Recording Off? Which style they like.
+   - If the meter reads but looks too low or high: check the threshold values and which id is level or peak (the bar
+     uses the lower of the two step counts, the peak mark the higher).
+   - If it never moves: Sony may not fill the values at all in that state. Look at the logs before changing anything.
+   - Record the result in the pack README, the notes and memory.
+2. **A v7 final?** Only if the owner asks. v7 = v6 + h14. h14 also carries the HDMI item (untested) and the Focus
+   Frame item (doesn't work), so ask whether to keep them, hide them, or build v7 from a Cinema HUD without them.
+   Use a new `--final7` flag and keep every protected pack unchanged.
+3. **Focus Frame** (the owner's choice):
+   - **a) Check it on HDMI:** load `hud_focus_b`, set Focus Frame: Yellow, then MENU → Setup → HDMI Settings → HDMI
+     Info. Display → On, and look at the monitor. No new build is needed.
+   - **b) Draw our own frame in Cinema HUD:** first find, offline, where Sony keeps the focus area position and size
+     (a model value or what libObj sends to VDF), and how to hide Sony's frame.
+4. **HDMI own UI:** a camera look with Cinema HUD on and HDMI connected. Does our drawing reach the monitor?
+5. **`hud_hdmi4k` camera test** (HDMI 4K Info+Face): when the owner has the camera and the monitor together. Steps
+   are in its README.
+6. **v6 known limits still unchecked** (v6 README §6): a flash of Sony's screen when coming back from MENU / Fn /
+   Playback with Hide; Exposure Info in 120p Open Gate, 4K Open Gate and with 6K ON.
+7. **yanispap credit (issue #12):** the promise was "credit if the method holds up on the owner's camera". It did
+   (12-24, Sony's redraw count). Ask the owner whether to add the credit. It needs a README change and a push
+   approval.
+8. **Still open from 12-23** (that section's §5): the rest of the v5 tests; Face Track 120p alone vs Sony's DMM
+   error; the 2027 release; housekeeping (`src/opengate_7m3/README.md` up to a15c, delete
+   `src/cinema_hud/*.wipemap_wip`).
+9. **RAW:** only when the owner asks, in the order in §3.5.
+
+**Safety before any camera step:**
+- every writer checks stock bytes, reads back and rolls back;
+- never write `0x6433ccac`, `0x635d6106`, `0x63957d66`, `0x63957fe2`, `0x63957624`, `0x63689922`;
+- never touch `/setting`, `/etc/ld.so.preload`, `Backup.bin`, `/system`, `/usr`;
+- no unknown hardware register writes, no RAM assumed free, no new threads;
+- the owner runs every camera and sudo command;
+- never commit `*.MP4`, `*.XML`, zips, `camera_logs/`, `.venv`, firmware, private dumps or owner photos.
+
+---
+
+# Previous handoff (2026-12-23 17:10 +08:00) — A7 III MODS: final build v5 (Full HD Open Gate 24/30/60/120p), all private
+
+**Superseded by the 2026-12-24 section above where they differ; still correct for everything that section does not
+mention.** The section "Previous handoff (2026-12-22 18:40)" below is still correct for everything not mentioned here:
+Fn Tiles internals, LCD desqueeze sites, False Color, Arri Curves, LCD Check, and the older walls.
 
 Read these first, in this order:
 1. `../AGENTS.md` in the research folder. Hard rules: RAM-only, verify stock bytes, read back, never flash.
