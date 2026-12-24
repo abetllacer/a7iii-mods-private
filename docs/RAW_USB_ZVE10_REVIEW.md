@@ -105,7 +105,7 @@ Its helpers write `base+0x1000C/0x10010/…` and `base+0x10510..0x10538`. That m
 `0xF3010500..`, but on the A7 III the base is only known at run time: **a probe can read it from RAM** (`[obj+4]`)
 instead of touching any hardware register.
 
-### Proposed read-only camera probe (not built)
+### Proposed read-only camera probe (built 2026-12-24, then parked: see part 2)
 
 A small library on the existing read-only dumper method (`research/tenbit/ram_diagnostic`: `pread` on `/dev/mem`,
 LIRO header check, no writes). It reads only fixed RAM addresses, about 1 KiB in total, and **no hardware
@@ -123,3 +123,31 @@ the register base. If movie mode leaves W0 off (as on the ZV-E10), a RAW copy ne
 
 Caveat: Linux reads DRAM; the RTOS core may hold newer values in its cache, so a field can lag. Several snapshots per
 state help.
+
+## Read-only study, part 2: the probe, and why it is parked (2026-12-24, offline)
+
+**Correction to part 1:** the RdcW0/RdcW1 objects do **not** keep the case, width or height. Their set-up slots write
+straight to the hardware through `[obj+4]`, and the objects are small (`0x20` apart in a core).
+
+- **Probe built** in `research/tenbit/raw_probe/` (not in git): `libJit_raw_probe.so` 6,472 B, `6f18778c…`. Read-only:
+  `pread64` only, LIRO + 13 fingerprint ranges first (fail closed), then about 4.4 KiB of fixed RAM (both CamCore
+  cores, `0x860` each, 17 member vptrs checked; the two DFECore objects). Emulator 10/10 on the real 4.04 image
+  (only the fixed ranges are read, any fingerprint change stops it before the dump, no writes), dry run OK.
+- **Why it was not sent to the camera:** the 8 `CAMCORE_DUMP_20261209*` sessions already captured this exact block
+  (`0x640C92C8`, `0x1400` B) in stock HD 60p, stock 4K 24p and kit states. Every RAW member (RdcR0, RdcW0, RdcW1,
+  CamAif0..5, Bussel) holds only its vptr and the core's register base `0xF3000000` / `0xF3100000`. The next words
+  are 0, or a flag that differs between two dumps of the same state. The `DFECore` base constructor `0x637AADB4`
+  stores the vptr and the fixed base `0xFC000000`; RdcW0 slot 10 has no stores into the object. A photo-state run
+  would show the same, so it cannot answer the question.
+- Members of one CamCore core (constructor-checked): Iif `+0x000`, CamHead `+0x0D8`, CamNrMov `+0x3D0`, CamNrStl
+  `+0x444`, CamSigMov `+0x4B8`, CamSigStl `+0x52C`, CamDev `+0x5A0`, RdcR0 `+0x664`, RdcW0 `+0x684`, RdcW1 `+0x6A4`,
+  CamAif `+0x6C4/+0x6F4/+0x724/+0x754/+0x784/+0x7B4` (`0x30` each), Bussel `+0x7E4`.
+
+**What is left:** whether movie mode turns on the RAW write port is a hardware-register fact.
+- `research/tenbit/isp_reg_dump/` (12-09) is a gated, read-only MMIO kit for 22 registers (PFR banks, AIF W1
+  `0xF3002400..`, W2 `0xF3002480..`). It was **never run on the camera**: no `ISP_REG_DUMP_*` results exist.
+- W0 would by that layout sit at `0xF3002380` (the ZV-E10 uses `0xF3002380` for its W0). The RdcW0 helpers write
+  `base+0x1000C..` and `base+0x10510..0x10538`, which is `0xF301xxxx` with base `0xF3000000`. **Neither is verified in
+  A7 III code yet**: the W0 port offset needs the CamAif channel-to-address code checked before any read.
+- An MMIO read is a new class of camera access (the kit's README names the risk: an access to a clock-gated block
+  could hang the bus; recovery is the power switch, or the battery). Owner decision.
