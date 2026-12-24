@@ -213,3 +213,40 @@ most likely `hud_audio`, h14). No logs.
 
 **Workaround today, no mod:** HDMI Info. Display **Off**. The camera screen keeps the picture, Sony's info and our
 Cinema HUD, and the monitor shows a clean picture (its own tools still work).
+
+### Keep digging: where the camera screen gets switched off (2026-12-24 evening, offline)
+
+**Dead end: `BKID_DISPLAY_POWER_SAVING_HDMI_LINEOUT_PANEL_ON`** (backup id `0x2a0006`, read at libObj `+0xcf07e8`
+with `AvbbcBackup::Read1Byte`). Despite the name, this is the auto power-off logic ("upm_power_save_reload"). With the
+flag 0 and HDMI plugged (VideoOutType 4/5, "Now Plug : HDMI") it sets power-save parameter `0x1068` = 0, otherwise 1.
+It does not switch the screen.
+
+**Dead end: `VBB::AVADJCTRL::SeqProcOsdPaneloutMode`** (`MSGID_OSD_PANELOUT_CMD ON/OFF`, libObj `+0x43124c`). This is
+an adjustment-mode message (`0x3a50/0x3001`, param `0x2002`), not the live-view path.
+
+**The screen on/off command:** ObjDisplay `ExecCommandProcVdfDispSetPanelOut` (`+0xcd5480..`) sends VDF a "set panel
+out" message with three on/off fields: `panel`, `evf`, `projector`. ObjDisplay keeps the screen states in parameters
+`0x1036` (panel state) and `0x1037` (EVF state). `ExecCommandSetPanelEvfSwitch` (`+0xd07f84`) accepts only Panel (1)
+or EVF (2) for `PARAMID_DISP_OUT`. HDMI (LINE, 4) is handled by the line-out side.
+
+**Best lead: the display device exclusion table** (libObj `+0xcbb7ac`, called by `GetResourceExclusion01`):
+- Sony looks up an exclusion type for the camera screen and for the EVF. The lookup key is the screen's own hardware
+  id: panel = backup `BKID_PNL_CTRL_000` (`0x5f0007`) + `BKID_PNL_CTRL_01C` (`0x5f0023`); EVF = `BKID_EVF_CTRL_000`
+  (`0x600000`) + `BKID_EVF_CTRL_01C`.
+- The table is in backup data: size `0x2a0023` (at most 14 entries), one type byte per entry in `0x2a0024`,
+  per-entry pair counts in `0x2a0026, 28, 2a, 2c, 2e, 30, 32, 34, 3c, 43, 4f, 51, 54, 56` and records (device byte +
+  up to 17 id pairs) in `0x2a0025, 27, 29, 2b, 2d, 2f, 31, 33, 3b, 42, 4e, 50, 53, 55`. The whole step runs only when
+  backup flag `0x2a0003` (or `0x2a0040`) is non-zero.
+- Types: 0 `EXCLUSION_LINE_NO_RESO`, 1 `EXCLUSION_LINE_D2D4_RESO`, 2 `EXCLUSION_LINE_ALL_RESO`. With the panel on
+  (state `0x1036` set) and the EVF off, type 1 → resource exclusion code 9 and type 2 → code 10; the same for the EVF.
+  ObjDisplay's `SequenceResourceExclusionCmd` (`+0xd15600..`) then pauses an output (its Panel / EVF / Line flags at
+  `+0x55/+0x56/+0x57`).
+- So Sony has a per-screen-hardware rule for "this screen and HDMI line out can't run together (at some resolutions /
+  at all)". Which way it acts on the A7 III, and whether the A7 III's panel has an entry at all, depends on the
+  backup values. **They are not in the firmware files** (camera backup memory only).
+- How this fits with HDMI Info. Display Off (camera screen and HDMI both on) is not settled offline.
+
+**Next step that settles it: a read-only Cinema HUD probe.** Read the backup ids above with Sony's own read function
+(the same `Bkup_Read` route h14 already uses, with a large zeroed buffer). Also log the HDMI connection and the screen
+state, with HDMI plugged / unplugged and Info On / Off. Nothing is written. **Never write backup values:** they are
+the camera's persistent settings (the `Backup.bin` rule).
