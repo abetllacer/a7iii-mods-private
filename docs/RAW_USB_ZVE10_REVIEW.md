@@ -151,3 +151,39 @@ straight to the hardware through `[obj+4]`, and the objects are small (`0x20` ap
   A7 III code yet**: the W0 port offset needs the CamAif channel-to-address code checked before any read.
 - An MMIO read is a new class of camera access (the kit's README names the risk: an access to a clock-gated block
   could hang the bus; recovery is the power switch, or the battery). Owner decision.
+
+## Read-only study, part 3: where the RAW port is, and what movie mode asks for (2026-12-24, offline)
+
+**W0 port registers (verified in A7 III code, not guessed).**
+- AIF channel table `0x63E33158` (12-byte rows: block, port base, `index<<8 | write`): row 3 = **W0 at `0xF3002380`**
+  (bank 0), row 9 = `0xF3102380` (bank 1), both marked as write ports (`0x301`). W1 `0x...2400`, W2 `0x...2480`.
+- CamAif init `0x63CCD070` stores the channel at `+0x20`; ch 3's partner unit is core `+0x684` = **RdcW0**.
+- Sony's own register-dump routine `0x6377AE24` (format `AIF%d W0 en:%d,run:%d,cuAdrs:%08x,size:%08x,loop:%04x`)
+  reads exactly: `+0x00` (en, bit 0), `+0x04` (run), `+0x10` (current address), `+0x24` (size), `+0x2C` (loop). It is
+  only called from a debug routine (`0x63CCB786`); no fetched camera log contains its lines.
+- The RdcW0 compressor registers (`base+0x1000C..`, `base+0x10510..0x10538`, i.e. `0xF301xxxx` on bank 0) are only
+  written by Sony's set-up code; no Sony routine reads them back.
+
+**W0 + RdcW0 is the RAW output.** The shared slot-17 method `0x6377A428` (inherited by every CamCore controller:
+Cap, Cdet, CompDecomp, Core, Develop, EE, NR, SplitCap, SplitCapSub, SplitEE; SuperSlowCap has its own `0x6377D1F8`)
+arms slot `+0x2C` (W0) with a `rawOut` image. Its errors: "typeof(rawOut) must be RdcImage." and "encType must be ENC4
+when RAW is precompressed in the imager." It sets `RdcImage+0x60` (encType) to 1, or to 4 when precompressed.
+
+**Movie mode does not ask for RAW output (from 51 existing camera dumps, no new test).**
+- Sony's movie-format log `0x6394D2E8` prints `[app] … RawOut … RawSize`, `[tgt] … RawOut … IsRawOut` and
+  `[vd] … RawOut … IsRawOut … RawSize` from the pointer table `0x64356128`: `[+0]` = app object `0x640E0998`,
+  `[+8]` = tgt/vd object `0x640E13C4` (the same pointers the 11-30 context probe printed).
+- Fields: app Size `+0x20`, Fr `+0x24`, RawOut `+0x40`, RawSize `+0x44`; tgt Size `+0x28`, IsPal `+0x18` (byte), Fr
+  `+0x1C`, RawOut `+0x44`, IsRawOut `+0x48` (byte), RawSize `+0x4C`; vd Size `+0x74`, IsRawOut `+0x590` (byte),
+  RawOut `+0x594`, RawSize `+0x598`.
+- All 51 `mem_cam_core_state_0x640e0998.bin` dumps (15,616 B each, `camera_private/`) cover both objects. The fields
+  are live: stock 4K 24p shows Size 4 / Fr 3 in app, tgt and vd alike; the PAL sessions show IsPal 1; HD sessions
+  show Fr 0/2/3/4. **RawOut, IsRawOut and RawSize are 0 in every state** (stock HD 24/30/60p, stock 4K 24p, kit
+  states).
+- So the A7 III's movie path never requests RAW output, as on the ZV-E10. A register read of W0 is no longer needed
+  to answer that.
+
+**What a RAW route would need now.** Setting RawOut ourselves is a change to Sony's movie settings (AGENTS.md rule 3:
+only after verification, owner decision). What Sony's code does with RawOut = 1 on a body that has no RAW output is
+unknown. The offsets `+0x590/+0x594/+0x598` appear in about 70 places each (other structures too), so finding the real
+readers needs pointer tracking from `0x640E13C4`, not an offset search.
