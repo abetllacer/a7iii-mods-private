@@ -20,6 +20,9 @@ Cinema Mods loads into **volatile camera RAM** over USB (pulling the battery res
 ### MODS Control (Latest v0.9.7 Full-Screen UI, Category Browser & 30-Min Unlock)
 ![MODS Control UI](images/mods_control_ui.png)
 
+### Fn Menu Quick Tiles (False Color, Frame Guides & LV Desqueeze)
+![Fn Menu Quick Tiles UI](images/fn_tiles_ui.png)
+
 ### macOS Installer (`A7 III Cinema Mods.app`)
 ![macOS Installer UI](images/macos_installer_ui.png)
 
