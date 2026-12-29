@@ -156,9 +156,8 @@ static int hd_blk_is_valid_xsi(uint32_t va, const uint8_t *b, uint32_t len)
  * Returns 0 on success, negative error code on refusal/failure.
  */
 __attribute__((visibility("default")))
-int sixk_life(void *bss, int on)
+int sixk_life(int on)
 {
-    (void)bss;
     int fd = sys_open("/dev/mem", O_RDWR, 0);
     if (fd < 0) {
         log_line("open_err", (uint32_t)(-fd));
