@@ -12,7 +12,17 @@ Cinema Mods loads into **volatile camera RAM** over USB (pulling the battery res
 
 ---
 
-## UI Previews (Cinema HUD & MODS Control)
+## Downloads (`v0.9.7`)
+
+| Platform | Installer | Status |
+|---|---|---|
+| **macOS** (`macOS 13.0+`, Apple Silicon) | [**Download `A7III-Cinema-Mods-v0.9.7-macOS.dmg`**](https://github.com/abetllacer/a7iii-mods-private/raw/main/downloads/A7III-Cinema-Mods-v0.9.7-macOS.dmg) | Verified |
+| **Windows** (`Windows 10 / 11 x64`) | [**Download `A7III-Cinema-Mods-v0.9.7-Windows.exe`**](https://github.com/abetllacer/a7iii-mods-private/raw/main/downloads/A7III-Cinema-Mods-v0.9.7-Windows.exe) | `BETA-TESTING` (Untested) |
+| **Android** (`USB OTG`) | [**Download `A7IIIModsInstaller-v8-fx3-final-v0.9.7-debug.apk`**](https://github.com/abetllacer/a7iii-mods-private/raw/main/downloads/A7IIIModsInstaller-v8-fx3-final-v0.9.7-debug.apk) | Verified |
+
+---
+
+## UI Previews (Cinema HUD, MODS Control, Fn Tiles & macOS Installer)
 
 ### Cinema HUD (Cine View, Guides, Audio & SD Status)
 ![Cinema HUD UI](images/cinema_hud_ui.png)
@@ -114,7 +124,7 @@ Cinema Mods loads into **volatile camera RAM** over USB (pulling the battery res
 ## Installation
 
 ### macOS (`macOS 13.0+`, Apple Silicon)
-1. Download and open [**A7III-Cinema-Mods-v0.9.7-macOS.dmg**](downloads/A7III-Cinema-Mods-v0.9.7-macOS.dmg) and drag **A7 III Cinema Mods.app** to **Applications**.
+1. Download and open [**A7III-Cinema-Mods-v0.9.7-macOS.dmg**](https://github.com/abetllacer/a7iii-mods-private/raw/main/downloads/A7III-Cinema-Mods-v0.9.7-macOS.dmg) and drag **A7 III Cinema Mods.app** to **Applications**.
 2. On first launch, if macOS Gatekeeper warns about an unverified developer, go to **System Settings → Privacy & Security → Open Anyway** (or run `xattr -cr "/Applications/A7 III Cinema Mods.app"`).
 3. Connect the A7 III via USB, click **Install Cinema Mods**, accept the requirements checklist, and enter your Mac administrator password when prompted.
 
@@ -122,13 +132,13 @@ Cinema Mods loads into **volatile camera RAM** over USB (pulling the battery res
 > [!WARNING]
 > The Windows `.exe` installer is currently **`BETA-TESTING`** and has not yet been verified on a live Windows machine.
 
-1. Download and run [**A7III-Cinema-Mods-v0.9.7-Windows.exe**](downloads/A7III-Cinema-Mods-v0.9.7-Windows.exe).
+1. Download and run [**A7III-Cinema-Mods-v0.9.7-Windows.exe**](https://github.com/abetllacer/a7iii-mods-private/raw/main/downloads/A7III-Cinema-Mods-v0.9.7-Windows.exe).
 2. Connect the A7 III via USB.
    - If the app shows **Bind WinUSB Driver (Zadig)**, download [Zadig](https://zadig.akeo.ie), enable **Options → List All Devices**, select **ILCE-7M3** (`054C:0C02` / `054C:0336`), and install **WinUSB** (one-time setup).
 3. Click **Install Cinema Mods** and accept the requirements checklist.
 
 ### Android
-1. Download and install [**A7IIIModsInstaller-v8-fx3-final-v0.9.7-debug.apk**](downloads/A7IIIModsInstaller-v8-fx3-final-v0.9.7-debug.apk).
+1. Download and install [**A7IIIModsInstaller-v8-fx3-final-v0.9.7-debug.apk**](https://github.com/abetllacer/a7iii-mods-private/raw/main/downloads/A7IIIModsInstaller-v8-fx3-final-v0.9.7-debug.apk).
 2. Connect the camera via USB OTG in **Mass Storage** mode (with **Bluetooth OFF**) and tap **Install**.
 
 ---
