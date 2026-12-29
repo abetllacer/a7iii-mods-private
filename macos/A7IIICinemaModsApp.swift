@@ -74,13 +74,18 @@ final class InstallerModel: ObservableObject {
         let appSup = appSupportPackDir
         if FileManager.default.fileExists(atPath: appSup.appendingPathComponent("MLV2.TAR").path),
            FileManager.default.fileExists(atPath: appSup.appendingPathComponent("libJit.so").path),
-           let cachedVer = try? String(contentsOf: appSup.appendingPathComponent("version.txt"), encoding: .utf8)
+           let forBundledSha = try? String(contentsOf: appSup.appendingPathComponent("for_bundled_sha.txt"), encoding: .utf8)
                .trimmingCharacters(in: .whitespacesAndNewlines),
-           !cachedVer.isEmpty,
-           Self.compareVersions(cachedVer, Self.bundledVersion) == .orderedDescending {
+           forBundledSha == bundledTarSha {
             return appSup
         }
         return Bundle.main.resourceURL!
+    }
+
+    private var bundledTarSha: String {
+        guard let url = Bundle.main.resourceURL?.appendingPathComponent("MLV2.TAR"),
+              let data = try? Data(contentsOf: url) else { return "" }
+        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
     init() {
@@ -385,10 +390,11 @@ final class InstallerModel: ObservableObject {
             let clText = updateChangelog ?? "Updated to \(tag) from GitHub."
             try tag.write(to: stagingDir.appendingPathComponent("version.txt"), atomically: true, encoding: .utf8)
             try clText.write(to: stagingDir.appendingPathComponent("changelog.txt"), atomically: true, encoding: .utf8)
+            try bundledTarSha.write(to: stagingDir.appendingPathComponent("for_bundled_sha.txt"), atomically: true, encoding: .utf8)
 
             let dir = appSupportPackDir
             try fm.createDirectory(at: dir, withIntermediateDirectories: true)
-            for fn in ["MLV2.TAR", "libJit.so", "manifest.json", "version.txt", "changelog.txt"] {
+            for fn in ["MLV2.TAR", "libJit.so", "manifest.json", "version.txt", "changelog.txt", "for_bundled_sha.txt"] {
                 let src = stagingDir.appendingPathComponent(fn)
                 let dst = dir.appendingPathComponent(fn)
                 if fm.fileExists(atPath: src.path) {
