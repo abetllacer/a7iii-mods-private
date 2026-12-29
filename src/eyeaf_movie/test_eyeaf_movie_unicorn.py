@@ -5,8 +5,8 @@ import pathlib
 import struct
 import unittest
 from unicorn import Uc, UC_ARCH_ARM, UC_MODE_THUMB, UC_HOOK_INTR, UC_HOOK_CODE
-from unicorn.arm_const import UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R7, UC_ARM_REG_SP, \
-    UC_ARM_REG_LR, UC_ARM_REG_PC
+from unicorn.arm_const import UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3, UC_ARM_REG_R4, \
+    UC_ARM_REG_R5, UC_ARM_REG_R7, UC_ARM_REG_SP, UC_ARM_REG_LR, UC_ARM_REG_PC
 
 HERE = pathlib.Path(__file__).resolve().parent
 MOD = HERE / "build" / "EyeAFMovie.mod"
@@ -20,6 +20,11 @@ SITE = 0xa83f18
 STOCK = bytes.fromhex("40f2e140d9f12eff05465046")
 PATCH = bytes.fromhex("40f2e14000200 0bf05465046".replace(" ", ""))
 DATA_PG, GUARD, STAT = 0x1329000, 0x13294c0, 0x13294c4   # libObj .bss pages holding the status object
+AVCAM = pathlib.Path("/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/emulator/a7m3_inputs/av-cam.bin")
+AV_PA, AV_LO, AV_HI, MAP_VA = 0x035c6000, 0x02e68000, 0x048c6000, 0x60000000
+CORE_WORDS = {0x045fffec: 1, 0x045fffe4: 0, 0x043b6e68: 0x63b33a9f, 0x043b6e6c: 0x63dad781, 0x043b6e74: 0x10}
+CORE_TAGS = ("ea_guard", "ea_last", "ea_c13f", "ea_ceye", "ea_ctgt", "ea_cown20", "ea_cown10", "ea_cmask",
+             "ea_core_bad", "ea_core_open")
 
 
 class TestEyeAFMovie(unittest.TestCase):
@@ -69,7 +74,21 @@ class TestEyeAFMovie(unittest.TestCase):
         self.assertEqual(struct.unpack_from("<I", raw, 68)[0], lo + 0x2eddb3)
         self.assertLess(lo + 0x2eddb3, hi)
 
-    def _make(self, site_bytes=None, recording=0, map_lib=True, corrupt_on_first_flush=False, stat=(1, 1, 0x2bb9)):
+    def _make(self, site_bytes=None, recording=0, map_lib=True, corrupt_on_first_flush=False, stat=(1, 1, 0x2bb9),
+              core_words=None, core_patch=None, mem_open_err=0):
+        av = bytearray(AVCAM.read_bytes())
+        for pa, v in (core_patch or {}).items():
+            av[pa - AV_PA] = v
+        words = dict(CORE_WORDS if core_words is None else core_words)
+
+        def core_page(page):
+            out = bytearray(0x1000)
+            if AV_PA <= page < AV_PA + len(av):
+                out[:] = av[page - AV_PA:page - AV_PA + 0x1000].ljust(0x1000, b"\0")
+            for pa, v in words.items():
+                if pa & ~0xfff == page:
+                    out[pa & 0xfff:(pa & 0xfff) + 4] = struct.pack("<I", v)
+            return bytes(out)
         raw = MOD.read_bytes()
         magic, ver, flags, name, csz, fnv, bss, on_off, off_off, nh = struct.unpack_from("<III32sIIIIII", raw, 0)
         self.assertEqual((magic, ver, nh), (0x444f4d53, 2, 0))
@@ -94,7 +113,7 @@ class TestEyeAFMovie(unittest.TestCase):
         data0 = bytes(uc.mem_read(OBJ_BASE + DATA_PG, 0x2000))
         maps = (f"{OBJ_BASE:08x}-{OBJ_BASE + 0x1200000:08x} r-xp 00000000 1f:00 1 /usr/lib/libObj.so\n"
                 if map_lib else "00008000-00010000 r-xp 00000000 1f:00 1 /usr/bin/im.elf\n").encode()
-        ctx = dict(files={}, log=[], mprots=[], flushes=[], nfd=[10])
+        ctx = dict(files={}, log=[], mprots=[], flushes=[], nfd=[10], maps=[], unmaps=[], opens=[], live={})
 
         def on_code(u, addr, size, ud):
             if (addr | 1) == STUB_IS_REC:
@@ -107,6 +126,10 @@ class TestEyeAFMovie(unittest.TestCase):
             ret = 0
             if n == 5:
                 path = bytes(u.mem_read(r0, 64)).split(b"\0")[0].decode()
+                ctx["opens"].append((path, r1))
+                if path == "/dev/mem" and mem_open_err:
+                    u.reg_write(UC_ARM_REG_R0, (-mem_open_err) & 0xffffffff)
+                    return
                 fd = ctx["nfd"][0]; ctx["nfd"][0] += 1
                 ctx["files"][fd] = [path, maps if path == "/proc/self/maps" else b"", 0]
                 ret = fd
@@ -121,6 +144,20 @@ class TestEyeAFMovie(unittest.TestCase):
                 ret = len(d)
             elif n == 6:
                 ctx["files"].pop(r0, None)
+            elif n == 192:
+                r3, r4, r5 = (u.reg_read(x) for x in (UC_ARM_REG_R3, UC_ARM_REG_R4, UC_ARM_REG_R5))
+                self.assertEqual(ctx["files"][r4][0], "/dev/mem")
+                page = r5 << 12
+                ctx["maps"].append((r0, r1, r2, r3, page))
+                va = MAP_VA + 0x1000 * len(ctx["maps"])
+                u.mem_map(va, 0x1000)
+                u.mem_write(va, core_page(page))
+                ctx["live"][va] = page
+                ret = va
+            elif n == 91:
+                ctx["unmaps"].append((r0, r1))
+                ctx["live"].pop(r0)
+                u.mem_unmap(r0, 0x1000)
             elif n == 125:
                 ctx["mprots"].append((r0, r1, r2))
             elif n == 0x0f0002:
@@ -146,7 +183,8 @@ class TestEyeAFMovie(unittest.TestCase):
         def page_now():
             return bytes(uc.mem_read(OBJ_BASE + PG, 0x2000))
         ctx["data_same"] = lambda: bytes(uc.mem_read(OBJ_BASE + DATA_PG, 0x2000)) == data0
-        ctx["acts"] = lambda: [x for x in ctx["log"] if x.split()[0] not in ("ea_guard", "ea_last", "ea_c13f")]
+        ctx["acts"] = lambda: [x for x in ctx["log"] if x.split()[0] not in CORE_TAGS]
+        ctx["only"] = lambda *t: [x for x in ctx["log"] if x.split()[0] in t]
         return call, site, page_now, bytes(page), ctx
 
     def test_02_on_off_roundtrip(self):
@@ -206,17 +244,65 @@ class TestEyeAFMovie(unittest.TestCase):
     def test_09_logs_what_sony_last_sent_read_only(self):
         call, site, page_now, orig, ctx = self._make(stat=(1, 1, 0x2bb9))
         call(1)
-        self.assertEqual(ctx["log"][:3], ["ea_guard 00000001", "ea_last 00000001", "ea_c13f 00002bb9"])
+        sent = ["ea_guard 00000001", "ea_last 00000001", "ea_c13f 00002bb9"]
+        self.assertEqual(ctx["log"][:3], sent)
         self.assertTrue(ctx["data_same"](), "the status object is only read")
         call(0)
-        self.assertEqual(ctx["log"][4:7], ["ea_guard 00000001", "ea_last 00000001", "ea_c13f 00002bb9"])
+        self.assertEqual(ctx["only"]("ea_guard", "ea_last", "ea_c13f"), sent * 2)
         self.assertTrue(ctx["data_same"]())
 
     def test_10_object_not_built_logs_guard_only(self):
         call, site, page_now, orig, ctx = self._make(stat=(0, 0x55, 0x66))
         call(1)
-        self.assertEqual(ctx["log"], ["ea_guard 00000000", "ea_on 00000002"])
+        self.assertEqual(ctx["only"]("ea_guard", "ea_last", "ea_c13f", "ea_on"), ["ea_guard 00000000", "ea_on 00000002"])
         self.assertTrue(ctx["data_same"]())
+
+    def test_11_core_reads_are_read_only(self):
+        call, site, page_now, orig, ctx = self._make()
+        call(1); call(0)
+        core = ["ea_ceye 00000001", "ea_ctgt 00000000", "ea_cown20 63dad781", "ea_cown10 63b33a9f", "ea_cmask 00000010"]
+        self.assertEqual(ctx["only"](*CORE_TAGS[3:]), core * 2)
+        self.assertEqual(ctx["acts"](), ["ea_on 00000002", "ea_off 00000001"])
+        self.assertIn(("/dev/mem", 0x80000), ctx["opens"], "O_RDONLY|O_CLOEXEC, no O_SYNC")
+        self.assertNotIn("/dev/mem", [p for p, fl in ctx["opens"] if fl != 0x80000])
+        for addr, length, prot, flags, page in ctx["maps"]:
+            self.assertEqual((addr, length, prot, flags), (0, 4096, 1, 1), "one PROT_READ MAP_SHARED page")
+            self.assertTrue(AV_LO <= page < AV_HI)
+        self.assertEqual(len(ctx["maps"]), len(ctx["unmaps"]))
+        self.assertEqual(ctx["live"], {}, "every page unmapped")
+        self.assertNotIn("/dev/mem", [f[0] for f in ctx["files"].values()], "fd closed")
+
+    def test_12_core_fingerprint_mismatch_reads_nothing_else(self):
+        for pa, code in ((0x035c6004, 1), (0x03be05da, 3), (0x03b2df14, 4), (0x03dad77c, 5)):
+            call, site, page_now, orig, ctx = self._make(core_patch={pa: 0x77})
+            call(1)
+            self.assertEqual(ctx["only"](*CORE_TAGS[3:]), ["ea_core_bad %08x" % code])
+            self.assertNotIn(0x045ff000, [m[4] for m in ctx["maps"]])
+            self.assertNotIn(0x043b6000, [m[4] for m in ctx["maps"]])
+            self.assertEqual(site(), PATCH, "the libObj switch still works")
+            self.assertEqual(ctx["live"], {})
+
+    def test_13_core_open_error_is_logged_and_switch_still_works(self):
+        call, site, page_now, orig, ctx = self._make(mem_open_err=13)
+        call(1)
+        self.assertEqual(ctx["only"](*CORE_TAGS[3:]), ["ea_core_open 0000000d"])
+        self.assertEqual(site(), PATCH)
+        self.assertEqual(ctx["maps"], [])
+
+    def test_14_core_addresses_match_the_firmware(self):
+        """The setter stores into 0x645ff774+0x878; the lock keeps its mask at 0x643b6e74 and the bit-0x20 taker's
+        lr at 0x643b6e6c; the eye-detector start takes bit 0x20 (VA = PA + 0x60000000)."""
+        from capstone import Cs, CS_ARCH_ARM, CS_MODE_THUMB
+        md = Cs(CS_ARCH_ARM, CS_MODE_THUMB)
+        av = AVCAM.read_bytes(); B = 0x635C6000
+        lit = lambda a: struct.unpack_from("<I", av, a - B)[0]
+        self.assertEqual(lit(0x63be05f8) + 0x63be05d8 + 0x878, 0x645fffec)
+        self.assertEqual(lit(0x63b2e028) + 0x63b2df24, 0x643b6e74)
+        self.assertEqual(lit(0x63b2e030) + 0x63b2df48 + 4, 0x643b6e6c)
+        ins = [(i.mnemonic, i.op_str) for i in md.disasm(av[0x63dad77a - B:0x63dad798 - B], 0x63dad77a)]
+        self.assertEqual(ins[0], ("movs", "r0, #0x20"))
+        self.assertEqual(ins[1], ("bl", "#0x63b2df10"))
+        self.assertEqual(ins[-1], ("bl", "#0x63b26c60"))
 
 
 if __name__ == "__main__":

@@ -1,5 +1,6 @@
 /* eyeaf_movie.c -> EyeAFMovie.mod ("Eye AF Movie test"). Sony A7 III (ILCE-7M3 FW 4.04), SMOD v2, 0 hooks.
- * EXPERIMENTAL TEST (2026-12-29), private. Test b: test a + a read-only log of what Sony last sent.
+ * EXPERIMENTAL TEST (2026-12-29), private. Test c: test b + a read-only look into the camera core (av-cam).
+ * Test b on the camera (12-29): movie stock ea_last 1, with the patch 0 (ON sent in movie), still face box only.
  * Test a on the camera (12-29): patch on/off clean, no eye box in movie mode; unknown whether Sony re-ran the decision. RAM only inside the camera process: no /dev/mem, no flash, no camera-core
  * (av-cam) change.
  *
@@ -19,6 +20,12 @@
  *   sent the eye-AF setting (status object libObj +0x13294c4, field +0x18a4, written by +0xb10b8e right after the
  *   send at +0xa83fca): 0 = last sent ON (or never sent since power-on), 1 = last sent OFF; ea_c13f <v> = the same
  *   object's +0x1530 (the 0xc13f decision just before); ea_guard <v> = the object's init guard (bit 0 = built).
+ * Read-only (test c), camera core, at every switch: maps /dev/mem pages PROT_READ (no O_SYNC: the coherent cached
+ *   type Open Gate uses; one page at a time, unmapped; every PA inside the av-cam memrsv). First checks the ORIL header
+ *   and three code fingerprints (eye-AF setter, detector lock, eye-detector start); any mismatch -> ea_core_bad, no
+ *   more reads. Then logs: ea_ceye = the core's stored PID_SET_EYE_AF_MODE (+0x878 of the settings block 0x645ff774),
+ *   ea_ctgt = SET_DETECTION_TARGET_MODE (+0x870), ea_cown20 = who last took the eye-detector lock (fc_lib_resource,
+ *   bit 0x20; 0x63dad781 / 0x63dad89b / 0x63dadd45 = the eye detector, 0 = never since power-on), ea_cown10, ea_cmask.
  * Log /tmp_bt/mods/eyeaf_movie.log: ea_on / ea_off <state>, ea_nolib, ea_bad <first 4 bytes at the call>,
  *   ea_other (patched by someone else: left alone), ea_mprot, ea_rollback <after write << 8 | after rollback>,
  *   ea_rec_skip <on>. <state>: 1 = stock, 2 = patched.
@@ -44,6 +51,19 @@
 #define OBJ_STAT  0x13294c4u   /* libObj .bss: the status object (GOT +0x1272838), returned by +0x9fc92c */
 #define F_EYE     0x18a4u      /* last eye-AF value sent (getter +0xb10b70, setter +0xb10b8e) */
 #define F_C13F    0x1530u      /* last 0xc13f value sent (getter +0xb0ee90, setter +0xb0eeae) */
+#define NR_MMAP2  192
+#define NR_MUNMAP 91
+#define AV_LO     0x02e68000u  /* av-cam memrsv (Open Gate og_avcam_sites_up.h) */
+#define AV_HI     0x048c6000u
+#define AV_ORIL   0x035c6000u  /* PA = av-cam VA - 0x60000000 */
+#define C_SETTER  0x03be05d0u  /* PID_SET_EYE_AF_MODE setter: str.w r1,[r2,#0x878] */
+#define C_LOCK    0x03b2df10u  /* fc_lib_resource acquire (bitmask) */
+#define C_EDT     0x03dad77au  /* movs r0,#0x20 ; bl lock ; ... -> ProcessEdt::StartEdt */
+#define C_EYE     0x045fffecu  /* settings block 0x645ff774 + 0x878 */
+#define C_TGT     0x045fffe4u  /* + 0x870 */
+#define C_MASK    0x043b6e74u  /* lock: held bits */
+#define C_OWN10   0x043b6e68u  /* lock: lr of the last bit-0x10 taker */
+#define C_OWN20   0x043b6e6cu  /* lock: lr of the last bit-0x20 taker */
 
 struct ea_site { uint8_t stock[SITE_LEN]; uint8_t patch[SITE_LEN]; };
 static const struct ea_site EA_SITE __attribute__((aligned(4))) = {
@@ -194,6 +214,73 @@ static int recording_now(void)
     return is_rec(0u, 0u) ? 1 : 0;
 }
 
+static const uint8_t AV_ORIL_HDR[16] = { 0x0a, 0x00, 0x00, 0xea, 0x4f, 0x52, 0x49, 0x4c,
+                                         0x04, 0x00, 0x00, 0x00, 0x44, 0x60, 0x5c, 0x63 };
+static const uint8_t FP_SETTER[16] = { 0x09, 0x4a, 0x08, 0xb5, 0x7a, 0x44, 0x01, 0x7a,
+                                       0x08, 0x4b, 0xc2, 0xf8, 0x78, 0x18, 0x7b, 0x44 };
+static const uint8_t FP_LOCK[16] = { 0x2d, 0xe9, 0xf0, 0x41, 0x00, 0xf0, 0x10, 0x03,
+                                     0x43, 0x4e, 0x8c, 0xb0, 0x75, 0x46, 0x04, 0x46 };
+static const uint8_t FP_EDT[8] = { 0x20, 0x20, 0x80, 0xf5, 0xc8, 0xfb, 0x04, 0xf5 };
+
+static inline long sc6(long n, long a, long b, long c, long d, long e, long f)
+{
+    register long r0 __asm__("r0") = a, r1 __asm__("r1") = b, r2 __asm__("r2") = c;
+    register long r3 __asm__("r3") = d, r4 __asm__("r4") = e, r5 __asm__("r5") = f;
+    register long r7 __asm__("r7") = n;
+    __asm__ volatile("svc #0" : "+r"(r0) : "r"(r1), "r"(r2), "r"(r3), "r"(r4), "r"(r5), "r"(r7) : "memory");
+    return r0;
+}
+
+/* Copy n bytes at physical address pa (inside the av-cam memrsv, within one page) through a PROT_READ page. */
+static int core_rd(long fd, uint32_t pa, uint8_t *out, uint32_t n)
+{
+    uint32_t page = pa & ~0xfffu;
+    if (pa < AV_LO || pa + n > AV_HI || ((pa & 0xfffu) + n) > 0x1000u) return -1;
+    long r = sc6(NR_MMAP2, 0, 4096, 1 /* PROT_READ */, 1 /* MAP_SHARED */, fd, (long)(page >> 12));
+    if ((unsigned long)r >= (unsigned long)-4096L) return -2;
+    const volatile uint8_t *v = (const volatile uint8_t *)(uintptr_t)r + (pa & 0xfffu);
+    for (uint32_t i = 0; i < n; i++) out[i] = v[i];
+    sc3(NR_MUNMAP, r, 4096, 0);
+    return 0;
+}
+
+static int bsame(const uint8_t *a, const uint8_t *b, uint32_t n)
+{
+    for (uint32_t i = 0; i < n; i++) if (a[i] != b[i]) return 0;
+    return 1;
+}
+
+static uint32_t w32(const uint8_t *b)
+{
+    return (uint32_t)b[0] | ((uint32_t)b[1] << 8) | ((uint32_t)b[2] << 16) | ((uint32_t)b[3] << 24);
+}
+
+/* Read-only look into the camera core (see header). */
+static void log_core(void)
+{
+    long fd = sc3(NR_OPEN, (long)"/dev/mem", 0x80000 /* O_RDONLY|O_CLOEXEC, no O_SYNC */, 0);
+    if (fd < 0) { log_line("ea_core_open", (uint32_t)(-fd)); return; }
+    uint8_t b[16];
+    uint32_t bad = 0;
+    if (core_rd(fd, AV_ORIL, b, 16) || !bsame(b, AV_ORIL_HDR, 16)) bad = 1;
+    else if (core_rd(fd, AV_ORIL + 0xb8, b, 8) || w32(b) != 0x64696c80u || w32(b + 4) != 0x000bcc34u) bad = 2;
+    else if (core_rd(fd, C_SETTER, b, 16) || !bsame(b, FP_SETTER, 16)) bad = 3;
+    else if (core_rd(fd, C_LOCK, b, 16) || !bsame(b, FP_LOCK, 16)) bad = 4;
+    else if (core_rd(fd, C_EDT, b, 8) || !bsame(b, FP_EDT, 8)) bad = 5;
+    if (bad) {
+        log_line("ea_core_bad", bad);
+    } else {
+        if (!core_rd(fd, C_EYE, b, 4)) log_line("ea_ceye", w32(b));
+        if (!core_rd(fd, C_TGT, b, 4)) log_line("ea_ctgt", w32(b));
+        if (!core_rd(fd, C_OWN10, b, 12)) {        /* own10, own20, (0x043b6e70), mask follows at +0xc */
+            log_line("ea_cown20", w32(b + 4));
+            log_line("ea_cown10", w32(b));
+        }
+        if (!core_rd(fd, C_MASK, b, 4)) log_line("ea_cmask", w32(b));
+    }
+    sc3(NR_CLOSE, fd, 0, 0);
+}
+
 static uint32_t rd32(uint32_t a)
 {
     return *(const volatile uint32_t *)(uintptr_t)a;
@@ -224,6 +311,7 @@ __attribute__((used)) void ea_life(int on)
     }
     uint32_t base = s->obj_base;
     log_sent(base);
+    log_core();
     uint32_t st = site_state(base);
     if (st == 0u) {
         const volatile uint8_t *p = (const volatile uint8_t *)(uintptr_t)(base + SITE_OFF + CHG_OFF);

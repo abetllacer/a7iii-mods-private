@@ -1,0 +1,21 @@
+{
+  "target": "ILCE-7M3",
+  "firmware": "4.04",
+  "version": "eyeaf-movie-test-c",
+  "stable": false,
+  "files": {
+    "MLV2.TAR": {
+      "bytes": 92160,
+      "sha256": "929b36fe2628118d6578c4573ccabcd34dfc8daf40af24af07f56416211d05cd"
+    },
+    "libJit.so": {
+      "bytes": 17116,
+      "sha256": "1f0a26f936aed4f88ff681aa2f2b99af58b5825aaa7a91487246d6c1c7f4e60d"
+    },
+    "EyeAFMovie.mod": {
+      "display_name": "Eye AF Movie test",
+      "bytes": 2312,
+      "sha256": "efb76320441500406c2d3eb9e6e59378dc51a9737af4229ac5751e01405ed29a"
+    }
+  }
+}

@@ -79,3 +79,21 @@ mode), but the camera core (av-cam) still does not track eyes in movie mode. The
 core: either a movie-mode gate in its face/eye processing (Face Track 120p needed such gates in `GetPrcRequest` for
 faces in 120p) or no eye path in its movie AF at all. Not traced. Test packs a and b stay as research tools; neither
 is for the final pack.
+
+## 6. Camera core (av-cam 4.04), offline, and test c
+
+- The core receives the setting in `PID_SET_EYE_AF_MODE` (setter 0x63be05d0: `[msg+8]` stored as a word at settings
+  block 0x645ff774 **+0x878**; neighbours +0x870 `SET_DETECTION_TARGET_MODE`, +0x874 `SET_ANIMAL_EYE_FRAME_MODE`).
+  Only two readers of +0x878 found (0x63bd8796, 0x63bd8b6e), both combined with the detection target / animal frame
+  (animal-eye paths); no direct movie gate seen there.
+- Eye detector: `Camera::FC::Drv::ProcessEdt::StartEdt(DataMonFace, CallBackEvent)` at 0x63b26c60 (`fc_drv_edt.cpp`,
+  `idt_edt_start`). Called from 0x63dad74a (run every frame from 0x63b335d8 at 0x63b3386a) only if the face-control
+  object's byte +0x201 is set, a face qualifies (0x63da9930), and the IDT lock (`fc_lib_resource` 0x63b2df10, bit 0x20)
+  is free. A per-face +0x201 is cleared for some face poses/sizes (0x63d9e0d8..0x63d9e10a).
+- The lock keeps its held bits at 0x643b6e74 and the lr of the last bit-0x20 taker at **0x643b6e6c** (release clears
+  only the bits). Bit-0x20 takers: 0x63dad781 (StartEdt path), 0x63dad89b, 0x63dadd45 (same class).
+- **Test c** (`experimental/eyeaf_movie_c/`, EyeAFMovie.mod 2312 B `efb76320…`, 16/16 emulator tests): test b plus a
+  read-only core look at every switch (`/dev/mem` O_RDONLY, one PROT_READ page at a time, ORIL + 3 code fingerprints
+  first). Movie first after power-on; the step-8 `ea_cown20` says whether the eye detector ever ran in movie with
+  "eye on" sent. Strings worth following next: `[TRK]: [EDTSA] CORE3 RESOURCE CONTENTION`, `CPafStateEyeStart`,
+  `LcEyeData`/`EyeDataObserver` (AF side), `CheckSetEyeStartAF`.

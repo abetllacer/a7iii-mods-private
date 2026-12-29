@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the Eye AF Movie test pack (EXPERIMENTAL) into experimental/eyeaf_movie_b/ (test b; test a is kept as built).
+"""Build the Eye AF Movie test pack (EXPERIMENTAL) into experimental/eyeaf_movie_c/ (test c; packs a and b are kept as built).
 
 Contents: the MODS loader core (guard, mlv2.req, core.bin) + EyeAFMovie.mod only (the v6 pack already has 12 mods, the
 loader limit). Reuses the pack tools and the v6 launcher read-only and
@@ -17,7 +17,7 @@ MODS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(MODS))
 import build_custom_pack as bcp  # noqa: E402
 
-OUT = MODS / "experimental" / "eyeaf_movie_b"
+OUT = MODS / "experimental" / "eyeaf_movie_c"
 MOD = MODS / "src" / "eyeaf_movie" / "build" / "EyeAFMovie.mod"
 V6_LAUNCHER = MODS / "experimental" / "final_update_v6" / "run_a7m3_ram_test.py"
 WATCH = [MODS / "components" / n for n, _ in bcp.CORE_ORDER] + [MODS / "components" / "template_libJit.so", V6_LAUNCHER]
@@ -57,14 +57,14 @@ def main():
 
     OUT.mkdir(parents=True, exist_ok=True)
     files = {"MLV2.TAR": tar, "libJit.so": lj, "run_a7m3_ram_test.py": runner.encode()}
-    manifest = {"target": "ILCE-7M3", "firmware": "4.04", "version": "eyeaf-movie-test-b", "stable": False,
+    manifest = {"target": "ILCE-7M3", "firmware": "4.04", "version": "eyeaf-movie-test-c", "stable": False,
                 "files": {"MLV2.TAR": {"bytes": len(tar), "sha256": tsha},
                           "libJit.so": {"bytes": len(lj), "sha256": sha(lj)},
                           info["file"]: {"display_name": info["display_name"], "bytes": info["bytes"],
                                          "sha256": info["sha256"]}}}
     files["manifest.json"] = (json.dumps(manifest, indent=2) + "\n").encode()
     files["BUILD_INFO.txt"] = (
-        "Eye AF Movie test b (EXPERIMENTAL, private). Not a release. Battery pull before loading.\n"
+        "Eye AF Movie test c (EXPERIMENTAL, private). Not a release. Battery pull before loading.\n"
         f"MLV2.TAR  {len(tar)} B  {tsha}\nlibJit.so {len(lj)} B  {sha(lj)}\n"
         f"  EyeAFMovie.mod  {info['display_name']}  {info['bytes']} B  {info['sha256']}  hooks 0\n"
         "  core: " + ", ".join(n for n, _ in bcp.CORE_ORDER) + " (from the MODS loader, unchanged)\n").encode()
