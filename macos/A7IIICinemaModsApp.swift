@@ -290,10 +290,46 @@ final class InstallerModel: ObservableObject {
 
             let remoteVer = (mJson["version"] as? String) ?? "latest"
             if remoteTarSha != activeTarHash || remoteJitSha != activeJitHash {
+                var clLines: [String] = []
+                if let notes = mJson["changelog"] as? [String], !notes.isEmpty {
+                    clLines.append(contentsOf: notes.map { "• \($0)" })
+                } else if let noteStr = mJson["changelog"] as? String, !noteStr.isEmpty {
+                    clLines.append(noteStr)
+                }
+                if let commitObj = cJson["commit"] as? [String: Any],
+                   let msg = (commitObj["message"] as? String)?.split(whereSeparator: \.isNewline).first {
+                    clLines.append("Commit (\(commitSha.prefix(7))): \(msg)")
+                }
+                if let localMData = try? Data(contentsOf: activePackDir.appendingPathComponent("manifest.json")),
+                   let localJson = try? JSONSerialization.jsonObject(with: localMData) as? [String: Any],
+                   let localFiles = localJson["files"] as? [String: Any] {
+                    var modDiffs: [String] = []
+                    for (fname, rVal) in files.sorted(by: { $0.key < $1.key }) where fname.hasSuffix(".mod") {
+                        guard let rInfo = rVal as? [String: Any],
+                              let rSha = rInfo["sha256"] as? String else { continue }
+                        let dname = (rInfo["display_name"] as? String)?.trimmingCharacters(in: .whitespaces) ?? fname
+                        if let lInfo = localFiles[fname] as? [String: Any],
+                           let lSha = lInfo["sha256"] as? String {
+                            if lSha.lowercased() != rSha.lowercased() {
+                                modDiffs.append("• Updated: \(dname) (\(fname))")
+                            }
+                        } else {
+                            modDiffs.append("• Added: \(dname) (\(fname))")
+                        }
+                    }
+                    for fname in localFiles.keys.sorted() where fname.hasSuffix(".mod") && files[fname] == nil {
+                        modDiffs.append("• Removed: \(fname)")
+                    }
+                    if !modDiffs.isEmpty {
+                        clLines.append(contentsOf: modDiffs)
+                    }
+                }
+                clLines.append("Pack: MLV2.TAR \(remoteTarSha.prefix(12))… • libJit.so \(remoteJitSha.prefix(12))…")
+
                 pendingDownloadURLs = (tarURL, jitURL, sumsURL, manifestURL)
                 updateAvailableTag = remoteVer
                 updateReleaseName = "GitHub main (\(remoteVer))"
-                updateChangelog = "New verified pack on GitHub main (\(commitSha.prefix(7))):\n• MLV2.TAR: \(remoteTarSha.prefix(12))…\n• libJit.so: \(remoteJitSha.prefix(12))…"
+                updateChangelog = clLines.joined(separator: "\n")
                 updateError = nil
                 updateStatus = "Update Available"
                 appendLog("GitHub main update found (\(remoteVer) @ \(commitSha.prefix(7))): MLV2.TAR=\(remoteTarSha.prefix(12))…")
