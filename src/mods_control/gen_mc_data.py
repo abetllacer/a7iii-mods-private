@@ -112,7 +112,7 @@ COL_WHITE, COL_MUTED, COL_AMBER, COL_CYAN, COL_RED = 0, 1, 2, 3, 4
 
 PAGES = [
     [
-        (COL_AMBER, "A7 III FW 4.04 - v0.9.7 FX3 Final"),
+        (COL_AMBER, "A7 III v0.9.7 (c) 2026"),
         (COL_WHITE, "Abet Llacer (@abetllacer):"),
         (COL_MUTED, "  Pro 422 Advanced, FHD OpenGate,"),
         (COL_MUTED, "  Oversampled 6K & S-Cinetone."),

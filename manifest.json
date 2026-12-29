@@ -1,7 +1,7 @@
 {
   "target": "ILCE-7M3",
   "firmware": "4.04",
-  "version": "fx3-final-v8-0.9.7",
+  "version": "v0.9.7-2026",
   "stable": false,
   "base": "final_update_v7 MLV2.TAR f58a18864c76dddefc2feef2120014af55b9c7daab2243ee79709c005638b35f",
   "mem_conflict_audit": {
@@ -64,11 +64,11 @@
   "files": {
     "MLV2.TAR": {
       "bytes": 512000,
-      "sha256": "4bf8106daeabeca32992952e0c458f86157aa2e1b6c0731b0d78d7f927d49152"
+      "sha256": "2fbba06bb6e99319d50dc58723e82d3890dfd047964235f28fa36494448c4834"
     },
     "libJit.so": {
       "bytes": 17116,
-      "sha256": "8cf5b355abcdb3fdb2182d17781dc001c3a651a8cf47479b71e000f97a3efbe1"
+      "sha256": "a6c8a4e5d1ef2e1be3fb2f98a2206349b88f8f2f13e7fa50e43ed3c14b163ac6"
     },
     "Pro422Advanced.mod": {
       "display_name": "Pro 422 Advanced",
@@ -142,8 +142,8 @@
     },
     "ModsControl.mod": {
       "display_name": "  MODS Control",
-      "bytes": 17460,
-      "sha256": "c73a6b8b251daae88c338f8f45dc0515ed10ba9518d9283ee55d91d8bba5f666"
+      "bytes": 17448,
+      "sha256": "98f9e834b9d4a5ccc6b6e727d3c3b69a7bd3d1a5f5e0c18c10fce18b50a9985b"
     }
   }
 }
