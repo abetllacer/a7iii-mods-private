@@ -119,3 +119,21 @@ Owner: no eye AF in movie (face box only). Core fingerprints all matched (no `ea
   as Cinema HUD draws) and count EDT vs DetSA in movie vs photo. Not built; owner's call. Odds note: Sony never shipped
   movie eye AF on the A7 III, and the core logs `[EDTSA] CORE3 RESOURCE CONTENTION`, a hint that the eye detector shares
   an engine that movie mode may keep busy.
+
+## 8. Lead (2026-12-29): "eye AF works in movie, the eye frame is just not drawn; eyes once a face is > 7.5% of the frame"
+
+Offline, what fits it:
+- Each face record in the core's face control holds **two eye positions** (+0x1e4/+0x1e6 and +0x1ec/+0x1ee, halfwords),
+  per-eye valid flags (+0x200, +0x201), eye states (+0x264, +0x268; 3 = ?) and +0x206 (eyes present). 0x63d9e118 /
+  0x63d9e076 sanity-check the pair: if the eye distance squared (x2 coords) is below (2*face width)^2/64, and the face
+  pose (+5, 0..14) is in mask 0x71c0 / 0xe38, one eye is dropped. That is an eye-pair check, not a frame-size gate;
+  no 7.5 % rule found yet.
+- The face-control object is reached only through virtual / member-function tables (dispatch table at 0x64725cf0,
+  per-frame entry 0x63b335d8); no static global found, so a probe cannot read the face records yet.
+- Not traced: where the AF side (LC: `LcEyeData`, `EyeDataObserver`, `CPafStateEyeStart/EyeFocus`) chooses the eye,
+  and where the eye frame is drawn (core VDF face frame: `VdfFaceFrameUtility::UpdateFaceFrameNormal`,
+  `SetFaceFrameCommonDesign/OptionDesign`).
+
+Next step proposed: an optical camera test (stock vs patch, small vs large face, wide open) to see (1) whether movie
+focuses on the near eye in stock and (2) whether the patch makes that happen at smaller face sizes. Only then the eye
+frame display.
