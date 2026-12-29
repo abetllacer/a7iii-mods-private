@@ -59,7 +59,11 @@ def main():
     ap.add_argument("--out-dir", type=pathlib.Path, default=None)
     args = ap.parse_args()
 
-    subprocess.run([sys.executable, str(HERE / "gen_cine_clean_nr_table.py")], check=True)
+    avcam = pathlib.Path(os.environ.get("A7M3_AVCAM", "emulator/a7m3_inputs/av-cam.bin"))
+    if avcam.is_file() or not (HERE / "ccnr_table.h").is_file():
+        subprocess.run([sys.executable, str(HERE / "gen_cine_clean_nr_table.py")], check=True)
+    else:
+        print("[skip] A7M3_AVCAM not present; using checked-in ccnr_table.h")
     submenu = json.loads((HERE / "ccnr_submenu.json").read_text())
 
     if OUT_DIR.exists():
