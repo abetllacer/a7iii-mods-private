@@ -511,16 +511,15 @@ final class InstallerModel: ObservableObject {
             defer { AuthorizationFree(auth, []) }
 
             let execFn = unsafeBitCast(sym, to: AuthExecFn.self)
-            let shPath = strdup("/bin/sh")!
-            let flagC = strdup("-c")!
-            let cmdStr = "\"\(helperURL.path)\" \(mode) \"\(argPath)\" 2>&1 | tee \"\(logFile)\""
-            let cmdC = strdup(cmdStr)!
-            var argv: [UnsafeMutablePointer<CChar>?] = [flagC, cmdC, nil]
-            defer { free(shPath); free(flagC); free(cmdC) }
+            let helperC = strdup(helperURL.path)!
+            let modeC = strdup(mode)!
+            let argC = strdup(argPath)!
+            var argv: [UnsafeMutablePointer<CChar>?] = [modeC, argC, nil]
+            defer { free(helperC); free(modeC); free(argC) }
 
             var pipe: UnsafeMutablePointer<FILE>? = nil
             let stExec = argv.withUnsafeMutableBufferPointer { buf in
-                execFn(auth, shPath, [], buf.baseAddress!, &pipe)
+                execFn(auth, helperC, [], buf.baseAddress!, &pipe)
             }
             guard stExec == errAuthorizationSuccess else {
                 DispatchQueue.main.async {
@@ -540,10 +539,12 @@ final class InstallerModel: ObservableObject {
                 return
             }
 
+            var capturedLines: [String] = []
             if let fp = pipe {
                 var buf = [CChar](repeating: 0, count: 4096)
                 while fgets(&buf, Int32(buf.count), fp) != nil {
                     let line = String(cString: buf).trimmingCharacters(in: .newlines)
+                    capturedLines.append(line)
                     DispatchQueue.main.async {
                         if line.hasPrefix("PROGRESS:") {
                             let parts = line.dropFirst(9).split(separator: ":", maxSplits: 1)
@@ -557,15 +558,28 @@ final class InstallerModel: ObservableObject {
                             self.appendLog(line)
                         }
                     }
+                    if line.hasPrefix("PROGRESS:100:") {
+                        break
+                    }
                 }
                 fclose(fp)
             }
+            try? capturedLines.joined(separator: "\n").write(toFile: logFile, atomically: true, encoding: .utf8)
 
             DispatchQueue.main.async {
                 self.isBusy = false
+                self.pollUsbOnce()
                 if self.progress < 1.0 {
                     self.statusText = "Failed — View Logs"
                     self.progress = 0
+                } else if mode == "--fetch-logs" {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                        if !self.isBusy {
+                            self.progress = 0
+                            self.statusText = "Ready to install"
+                            self.pollUsbOnce()
+                        }
+                    }
                 }
             }
         }
