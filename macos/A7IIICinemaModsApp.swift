@@ -35,13 +35,16 @@ final class InstallerModel: ObservableObject {
     • 4:2:2 Advanced Pro, Full HD OpenGate, Oversampled 6K, S-Cinetone, False Color & FaceTrack 120p
     • Native macOS installer with pre-install checklist & GitHub auto-update
     """
-    static let githubReleasesURL = "https://api.github.com/repos/abetllacer/a7iii-mods-releases/releases/latest"
+    static let githubReleasesURL = "https://api.github.com/repos/abetllacer/a7iii-mods-private/releases/latest"
+    static let githubRawBaseURL = "https://raw.githubusercontent.com/abetllacer/a7iii-mods-private/main"
 
     @Published var cameraStatus: CameraStatus = .waiting
     @Published var activeVersion: String = InstallerModel.bundledVersion
     @Published var activeChangelog: String = InstallerModel.bundledChangelog
     @Published var packedMods: [ModEntry] = []
     @Published var packVerified: Bool = false
+    @Published var activeTarHash: String = ""
+    @Published var activeJitHash: String = ""
     @Published var updateStatus: String = "Up to date"
     @Published var updateAvailableTag: String? = nil
     @Published var updateReleaseName: String? = nil
@@ -131,6 +134,8 @@ final class InstallerModel: ObservableObject {
         }
         let tarHash = SHA256.hash(data: tarData).map { String(format: "%02x", $0) }.joined()
         let jitHash = SHA256.hash(data: jitData).map { String(format: "%02x", $0) }.joined()
+        activeTarHash = tarHash
+        activeJitHash = jitHash
         packedMods = ModPackInspector.inspect(packDir: dir, tarData: tarData)
         appendLog("Pack verified (\(activeVersion), \(packedMods.count) mods): MLV2.TAR=\(tarHash.prefix(12))… libJit.so=\(jitHash.prefix(12))…")
         packVerified = true
@@ -176,55 +181,97 @@ final class InstallerModel: ObservableObject {
     }
 
     // MARK: - GitHub Updater
+    private func fetchUncached(_ url: URL, accept: String? = nil, timeout: TimeInterval = 15) async throws -> (Data, Int) {
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
+        if let accept = accept { req.setValue(accept, forHTTPHeaderField: "Accept") }
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? -1
+        return (data, code)
+    }
+
+    private func parseSha256Sums(_ text: String) -> [String: String] {
+        var map: [String: String] = [:]
+        for line in text.split(whereSeparator: \.isNewline) {
+            let parts = line.split(whereSeparator: \.isWhitespace)
+            if parts.count >= 2 {
+                let hash = String(parts[0]).lowercased()
+                let name = String(parts[1]).split(separator: "/").last.map(String.init) ?? String(parts[1])
+                if hash.count == 64 { map[name] = hash }
+            }
+        }
+        return map
+    }
+
     func checkForUpdates(silent: Bool = false) async {
         guard !isCheckingUpdate else { return }
         isCheckingUpdate = true
         if !silent { updateStatus = "Checking…" }
         defer { isCheckingUpdate = false }
 
-        guard let url = URL(string: Self.githubReleasesURL) else { return }
-        var req = URLRequest(url: url)
-        req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        req.timeoutInterval = 8
-
-        do {
-            let (data, resp) = try await URLSession.shared.data(for: req)
-            guard let http = resp as? HTTPURLResponse, http.statusCode == 200 else {
-                updateStatus = "Offline"
+        // 1. Check GitHub Releases (if a tagged release with pack assets exists)
+        if let relURL = URL(string: Self.githubReleasesURL),
+           let (data, code) = try? await fetchUncached(relURL, accept: "application/vnd.github+json", timeout: 8),
+           code == 200,
+           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let tag = json["tag_name"] as? String,
+           let assets = json["assets"] as? [[String: Any]],
+           tag != activeVersion, !tag.isEmpty,
+           Self.compareVersions(tag, activeVersion) != .orderedAscending {
+            var tarUrl: URL?, jitUrl: URL?, sumsUrl: URL?, manifestUrl: URL?
+            for a in assets {
+                guard let name = a["name"] as? String,
+                      let dl = a["browser_download_url"] as? String,
+                      let u = URL(string: dl) else { continue }
+                if name == "MLV2.TAR" { tarUrl = u }
+                else if name == "libJit.so" { jitUrl = u }
+                else if name == "SHA256SUMS" { sumsUrl = u }
+                else if name == "manifest.json" { manifestUrl = u }
+            }
+            if let tu = tarUrl, let ju = jitUrl {
+                pendingDownloadURLs = (tu, ju, sumsUrl, manifestUrl)
+                updateAvailableTag = tag
+                updateReleaseName = (json["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let bodyText = (json["body"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                updateChangelog = (bodyText?.isEmpty == false) ? bodyText : "Release \(tag) from GitHub Releases."
+                updateStatus = "Update \(tag)"
+                appendLog("GitHub release update found: \(tag)")
                 return
             }
-            guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let tag = json["tag_name"] as? String,
-                  let assets = json["assets"] as? [[String: Any]] else {
+        }
+
+        // 2. Check main branch raw manifest.json & SHA256SUMS by exact pack SHA-256
+        guard let manifestURL = URL(string: "\(Self.githubRawBaseURL)/manifest.json"),
+              let tarURL = URL(string: "\(Self.githubRawBaseURL)/MLV2.TAR"),
+              let jitURL = URL(string: "\(Self.githubRawBaseURL)/libJit.so"),
+              let sumsURL = URL(string: "\(Self.githubRawBaseURL)/SHA256SUMS") else { return }
+
+        do {
+            let (mData, mCode) = try await fetchUncached(manifestURL, timeout: 10)
+            guard mCode == 200 else {
+                updateStatus = silent ? "Up to date" : "Offline"
+                return
+            }
+            guard let mJson = try JSONSerialization.jsonObject(with: mData) as? [String: Any],
+                  let files = mJson["files"] as? [String: Any],
+                  let tarInfo = files["MLV2.TAR"] as? [String: Any],
+                  let jitInfo = files["libJit.so"] as? [String: Any],
+                  let remoteTarSha = (tarInfo["sha256"] as? String)?.lowercased(),
+                  let remoteJitSha = (jitInfo["sha256"] as? String)?.lowercased() else {
                 updateStatus = "Up to date"
                 return
             }
-            if tag != activeVersion && !tag.isEmpty && Self.compareVersions(tag, activeVersion) != .orderedAscending {
-                var tarUrl: URL?
-                var jitUrl: URL?
-                var sumsUrl: URL?
-                var manifestUrl: URL?
-                for a in assets {
-                    guard let name = a["name"] as? String,
-                          let dl = a["browser_download_url"] as? String,
-                          let u = URL(string: dl) else { continue }
-                    if name == "MLV2.TAR" { tarUrl = u }
-                    else if name == "libJit.so" { jitUrl = u }
-                    else if name == "SHA256SUMS" { sumsUrl = u }
-                    else if name == "manifest.json" { manifestUrl = u }
-                }
-                if let tu = tarUrl, let ju = jitUrl {
-                    pendingDownloadURLs = (tu, ju, sumsUrl, manifestUrl)
-                    updateAvailableTag = tag
-                    updateReleaseName = (json["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-                    let bodyText = (json["body"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-                    updateChangelog = (bodyText?.isEmpty == false) ? bodyText : "No release notes provided for \(tag)."
-                    updateStatus = "Update \(tag)"
-                    appendLog("GitHub update found: \(tag)")
-                    return
-                }
+
+            let remoteVer = (mJson["version"] as? String) ?? "latest"
+            if remoteTarSha != activeTarHash || remoteJitSha != activeJitHash {
+                pendingDownloadURLs = (tarURL, jitURL, sumsURL, manifestURL)
+                updateAvailableTag = remoteVer
+                updateReleaseName = "GitHub main (\(remoteVer))"
+                updateChangelog = "New verified pack on GitHub main:\n• MLV2.TAR: \(remoteTarSha.prefix(12))…\n• libJit.so: \(remoteJitSha.prefix(12))…"
+                updateStatus = "Update Available"
+                appendLog("GitHub main update found (\(remoteVer)): MLV2.TAR=\(remoteTarSha.prefix(12))…")
+            } else {
+                updateStatus = "Up to date"
             }
-            updateStatus = "Up to date"
         } catch {
             updateStatus = silent ? "Up to date" : "Check failed"
         }
@@ -237,40 +284,93 @@ final class InstallerModel: ObservableObject {
         progress = 0.2
         defer { isBusy = false }
 
+        let fm = FileManager.default
+        let stagingDir = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+            .appendingPathComponent("A7IIICinemaMods/staging_\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: stagingDir) }
+
         do {
-            let (tarData, _) = try await URLSession.shared.data(from: urls.tar)
+            let (tarData, tarCode) = try await fetchUncached(urls.tar, timeout: 60)
+            guard tarCode == 200, !tarData.isEmpty else {
+                throw NSError(domain: "A7IIICinemaMods", code: tarCode, userInfo: [NSLocalizedDescriptionKey: "Failed to download MLV2.TAR (HTTP \(tarCode))"])
+            }
             progress = 0.55
-            let (jitData, _) = try await URLSession.shared.data(from: urls.jit)
+
+            let (jitData, jitCode) = try await fetchUncached(urls.jit, timeout: 30)
+            guard jitCode == 200, !jitData.isEmpty else {
+                throw NSError(domain: "A7IIICinemaMods", code: jitCode, userInfo: [NSLocalizedDescriptionKey: "Failed to download libJit.so (HTTP \(jitCode))"])
+            }
             progress = 0.75
+
+            let tarHash = SHA256.hash(data: tarData).map { String(format: "%02x", $0) }.joined()
+            let jitHash = SHA256.hash(data: jitData).map { String(format: "%02x", $0) }.joined()
+
             var manifestData: Data? = nil
             if let mu = urls.manifest {
-                manifestData = try? await URLSession.shared.data(from: mu).0
-            }
-            if let su = urls.sums {
-                let (sumsData, _) = try await URLSession.shared.data(from: su)
-                let sumsText = String(data: sumsData, encoding: .utf8) ?? ""
-                let tarHash = SHA256.hash(data: tarData).map { String(format: "%02x", $0) }.joined()
-                let jitHash = SHA256.hash(data: jitData).map { String(format: "%02x", $0) }.joined()
-                guard sumsText.contains(tarHash), sumsText.contains(jitHash) else {
-                    appendLog("Update aborted: SHA-256 mismatch against SHA256SUMS")
-                    statusText = "Update verification failed"
-                    progress = 0
-                    return
+                let (md, mc) = try await fetchUncached(mu, timeout: 15)
+                if mc == 200, let mJson = try? JSONSerialization.jsonObject(with: md) as? [String: Any],
+                   let files = mJson["files"] as? [String: Any],
+                   let mTar = (files["MLV2.TAR"] as? [String: Any])?["sha256"] as? String,
+                   let mJit = (files["libJit.so"] as? [String: Any])?["sha256"] as? String {
+                    guard mTar.lowercased() == tarHash, mJit.lowercased() == jitHash else {
+                        appendLog("Update aborted: SHA-256 mismatch against manifest.json")
+                        statusText = "Update verification failed"
+                        progress = 0
+                        return
+                    }
+                    manifestData = md
                 }
             }
-            let dir = appSupportPackDir
-            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            try tarData.write(to: dir.appendingPathComponent("MLV2.TAR"))
-            try jitData.write(to: dir.appendingPathComponent("libJit.so"))
-            let manifestDest = dir.appendingPathComponent("manifest.json")
-            if let md = manifestData {
-                try md.write(to: manifestDest)
-            } else if FileManager.default.fileExists(atPath: manifestDest.path) {
-                try? FileManager.default.removeItem(at: manifestDest)
+
+            if let su = urls.sums {
+                let (sumsData, sc) = try await fetchUncached(su, timeout: 15)
+                if sc == 200, let sumsText = String(data: sumsData, encoding: .utf8) {
+                    let sums = parseSha256Sums(sumsText)
+                    if let expTar = sums["MLV2.TAR"], let expJit = sums["libJit.so"] {
+                        guard expTar == tarHash, expJit == jitHash else {
+                            appendLog("Update aborted: SHA-256 mismatch against SHA256SUMS")
+                            statusText = "Update verification failed"
+                            progress = 0
+                            return
+                        }
+                    }
+                }
             }
-            let clText = updateChangelog ?? "Updated to \(tag) from GitHub Releases."
-            try tag.write(to: dir.appendingPathComponent("version.txt"), atomically: true, encoding: .utf8)
-            try clText.write(to: dir.appendingPathComponent("changelog.txt"), atomically: true, encoding: .utf8)
+
+            try fm.createDirectory(at: stagingDir, withIntermediateDirectories: true)
+            try tarData.write(to: stagingDir.appendingPathComponent("MLV2.TAR"))
+            try jitData.write(to: stagingDir.appendingPathComponent("libJit.so"))
+            if let md = manifestData {
+                try md.write(to: stagingDir.appendingPathComponent("manifest.json"))
+            }
+
+            let inspected = ModPackInspector.inspect(packDir: stagingDir, tarData: tarData)
+            guard !inspected.isEmpty else {
+                appendLog("Update aborted: downloaded MLV2.TAR contains no valid mods")
+                statusText = "Update verification failed"
+                progress = 0
+                return
+            }
+
+            let clText = updateChangelog ?? "Updated to \(tag) from GitHub."
+            try tag.write(to: stagingDir.appendingPathComponent("version.txt"), atomically: true, encoding: .utf8)
+            try clText.write(to: stagingDir.appendingPathComponent("changelog.txt"), atomically: true, encoding: .utf8)
+
+            let dir = appSupportPackDir
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            for fn in ["MLV2.TAR", "libJit.so", "manifest.json", "version.txt", "changelog.txt"] {
+                let src = stagingDir.appendingPathComponent(fn)
+                let dst = dir.appendingPathComponent(fn)
+                if fm.fileExists(atPath: src.path) {
+                    if fm.fileExists(atPath: dst.path) {
+                        _ = try fm.replaceItemAt(dst, withItemAt: src)
+                    } else {
+                        try fm.moveItem(at: src, to: dst)
+                    }
+                } else if fn == "manifest.json" && fm.fileExists(atPath: dst.path) {
+                    try? fm.removeItem(at: dst)
+                }
+            }
 
             activeVersion = tag
             activeChangelog = clText

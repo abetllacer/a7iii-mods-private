@@ -3,11 +3,11 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
-PACK="$ROOT/pack"
+if [ -d "$ROOT/pack" ]; then PACK="$ROOT/pack"; else PACK="$ROOT"; fi
 LIBUSB="${LIBUSB:-$(python3 -c 'import libusb_package, pathlib; print(next(pathlib.Path(libusb_package.__file__).parent.glob("libusb-1.0*.dylib")))' 2>/dev/null || echo /opt/homebrew/opt/libusb/lib/libusb-1.0.dylib)}"
 
 APP="$HERE/A7 III Cinema Mods.app"
-DMG="$ROOT/A7III-Cinema-Mods-v0.9.7-macOS.dmg"
+if [ -d "$ROOT/downloads" ]; then DMG="$ROOT/downloads/A7III-Cinema-Mods-v0.9.7-macOS.dmg"; else DMG="$ROOT/A7III-Cinema-Mods-v0.9.7-macOS.dmg"; fi
 STAGE="$HERE/dmg_stage"
 
 rm -rf "$APP" "$STAGE" "$DMG"
