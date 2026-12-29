@@ -64,11 +64,11 @@
   "files": {
     "MLV2.TAR": {
       "bytes": 512000,
-      "sha256": "2fbba06bb6e99319d50dc58723e82d3890dfd047964235f28fa36494448c4834"
+      "sha256": "f47930920b62a41d546e98dbf279e8fe33cd4215720d406d6dc9d027c4827d5c"
     },
     "libJit.so": {
       "bytes": 17116,
-      "sha256": "a6c8a4e5d1ef2e1be3fb2f98a2206349b88f8f2f13e7fa50e43ed3c14b163ac6"
+      "sha256": "173d6f4b48ab37a85eef3ef8f827e79989e4909a82a0ec21fcc0052137724229"
     },
     "Pro422Advanced.mod": {
       "display_name": "Pro 422 Advanced",
@@ -77,8 +77,8 @@
     },
     "CinemaHUD.mod": {
       "display_name": "Cinema HUD",
-      "bytes": 87632,
-      "sha256": "6b4b9f2192adc58abe4fd455064b39d41be5d46a97f1f2ca15421895971c5539"
+      "bytes": 87636,
+      "sha256": "f7df95ad62424d3eabf4ba54fc6d3972fdd96572fc523717b8fc635024f63795"
     },
     "Face120p.mod": {
       "display_name": "Face Track 120p",
@@ -145,5 +145,8 @@
       "bytes": 17448,
       "sha256": "98f9e834b9d4a5ccc6b6e727d3c3b69a7bd3d1a5f5e0c18c10fce18b50a9985b"
     }
-  }
+  },
+  "changelog": [
+    "CinemaHUD: reset 1s poll timer on menu exit so 4:2:2 & Open Gate badges refresh on the first live-view frame"
+  ]
 }
