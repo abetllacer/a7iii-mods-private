@@ -881,7 +881,7 @@ __attribute__((used)) void hud_step(uint32_t now)
 #if HUD_DSCREEN
     ds_step(s, now);                    /* h16: Keep Screen test (test build only) */
 #endif
-    if (!fb) { RH->live = 0u; return; }
+    if (!fb) { RH->live = 0u; s->last_og_ms = 0u; return; }
 
     /* 2b. Guide geometry (Open Gate or not), once a second; zero-syscall 20 Hz anamorphic sync when guides/grid on. */
     int geom_chg = 0;
