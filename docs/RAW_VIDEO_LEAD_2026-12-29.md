@@ -156,3 +156,40 @@ Sony builds them in 13 places:
    after a photo, to see whether stills capture leaves a filled RAW descriptor we could learn from.
 3. **Ask the lead** whether they call Sony's method or write W0 directly, and where their `slotA`/`slotB` memory comes
    from.
+
+## Trace 2: how super-slow keeps a continuous RAW ring (2026-12-29, offline)
+
+**Answer: Sony arms the RAW port once with a ring, and the hardware loops on its own. There is no call per frame.**
+
+- **Normal `SetRawOut`** (`0x6377A428`): one target image. It fills the port descriptor with the image's address and
+  size, and leaves the ring fields alone.
+- **`SuperSlowCapController`'s version** (`0x6377D1F8`): the same checks (RdcImage, encType 1/4, width % 48), plus three
+  ring fields in the descriptor it hands Sony's port set-up (`0x6377D870`):
+  - `+0x18` = ring slots − 1 (slot count from the controller's `+0xA4`);
+  - `+0x1C` = a negative jump of one whole ring (start − slots × frame), back to slot 0;
+  - `+0x20` = `0xFFFF` repeats (the maximum).
+
+  The port set-up copies four (offset, count) pairs (`+0x0C..+0x28`) into its call to `0x639DA72C`: nested step/repeat
+  loops, like a DMA address generator. Read as: write a frame, step to the next slot, after the last slot jump back,
+  repeat. Then it arms once (`0x63CCD128`).
+- **At stop**, slot 19 (`0x63CCCD96`, SuperSlowCap's own) works out the last slot written as
+  `(slots − 1 + frame count) mod slots`, and hands it back through the pointer at `+0x128`. So the software only learns
+  where the ring ended. It doesn't take part in the writing.
+- **Front-end-chip variant** (`SuperSlowManagerDfe`): also armed once.
+  `DFE::SetSyncParamRawBuffering(addr +0xB0, size +0xB4, …)` (`0x6394AD28`); during buffering it only polls a write
+  index (virtual `+0x34`) and logs "SHS wrap around old→new" when the index goes down (`0x6394AAB4`). `prepareBuf` logs
+  address, frame size, slot count, rate and buffer seconds (`0x6394ADD2`). Its strings mention "DFE DDR power supply",
+  so on some models that ring sits in the front-end chip's own memory. Unknown for the A7 III.
+
+## What trace 2 means for RAW video
+
+- **Per-frame RTOS work is not needed.** One Sony `SetRawOut`-style call with ring fields keeps the RAW port writing
+  slot after slot while the movie records. This fits the lead's `slotA`/`slotB` (a two-slot ring).
+- **Still needed, and still behind our rules:**
+  - that one call has to be made on the RTOS core while the movie controller runs;
+  - the ring needs memory: 2 slots × 8–12 MB for S35 4K, about 4.5–6.75 MB for FF HD;
+  - a reader needs the current slot. Super-slow only computes it at stop. A live copy would need a running frame
+    count, from Sony's software or a port status register (a hardware read, not yet allowed);
+  - getting 200–300 MB/s off the camera for S35 4K 24p (card ≈148 MB/s).
+- **Unchanged:** nothing here is proposed for the camera. Arming the port, carving memory and reading port registers
+  each need the owner to relax a rule first.
