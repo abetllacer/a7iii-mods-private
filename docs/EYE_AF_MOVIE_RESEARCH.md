@@ -137,3 +137,33 @@ Offline, what fits it:
 Next step proposed: an optical camera test (stock vs patch, small vs large face, wide open) to see (1) whether movie
 focuses on the near eye in stock and (2) whether the patch makes that happen at smaller face sizes. Only then the eye
 frame display.
+
+## 9. Camera core deeper (offline, 2026-12-29, after the lead)
+
+What decides each piece, as far as the 4.04 code shows:
+
+| Piece | Where (av-cam VA) | What it checks | Photo/movie check? |
+|---|---|---|---|
+| Which eye to show | `AedDisplayEyeCalculator` method 0x63db138c | compares the two eyes' size/angle, with hysteresis; skips when a mode value (vtable +0x148) is 0x15 | none found |
+| Per-face frame flag (FC_YC_FACE_INFO +0x1c) | `FC_Sync` builder 0x63bd87f0 (fc_sync_main.cpp) | model has the face-detection menu (`FunctionEnabler` 7 = FaceDetectionMenu) **and** face detection on (+0x834) **and** Face Detection Frame Display on (+0x838 == 1) **and** AF mode not 0 (+0x544) **and** face record +0x9b == 0 | none |
+| Core's EYE_AF_MODE (+0x878) | readers 0x63bd8796, 0x63bd8b6e | used only on the **animal** path (Subject = animal +0x870, Animal Eye Display +0x874) | n/a |
+| Eye detector minimum face | EDT start 0x63789434 | face size (halfword +0x20) <= 39 → `[EDTSA] Face size is too small`; 40-79 / 80-159 / >= 160 pick a 160 / QVGA / VGA crop | none (same for both) |
+| Eye detector runs this frame | fc_seq_mon_face.cpp per-frame 0x63b335d8 → 0x63dad74a | sequence byte +0x201 and a main face (state +0x20 == 2) | **unknown** |
+| Where +0x201 comes from | 0x63b2beb4 copies halfword +0xa0 of a 0x100-byte block at **fixed address 0x645cc630** (PA 0x045cc630, twin block 0x645cc530) to sequence +0x200 | the block is filled as a whole by another module (IDT YC table at 0x64727274); its writer is not found offline | **this is the candidate gate** |
+
+Notes:
+- `Camera::FC::FunctionEnabler` (vtable 0x646ba2c8, object at 0x641f75a4) is a model-capability switchboard:
+  0 BackgroundDetection, 1 AstraRosetta, 2 Dslr, 3 Dsc, 4 Cam, 5 FCsim, 6 ZpdWholeDetection, 7 FaceDetectionMenu,
+  8 HumanDetection, 9 Sample. Not a photo/movie switch.
+- A debug byte block at 0x64623ca6 (+0x11, +0x1e) can force the face flags; zero in the file, no writer found.
+- The eye detector's own minimum (40 units of its detection image) fits the lead's "face must be big enough", but the
+  exact 7.5 % depends on that image's size, which is not pinned down.
+- So nothing in the human-face display path checks movie vs photo, and the core's EYE_AF_MODE only matters for animals.
+  The one place left that can switch the eye detector off in movie is the enable byte block above.
+
+Next step (proposed, not built): **test d, read-only**. Same mod as test c plus four reads from fixed memory
+(no pointers chased): both 0x100-byte blocks 0x645cc530 / 0x645cc630, the settings fields +0x544 / +0x834 / +0x838 /
++0x850 / +0x851 / +0x870 / +0x874 / +0x878 of 0x645ff774, and the debug block 0x64623ca6. Logged in photo (eye on, eye
+off) and movie (stock, patched). If byte +0xa1 is 1 in photo and 0 in movie, that is the gate and its writer is the
+next target. If it is 1 in movie too, the eye detector likely runs in movie and the missing part is only the eye frame
+(the lead's claim), which moves the work to the display side.
