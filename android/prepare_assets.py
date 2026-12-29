@@ -3,8 +3,8 @@ import argparse, ast, hashlib, io, json, pathlib, shutil, tarfile
 
 PACK_DIR = (pathlib.Path(__file__).resolve().parent.parent / "pack") if (pathlib.Path(__file__).resolve().parent.parent / "pack").is_dir() else pathlib.Path(__file__).resolve().parent.parent
 CINEMA_PINS = {
-    "MLV2.TAR": (512000, "f47930920b62a41d546e98dbf279e8fe33cd4215720d406d6dc9d027c4827d5c"),
-    "libJit.so": (17116, "173d6f4b48ab37a85eef3ef8f827e79989e4909a82a0ec21fcc0052137724229"),
+    "MLV2.TAR": (512000, "aa7d526dee405a9863d6c8d5a0072670d7e3779f8c408d72889a8a00779213b5"),
+    "libJit.so": (17116, "1551c20b211c1d1f8ceb407b4637c4441ed98f11289915efa163cd662a3a7d87"),
 }
 MOD_INVENTORY = {
     "Pro422Advanced.mod",

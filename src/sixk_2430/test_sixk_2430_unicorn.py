@@ -133,8 +133,8 @@ def run_life(code, entry_off, on_arg, mem_img: bytearray, *, fail_open=False, fa
     mu.hook_add(UC_HOOK_INTR, hook_intr)
     mu.reg_write(UC_ARM_REG_SP, STACK_TOP - 0x100)
     mu.reg_write(UC_ARM_REG_LR, RET_SENTINEL | 1)
-    mu.reg_write(UC_ARM_REG_R0, 0)
-    mu.reg_write(UC_ARM_REG_R1, on_arg)
+    mu.reg_write(UC_ARM_REG_R0, on_arg)
+    mu.reg_write(UC_ARM_REG_R1, 0xdeadbeef)
 
     mu.emu_start(MOD_BASE + entry_off, RET_SENTINEL)
     ret = mu.reg_read(UC_ARM_REG_R0)

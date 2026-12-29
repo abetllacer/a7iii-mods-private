@@ -64,11 +64,11 @@
   "files": {
     "MLV2.TAR": {
       "bytes": 512000,
-      "sha256": "f47930920b62a41d546e98dbf279e8fe33cd4215720d406d6dc9d027c4827d5c"
+      "sha256": "aa7d526dee405a9863d6c8d5a0072670d7e3779f8c408d72889a8a00779213b5"
     },
     "libJit.so": {
       "bytes": 17116,
-      "sha256": "173d6f4b48ab37a85eef3ef8f827e79989e4909a82a0ec21fcc0052137724229"
+      "sha256": "1551c20b211c1d1f8ceb407b4637c4441ed98f11289915efa163cd662a3a7d87"
     },
     "Pro422Advanced.mod": {
       "display_name": "Pro 422 Advanced",
@@ -108,7 +108,7 @@
     "Sixk2430.mod": {
       "display_name": "6K 24p/30p",
       "bytes": 2776,
-      "sha256": "9eb9fdafa29fd969933bec33f4cf4c4e619dde04498b23b6e6d80c9fe68bffa4"
+      "sha256": "dfe996d6a32b1f84e3c9aa295ee46e93bbdd4ccc7b4d870346e60cc49ea616a4"
     },
     "ModsTabLook.mod": {
       "display_name": "Mods Tab Look",
@@ -147,6 +147,7 @@
     }
   },
   "changelog": [
-    "CinemaHUD: reset 1s poll timer on menu exit so 4:2:2 & Open Gate badges refresh on the first live-view frame"
+    "6K 24p/30p: fix OFF entry signature (int on in r0) so toggling 6K OFF restores stock bytes properly",
+    "CinemaHUD: reset 1s poll timer on menu exit so 4:2:2 & Open Gate badges refresh immediately"
   ]
 }
