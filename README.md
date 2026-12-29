@@ -172,3 +172,8 @@ Cinema Mods loads into **volatile camera RAM** over USB (pulling the battery res
 
 ## Disclaimer
 This software is **100% free** and provided as-is for educational/personal use. `abetllacer` and contributors accept zero liability for any camera issues, lost footage, or misuse.
+
+---
+
+## Support (Optional)
+Everything here is free and will stay free — no donations needed or expected. Just dropping this here in case anyone ever feels like buying a coffee: https://ko-fi.com/abetcllacer
