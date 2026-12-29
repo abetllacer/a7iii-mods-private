@@ -10,7 +10,7 @@
 
 Cinema Mods loads into **volatile camera RAM** over USB (pulling the battery restores stock firmware completely), and automatically applies a **permanent 30-minute video recording limit unlock** in NVRAM on install.
 
-> Everything here is free and will stay free — no donations needed or expected. Just dropping this here in case anyone ever feels like buying a coffee: https://ko-fi.com/abetcllacer
+Everything here is free and will stay free — no donations needed or expected. Just dropping this here in case anyone ever feels like buying a coffee: [**ko-fi.com/abetcllacer**](https://ko-fi.com/abetcllacer) ☕
 
 ---
 
