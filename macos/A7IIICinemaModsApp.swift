@@ -182,7 +182,16 @@ final class InstallerModel: ObservableObject {
 
     // MARK: - GitHub Updater
     private func fetchUncached(_ url: URL, accept: String? = nil, timeout: TimeInterval = 15) async throws -> (Data, Int) {
-        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
+        var finalURL = url
+        if url.host == "raw.githubusercontent.com" {
+            var comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
+            var items = comps?.queryItems ?? []
+            items.append(URLQueryItem(name: "t", value: String(Int(Date().timeIntervalSince1970))))
+            comps?.queryItems = items
+            if let u = comps?.url { finalURL = u }
+        }
+        var req = URLRequest(url: finalURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
+        req.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
         if let accept = accept { req.setValue(accept, forHTTPHeaderField: "Accept") }
         let (data, resp) = try await URLSession.shared.data(for: req)
         let code = (resp as? HTTPURLResponse)?.statusCode ?? -1
