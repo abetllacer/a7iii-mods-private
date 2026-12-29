@@ -193,3 +193,18 @@ Sony builds them in 13 places:
   - getting 200–300 MB/s off the camera for S35 4K 24p (card ≈148 MB/s).
 - **Unchanged:** nothing here is proposed for the camera. Arming the port, carving memory and reading port registers
   each need the owner to relax a rule first.
+
+## Read-only probe built (2026-12-29): `research/tenbit/rdc_probe/` (not in git)
+
+- **What it reads:** Sony's RAW image global (`0x640DC0F8`) and `Sync_SetCamCore`'s last set-up record
+  (`0x64355620..0x643557A0`, with the `raw_out` pointer at `0x64355738`). Sony's shared capture sequence copies
+  the RAW image it hands CamCore into that global (`0x6393D0F6`) and keeps pointers to its images in the record
+  (`0x6393D130..0x6393D18A`).
+- **Safety:** LIRO header and 9 fingerprint ranges first, then 0x210 bytes of fixed RAM. Pointers are labelled, never
+  followed. No registers, no writes (`pwrite64` not compiled in).
+- **Status:** `libJit_rdc_probe.so` sha `ec2be3e5a3971ec3…`; emulator 11/11, dry run OK. **Not run on the camera yet.**
+- **Camera plan:** 4 owner-run K2 sessions, steps in the probe's README:
+  - baseline;
+  - after one RAW Compressed still;
+  - after one Uncompressed still;
+  - after a 5 s HD 24p clip.
