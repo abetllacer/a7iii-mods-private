@@ -248,3 +248,42 @@ copy), `…T022939Z` (one RAW Compressed still), `…T023030Z` (one RAW Uncompre
 passed to CamCore as a call argument, built on the stack, and never stored in a global. A RAM snapshot taken after
 the shot can't see it. Seeing it would take tracing branch A's arguments offline, or reading while a capture runs
 (which needs code running at capture time, a step our rules don't allow yet).
+
+## Comparison with the lead's notes (received 2026-12-29: "Raw video on the Sony A7 III: start here", 28 Dec 19:10)
+
+The lead's notes (their folders `~/a7iii-lab`, `~/a7iii-mods`, not on this Mac) report a working "RAW Film" mod:
+three films on a real A7 III with the red button, 1,005 raw frames, none lost, the normal clip unharmed. Super 35 4K
+24p, mostly "half size" raw, up to 32 s. **Their camera claims are theirs: we have no files to check them.** Their
+code-level claims we could check against our own 4.04 firmware and probe data:
+
+| Their claim | Our check | Result |
+|---|---|---|
+| 12 frame objects at `0x643496BC + i×0xEB8`, vptr `0x646BDC10` = in use | Class name at that vptr; our probe's pointers at `0x64355620/24` | **Confirmed.** `Camera::Sync::ImageParam_Sync`. Our pointers land in objects 3, 4, 4, 5 at `+0x880`/`+0x972` in all runs |
+| Raw wanted = byte `+0xE29`; address `+0xE2C`, size `+0xE30`, kind `+0xE34` | `Sync_SetCamCore` (the function our probe watched) | **Confirmed.** `0x6393CA3A`: if `+0xE29` ≠ 0 it builds a RAW descriptor from `+0xE2C/+0xE30/+0xE34` (`0x6393CA46..56`), and at `0x6393CB48..64` uses a stack RAW image for the CamCore call |
+| A refusal shows only as byte `+0xE70` = 1 | Same function | **Confirmed.** `0x6393D1CA` stores 1 there when the CamCore call fails |
+| Sensor mode at `+0x1B0` | Same function | Read at `0x6393CF58/CFA8/CFDE` (meaning not checked) |
+| Raw is built per frame and not kept in a global | Our 4 probe runs | **Matches.** The RAW image global and `raw_out` stayed empty after RAW stills and a clip |
+
+**Where we were wrong or behind:**
+- **Rates:** we used the visible 3840×2160 for S35 4K. Their stored size is 4352×2176 (Sony's two halves overlap by 488
+  columns), so kind 2 at 24p is about 227 MB/s, not our 199. Their "half size" (kinds 1/4, 0.5 B/px, 10-bit) brings it
+  to about 114 MB/s, which their two cards together (about 120 MB/s measured) just carry.
+- **Memory:** our "no free room in 4K mode" came from the static `DmmConfig.bin` pools. They allocate at run time
+  through Sony's memory manager. They report the 1 GB stills-raw area empty in movie standby, and 400 MB free while an
+  HD clip records; their mod uses 248 MB.
+- **Mechanism:** we expected "one Sony call from new RTOS code". They need no RTOS code: a Linux-side thread writes five
+  data fields into Sony's next frame object inside a one-frame window, and Sony's own `Sync_SetCamCore` then sets up
+  W0. Saving goes to both cards with `Fsys_WriteDirectFile`.
+
+**What we have that their notes don't use:** Sony's super-slow controller arms the RAW port once with a hardware ring
+(trace 2), where their recorder writes every frame. Also the branch-B gate (`+0x5C2`), and the full reads-only probe
+framework.
+
+**Against our rules** (each would be an owner decision before any such build):
+- a mod thread writing Sony's live frame objects every frame. Their own notes flag a crash case if the timing slips:
+  an address of 0 reaching the raw output;
+- run-time allocation of hundreds of MB;
+- direct card writes.
+
+Their notes also say Open Gate 3:2 must be OFF for raw (it causes refusals) and that camera-side USB transfer is off
+limits.
