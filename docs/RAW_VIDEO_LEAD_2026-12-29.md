@@ -208,3 +208,43 @@ Sony builds them in 13 places:
   - after one RAW Compressed still;
   - after one Uncompressed still;
   - after a 5 s HD 24p clip.
+
+## Probe result (camera, 2026-12-29, owner-run, stock camera, no MODS pack)
+
+Sessions `RDC_PROBE_20261229T022508Z` (baseline, also deleted the leftover MODS loader `a9233af6…` after saving a
+copy), `…T022939Z` (one RAW Compressed still), `…T023030Z` (one RAW Uncompressed still), `…T023125Z` (5 s XAVC S HD
+24p 50M). Every run: LIRO header and all 9 fingerprint ranges matched, `VERDICT READ-ONLY DUMP COMPLETE`.
+
+- **Sony's RAW image global stays empty in all four runs** (vptr `0x646B94D0` OK, every other word 0), and the record's
+  `raw_out` pointer stays 0, as do the other three image pointers. **Normal RAW stills and HD movie recording don't send
+  their RAW image through this record.**
+- **`Sync_SetCamCore` did run on each still:** the 12-byte copy at `0x6435569C` (from ctx `+0x19C`, code
+  `0x6393D0C0`) changed in every run, and so did its twin at `0x64355630`:
+
+  | Run | Words |
+  |---|---|
+  | baseline | `00010400 00000869 1` |
+  | RAW Compressed still | `00016C00 00000E1F 2` |
+  | RAW Uncompressed still | `00014200 00001997 2` |
+  | movie | `00014E00 000024DD 2` |
+
+  That copy sits in branch A (`0x6393D0A0..0x6393D0D2`). It hands its images straight to CamCore (`0x63779F1C`) and
+  jumps over the RAW-image record.
+- **Branch B** (copy into the RAW image global, record pointers, `0x6393D0D4..`) runs only when the context byte
+  `+0x5C2` isn't 0 (`0x6393CDBE`). The sequence set-up clears it (`0x639347FA`). No other write to it was found in
+  the sequence code (two byte copies at `0x639AA2B4` and `0x63D41A42` touch `+0x5C2` of other objects, unconfirmed).
+  Which shooting mode sets it is still unknown.
+- **Not a cache artefact:** in the same 32-byte line as `raw_out` (`0x64355720..0x6435573F`), the word `0x64355724`
+  changed (1 → 0). So that line was written back, and `raw_out` = 0 is real.
+- **Other words that moved:**
+  - `0x64355714..0x6435571F`: `03030100 0000BB80 00007D00` → `04040201 00005DC0 00003E80` after the first still,
+    then constant;
+  - a counter at `0x64355708`;
+  - two pointers at `0x64355620/24` that step by `0xEB8`.
+
+  Meaning unknown.
+
+**Conclusion:** this record doesn't show the RAW image a normal still uses. In branch A the RAW image (if any) is
+passed to CamCore as a call argument, built on the stack, and never stored in a global. A RAM snapshot taken after
+the shot can't see it. Seeing it would take tracing branch A's arguments offline, or reading while a capture runs
+(which needs code running at capture time, a step our rules don't allow yet).
