@@ -105,6 +105,9 @@ def symbols(elf_path):
 
 def check_hook_sites():
     """Each hook's original bytes must sit at its offset in the extracted 4.04 library and occur only there."""
+    if not FW_LIB.is_dir() or not AVCAM.is_file():
+        print("[skip] A7M3_FW_LIB / A7M3_AVCAM not present; skipping optional firmware hook-site byte verification")
+        return
     from tools.research.pack_mod_v2 import read_layout   # noqa: E402 (BIONZ_ROOT on sys.path)
     layout = read_layout(REF_LAYOUT)
     for lib, target, orig_hex, sym in HOOKS:
