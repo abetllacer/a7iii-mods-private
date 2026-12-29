@@ -26,6 +26,7 @@
 #define AVCAM_PHYS 0x035c6000u
 #define G3C_PHYS   (0x6433ccacu - PHYS_DELTA)
 #define SIXK_SIG   (0x63957624u - PHYS_DELTA)
+#define XSI_SIG    (0x63e34200u - PHYS_DELTA)
 
 extern uint8_t __smod_bss[] __attribute__((visibility("hidden")));
 extern const uint32_t p4a_vu_api[] __attribute__((visibility("hidden")));
@@ -33,6 +34,7 @@ extern const uint32_t p4a_vu_api[] __attribute__((visibility("hidden")));
 static const uint8_t LIRO_HDR[16] = { 0x0a, 0x00, 0x00, 0xea, 0x4f, 0x52, 0x49, 0x4c,
                                       0x04, 0x00, 0x00, 0x00, 0x44, 0x60, 0x5c, 0x63 };
 static const uint8_t SIXK_STOCK[4] = { 0x01, 0x4b, 0x7b, 0x44 };
+static const uint8_t XSI_STOCK[6]  = { 0x03, 0x00, 0x0c, 0x00, 0x18, 0x00 };
 static const uint8_t ISREC_FP[16] = { 0x80, 0xb5, 0x16, 0x22, 0x00, 0xaf, 0x03, 0x23,
                                       0xbd, 0xe8, 0x80, 0x40, 0x71, 0xf6, 0x0d, 0xbb };
 
@@ -142,6 +144,13 @@ static int apply(int on)
     if (pread_all(fd, SIXK_SIG, sig, 4) < 0) { log_line("p4a_6k_err", 0); sc3(6, fd, 0, 0); return -5; }
     if (!mem_eq(sig, SIXK_STOCK, 4)) {
         log_line("p4a_6k_on", ((uint32_t)sig[0] << 24) | ((uint32_t)sig[1] << 16) | ((uint32_t)sig[2] << 8) | sig[3]);
+        sc3(6, fd, 0, 0);
+        return -8;
+    }
+    uint8_t xsig[6];
+    if (pread_all(fd, XSI_SIG, xsig, 6) < 0) { log_line("p4a_xsi_err", 0); sc3(6, fd, 0, 0); return -5; }
+    if (!mem_eq(xsig, XSI_STOCK, 6)) {
+        log_line("p4a_xsi_on", ((uint32_t)xsig[0] << 24) | ((uint32_t)xsig[2] << 16) | ((uint32_t)xsig[4] << 8) | xsig[5]);
         sc3(6, fd, 0, 0);
         return -8;
     }

@@ -11,8 +11,9 @@ table, then reports, per Open Gate mode (R726, R731, R739, A3rL17; 59.94 Hz, RC 
 
 Footprints of the other mods come from their sources (address tables) or, for Arri Curves (binary only, no A7 III
 source in this tree), from tools/opengate/trace_devmem_mod.py run against the 4.04 av-cam.bin.
-Mods that never write av-cam memory (Cinema HUD, Recipe Lab, Full Touch Menu, Mods Tab Look, Remove NTSC/PAL Banner)
-are listed with their reason. Output: JSON on stdout, or --markdown for the docs table.
+Mods that never write av-cam memory (Recipe Lab, Full Touch Menu, Mods Tab Look, Remove NTSC/PAL Banner) are listed
+with their reason. Cinema HUD writes av-cam only for its Focus Frame option (h13: two MapGen run tables, whole tables
+checked, 28 halfwords written). Output: JSON on stdout, or --markdown for the docs table.
 """
 import argparse
 import json
@@ -25,7 +26,7 @@ SRC = ROOT / "src"
 PA_DELTA = 0x60000000
 NTSC = 1
 RCFIT_BIT = 0x80
-MODES = {"R726": 0x8000, "R731": 0x4000, "R739": 0x2000, "A3rL17": 0x0800}
+MODES = {"R726": 0x8000, "R731": 0x4000, "R739": 0x2000, "A3rL17": 0x0800, "FHD24": 0x0040, "FHD120": 0x0400}   # a14z: + HD 120p
 OG_CLS_RCFIT, OG_CLS_RCCODE = 5, 6
 FORBIDDEN = [0x6433CCAC, 0x635D6106, 0x63957D66, 0x63957FE2, 0x63957624, 0x63689922]
 
@@ -109,6 +110,12 @@ def other_mods():
     fs3d_guard = [(kit_lo - 0x10000, kit_hi - kit_lo + 0x20000)]
     out["Film Sims 3D (guard check)"] = (fs3d_guard, "film_sims_3d.c KIT_LO..KIT_HI (64 KiB read-only guard each "
                                                      "side, checked before install)")
+    ffc = (SRC / "cinema_hud" / "cinema_ffc_sites.h").read_text()
+    page = int(re.search(r"#define FFC_PAGE\s+0x([0-9a-f]+)u", ffc).group(1), 16)
+    tlen = int(re.search(r"#define FFC_TAB_LEN\s+(\d+)u", ffc).group(1))
+    out["Cinema HUD Focus Frame"] = ([(page + int(o, 16), tlen) for o in re.findall(r"\{ 0x([0-9a-f]+)u, /\*", ffc)],
+                                     "src/cinema_hud/cinema_ffc_sites.h FFC_TABS (two whole run tables: checked; "
+                                     "28 colour halfwords written)")
     out["Arri Curves"] = ([(0x03E7D90D, 0x03E7D9CB - 0x03E7D90D + 1)],
                           "measured: tools/opengate/trace_devmem_mod.py components/ArriCurves.mod (165 bytes changed "
                           "in page 0x03E7D000; binary only, no A7 III source here)")
@@ -116,7 +123,6 @@ def other_mods():
 
 
 NO_AVCAM = {
-    "Cinema HUD": "GPU fillRect inside Sony's postRender (PRH1 slot 0); read-only map of the movie OSD plane",
     "Recipe Lab": "Sony camera-setting calls + PRH1 banner; libObj hook 0x06b23f88; display-plane maps only",
     "Full Touch Menu": "libObj hooks 0x068a6dd8 / 0x068a6ee4 (im.elf code)",
     "Mods Tab Look": "libObj hook 0x06ad59fe (im.elf code)",

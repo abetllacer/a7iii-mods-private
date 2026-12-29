@@ -21,3 +21,18 @@ share/*.zip
 *.MP4
 *.mp4
 *.XML
+src/*/build_rowtest/
+src/*/build_hd60/
+src/*/build_hd120/
+src/*/build_dprobe/
+src/*/build_dscreen/
+src/*/build_hdinfo/
+# installer build intermediates
+macos/*.app/
+macos/dmg_stage/
+windows/*.o
+windows/*.pdb
+windows/_icon_256.png
+android/.gradle/
+android/build/
+android/local.properties

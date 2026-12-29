@@ -15,6 +15,7 @@ programs the panel from it; a commit (when the retry flag is set) takes a waitin
 panel from the RAM tables. What emulation cannot show: the picture on the LCD, or that Sony's real commit runs when the
 retry flag is set. That needs the camera (README camera steps).
 """
+import os
 import ctypes
 import json
 import pathlib
@@ -35,7 +36,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 MOD = HERE / "build" / "FalseColor.mod"
 SYMS = json.loads((HERE / "build" / "symbols.json").read_text())
 FIX = json.loads((HERE / "stock_fixture.json").read_text())
-AVCAM = pathlib.Path(__import__("os").path.expanduser(__import__("os").environ.get("A7M3_WORK", "~/A7M3_WORK")) + "/emulator/a7m3_inputs/av-cam.bin")
+AVCAM = pathlib.Path(os.environ.get("A7M3_AVCAM", "emulator/a7m3_inputs/av-cam.bin"))
 AV_BASE = 0x635C6000
 PAGE = ctypes.c_ubyte * 0x1000
 
@@ -1426,6 +1427,26 @@ class LegendTest(unittest.TestCase):
         cam.off()
         cam.assert_closed(self)
         self.assertIn(1, cam.logv("fc_leg_busy"))
+
+    def test_idle_legend_skips_scans_and_reacquires(self):
+        from unittest.mock import patch
+        cam = Cam()
+        cam.on(None, legend=1)
+        with patch.object(cam, "proc_maps", wraps=cam.proc_maps) as scans:
+            cam.ticks(100, 10000, 100)
+            self.assertEqual(scans.call_count, 0)
+            cam.cfg(3, sync=True)
+            cam.ticks(10100, 11000, 100)
+            self.assertGreater(scans.call_count, 0)
+            self.assertEqual(len(self.frame(cam, 11100)), leg_rects(3))
+            cam.cfg(None, sync=True)
+            cam.ticks(11200, 12000, 100)
+            self.assertFalse(any(pa == PLANE_PA for pa, _, _ in cam.maps.values()))
+            scans.reset_mock()
+            cam.ticks(12100, 14000, 100)
+            self.assertEqual(scans.call_count, 0)
+        cam.off()
+        cam.assert_closed(self)
 
     def test_46_legend_option(self):
         cam = Cam()

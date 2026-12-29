@@ -2,6 +2,7 @@
 """Comprehensive Unicorn ARMv7 verification of MovieNRLow.mod and MovieNROff.mod
 against real ILCE-7M3 4.04 av-cam.bin + live Movie NR dump (MOV_NR_LIVE_20261210T083204Z_dump).
 """
+import os
 import pathlib
 import struct
 from unicorn import Uc, UC_ARCH_ARM, UC_MODE_THUMB, UC_HOOK_INTR
@@ -13,9 +14,9 @@ from unicorn.arm_const import (
 
 HERE = pathlib.Path(__file__).resolve().parent
 CUSTOM_ROOT = HERE.parents[1]
-AVCAM_PATH = pathlib.Path(__import__("os").path.expanduser(__import__("os").environ.get("A7M3_WORK", "~/A7M3_WORK")) + "/emulator/a7m3_inputs/av-cam.bin")
+AVCAM_PATH = pathlib.Path(os.environ.get("A7M3_AVCAM", "emulator/a7m3_inputs/av-cam.bin"))
 LIVE_DUMP = pathlib.Path(
-    __import__("os").path.expanduser(__import__("os").environ.get("A7M3_WORK", "~/A7M3_WORK")) + "/experiments/a7iii-sensor-timing-tested/"
+    os.environ.get("A7M3_DUMP_DIR", "experiments/camcore_dump")
     "windows/camera_private/MOV_NR_LIVE_20261210T083204Z_dump/m3og_result.txt"
 )
 

@@ -5,6 +5,7 @@ Source: upstream mods/menu_touch_full at 76e5cd2 (7M3 fix c642def), with the
 live-touch callback (/tmp_bt/mods/.live_touch_cb) compiled out (MT_LIVE_TOUCH_CB undefined).
 Mirrors upstream build_mtf_v2_macos.sh TARGET=ilce_7m3 (Homebrew clang + zig ld.lld).
 """
+import os
 import json
 import pathlib
 import re
@@ -18,9 +19,9 @@ CUSTOM_ROOT = HERE.parents[1]
 OUT_DIR = HERE / "build"
 OUT_MOD = CUSTOM_ROOT / "components" / "MenuTouchFull.mod"
 
-RE_PYTHON = __import__("os").environ.get("A7M3_RE_PYTHON", __import__("sys").executable)
+RE_PYTHON = os.environ.get("RE_PYTHON", sys.executable)
 BIONZ_ROOT = pathlib.Path(
-    __import__("os").path.expanduser(__import__("os").environ.get("A7M3_BIONZ", "~/bionz-x-research")) + ""
+    str(pathlib.Path(__file__).resolve().parents[2] / "tools" / "mlv2_build")
 )
 MOD_LD = BIONZ_ROOT / "tools/native_camera/mlv2/mod_v2.ld"
 REF_LAYOUT = BIONZ_ROOT / "tools/native_camera/mlv2/reference_layout_ilce7m3.txt"
@@ -89,7 +90,7 @@ def main():
     elf_out = OUT_DIR / "mtf.elf"
     mod_out = OUT_DIR / "MenuTouchFull.mod"
 
-    run(cc + ["-DMT_SMOD_V2", "-DMT_MAX_TABS=7u", "-DMT_DIAG", "-c", str(HERE / "menu_touch_full.c"), "-o", str(obj_c)])
+    run(cc + ["-DMT_SMOD_V2", "-DMT_MAX_TABS=7u", "-c", str(HERE / "menu_touch_full.c"), "-o", str(obj_c)])
     run(cc + ["-c", str(HERE / "menu_touch_full_trampoline.S"), "-o", str(obj_s)])
     check_relocs(obj_c)
     check_relocs(obj_s)

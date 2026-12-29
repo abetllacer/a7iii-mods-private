@@ -912,7 +912,8 @@ class SonySenserAuthDevice(SonyUsbDevice):
  def _sendAuthPacket(self, cmd, data=b''):
   self.driver.write(self.AuthPacket.pack(cmd=~cmd & 0xffff, salt=0, data=data))
   response = self.AuthPacket.unpack(self.driver.read(self.AuthPacket.size))
-  ret = (~response.cmd & 0xffff) - response.salt
+  # The response code wraps at 16 bits after subtracting the salt.
+  ret = (~response.cmd - response.salt) & 0xffff
   return ret, response.data
 
  def authenticate(self):

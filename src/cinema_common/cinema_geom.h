@@ -134,6 +134,64 @@ static inline void cg_picture_rect(int og, cg_rect_t *r)
     r->h = (int16_t)cg_pic_h(og);
 }
 
+/* Anamorphic-aware picture rectangle: uses the active desqueeze margins (anam_top, anam_bot) when valid,
+ * otherwise falls back to cg_picture_rect(og, r). */
+static inline void cg_anam_pic_rect(int og, uint16_t anam_top, uint16_t anam_bot, cg_rect_t *r)
+{
+    if (anam_top + anam_bot > 0u && anam_top + anam_bot < (uint16_t)CG_OSD_H) {
+        r->x = CG_IMG_X;
+        r->w = CG_IMG_W;
+        r->y = (int16_t)anam_top;
+        r->h = (int16_t)(CG_OSD_H - (int)anam_top - (int)anam_bot);
+    } else {
+        cg_picture_rect(og, r);
+    }
+}
+
+/* Anamorphic-aware crop rectangle: scales sensor aspect (3:2 or 16:9) by anam (0=1.0x, 1=1.33x, 2=1.5x,
+ * 3=1.8x, 4=2.0x) inside the active desqueezed picture rectangle. */
+static inline int cg_anam_crop_rect(int an, int ad, int og, uint8_t anam, uint16_t anam_top, uint16_t anam_bot,
+                                      cg_rect_t *r)
+{
+    static const uint8_t ANAM_NUM[5] = { 1, 4, 3, 9, 2 };
+    static const uint8_t ANAM_DEN[5] = { 1, 3, 2, 5, 1 };
+    if (an <= 0 || ad <= 0) return 0;
+    uint32_t ai = anam <= 4u ? (uint32_t)anam : 0u;
+    int sn = (og ? 3 : 16) * (int)ANAM_NUM[ai];
+    int sd = (og ? 2 : 9)  * (int)ANAM_DEN[ai];
+    cg_rect_t pr;
+    cg_anam_pic_rect(og, anam_top, anam_bot, &pr);
+    int iy = pr.y, ih = pr.h;
+    if (an * sd >= sn * ad) {
+        int h = cg_div_round(ih * sn * ad, sd * an);
+        if (h > ih) h = ih;
+        r->x = CG_IMG_X;
+        r->w = CG_IMG_W;
+        r->h = (int16_t)h;
+        r->y = (int16_t)(iy + (ih - h) / 2);
+    } else {
+        int w = cg_div_round(CG_IMG_W * an * sd, ad * sn);
+        if (w > CG_IMG_W) w = CG_IMG_W;
+        r->y = (int16_t)iy;
+        r->h = (int16_t)ih;
+        r->w = (int16_t)w;
+        r->x = (int16_t)(CG_IMG_X + (CG_IMG_W - w) / 2);
+    }
+    return 1;
+}
+
+static inline int cg_anam_social_rects(int set, int og, uint8_t anam, uint16_t anam_top, uint16_t anam_bot,
+                                         cg_rect_t *frame, cg_rect_t *crop)
+{
+    static const uint16_t num[CG_SOCIAL_N] = { 0, 1, 4, 9, 9, 4, 1, 4, 13, 14, 15, 166, 185, 235 };
+    static const uint16_t den[CG_SOCIAL_N] = { 0, 1, 5, 16, 16, 5, 1, 3, 9, 9, 9, 100, 100, 100 };
+    int m = 0;
+    if (set <= 0 || set >= CG_SOCIAL_N) return 0;
+    if (set >= 4 && set <= 6 && cg_anam_crop_rect(16, 9, og, anam, anam_top, anam_bot, frame)) m |= 1;
+    if (cg_anam_crop_rect(num[set], den[set], og, anam, anam_top, anam_bot, crop)) m |= 2;
+    return m;
+}
+
 static inline void cg_image_rect(cg_rect_t *r)
 {
     r->x = CG_IMG_X; r->y = CG_IMG_Y; r->w = CG_IMG_W; r->h = CG_IMG_H;

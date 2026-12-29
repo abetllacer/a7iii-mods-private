@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Comprehensive Unicorn ARMv7 verification of Pro422Bitrate.mod against real ILCE-7M3 4.04 av-cam.bin."""
+import os
 import pathlib
 import re
 import struct
@@ -12,8 +13,8 @@ from unicorn.arm_const import (
 
 HERE = pathlib.Path(__file__).resolve().parent
 MOD_PATH = HERE.parents[1] / "components" / "Pro422Bitrate.mod"
-AVCAM_PATH = pathlib.Path(__import__("os").path.expanduser(__import__("os").environ.get("A7M3_WORK", "~/A7M3_WORK")) + "/emulator/a7m3_inputs/av-cam.bin")
-DUMP_DIR = pathlib.Path(__import__("os").path.expanduser(__import__("os").environ.get("A7M3_WORK", "~/A7M3_WORK")) + "/experiments/a7iii-sensor-timing-tested/windows/camera_private/CAMCORE_DUMP_20261209T025816Z_dump")
+AVCAM_PATH = pathlib.Path(os.environ.get("A7M3_AVCAM", "emulator/a7m3_inputs/av-cam.bin"))
+DUMP_DIR = pathlib.Path(os.environ.get("A7M3_DUMP_DIR", "experiments/camcore_dump"))
 
 PHYS_DELTA = 0x60000000
 AVCAM_PHYS = 0x035C6000

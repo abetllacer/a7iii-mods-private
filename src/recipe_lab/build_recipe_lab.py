@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Build and pack RecipeLab.mod (SMOD v2 + ACTION + RLC1) for Sony A7 III (ILCE-7M3 FW 4.04)."""
+import os
 import json
 import pathlib
 import shutil
@@ -12,9 +13,9 @@ CUSTOM_ROOT = HERE.parents[1]
 OUT_DIR = HERE / "build"
 OUT_MOD = CUSTOM_ROOT / "components" / "RecipeLab.mod"
 
-RE_PYTHON = __import__("os").environ.get("A7M3_RE_PYTHON", __import__("sys").executable)
+RE_PYTHON = os.environ.get("RE_PYTHON", sys.executable)
 BIONZ_ROOT = pathlib.Path(
-    __import__("os").path.expanduser(__import__("os").environ.get("A7M3_BIONZ", "~/bionz-x-research")) + ""
+    str(pathlib.Path(__file__).resolve().parents[2] / "tools" / "mlv2_build")
 )
 MOD_LD = BIONZ_ROOT / "tools/native_camera/mlv2/mod_v2.ld"
 REF_LAYOUT = BIONZ_ROOT / "tools/native_camera/mlv2/reference_layout_ilce7m3.txt"

@@ -6,6 +6,7 @@ Covers: submenu table, stock bytes vs. firmware, defaults == production Pro 422 
 query fingerprint, refusals (LIRO, G+0x3c, 6K lockout, unknown bytes), rollback on a failed write, forbidden PAs.
 Cannot show: real encoder behaviour, recorded bitrate, image quality (needs the camera).
 """
+import os
 import json
 import pathlib
 import re
@@ -20,17 +21,18 @@ from unicorn.arm_const import (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_A
 HERE = pathlib.Path(__file__).resolve().parent
 MOD = HERE / "build" / "Pro422Advanced.mod"
 SYMS = json.loads((HERE / "build" / "symbols.json").read_text())
-AVCAM = pathlib.Path(__import__("os").path.expanduser(__import__("os").environ.get("A7M3_WORK", "~/A7M3_WORK")) + "/emulator/a7m3_inputs/av-cam.bin")
+AVCAM = pathlib.Path(os.environ.get("A7M3_AVCAM", "emulator/a7m3_inputs/av-cam.bin"))
 PROD_TABLE = HERE.parent / "pro_422_bitrate" / "p422_blocks.h"
 PHYS_DELTA, AVCAM_PHYS = 0x60000000, 0x035c6000
 G3C_PA = 0x6433ccac - PHYS_DELTA
 SIXK_PA = 0x63957624 - PHYS_DELTA
+XSI_PA = 0x63e34200 - PHYS_DELTA
 FORBIDDEN_PA = {va - PHYS_DELTA for va in (0x6433ccac, 0x635d6106, 0x63957d66, 0x63957fe2, 0x63957624, 0x63689922)}
 MOD_BASE, STACK_TOP, LR_SENT = 0x50000000, 0x50400000, 0x500ff000
 LIVE_VU, REF_VU = 0x18000000, 0x1436c000
 ISREC = LIVE_VU + 0x2eddb2
 ISREC_FP = bytes.fromhex("80b5162200af0323bde8804071f60dbb")
-DUMP_DIR = pathlib.Path(__import__("os").path.expanduser(__import__("os").environ.get("A7M3_WORK", "~/A7M3_WORK")) + "/experiments/a7iii-sensor-timing-tested/"
+DUMP_DIR = pathlib.Path(os.environ.get("A7M3_DUMP_DIR", "experiments/camcore_dump")
                         "windows/camera_private/CAMCORE_DUMP_20261209T025816Z_dump")
 
 
@@ -317,6 +319,12 @@ class T(unittest.TestCase):
         c = Cam(img=img)
         self.assertEqual(c.on(), -8)
         self.assertEqual(c.off(), -8)
+        img = bytearray(STOCK_IMG)
+        img[XSI_PA - AVCAM_PHYS] = 0x01
+        c = Cam(img=img)
+        self.assertEqual(c.on(), -8)
+        self.assertEqual(c.off(), -8)
+        self.assertTrue(any(l.startswith("p4a_xsi_on") for l in c.log))
         img = bytearray(STOCK_IMG)
         va = BLKS[50][0]
         img[va - PHYS_DELTA - AVCAM_PHYS] ^= 0x5a

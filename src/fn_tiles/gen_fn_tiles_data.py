@@ -4,6 +4,7 @@
 Run once with the extracted firmware present; both headers are committed so the mod builds without firmware.
 --check only compares the committed fnt_fw.h with the firmware. Run with python -I.
 """
+import os
 import argparse
 import pathlib
 import struct
@@ -12,7 +13,7 @@ import sys
 from elftools.elf.elffile import ELFFile
 
 HERE = pathlib.Path(__file__).resolve().parent
-FW_LIB = pathlib.Path(__import__("os").path.expanduser(__import__("os").environ.get("A7M3_WORK", "~/A7M3_WORK")) + "/emulator/a7m3_extracted_404/usr/lib")
+FW_LIB = pathlib.Path(os.environ.get("A7M3_FW_LIB", "emulator/a7m3_extracted_404/usr/lib"))
 
 # (name, library, link address, length): bytes the mod compares at run time before it uses or patches anything.
 FINGERPRINTS = [
@@ -127,6 +128,8 @@ FONT = {
     "+": "00000 00100 00100 11111 00100 00100 00000",
     "2": "01110 10001 00001 00010 00100 01000 11111", "8": "01110 10001 10001 01110 10001 10001 01110",
     ".": "00000 00000 00000 00000 00000 01100 01100",
+    "P": "11110 10001 10001 11110 10000 10000 10000", "R": "11110 10001 10001 11110 10100 10010 10001",
+    "X": "10001 10001 01010 00100 01010 10001 10001",
 }
 # a10: 64x60. Sony's Fn tile button (PAS_BtnFnMenu vtable +0x1ac, viewUnified2 0x57f426) asks getImageSize() and
 # keeps its old picture if the image is wider or taller than the button; Sony's own Fn icons are 70x60, so the
@@ -155,7 +158,9 @@ ICONS = [
     (0xDC, ("marker", (4, 3)), "4:3"), (0xDD, ("marker", (13, 9)), "13:9"), (0xDE, ("marker", (14, 9)), "14:9"),
     (0xDF, ("marker", (15, 9)), "15:9"), (0xE0, ("marker", (166, 100)), "1.66"),
     (0xE1, ("marker", (185, 100)), "1.85"), (0xE2, ("marker", (235, 100)), "2.35"),
-    (0xE5, ("grid", False), "OFF"), (0xE6, ("grid", True), "ON"),
+    (0xE5, ("dsq", "off"), "OFF"), (0xE6, ("dsq", "10"), "1.0X"),
+    (0xE7, ("dsq", "133"), "1.33"), (0xE8, ("dsq", "15"), "1.5X"),
+    (0xE9, ("dsq", "18"), "1.8X"), (0xEA, ("dsq", "20"), "2.0X"),
 ]
 
 
@@ -227,14 +232,17 @@ def icon_pixels(kind, label):
             fill(px, x, fy + t, 1, fh - 2 * t, rgba4444(bars[(x - ix) * len(bars) // iw]))
         rect(px, fx, fy, fw, fh, rgba4444(WHITE), t)
         draw_text(px, label, (VIS - text_w(label, 2)) // 2, 44, 2, rgba4444(WHITE))
-    elif kind[0] == "grid":
-        # a15 Grid tile: the 16:9 frame split in thirds; Off = dim lines, On = white
+    elif kind[0] == "dsq":
+        # Anamorphic / 3:2 Desqueeze tile: Off = dim box; ratios = progressively wider teal/cyan frame
         fx, fy, fw, fh = 2, 2, 60, 36
         rect(px, fx, fy, fw, fh, rgba4444(WHITE), 2)
-        col = rgba4444(WHITE if kind[1] else DIM)
-        for i in (1, 2):
-            fill(px, fx + fw * i // 3 - 1, fy + 2, 2, fh - 4, col)
-            fill(px, fx + 2, fy + fh * i // 3 - 1, fw - 4, 2, col)
+        if kind[1] == "off":
+            fill(px, fx + 8, fy + 4, fw - 16, fh - 8, rgba4444(DIM))
+        else:
+            inset = {"10": 3, "133": 6, "15": 8, "18": 10, "20": 11}[kind[1]]
+            fill(px, fx + 2, fy + inset, fw - 4, fh - 2 * inset, rgba4444(TEAL))
+            fill(px, fx + 2, fy + inset - 1, fw - 4, 2, rgba4444(CYAN))
+            fill(px, fx + 2, fy + fh - inset - 1, fw - 4, 2, rgba4444(CYAN))
         draw_text(px, label, (VIS - text_w(label, 2)) // 2, 44, 2, rgba4444(WHITE))
     elif kind[0] == "marker":
         # a15 Sony-style aspect marker: teal dashed crop of the 16:9 frame (sides if narrower, top/bottom if wider)

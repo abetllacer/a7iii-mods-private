@@ -146,7 +146,7 @@ public final class MainActivity extends Activity {
         TextView warning=label("Never disconnect USB, remove the battery, or close the app during a transfer. Back up your footage and test before important shoots. Restarts and other failures may still occur.",13,AMBER);add(caution,warning,BuildConfig.CINEMA_PACK?8:0);
         if(BuildConfig.CINEMA_PACK){
             add(caution,heading("Mod compatibility",15),4);
-            add(caution,label("Open Gate: NTSC XAVC S 4K 24p only; toggle from Playback or a photo mode. After power OFF/ON with Open Gate enabled, open Playback once and half-press the shutter before recording; check for black bars. Desqueeze and false color are LCD-only. Never combine 6K with Open Gate, Pro 422 Advanced or 4K. Film Sims 3D, Recipe Lab and other experimental mods may restart the camera. After loading, disconnect when instructed and open MENU once to start the mods.",13,MUTED),0);
+            add(caution,label("Use MODS Control in Tab 7 (or half-shutter to exit). Open Gate: NTSC XAVC S 4K 24p and HD 24/30/60/120p; toggle from Playback or a photo mode and check Playback after power cycles. XAVC S-I (All-I / 300M) and Pro 422 Advanced are mutually exclusive. After enabling 6K 24p/30p, power OFF 5s and ON before recording. Desqueeze and False Color are LCD-only; Cinema HUD wires Cine View and hidden Sony Info together. Disconnect after transfer and open MENU once to start the mods.",13,MUTED),0);
         }
         add(root,caution,16);
         Button next=button(required?"Continue":"Back to installer",true);
@@ -403,6 +403,7 @@ public final class MainActivity extends Activity {
                             receipt=link.command(0x4011,new byte[]{0,(byte)255,0});
                             append("Camera receipt: "+new String(receipt,StandardCharsets.UTF_8));
                         }catch(Exception ex){append("Receipt unavailable: "+ex.getMessage());}
+                        if(link.healthy){String rl=link.unlockRecLimit();if(rl!=null)append(rl);}
                         }
                     }finally{
                         if(probeAttempt&&link.healthy)try{
@@ -554,7 +555,7 @@ public final class MainActivity extends Activity {
             if(data.length>512)throw new IOException("Auth packet too large");
             ByteBuffer b=ByteBuffer.allocate(516).order(ByteOrder.BIG_ENDIAN);b.putShort((short)~cmd).putShort((short)0).put(data);write(b.array());return read(516);
         }
-        static int ret(byte[] data){ByteBuffer b=ByteBuffer.wrap(data).order(ByteOrder.BIG_ENDIAN);return ((~b.getShort())&65535)-(b.getShort()&65535);}
+        static int ret(byte[] data){return UsbResponse.code(data);}
         void authenticate(Pack p)throws Exception{
             for(int i=0;i<3;i++){
                 byte[] response=auth(1,new byte[0]);int r=ret(response);
@@ -599,6 +600,48 @@ public final class MainActivity extends Activity {
             command(0x400f,join(new byte[]{0},join(p.getBytes(StandardCharsets.US_ASCII),new byte[]{0})));
         }
         void upload(String p,byte[] data)throws IOException{path(p);command(0x4010,join(new byte[]{0,(byte)255,0},data));}
+        byte[] adjustControl(int cmd,byte[] body)throws IOException{
+            if(pid!=SERVICE||!healthy)throw new IOException("Service mode required");
+            byte[] packet=le(4+body.length).putShort((short)0x0603).putShort((short)cmd).put(body).array();
+            write(le(12+packet.length).putInt(packet.length).putShort((short)0x40).putShort((short)sequence).putInt(0).put(packet).array());
+            ByteArrayOutputStream received=new ByteArrayOutputStream();int response=0;
+            while(true){
+                ByteBuffer h=readLE(read(12));int size=h.getInt();h.getShort();int seq=h.getShort()&65535;h.get();h.get();h.get();response=h.get()&255;
+                if(seq!=sequence||size<0||size>4*1024*1024)throw new IOException("Invalid Senser response header");
+                int left=Math.min(size,0x100000);
+                while(left>0){byte[] b=read(Math.min(left,0x8000));received.write(b,0,b.length);left-=b.length;}
+                if(size<=0x100000)break;
+            }
+            sequence=(sequence+1)&65535;
+            if(response!=0)throw new IOException("Senser adjust control error "+response);
+            return received.toByteArray();
+        }
+        String unlockRecLimit(){
+            try{
+                boolean changed=false;
+                byte[] b0=adjustControl(1,le(4).putInt(0x003c0373).array());
+                byte[] b1=adjustControl(1,le(4).putInt(0x003c0374).array());
+                byte[] b2=adjustControl(1,le(4).putInt(0x003c0375).array());
+                if(b0.length==1&&b1.length==1&&b2.length==1&&(b0[0]&255)==0&&(b1[0]&255)==29&&(b2[0]&255)==50){
+                    adjustControl(2,le(5).putInt(0x003c0373).put((byte)13).array());
+                    adjustControl(2,le(5).putInt(0x003c0374).put((byte)1).array());
+                    adjustControl(2,le(5).putInt(0x003c0375).put((byte)0).array());
+                    changed=true;
+                }
+                byte[] b4k=adjustControl(1,le(4).putInt(0x003c04b6).array());
+                if(b4k.length==2&&((b4k[0]&255)|((b4k[1]&255)<<8))<0x7fff){
+                    adjustControl(2,le(6).putInt(0x003c04b6).putShort((short)0x7fff).array());
+                    changed=true;
+                }
+                if(changed){
+                    adjustControl(3,le(2).putShort((short)0).array());
+                    return "30min recording limit permanently removed";
+                }
+                return null;
+            }catch(Exception ex){
+                return "Rec-limit check skipped: "+ex.getMessage();
+            }
+        }
         @Override public void close(){try{conn.releaseInterface(intf);}finally{conn.close();}}
     }
     static byte[] faultySha1(byte[] data){

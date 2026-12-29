@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Unicorn verification of Sixk2430.mod ("6K 24p/30p") against real ILCE-7M3 4.04 av-cam.bin."""
+import os
 import pathlib
 import re
 import struct
@@ -11,9 +12,10 @@ from unicorn.arm_const import (
 )
 
 HERE = pathlib.Path(__file__).resolve().parent
-MOD_PATH = HERE.parents[1] / "components" / "Sixk2430.mod"
-AVCAM_PATH = pathlib.Path(__import__("os").path.expanduser(__import__("os").environ.get("A7M3_WORK", "~/A7M3_WORK")) + "/emulator/a7m3_inputs/av-cam.bin")
-DUMP_DIR = pathlib.Path(__import__("os").path.expanduser(__import__("os").environ.get("A7M3_WORK", "~/A7M3_WORK")) + "/experiments/a7iii-sensor-timing-tested/windows/camera_private/CAMCORE_DUMP_20261209T025816Z_dump")
+_BUILD_MOD = HERE / "build" / "Sixk2430.mod"
+MOD_PATH = _BUILD_MOD if _BUILD_MOD.is_file() else (HERE.parents[1] / "components" / "Sixk2430.mod")
+AVCAM_PATH = pathlib.Path(os.environ.get("A7M3_AVCAM", "emulator/a7m3_inputs/av-cam.bin"))
+DUMP_DIR = pathlib.Path(os.environ.get("A7M3_DUMP_DIR", "experiments/camcore_dump"))
 
 PHYS_DELTA = 0x60000000
 AVCAM_PHYS = 0x035C6000
@@ -205,7 +207,29 @@ def main():
     for va, _s, _t in EXPECTED_BLOCKS:
         assert not any(va <= f + PHYS_DELTA < va + len(_s) for f in FORBIDDEN_PA)
     check(10, True, "no block touches 0x6433ccac / 0x635d6106 / 0x63957d66 / 0x63957fe2")
-    print("ALL 10 PASS" if ok else "SOME FAILED")
+
+    # 11. XavcSI ON (4K24 All-I + HD 200M/300M) -> Sixk ON preserves HD rate -> Sixk OFF preserves HD rate
+    img = bytearray(orig)
+    img[o(0x63E34200):o(0x63E34200) + 6] = bytes.fromhex("010001000100")  # XavcSI All-I on 4K24
+    img[o(0x63E34209):o(0x63E34209) + 6] = bytes.fromhex("7a3302010406")  # 4K24 4:2:2
+    for row_va, avc_hx, ch_va in (
+        (0x63E3443C, "7a2a02010406", 0x63E38B84),  # hd60
+        (0x63E34504, "7a2902010406", 0x63E38BD4),  # hd30
+        (0x63E345CC, "7a2902010406", 0x63E38C24),  # hd24
+    ):
+        img[o(row_va + 0x25):o(row_va + 0x2B)] = bytes.fromhex(avc_hx)
+        img[o(row_va + 0x38):o(row_va + 0x3C)] = bytes.fromhex("08af2f00")  # 200M
+        img[o(row_va + 0x3C):o(row_va + 0x3D)] = b"\x08"
+        img[o(row_va + 0x44):o(row_va + 0x45)] = b"\x06"
+        img[o(ch_va):o(ch_va) + 6] = bytes.fromhex("010201030406")
+    snap_xsi = bytes(img)
+    ret1, log1, _w1 = run_life(code, on_off, 1, img)
+    hdr_200 = bytes.fromhex("08af2f00")
+    hd_kept_on = all(img[o(rv + 0x38):o(rv + 0x3C)] == hdr_200 for rv in (0x63E3443C, 0x63E34504, 0x63E345CC))
+    ret2, log2, _w2 = run_life(code, off_off, 0, img)
+    check(11, ret1 == 0 and ret2 == 0 and hd_kept_on and bytes(img) == snap_xsi,
+          f"XavcSI ON -> Sixk ON -> Sixk OFF preserves XavcSI HD 200M (rets {ret1},{ret2})")
+    print("ALL 11 PASS" if ok else "SOME FAILED")
     return 0 if ok else 1
 
 

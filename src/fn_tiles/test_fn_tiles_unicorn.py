@@ -8,6 +8,7 @@ setTextDirect, the image index/table helpers, the settings manager's original me
 (including the copy it makes of a child that already has another parent) and the tile owners (False Color, HUD).
 A write hook records every store the mod or its stubs make into Sony's memory.
 """
+import os
 import json
 import pathlib
 import struct
@@ -26,7 +27,7 @@ import gen_fn_tiles_data as gen  # noqa: E402
 
 MOD = HERE / "build" / "FnTiles.mod"
 SYMS = json.loads((HERE / "build" / "symbols.json").read_text())
-FW_LIB = pathlib.Path(__import__("os").path.expanduser(__import__("os").environ.get("A7M3_WORK", "~/A7M3_WORK")) + "/emulator/a7m3_extracted_404/usr/lib")
+FW_LIB = pathlib.Path(os.environ.get("A7M3_FW_LIB", "emulator/a7m3_extracted_404/usr/lib"))
 
 OBJ, VU2, CC, VU4 = 0x062C0000, 0x1436C000, 0x14DFA000, 0x30000000
 MOD_BASE, STACK_TOP, ANON = 0x50000000, 0x50400000, 0x52000000
@@ -475,7 +476,7 @@ class TestFnTiles(unittest.TestCase):
         page = c.page()
         self.assertTrue(all(page <= n < page + 0x2000 for n in (fc, gd, gr)))
         for node, proc, title, nopt in ((fc, 0x7F0, 0x02FE0000, 5), (gd, 0x7F1, 0x02FE0001, 14),
-                                        (gr, 0x7F2, 0x02FE0000 + 22, 2)):
+                                        (gr, 0x7F2, 0x02FE0000 + 22, 6)):
             self.assertEqual(c.r32(node), BASE_VPTR)
             self.assertEqual(c.r32(node + 0x10), ROOT, "Sony's init adopted our item without copying it")
             p, sentinel = c.props(node)
@@ -619,7 +620,7 @@ class TestFnTiles(unittest.TestCase):
         self.assertEqual(c.page(), page, "same permanent page")
         self.assertNotEqual(c.data("icons"), icons, "new icon mapping")
         self.assertGreater(c.anon_next, anon)
-        self.assertEqual(c.data("icon_len"), (21 * 7712 + 0xFFF) & ~0xFFF)
+        self.assertEqual(c.data("icon_len"), (25 * 7712 + 0xFFF) & ~0xFFF)
         c.off()
 
     def test_10_off_leaves_foreign_words(self):
@@ -723,7 +724,8 @@ class TestFnTiles(unittest.TestCase):
                                "Rec709", "S-Log3", "Atomos", "Skin", "1:1", "4:5", "9:16",
                                "16:9+9:16", "16:9+4:5", "16:9+1:1",
                                "4:3", "13:9", "14:9", "15:9", "1.66:1", "1.85:1", "2.35:1",
-                               "Grid", "Rule of thirds (MODS)", "Thirds"]):
+                               "Desqueeze", "Anamorphic / 3:2 desqueeze (MODS)",
+                               "1.0x", "1.33x", "1.5x", "1.8x", "2.0x"]):
             c.texts.clear()
             c.resume_regs = None
             c.run(SETTEXT, label, 0x02FE0000 | i)
@@ -814,13 +816,12 @@ class TestFnTiles(unittest.TestCase):
         c.owner[1][1] = 13
         self.assertEqual(c.press(0x7F1, view)[0], 1)
         self.assertEqual(c.owner[1][1], 0)
-        # Grid: Off <-> Thirds
+        # Desqueeze: Off -> 1.0x -> 1.33x -> 1.5x -> 1.8x -> 2.0x -> Off
         c.publish(2)
         c.owner[2][1] = 0
-        c.press(0x7F2, view)
-        self.assertEqual(c.owner[2][1], 1)
-        c.press(0x7F2, view)
-        self.assertEqual(c.owner[2][1], 0)
+        for want in (1, 2, 3, 4, 5, 0):
+            c.press(0x7F2, view)
+            self.assertEqual(c.owner[2][1], want)
         c.owner[1][1] = 1
         c.press(0x7F1, view)
         self.assertEqual(c.owner[1][1], 2)
@@ -847,10 +848,10 @@ class TestFnTiles(unittest.TestCase):
         self.assertEqual(c.mgr_calls, [(4, MGR4, 0x29, 3)])
         self.assertEqual(c.press(0x7F3, view)[0], 0x44, "unused tile id 0x7f3 is Sony's")
         stats = (c.data("n_press"), c.data("n_redraw"), c.data("n_press_skip"))
-        self.assertEqual(stats, (14, 11, 2))   # a15: one more Guides press and two Grid presses
+        self.assertEqual(stats, (18, 15, 2))   # 6 Desqueeze presses (Off -> 1.0x .. 2.0x -> Off)
         c.off()
         line = next(x for x in c.log if x.startswith("fnt_press"))
-        self.assertEqual(int(line.split()[1], 16) >> 8, (14 << 16) | (11 << 8) | 2, line)
+        self.assertEqual(int(line.split()[1], 16) >> 8, (18 << 16) | (15 << 8) | 2, line)
         self.assertEqual((c.r32(ROOT), c.r32(MGR)), (BASE_VPTR, MGR_VT + 8))
         # after OFF a stale caller with our vtable reaches Sony's +0x58 even for our ProcId
         self.assertEqual(c.r32(MGR4), MGR_VT + 8, "OFF restored vu4's manager")

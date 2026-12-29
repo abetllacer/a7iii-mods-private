@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Build A7 III 4.04 LIRO 3D LUT hook binary (a7m3_color_hook.bin) and emit a7m3_color_blob.h."""
+import os
 import pathlib
 import struct
 import subprocess
@@ -7,7 +8,7 @@ import sys
 
 HERE = pathlib.Path(__file__).resolve().parent
 OUT_DIR = HERE / "build_liro"
-RE_PYTHON = __import__("os").environ.get("A7M3_RE_PYTHON", __import__("sys").executable)
+RE_PYTHON = os.environ.get("RE_PYTHON", sys.executable)
 ZVP_HOOK_C = HERE / "zvp_color_hook.c"  # local copy (stock restore, 2026-12-08); upstream: ZVE10-Plugin/liro
 
 def run(cmd):

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Build and pack Sixk2430.mod (SMOD v2 toggle, 0 hooks, 0 relocs) for Sony A7 III (ILCE-7M3 FW 4.04)."""
+import os
 import argparse
 import json
 import pathlib
@@ -13,9 +14,9 @@ CUSTOM_ROOT = HERE.parents[1]
 OUT_DIR = HERE / "build"
 OUT_MOD = CUSTOM_ROOT / "components" / "Sixk2430.mod"
 
-RE_PYTHON = __import__("os").environ.get("A7M3_RE_PYTHON", __import__("sys").executable)
+RE_PYTHON = os.environ.get("RE_PYTHON", sys.executable)
 BIONZ_ROOT = pathlib.Path(
-    __import__("os").path.expanduser(__import__("os").environ.get("A7M3_BIONZ", "~/bionz-x-research")) + ""
+    str(pathlib.Path(__file__).resolve().parents[2] / "tools" / "mlv2_build")
 )
 MOD_LD = BIONZ_ROOT / "tools/native_camera/mlv2/mod_v2.ld"
 

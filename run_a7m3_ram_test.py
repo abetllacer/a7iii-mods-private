@@ -27,12 +27,12 @@ import time
 
 PINNED_FILES = {
     "MLV2.TAR": (
-        286720,
-        "128439d9861bddefee652d9cb51b3ff8e1d1d81ac9c9a83c304845e88fb9f6d8",
+        512000,
+        "4bf8106daeabeca32992952e0c458f86157aa2e1b6c0731b0d78d7f927d49152",
     ),
     "libJit.so": (
         17116,
-        "9275ed7202451a3b9ebb2b87ce32d29f8b155293842b0642c16eb07fe7264f8d",
+        "8cf5b355abcdb3fdb2182d17781dc001c3a651a8cf47479b71e000f97a3efbe1",
     ),
 }
 
@@ -247,6 +247,35 @@ def _leave_service_mode(stack, svc_dev, svc_auth, events: list[dict]) -> None:
         stack["usb_util"].dispose_resources(svc_dev)
 
 
+class OldPackRunning(RuntimeError):
+    """The camera still holds the receipt of an earlier load: a pack is running since the last battery pull."""
+
+    def __init__(self, receipt: str):
+        super().__init__("the camera is still running a pack loaded earlier")
+        self.receipt = receipt
+
+
+def probe_old_receipt(senser, events: list[dict]) -> str | None:
+    """Read-only, before any upload: the camera's /tmp_bt/mlv2/receipt (RAM, written only by a load). One read per
+    path form of --fetch-logs; text = a pack was loaded since the last battery pull, None = not there."""
+    errors = []
+    for via in FETCH_VIAS:
+        try:
+            jiritsu_cmd(senser, JIRITSU_SET_FILE_PATH,
+                        b"\x00" + (via + "/tmp_bt/mlv2/receipt").encode("ascii") + b"\x00", events)
+            text = jiritsu_cmd(senser, JIRITSU_GET_FILE2, GET_FILE2_ARGS, events).decode("utf-8", errors="replace")
+        except JiritsuStatus as exc:
+            errors.append(f"{via}: {exc.status:#010x}")
+            continue
+        if not text.strip():                                     # a load always writes lines: empty = not a receipt
+            errors.append(f"{via}: empty")
+            continue
+        events.append({"t": _utc_now(), "event": "old_receipt_found", "receipt": text})
+        return text
+    events.append({"t": _utc_now(), "event": "old_receipt_none: " + "; ".join(errors)})
+    return None
+
+
 def execute_ram_launch(
     stack,
     libjit_bytes: bytes,
@@ -264,6 +293,9 @@ def execute_ram_launch(
     try:
         jiritsu_cmd(senser, JIRITSU_MOUNT, b"\x00\x00", events)
         mounted = True
+        old_receipt = probe_old_receipt(senser, events)
+        if old_receipt is not None:
+            raise OldPackRunning(old_receipt)                    # nothing uploaded; the finally block cleans up
         uploaded_lib = True
         _upload_file(senser, LIBJIT_TARGET, libjit_bytes, events)
         events.append({"t": _utc_now(), "event": "libjit_set_file2_ok"})
@@ -293,13 +325,7 @@ def execute_ram_launch(
         if poll_sleep > 0:
             time.sleep(3.0)
 
-        try:
-            jiritsu_cmd(senser, JIRITSU_SET_FILE_PATH, b"\x00" + f"{RAM_STAGE_PREFIX}/receipt".encode("ascii") + b"\x00", events)
-            raw = jiritsu_cmd(senser, JIRITSU_GET_FILE2, b"\x00", events)
-            receipt_text = raw.decode("utf-8", errors="replace")
-            events.append({"t": _utc_now(), "event": "receipt_read_ok", "receipt": receipt_text})
-        except Exception as exc:  # noqa: BLE001 - non-fatal if camera already finished or busy
-            events.append({"t": _utc_now(), "event": f"receipt_read_skipped: {exc!r}"})
+        receipt_text = read_receipt(senser, events, poll_sleep=poll_sleep)
     finally:
         if uploaded_lib:
             try:
@@ -308,7 +334,9 @@ def execute_ram_launch(
                 events.append({"t": _utc_now(), "event": "libjit_deleted"})
             except Exception as exc:  # noqa: BLE001
                 events.append({"t": _utc_now(), "event": f"cleanup_delete_error: {exc!r}"})
-        if mounted:
+        if mounted and any(e.get("event") == "usb_gone" for e in events):
+            events.append({"t": _utc_now(), "event": "cleanup_umount_skipped: the camera no longer answers over USB"})
+        elif mounted:
             try:
                 jiritsu_cmd(senser, JIRITSU_MOUNT, b"\x00\x01", events)
                 events.append({"t": _utc_now(), "event": "unmounted"})
@@ -333,6 +361,17 @@ FETCH_LOG_PATHS = (
     "/tmp_bt/mods/nr_strong.log",
     "/tmp_bt/mods/no_tv_nag.log",
     "/tmp_bt/mods/sixk_2430.log",
+    "/tmp_bt/mods/fn_tiles.log",
+    "/tmp_bt/mods/opengate_7m3.log",
+    "/tmp_bt/mods/about_credits.log",
+    "/tmp_bt/mods/og_camlog.txt",
+    "/tmp_bt/mods/false_color.log",
+    "/tmp_bt/mods/cinema_hud.log",
+    "/tmp_bt/mods/pro_422_advanced.log",
+    "/tmp_bt/mods/xavc_si.log",
+    "/tmp_bt/mods/cine_clean_nr.log",
+    "/tmp_bt/mods/mods_control.log",
+    "/tmp_bt/mods/face_120p.log",
 )
 # GET_FILE2 joins SET_FILE_PATH to the Jiritsu area base (/tmp/jiritsu) without a `..` filter; bionz E0811
 # read /tmp_bt on 4.04 with the relative form `../../tmp_bt/<name>`. The absolute form is the fallback.
@@ -340,6 +379,46 @@ FETCH_VIAS = ("../..", "/tmp/jiritsu/../..")
 # GET_FILE2 reads 3 selector bytes (E0525/E0808): area 0 = /tmp/jiritsu, 0xFF = DMM, transform 0 (as SET_FILE2).
 # A 1-byte body is rejected with the parameter error 0x10000201.
 GET_FILE2_ARGS = b"\x00\xff\x00"
+
+
+# Final lines of the camera's receipt (components/mlv2_ram_launch.sh): the launch script has finished.
+RECEIPT_OK = ("A7M3_RAM_USB_DONE", "A7M3_RAM_PERSISTENT_UNCHANGED")
+RECEIPT_BAD = ("A7M3_RAM_REFUSED", "A7M3_RAM_NOT_READY", "A7M3_RAM_USB_TIMEOUT", "A7M3_RAM_BAD_MEMBER",
+               "A7M3_RAM_GUARD_REFUSED", "A7M3_RAM_VERIFY_FAILED", "A7M3_RAM_PERSISTENT_CHANGED", "A7M3_RAM_LOCKED")
+
+
+def read_receipt(senser, events: list[dict], *, poll_sleep: float = 0.5) -> str | None:
+    """Read-only: the camera's /tmp_bt/mlv2/receipt with the 3-byte GET_FILE2 body of --fetch-logs (a 1-byte body is
+    rejected with 0x10000201). One read, 3 s after usb_ready: a few seconds later the camera stops answering over USB
+    (it leaves service mode to start the mods), so later reads only waited for USB timeouts (about 5 s each, measured
+    on four loads 2026-12-24). A read with no answer over USB stops at once and logs "usb_gone"."""
+    text, errors = None, []
+    for via in FETCH_VIAS:
+        try:
+            jiritsu_cmd(senser, JIRITSU_SET_FILE_PATH,
+                        b"\x00" + (via + "/tmp_bt/mlv2/receipt").encode("ascii") + b"\x00", events)
+            text = jiritsu_cmd(senser, JIRITSU_GET_FILE2, GET_FILE2_ARGS, events).decode("utf-8", errors="replace")
+            break
+        except JiritsuStatus as exc:  # the camera answered (for example: no such file): try the other path form
+            errors.append(f"{via}: {exc.status:#010x}")
+        except Exception as exc:  # noqa: BLE001 - no answer over USB: the camera has left service mode
+            errors.append(f"{via}: {exc!r}")
+            events.append({"t": _utc_now(), "event": "usb_gone"})
+            break
+    if text is None:
+        events.append({"t": _utc_now(), "event": "receipt_read_skipped: " + "; ".join(errors)})
+    else:
+        events.append({"t": _utc_now(), "event": "receipt_read_ok", "receipt": text})
+    return text
+
+
+def receipt_verdict(text: str | None) -> str:
+    """'bad' = the camera refused or failed (the mods are not loaded), 'ok' = finished cleanly, else 'unknown'."""
+    if text and any(m in text for m in RECEIPT_BAD):
+        return "bad"
+    if text and any(m in text for m in RECEIPT_OK):
+        return "ok"
+    return "unknown"
 
 
 def execute_fetch_logs(stack, events: list[dict], out_dir: Path, *, poll_sleep: float = 0.5) -> dict[str, str]:
@@ -457,8 +536,24 @@ def main(argv: list[str] | None = None) -> int:
             print("--- Camera receipt ---")
             print(receipt_text.rstrip())
             print("----------------------")
-        print("SUCCESS: MLV2.TAR staged to RAM and camera exited service mode.")
-        print("Unplug USB, press MENU -> check Tab 7 (Mods). Pull battery anytime to return 100% to stock.")
+        verdict = receipt_verdict(receipt_text)
+        if verdict == "bad":
+            print("CAMERA REFUSED: the receipt above shows why; the mods are NOT loaded. Do a Full Cold Reset.",
+                  file=sys.stderr)
+            exit_code = 1
+        else:
+            if verdict == "unknown":
+                print("NOTE: the camera's receipt was not read or not finished; check the MODS tab after MENU.")
+            print("SUCCESS: MLV2.TAR staged to RAM and camera exited service mode.")
+            print("Unplug USB, press MENU -> check Tab 7 (Mods). Pull battery anytime to return 100% to stock.")
+    except OldPackRunning as exc:
+        first = exc.receipt.strip().splitlines()[:1]
+        print("STOPPED, nothing uploaded: the camera is still running a pack loaded earlier"
+              + (f" (its receipt: {first[0]})" if first else "") + ".", file=sys.stderr)
+        print("The power switch alone keeps the old mods running, so a new pack would not take. Do the Full Cold "
+              "Reset: power OFF -> battery out -> power switch ON 5 s -> OFF -> wait 10 s -> battery in. Press MENU: "
+              "there must be no MODS tab. Then run this again.", file=sys.stderr)
+        exit_code = 3
     except Exception as exc:  # noqa: BLE001
         print(f"ERROR: {exc}", file=sys.stderr)
         exit_code = 1

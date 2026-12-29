@@ -18,7 +18,8 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-PY = __import__("os").path.expanduser(__import__("os").environ.get("A7M3_WORK", "~/A7M3_WORK")) + "/research/tools/re_venv/bin/python3"
+import os, sys
+PY = os.environ.get("RE_PYTHON", sys.executable)
 P422 = ROOT / "src" / "pro_422_bitrate"
 SNAP = [
     ROOT / "MLV2.TAR", ROOT / "libJit.so", ROOT / "manifest.json", ROOT / "run_a7m3_ram_test.py",

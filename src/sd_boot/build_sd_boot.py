@@ -7,6 +7,7 @@ Outputs under src/sd_boot/build/:
   - mlv2_sd_boot.sh        (sd_boot_ilce7m3.sh pinned to current MLV2.TAR SHA-256)
   - sd_boot_manifest.json  (exact sizes & SHA-256 digests)
 """
+import os
 import hashlib
 import json
 import pathlib
@@ -18,7 +19,7 @@ from elftools.elf.elffile import ELFFile
 HERE = pathlib.Path(__file__).resolve().parent
 PACK_ROOT = HERE.parents[1]
 OUT = HERE / "build"
-RE_PYTHON = __import__("os").environ.get("A7M3_RE_PYTHON", __import__("sys").executable)
+RE_PYTHON = os.environ.get("RE_PYTHON", sys.executable)
 
 
 def run(cmd):

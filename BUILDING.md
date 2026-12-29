@@ -1,68 +1,64 @@
-# Building the mods
+# Building & Reproducibility Guide
 
-How to rebuild the mods of **Final Update v2** (`experimental/final_update_v2/`) from the sources on `main` and
-compare them with the published hashes. Tested on macOS (Apple Silicon). All 11 mods below rebuild byte for byte.
+Every `.mod` file, `core.bin`, and desktop/mobile installer in this release can be rebuilt from source without any hardcoded local paths.
 
-## What you need
-
-- **Python 3** with `pyelftools`, `ziglang` (for `ld.lld`), and for the emulator tests also `unicorn` and `capstone`:
+## 1. Prerequisites
+- **Python 3.10+**
+- **Zig (`ziglang` Python package)** — provides the `thumb-linux-gnueabi` ARM Cortex-A5 compiler/linker for camera mods and `x86_64-windows-gnu` for the Windows installer:
   ```bash
-  python3 -m pip install pyelftools ziglang unicorn capstone
+  python3 -m pip install ziglang
   ```
-- **LLVM clang** from Homebrew (`brew install llvm`; the scripts call `/opt/homebrew/opt/llvm/bin/clang`).
-- **Upstream sources** (not in this repository):
-  - [AlphaPrism-dev/prism-research](https://github.com/AlphaPrism-dev/prism-research) (formerly
-    `ivica00/bionz-x-research`): the MLV2 loader, SMOD toolchain, reference layout and `ModsTabLook` sources.
-  - [voxivoid/recipe-lab-sony-pmca](https://github.com/voxivoid/recipe-lab-sony-pmca) for Recipe Lab.
-  - [nolan2628/ZVE10-Plugin](https://github.com/nolan2628/ZVE10-Plugin) for Film Sims 3D.
-- **Sony firmware 4.04 files** from your own copy of the official update: the build scripts verify every patch
-  site against the stock bytes. They are never included in this repository. Expected layout:
+- **Unicorn (`unicorn` Python package, optional for offline emulation tests):**
+  ```bash
+  python3 -m pip install unicorn
   ```
-  $A7M3_WORK/emulator/a7m3_inputs/av-cam.bin
-  $A7M3_WORK/emulator/a7m3_extracted_404/usr/lib/   (libObj.so, libSysDef.so, ...)
+- **USB installer dependencies (optional, for `run_a7m3_ram_test.py`):**
+  ```bash
+  python3 -m pip install pyusb libusb-package
   ```
+- **macOS installer:** Xcode Command Line Tools (`clang`, `swiftc`, `codesign`, `hdiutil`) + `libusb-1.0.dylib` (from `libusb_package` or `brew install libusb`).
+- **Android installer:** JDK 17 + Android SDK (`ANDROID_HOME` set or `android/local.properties` created locally).
 
-## Settings
-
-The scripts read these environment variables (defaults in brackets):
-
-| Variable | Points to |
-|---|---|
-| `A7M3_WORK` [`~/A7M3_WORK`] | Work folder holding `emulator/` (firmware files above). Put this repository at `$A7M3_WORK/mods_menu_custom`. |
-| `A7M3_BIONZ` [`~/bionz-x-research`] | Your clone of prism-research |
-| `RECIPE_LAB_SRC` [`~/recipe-lab-sony-pmca`] | Your clone of recipe-lab-sony-pmca |
-| `A7M3_ZVE10` [`~/ZVE10-Plugin`] | Your clone of ZVE10-Plugin |
-| `A7M3_RE_PYTHON` [the Python running the script] | Python with the packages above |
-
-## Build and compare
-
-Each mod builds from its own folder and writes `build/<Name>.mod`:
-
-| Mod | Build |
-|---|---|
-| `Pro422Advanced.mod` | `src/pro_422_advanced/build_pro_422_advanced.py` |
-| `CinemaHUD.mod` | `src/cinema_hud/build_cinema_hud.py` |
-| `Face120p.mod` | `src/face_120p/build_face_120p.py` |
-| `FilmSims3D.mod` | `src/film_sims_3d/build_film_sims_3d.py` |
-| `RecipeLab.mod` | `src/recipe_lab/build_recipe_lab.py` |
-| `ArriCurves.mod` | `src/arri_curves/build_arri_curves.py` |
-| `MenuTouchFull.mod` | `src/menu_touch_full/build_menu_touch_full.py` |
-| `Sixk2430.mod` | `src/sixk_2430/build_sixk_2430.py` |
-| `OpenGate7M3.mod` | `src/opengate_7m3/build_opengate_7m3.py` |
-| `FalseColor.mod` | `src/false_color/build_false_color.py` |
-| `FnTiles.mod` | `src/fn_tiles/build_fn_tiles.py` |
+## 2. Rebuilding Camera Mods & `core.bin`
+All MLV2 linker scripts and packers are vendored under `tools/mlv2_build/`. Each mod under `src/*/` has a self-contained `build_*.py` script:
 
 ```bash
-cd src/fn_tiles && python3 build_fn_tiles.py && shasum -a 256 build/FnTiles.mod
+# Example: rebuild core.bin + ModsControl.mod
+python3 src/mods_control/build_mods_control.py
+
+# Example: rebuild OpenGate7M3.mod, CinemaHUD.mod, XavcSI.mod, CineCleanNR.mod, FnTiles.mod
+python3 src/opengate_7m3/build_opengate_7m3.py
+python3 src/cinema_hud/build_cinema_hud.py
+python3 src/xavc_si/build_xavc_si.py
+python3 src/cine_clean_nr/build_cine_clean_nr.py
+python3 src/fn_tiles/build_fn_tiles.py
 ```
 
-Compare with `experimental/final_update_v2/manifest.json`. `ModsTabLook.mod`, `core.bin` and the USB RAM kit
-(`template_libJit.so`) are used as built by upstream (sources in prism-research under `tools/native_camera/`).
+If you use a separate Python virtualenv for `ziglang`, set `RE_PYTHON=/path/to/venv/bin/python`.
 
-Note: the Recipe Lab and Film Sims 3D build scripts also copy their result into `components/` (the root pack). Use
-`git checkout -- components/` afterwards if you only wanted to compare.
+### Source Coverage Note
+- `core.bin` is built from `src/mods_control/mlv2_core/core.c`.
+- `FnTiles.mod` is built from `src/fn_tiles/`.
+- `components/ModsTabLook.mod` and `components/template_libJit.so` are upstream prebuilt binaries from the base MLV2 / PMCA framework (`ivica00` / `ma1co`); `build_custom_pack.py` verifies `template_libJit.so` and patches only its 64-byte `MLV2.TAR` SHA-256 digest into `libJit.so`.
 
-## Android installer
+## 3. Running Offline Unicorn Tests
+To run the Unicorn emulation test suites (`src/*/test_*_unicorn.py`) with extracted ILCE-7M3 FW 4.04 binaries, set:
+```bash
+export A7M3_FW_LIB=/path/to/a7m3_extracted_404/usr/lib
+export A7M3_AVCAM=/path/to/a7m3_inputs/av-cam.bin
+python3 src/mods_control/test_mods_control_unicorn.py
+```
 
-The installer source is in [`android/`](android/). Build with Gradle from that folder:
-`gradle assembleDebug -PmodPack=cinema` packages `experimental/final_update_v2` (v0.9.2).
+## 4. Rebuilding Installers
+- **macOS (`.dmg`):**
+  ```bash
+  bash macos/build_macos_dmg.sh
+  ```
+- **Windows (`.exe`, cross-compiled from macOS/Linux via `zig cc`):**
+  ```bash
+  python3 windows/build_windows_exe.py
+  ```
+- **Android (`.apk`):**
+  ```bash
+  cd android && python3 prepare_assets.py && ./gradlew assembleDebug
+  ```

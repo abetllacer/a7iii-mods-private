@@ -77,6 +77,8 @@ def verify_smod_v2(path: Path) -> dict[str, object]:
         if raw[code_end : code_end + 4] != b"RLC1":
             raise ValueError(f"{path.name}: missing RLC1 magic at {code_end:#x}")
         _rmagic, nlib, nrel = struct.unpack_from("<IHH", raw, code_end)
+        if nlib == 0:
+            raise ValueError(f"{path.name}: empty RLC1 library list rejected by core.bin")
         rlc_body_len = 8 + nlib * 32 + nrel * 4
         rlc_fnv = struct.unpack_from("<I", raw, code_end + rlc_body_len)[0]
         calc_rlc_fnv = fnv1a_32(raw[code_end : code_end + rlc_body_len])

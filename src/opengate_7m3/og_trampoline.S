@@ -27,7 +27,17 @@ og_obj_api:
  * load-time relocation lands in a hook window.
  * a6: the libObj OsalSndMsg word (og_vu_api[2]) and the two layout-message hooks are gone; the libObj layout
  * dispatcher hook stays as a pass-through (refreshes the tag hook's 4K 24p flag, no rewrite). */
-/* a Thumb mark right after the word closes the data region, so the packer sees a 16-byte table, not the tables
+/* libmpr.so 4.04 (ref base 0x075EF000), relocated by RLC1:
+ *   [0] +0x7F9875 Thumb stream_seek(stream, write_flag, off64, whence)
+ *   [1] +0x7F988B Thumb stream_write_chunk(stream, write_flag, buf, 0, len64, out_sz, accum_sz)
+ */
+.balign 4
+.global og_mpr_api
+.hidden og_mpr_api
+og_mpr_api:
+    .word 0x07de8875
+    .word 0x07de888b
+/* a Thumb mark right after the word closes the data region, so the packer sees the table, not the tables
  * that follow in .rodata (same layout as p4a_trampoline.S) */
 .balign 4
 .global og_trampoline_end
@@ -81,6 +91,24 @@ og_tkhd_orig:
     ldr.w pc, 5f
 .balign 4
 5:  .word 0x07e06921  /* resume at libmpr+0x817920 (Thumb) */
+
+/* ---- 3:2 pasp (PixelAspectRatioBox): libmpr.so VisualSampleEntry (avc1) serializer, +0x80D270
+ * (reference 0x07DFC270). Callers: +0x80D866 (size/build), +0x80D59E (write). Original 12 bytes, unique,
+ * zero relocations, zero PC-relative instructions:
+ *   2de9f04f push.w {r4-r11,lr}; abb0 sub sp,#0xac; 06af add r7,sp,#0x18; 9046 mov r8,r2; 0023 movs r3,#0. */
+.balign 4
+.global og_avc1_orig
+.hidden og_avc1_orig
+.thumb_func
+og_avc1_orig:
+    push.w {r4, r5, r6, r7, r8, r9, r10, r11, lr}
+    sub sp, #0xac
+    add r7, sp, #0x18
+    mov r8, r2
+    movs r3, #0
+    ldr.w pc, 6f
+.balign 4
+6:  .word 0x07dfc27d  /* resume at libmpr+0x80D27C (Thumb) */
 /* Thumb mark: closes the last literal so the packer sees a 4-byte pool, not the .rodata that follows */
 .global og_hooks_end
 .hidden og_hooks_end

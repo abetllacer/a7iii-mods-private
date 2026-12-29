@@ -1,25 +1,39 @@
 #!/usr/bin/env python3
 """Unicorn tests for Face120p.mod against real FW 4.04 libObj.so + libSysDef.so bytes."""
+import os
 import pathlib
 import struct
 import unittest
-from unicorn import Uc, UC_ARCH_ARM, UC_MODE_THUMB, UC_HOOK_INTR
+from unicorn import Uc, UC_ARCH_ARM, UC_MODE_THUMB, UC_HOOK_INTR, UC_HOOK_CODE
 from unicorn.arm_const import (
-    UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R4, UC_ARM_REG_R7, UC_ARM_REG_SP, UC_ARM_REG_LR,
+    UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R4, UC_ARM_REG_R7, UC_ARM_REG_SP, UC_ARM_REG_LR, UC_ARM_REG_PC,
 )
 
 HERE = pathlib.Path(__file__).resolve().parent
 MOD = HERE / "build" / "Face120p.mod"
-LIBOBJ = pathlib.Path(__import__("os").path.expanduser(__import__("os").environ.get("A7M3_WORK", "~/A7M3_WORK")) + "/emulator/a7m3_extracted_404/usr/lib/libObj.so")
-LIBSYS = pathlib.Path(__import__("os").path.expanduser(__import__("os").environ.get("A7M3_WORK", "~/A7M3_WORK")) + "/emulator/a7m3_extracted_404/usr/lib/libSysDef.so")
-AVCAM = pathlib.Path(__import__("os").path.expanduser(__import__("os").environ.get("A7M3_WORK", "~/A7M3_WORK")) + "/emulator/a7m3_inputs/av-cam.bin")
+LIBOBJ = pathlib.Path(os.environ.get("A7M3_FW_LIB", "emulator/a7m3_extracted_404/usr/lib") + "/libObj.so")
+LIBSYS = pathlib.Path(os.environ.get("A7M3_FW_LIB", "emulator/a7m3_extracted_404/usr/lib") + "/libSysDef.so")
+AVCAM = pathlib.Path(os.environ.get("A7M3_AVCAM", "emulator/a7m3_inputs/av-cam.bin"))
 
 MOD_BASE, STACK_TOP, LR_SENT = 0x50000000, 0x50200000, 0x501ff000
 OBJ_BASE, SYS_BASE = 0x10000000, 0x20000000
+GFXENG_ADDR, PRH_MMAP_BASE, STUB_GET_INST, STUB_IS_REC = 0x30000000, 0x31000000, 0x30010001, 0x30010011
 AVCAM_PA = 0x035c6000
 
 
 class TestFace120p(unittest.TestCase):
+    def test_api_relocations(self):
+        raw = MOD.read_bytes()
+        self.assertTrue(struct.unpack_from("<I", raw, 8)[0] & 4)
+        off = 68 + struct.unpack_from("<I", raw, 44)[0]
+        self.assertEqual(struct.unpack_from("<4sHH", raw, off), (b"RLC1", 2, 2))
+        for i, (name, delta) in enumerate(((b"libObj.so", 0x5e1079), (b"viewUnified2.so", 0x2eddb3))):
+            lo, hi, lib = struct.unpack_from("<II24s", raw, off + 8 + 32*i)
+            self.assertEqual(lib.rstrip(b"\0"), name)
+            self.assertEqual(struct.unpack_from("<I", raw, off + 72 + 4*i)[0], (i << 24) | (4*i))
+            self.assertEqual(struct.unpack_from("<I", raw, 68 + 4*i)[0], lo + delta)
+            self.assertLess(lo + delta, hi)
+
     def _run_case(self, corrupt_obj=False, corrupt_sys=False):
         raw = MOD.read_bytes()
         magic, ver, flags, name, csz, fnv, bss, on_off, off_off, nh = struct.unpack_from("<III32sIIIIII", raw, 0)
@@ -34,7 +48,11 @@ class TestFace120p(unittest.TestCase):
         uc = Uc(UC_ARCH_ARM, UC_MODE_THUMB)
         uc.mem_map(MOD_BASE, 0x100000)
         uc.mem_map(STACK_TOP - 0x10000, 0x10000)
+        uc.mem_map(GFXENG_ADDR, 0x20000)
+        uc.mem_map(PRH_MMAP_BASE, 0x4000)
         uc.mem_write(MOD_BASE, code)
+        # Stub f120_api[0] (GraphicsEngine::sys_getInstance) & f120_api[1] (isMovieRecording -> 0)
+        uc.mem_write(MOD_BASE, struct.pack("<II", STUB_GET_INST, STUB_IS_REC))
         uc.mem_write(LR_SENT & ~0xfff, b"\0")
 
         # Map exact real FW 4.04 libObj.so pages (0xb4f000..0xb51000)
@@ -58,6 +76,16 @@ class TestFace120p(unittest.TestCase):
         ).encode()
         files, log, mprots, flushes = {}, [], [], []
         nfd = [10]
+        mmap_used = [0]
+        now_ms = [1000]
+
+        def on_code(u, addr, size, ud):
+            if (addr | 1) == STUB_GET_INST:
+                u.reg_write(UC_ARM_REG_R0, GFXENG_ADDR)
+                u.reg_write(UC_ARM_REG_PC, u.reg_read(UC_ARM_REG_LR))
+            elif (addr | 1) == STUB_IS_REC:
+                u.reg_write(UC_ARM_REG_R0, 0)
+                u.reg_write(UC_ARM_REG_PC, u.reg_read(UC_ARM_REG_LR))
 
         def svc(u, intno, ud):
             r0, r1, r2 = (u.reg_read(x) for x in (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2))
@@ -81,6 +109,14 @@ class TestFace120p(unittest.TestCase):
                 files.pop(r0, None)
             elif n == 125:
                 mprots.append((r0, r1, r2))
+            elif n == 192:  # mmap2
+                ret = PRH_MMAP_BASE + mmap_used[0]
+                mmap_used[0] += 0x1000
+            elif n == 263:  # clock_gettime
+                u.mem_write(r1, struct.pack("<II", now_ms[0] // 1000, (now_ms[0] % 1000) * 1000000))
+                ret = 0
+            elif n == 162:  # nanosleep
+                ret = 0
             elif n == 180:  # pread64(fd, buf, count, pad, off_lo, off_hi)
                 phys = u.reg_read(UC_ARM_REG_R4)
                 if files[r0][0] == "/dev/mem":
@@ -97,6 +133,7 @@ class TestFace120p(unittest.TestCase):
                 flushes.append((r0, r1))
             u.reg_write(UC_ARM_REG_R0, ret & 0xffffffff)
 
+        uc.hook_add(UC_HOOK_CODE, on_code, begin=STUB_GET_INST & ~1, end=STUB_IS_REC)
         uc.hook_add(UC_HOOK_INTR, svc)
 
         def call(off, arg):
@@ -116,7 +153,25 @@ class TestFace120p(unittest.TestCase):
             bytes(av_mem[0x36ef38:0x36ef3a]),
         )
         if not corrupt_obj and not corrupt_sys:
+            # Simulate camera power switch OFF -> ON reloading RTOS av-cam.bin from flash,
+            # then verify PRH1 slot 3 auto-repairs all 5 RTOS sites after 1000 ms!
+            av_mem[:] = av_orig
+            now_ms[0] = 2500
+            hub = struct.unpack("<I", uc.mem_read(GFXENG_ADDR + 0x22c, 4))[0]
+            uc.reg_write(UC_ARM_REG_SP, STACK_TOP - 64)
+            uc.reg_write(UC_ARM_REG_LR, LR_SENT | 1)
+            uc.emu_start(hub, LR_SENT, count=500000)
+            self.assertIn("f120_repair 00000005", log)
+            repaired_av = (
+                bytes(av_mem[0x56967e:0x569682]),
+                bytes(av_mem[0x569690:0x569692]),
+                bytes(av_mem[0x36eeec:0x36eeee]),
+                bytes(av_mem[0x36ef0a:0x36ef0e]),
+                bytes(av_mem[0x36ef38:0x36ef3a]),
+            )
+            self.assertEqual(repaired_av, after_on_av)
             call(off_off, 0)
+            self.assertEqual(struct.unpack("<I", uc.mem_read(PRH_MMAP_BASE + 8 + 3 * 4, 4))[0], 0)
         after_off_obj = bytes(uc.mem_read(OBJ_BASE + 0xb4f000, 0x2000))
         after_off_sys = bytes(uc.mem_read(SYS_BASE + 0x20000, sys_len))
         after_off_av = (
@@ -140,7 +195,7 @@ class TestFace120p(unittest.TestCase):
         self.assertNotEqual(on_s, bytes(orig_s))
         self.assertEqual(off_o, bytes(orig_o), "OFF must restore libObj.so byte-for-byte")
         self.assertEqual(off_s, bytes(orig_s), "OFF must restore libSysDef.so byte-for-byte")
-        self.assertEqual(len(flushes), 2)
+        self.assertEqual(len(flushes), 3)  # libObj ON + PRH1 init + libObj OFF
         self.assertEqual([p for _, _, p in mprots], [7, 5, 7, 5])
 
     def test_02_bad_obj_fingerprint_fails_closed(self):

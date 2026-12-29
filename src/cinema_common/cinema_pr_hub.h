@@ -16,6 +16,7 @@
  *     slot 1: Recipe Lab
  *     slot 2: Film Sims 3D
  *     slot 3: Arrivederci Cinema
+ *     slot 4: About & Credits (Privacy-Notice full-screen modal)
  *   - On ON:  publish hub->slots[slot] = my_cb (single aligned 32-bit store).
  *   - On OFF: clear   hub->slots[slot] = 0     (single aligned 32-bit store) + 20 ms drain.
  *   Inside the hub dispatcher, each slot is loaded ONCE into r3, checked for 0, and called via
@@ -33,6 +34,7 @@
 #define PR_HUB_SLOT_RL    1u
 #define PR_HUB_SLOT_FS3D  2u
 #define PR_HUB_SLOT_AC    3u
+#define PR_HUB_SLOT_ABOUT 4u
 #define PR_HUB_MAX_SLOTS  8u
 
 #define PR_GFXENG_CB_OFF  0x22cu

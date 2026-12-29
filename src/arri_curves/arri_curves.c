@@ -127,6 +127,6 @@ __attribute__((used)) void ac_life(int on)
 /* Submenu value changed while ON (loader reason 2): swap to the newly chosen curve. */
 __attribute__((used)) void ac_cfg(int reason)
 {
-    (void)reason;
+    if (reason != 2) return;
     ac_apply("ac_cfg");
 }

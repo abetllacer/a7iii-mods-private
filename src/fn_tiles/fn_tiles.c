@@ -47,8 +47,12 @@ enum { A_GE, A_ISMOVIE, A_DLOPEN, A_DLSYM, A_TEXTDIRECT, A_IDX, A_TBASE, A_CC_VT
 extern const uint32_t fnt_api[A_N] __attribute__((visibility("hidden")));
 extern uint8_t __smod_bss[] __attribute__((visibility("hidden")));
 
+#ifndef FNT_BSS_OFF
+#define FNT_BSS_OFF 0u
+#endif
 struct fnt_bss { uint32_t page; uint32_t texts; uint32_t icons; uint32_t err; uint32_t icon_seen; };
-#define BS ((volatile struct fnt_bss *)(uintptr_t)__smod_bss)
+_Static_assert(sizeof(struct fnt_bss) <= 32u, "fnt_bss must fit merged Cinema HUD BSS slot");
+#define BS ((volatile struct fnt_bss *)(uintptr_t)(__smod_bss + FNT_BSS_OFF))
 #define DATA(page) ((volatile struct fnt_data *)(uintptr_t)((page) + FNT_DATA_OFF))
 
 /* Text, '\0'-separated (no pointer tables: they would need absolute relocations). */
@@ -56,9 +60,11 @@ static const char STRTAB[] = "False Color\0Guides\0False Color display (MODS)\0F
                              "Off\0Rec709\0S-Log3\0Atomos\0Skin\0" "1:1\0" "4:5\0" "9:16\0"
                              "16:9+9:16\0" "16:9+4:5\0" "16:9+1:1\0"
                              "4:3\0" "13:9\0" "14:9\0" "15:9\0" "1.66:1\0" "1.85:1\0" "2.35:1\0"
-                             "Grid\0Rule of thirds (MODS)\0Thirds";
+                             "Desqueeze\0Anamorphic / 3:2 desqueeze (MODS)\0"
+                             "1.0x\0" "1.33x\0" "1.5x\0" "1.8x\0" "2.0x";
 enum { S_FC, S_GUIDES, S_FC_HELP, S_GUIDES_HELP, S_OFF, S_709, S_SL3, S_ATM, S_SKIN, S_11, S_45, S_916,
-       S_C916, S_C45, S_C11, S_43, S_139, S_149, S_159, S_166, S_185, S_235, S_GRID, S_GRID_HELP, S_THIRDS, S_N };
+       S_C916, S_C45, S_C11, S_43, S_139, S_149, S_159, S_166, S_185, S_235,
+       S_DSQ, S_DSQ_HELP, S_10X, S_133X, S_15X, S_18X, S_20X, S_N };
 _Static_assert(S_N <= FNT_NSTR, "strings");
 
 #define FNT_MAXOPT 14u  /* options per tile, Off included (Cinema HUD's CG_SOCIAL_N) */
@@ -75,11 +81,11 @@ static const struct tile_def TILES[NTILES] = {
     { FNT_TILE_GUIDES, FNT_POS_FLASH, A_PROPS_FLASH, A_ITEM_FLASH, A_VT_FLASH, S_GUIDES, S_GUIDES_HELP, 14u,
       { S_OFF, S_11, S_45, S_916, S_C916, S_C45, S_C11, S_43, S_139, S_149, S_159, S_166, S_185, S_235 },
       { 5u, 6u, 7u, 8u, 9u, 10u, 11u, 12u, 13u, 14u, 15u, 16u, 17u, 18u } },
-    { FNT_TILE_GRID, FNT_POS_WFLASH, A_PROPS_WFL, A_ITEM_WFL, A_CC_VT, S_GRID, S_GRID_HELP, 2u,
-      { S_OFF, S_THIRDS }, { 19u, 20u } },
+    { FNT_TILE_GRID, FNT_POS_WFLASH, A_PROPS_WFL, A_ITEM_WFL, A_CC_VT, S_DSQ, S_DSQ_HELP, 6u,
+      { S_OFF, S_10X, S_133X, S_15X, S_18X, S_20X }, { 19u, 20u, 21u, 22u, 23u, 24u } },
 };
 _Static_assert(NTILES <= FNT_NSLOT && NTILES <= FNT_NTILE, "tiles");
-_Static_assert(FNT_NICON == 21u, "icons: 5 False Color + 14 Guides + 2 Grid");
+_Static_assert(FNT_NICON == 25u, "icons: 5 False Color + 14 Guides + 6 Desqueeze");
 
 static inline uint32_t rd32(uint32_t a) { return *(const volatile uint32_t *)(uintptr_t)a; }
 static inline void wr32(uint32_t a, uint32_t v) { *(volatile uint32_t *)(uintptr_t)a = v; }

@@ -1,13 +1,15 @@
+import os
 #!/usr/bin/env python3
 """Generate recipe_lab_data.h directly from voxivoid/recipe-lab-sony-pmca Recipes.java (1:1 port)."""
 import pathlib
 import re
 
 RECIPES_JAVA = pathlib.Path(
-    __import__("os").path.expanduser(__import__("os").environ.get("RECIPE_LAB_SRC", "~/recipe-lab-sony-pmca")) + "/src/com/voxivoid/recipelab/Recipes.java"
+    os.environ.get("RECIPE_SRC_DIR", "src/recipe_lab")
+    "scratch/recipe-lab-sony-pmca/src/com/voxivoid/recipelab/Recipes.java"
 )
 OUT_H = pathlib.Path(
-    __import__("os").path.expanduser(__import__("os").environ.get("A7M3_WORK", "~/A7M3_WORK")) + "/mods_menu_custom/src/recipe_lab/recipe_lab_data.h"
+    str(pathlib.Path(__file__).resolve().parents[2] / "src") + "/recipe_lab/recipe_lab_data.h"
 )
 
 GROUPS = [

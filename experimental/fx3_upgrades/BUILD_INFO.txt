@@ -1,0 +1,25 @@
+FX3 Upgrades Experimental Test Pack (fx3-final-v8-0.9.7, 15/16 mods) = final_update_v7 (with updated Sixk2430/Pro422Advanced/CinemaHUD + MlModsApi core.bin) + XavcSI.mod + CineCleanNR.mod + ModsControl.mod
+XavcSI.mod (XAVC S-I, 0 hooks): Self-contained preset (36 blocks) with auto High 4:2:2; Mode (All-I | Short GOP), Bitrate (4K300M / HD200M | 200M (Safe) | 300M (All V90)). Mutually excluded with Pro422Advanced; 4-order coexistence with Sixk2430.
+CinemaHUD.mod (Cine View): Detects XAVC S-I All-I ('S-I') and 300M ('422 300M' / 'S-I 422 300M') without overlapping STBY.
+CineCleanNR.mod (Cine Clean NR, 0 hooks): Data-RAM GOT + LIRO tail-RAM (41 GOT slots + 4 KiB shadow at PA 0x04833000 + DFENR byte). Zero .text writes; Clean Level (Light | Clean | Max), Shadow Detail (Smooth | Sharp).
+ModsControl.mod (  MODS Control, 2 hooks + PRH1 slot 7): Full-screen 640x480 custom Cinema MODS UI (Option 1 workflow tabs: REC/MON/COL/SYS + live option inspector + built-in About & Credits), backed by core.bin MlModsApi.
+Conflict audit: {"ccnr_vs_p4a": 0, "ccnr_vs_sixk": 0, "ccnr_vs_xsi": 0, "xsi_gop_vs_p4a": 0, "xsi_gop_vs_sixk": 0, "xsi_role1_vs_sixk": 0, "xsi_422_rate_vs_p4a_mutually_excluded": ["4k24_avc", "4k24_br", "4k24_c1", "4k24_c2", "4k24_ch", "4k30_avc", "4k30_br", "4k30_c1", "4k30_c2", "4k30_ch", "hd120_avc", "hd120_br", "hd120_c1", "hd120_c2", "hd120_ch", "hd24_avc", "hd24_br", "hd24_c1", "hd24_c2", "hd24_ch", "hd30_avc", "hd30_br", "hd30_c1", "hd30_c2", "hd30_ch", "hd60_avc", "hd60_br", "hd60_c1", "hd60_c2", "hd60_ch"], "xsi_hd_shared_vs_sixk_coordinated": ["hd24_avc", "hd24_br", "hd24_c1", "hd24_c2", "hd24_ch", "hd30_avc", "hd30_br", "hd30_c1", "hd30_c2", "hd30_ch", "hd60_avc", "hd60_br", "hd60_c1", "hd60_c2", "hd60_ch"]}
+base: experimental/final_update_v7/MLV2.TAR f58a18864c76dddefc2feef2120014af55b9c7daab2243ee79709c005638b35f
+MLV2.TAR  512000 B  2d7bb994cde6565a00b103bf3bf5322f3e0071cc6d30aba072768cbd300f3cac
+libJit.so 17116 B  5c489c7d146a69b425feff7cfbcb0a2bd07b66f4025814f02caaee944d8210f7
+mods: 15
+  Pro422Advanced.mod     Pro 422 Advanced          6412 B  f7b96616c02bbc00  hooks []
+  CinemaHUD.mod          Cinema HUD               87632 B  6b4b9f2192adc58a  hooks ['0x068a255c', '0x068a25f8', '0x068a8490', '0x06acaa40', '0x06aca758', '0x063cdcc4', '0x06ad5a7c']
+  Face120p.mod           Face Track 120p           3740 B  8293cb0a06f7e5ce  hooks []
+  FilmSims3D.mod         Film Sims 3D            158844 B  f7e604d12a7a22e1  hooks ['0x06b23f9c']
+  RecipeLab.mod          Recipe Lab               10348 B  9896e093e3cd3047  hooks ['0x06b23f88']
+  ArriCurves.mod         Arri Curves               1976 B  b5bf8337feeb9529  hooks []
+  MenuTouchFull.mod      Full Touch Menu           3824 B  3c4e0ff8913311d0  hooks ['0x068a6dd8', '0x068a6ee4']
+  Sixk2430.mod           6K 24p/30p                2776 B  9eb9fdafa29fd969  hooks []
+  ModsTabLook.mod        Mods Tab Look             1996 B  d3c6cf786da79235  hooks ['0x06ad59fe']
+  OpenGate7M3.mod        Open Gate 3:2            73236 B  6963b769a4803156  hooks ['0x06562da4', '0x07e06914', '0x07dfc270']
+  FalseColor.mod         False Color              13472 B  924ffa826c719310  hooks []
+  AboutCredits.mod       About & Credits           5808 B  5f42e98aa3b946d7  hooks ['0x06b23fac']
+  XavcSI.mod             XAVC S-I                  3304 B  218b42f46ca92ad8  hooks []
+  CineCleanNR.mod        Cine Clean NR             5600 B  9932c322a8784ba8  hooks []
+  ModsControl.mod          MODS Control           17268 B  da4eda5d6e727b6b  hooks ['0x06b23fb8', '0x06ac5842']

@@ -16,8 +16,8 @@ import subprocess
 import sys
 import time
 
-EMU = pathlib.Path(__import__("os").path.expanduser(__import__("os").environ.get("A7M3_WORK", "~/A7M3_WORK")) + "/emulator")
-BIONZ = pathlib.Path(__import__("os").path.expanduser(__import__("os").environ.get("A7M3_BIONZ", "~/bionz-x-research")) + "")
+EMU = pathlib.Path(os.environ.get("A7M3_EMU_DIR", "emulator"))
+BIONZ = pathlib.Path(str(pathlib.Path(__file__).resolve().parents[2] / "tools" / "mlv2_build"))
 HERE = pathlib.Path(__file__).resolve().parent
 BUILD = HERE / "build"
 SD_IMG = EMU / "a7m3_sd_boot_test.img"
