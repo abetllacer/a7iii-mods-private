@@ -24,7 +24,8 @@ AVCAM = pathlib.Path("/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/emulato
 AV_PA, AV_LO, AV_HI, MAP_VA = 0x035c6000, 0x02e68000, 0x048c6000, 0x60000000
 CORE_WORDS = {0x045fffec: 1, 0x045fffe4: 0, 0x043b6e68: 0x63b33a9f, 0x043b6e6c: 0x63dad781, 0x043b6e74: 0x10}
 CORE_TAGS = ("ea_guard", "ea_last", "ea_c13f", "ea_ceye", "ea_ctgt", "ea_cown20", "ea_cown10", "ea_cmask",
-             "ea_core_bad", "ea_core_open")
+             "ea_core_bad", "ea_core_open", "ea_gotblk", "ea_bA", "ea_bB", "ea_s544", "ea_set", "ea_dbg", "ea_rd_err")
+TEST_C_TAGS = ("ea_ceye", "ea_ctgt", "ea_cown20", "ea_cown10", "ea_cmask", "ea_core_bad", "ea_core_open")
 
 
 class TestEyeAFMovie(unittest.TestCase):
@@ -261,7 +262,7 @@ class TestEyeAFMovie(unittest.TestCase):
         call, site, page_now, orig, ctx = self._make()
         call(1); call(0)
         core = ["ea_ceye 00000001", "ea_ctgt 00000000", "ea_cown20 63dad781", "ea_cown10 63b33a9f", "ea_cmask 00000010"]
-        self.assertEqual(ctx["only"](*CORE_TAGS[3:]), core * 2)
+        self.assertEqual(ctx["only"](*TEST_C_TAGS), core * 2)
         self.assertEqual(ctx["acts"](), ["ea_on 00000002", "ea_off 00000001"])
         self.assertIn(("/dev/mem", 0x80000), ctx["opens"], "O_RDONLY|O_CLOEXEC, no O_SYNC")
         self.assertNotIn("/dev/mem", [p for p, fl in ctx["opens"] if fl != 0x80000])
@@ -273,7 +274,17 @@ class TestEyeAFMovie(unittest.TestCase):
         self.assertNotIn("/dev/mem", [f[0] for f in ctx["files"].values()], "fd closed")
 
     def test_12_core_fingerprint_mismatch_reads_nothing_else(self):
-        for pa, code in ((0x035c6004, 1), (0x03be05da, 3), (0x03b2df14, 4), (0x03dad77c, 5)):
+        for pa, code in ((0x035c6004, 1), (0x03be05da, 3), (0x03b2df14, 4), (0x03dad77c, 5), (0x03b2c124, 6)):
+            if code == 6:
+                call, site, page_now, orig, ctx = self._make(core_patch={pa: 0x77})
+                call(1)
+                self.assertEqual(ctx["only"](*CORE_TAGS[3:])[-1], "ea_core_bad 00000006")
+                self.assertEqual(ctx["only"]("ea_gotblk", "ea_bA", "ea_bB", "ea_s544", "ea_set", "ea_dbg"), [])
+                self.assertNotIn(0x045cc000, [m[4] for m in ctx["maps"]])
+                self.assertNotIn(0x04623000, [m[4] for m in ctx["maps"]])
+                self.assertEqual(site(), PATCH)
+                self.assertEqual(ctx["live"], {})
+                continue
             call, site, page_now, orig, ctx = self._make(core_patch={pa: 0x77})
             call(1)
             self.assertEqual(ctx["only"](*CORE_TAGS[3:]), ["ea_core_bad %08x" % code])
@@ -303,6 +314,42 @@ class TestEyeAFMovie(unittest.TestCase):
         self.assertEqual(ins[0], ("movs", "r0, #0x20"))
         self.assertEqual(ins[1], ("bl", "#0x63b2df10"))
         self.assertEqual(ins[-1], ("bl", "#0x63b26c60"))
+
+        # test d: copier 0x63b2c122 (in 0x63b2beb4) reads the block that GOT slot 0x6475c4a4 points to
+        r5 = lit(0x63b2c1b0) + 0x63b2bec0 + 4
+        self.assertEqual(r5 + lit(0x63b2c1b8), 0x6475c4a4)
+        self.assertEqual(lit(0x6475c4a4), 0x645cc630)
+        self.assertEqual((lit(0x64727278), lit(0x6472727c)), (0x645cc530, 0x645cc630))
+        ins = [(i.mnemonic, i.op_str) for i in md.disasm(av[0x63b2bece - B:0x63b2bed0 - B], 0x63b2bece)]
+        self.assertEqual(ins[0], ("ldr", "r7, [r5, r3]"))
+        ins = [(i.mnemonic, i.op_str) for i in md.disasm(av[0x63b2c122 - B:0x63b2c12a - B], 0x63b2c122)]
+        self.assertEqual(ins, [("ldrh.w", "r3, [r7, #0xa0]"), ("strh.w", "r3, [r4, #0x200]")])
+        ins = [(i.mnemonic, i.op_str) for i in md.disasm(av[0x63dad75c - B:0x63dad760 - B], 0x63dad75c)]
+        self.assertEqual(ins[0], ("ldrb.w", "r3, [r4, #0x201]"))
+
+    def test_15_test_d_dumps_match_memory(self):
+        call, site, page_now, orig, ctx = self._make()
+        call(1)
+        av = AVCAM.read_bytes()
+        def rows(tag, pa, n, rel):
+            b = av[pa - AV_PA:pa - AV_PA + n]
+            return ["%s %03x %s" % (tag, pa - rel + o, b[o:o + 32].hex()) for o in range(0, n, 32)]
+        want = (["ea_gotblk 645cc630"] + rows("ea_bA", 0x045cc530, 256, 0x045cc530)
+                + rows("ea_bB", 0x045cc630, 256, 0x045cc630)
+                + ["ea_s544 %08x" % struct.unpack_from("<I", av, 0x045ff774 + 0x544 - AV_PA)[0]]
+                + rows("ea_set", 0x045ff774 + 0x830, 0x50, 0x045ff774)[:-1])
+        got = ctx["only"]("ea_gotblk", "ea_bA", "ea_bB", "ea_s544", "ea_set", "ea_dbg", "ea_rd_err")
+        # the settings rows carry the CORE_WORDS overrides (+0x870 = 0, +0x878 = 1): check them separately
+        self.assertEqual(got[:1 + 8 + 8 + 1 + 2], want[:1 + 8 + 8 + 1 + 2])
+        last = got[1 + 8 + 8 + 1 + 2]
+        self.assertTrue(last.startswith("ea_set 870 00000000") and last[len("ea_set 870 ") + 16:len("ea_set 870 ") + 24] == "01000000", last)
+        self.assertEqual(got[-1:], rows("ea_dbg", 0x04623ca6, 0x20, 0x04623ca6))
+        self.assertEqual(len(got), 1 + 8 + 8 + 1 + 3 + 1)
+        for addr, length, prot, flags, page in ctx["maps"]:
+            self.assertEqual((addr, length, prot, flags), (0, 4096, 1, 1))
+            self.assertTrue(AV_LO <= page < AV_HI)
+        self.assertEqual(ctx["live"], {})
+        self.assertEqual(site(), PATCH)
 
 
 if __name__ == "__main__":

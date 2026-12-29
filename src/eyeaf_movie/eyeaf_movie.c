@@ -1,5 +1,5 @@
 /* eyeaf_movie.c -> EyeAFMovie.mod ("Eye AF Movie test"). Sony A7 III (ILCE-7M3 FW 4.04), SMOD v2, 0 hooks.
- * EXPERIMENTAL TEST (2026-12-29), private. Test c: test b + a read-only look into the camera core (av-cam).
+ * EXPERIMENTAL TEST (2026-12-29), private. Test d: test c + read-only dumps of the eye-detector enable block.
  * Test b on the camera (12-29): movie stock ea_last 1, with the patch 0 (ON sent in movie), still face box only.
  * Test a on the camera (12-29): patch on/off clean, no eye box in movie mode; unknown whether Sony re-ran the decision. RAM only inside the camera process: no /dev/mem, no flash, no camera-core
  * (av-cam) change.
@@ -26,6 +26,11 @@
  *   more reads. Then logs: ea_ceye = the core's stored PID_SET_EYE_AF_MODE (+0x878 of the settings block 0x645ff774),
  *   ea_ctgt = SET_DETECTION_TARGET_MODE (+0x870), ea_cown20 = who last took the eye-detector lock (fc_lib_resource,
  *   bit 0x20; 0x63dad781 / 0x63dad89b / 0x63dadd45 = the eye detector, 0 = never since power-on), ea_cown10, ea_cmask.
+ * Read-only (test d), same rules, after a 4th fingerprint (the copier at 0x63b2c122; mismatch -> ea_core_bad 6):
+ *   ea_gotblk = GOT slot 0x6475c4a4 (expect 645cc630); ea_bA / ea_bB <off> <32 bytes> = the two 0x100-byte blocks
+ *   0x645cc530 / 0x645cc630 (+0xa1 = eye-detector enable, copied to the face sequence +0x201); ea_s544 = AF mode;
+ *   ea_set <off> = settings 0x645ff774 +0x830..+0x87f (+0x834 face detect, +0x838 face frame display, +0x850/+0x851
+ *   face detection mode, +0x870/+0x874/+0x878 subject / animal eye display / eye AF); ea_dbg = 0x64623ca6, 32 bytes.
  * Log /tmp_bt/mods/eyeaf_movie.log: ea_on / ea_off <state>, ea_nolib, ea_bad <first 4 bytes at the call>,
  *   ea_other (patched by someone else: left alone), ea_mprot, ea_rollback <after write << 8 | after rollback>,
  *   ea_rec_skip <on>. <state>: 1 = stock, 2 = patched.
@@ -64,6 +69,15 @@
 #define C_MASK    0x043b6e74u  /* lock: held bits */
 #define C_OWN10   0x043b6e68u  /* lock: lr of the last bit-0x10 taker */
 #define C_OWN20   0x043b6e6cu  /* lock: lr of the last bit-0x20 taker */
+/* Test d (read-only): the eye detector's enable byte. fc_seq 0x63b2beb4 copies halfword +0xa0 of the block that GOT
+ * slot 0x6475c4a4 points to (0x645cc630; twin 0x645cc530 in the IDT table 0x64727278) to sequence +0x200; the per-frame
+ * 0x63dad74a runs the eye detector only if sequence +0x201 is set. */
+#define C_COPY    0x03b2c122u  /* ldrh.w r3,[r7,#0xa0] ; strh.w r3,[r4,#0x200] */
+#define C_GOTBLK  0x0475c4a4u  /* GOT slot -> 0x645cc630 */
+#define C_BLK_A   0x045cc530u  /* 0x100 bytes each, same page */
+#define C_BLK_B   0x045cc630u
+#define C_SET     0x045ff774u  /* settings block 0x645ff774 */
+#define C_DBG     0x04623ca6u  /* debug override bytes (+0x11, +0x1e) */
 
 struct ea_site { uint8_t stock[SITE_LEN]; uint8_t patch[SITE_LEN]; };
 static const struct ea_site EA_SITE __attribute__((aligned(4))) = {
@@ -214,6 +228,7 @@ static int recording_now(void)
     return is_rec(0u, 0u) ? 1 : 0;
 }
 
+static const uint8_t FP_COPY[8] = { 0xb7, 0xf8, 0xa0, 0x30, 0xa4, 0xf8, 0x00, 0x32 };
 static const uint8_t AV_ORIL_HDR[16] = { 0x0a, 0x00, 0x00, 0xea, 0x4f, 0x52, 0x49, 0x4c,
                                          0x04, 0x00, 0x00, 0x00, 0x44, 0x60, 0x5c, 0x63 };
 static const uint8_t FP_SETTER[16] = { 0x09, 0x4a, 0x08, 0xb5, 0x7a, 0x44, 0x01, 0x7a,
@@ -255,6 +270,30 @@ static uint32_t w32(const uint8_t *b)
     return (uint32_t)b[0] | ((uint32_t)b[1] << 8) | ((uint32_t)b[2] << 16) | ((uint32_t)b[3] << 24);
 }
 
+/* One log line: tag, offset, n (<= 32) bytes as hex. */
+static void log_hex(const char *tag, uint32_t off, const uint8_t *p, uint32_t n)
+{
+    char buf[112];
+    int k = 0;
+    static const char hx[] = "0123456789abcdef";
+    while (tag[k] && k < 16) { buf[k] = tag[k]; k++; }
+    buf[k++] = ' ';
+    for (int s = 8; s >= 0; s -= 4) buf[k++] = hx[(off >> s) & 0xfu];
+    buf[k++] = ' ';
+    for (uint32_t i = 0; i < n && i < 32u; i++) { buf[k++] = hx[p[i] >> 4]; buf[k++] = hx[p[i] & 0xfu]; }
+    buf[k++] = '\n';
+    int fd = (int)sc3(NR_OPEN, (long)LOG_PATH, 0x441, 0644);
+    if (fd >= 0) { sc3(NR_WRITE, fd, (long)buf, k); sc3(NR_CLOSE, fd, 0, 0); }
+}
+
+/* Test d: dump n bytes at pa (one page) as rows of 32, offsets relative to rel. */
+static void dump_rows(long fd, const char *tag, uint32_t pa, uint32_t n, uint32_t rel)
+{
+    uint8_t b[256];
+    if (n > sizeof b || core_rd(fd, pa, b, n)) { log_line("ea_rd_err", pa); return; }
+    for (uint32_t o = 0; o < n; o += 32u) log_hex(tag, pa - rel + o, b + o, (n - o) < 32u ? (n - o) : 32u);
+}
+
 /* Read-only look into the camera core (see header). */
 static void log_core(void)
 {
@@ -277,6 +316,17 @@ static void log_core(void)
             log_line("ea_cown10", w32(b));
         }
         if (!core_rd(fd, C_MASK, b, 4)) log_line("ea_cmask", w32(b));
+        /* test d: eye-detector enable block, settings, debug bytes (all fixed addresses, no pointers chased) */
+        if (core_rd(fd, C_COPY, b, 8) || !bsame(b, FP_COPY, 8)) {
+            log_line("ea_core_bad", 6u);
+        } else {
+            if (!core_rd(fd, C_GOTBLK, b, 4)) log_line("ea_gotblk", w32(b));
+            dump_rows(fd, "ea_bA", C_BLK_A, 256u, C_BLK_A);
+            dump_rows(fd, "ea_bB", C_BLK_B, 256u, C_BLK_B);
+            if (!core_rd(fd, C_SET + 0x544u, b, 4)) log_line("ea_s544", w32(b));
+            dump_rows(fd, "ea_set", C_SET + 0x830u, 0x50u, C_SET);
+            dump_rows(fd, "ea_dbg", C_DBG, 0x20u, C_DBG);
+        }
     }
     sc3(NR_CLOSE, fd, 0, 0);
 }
