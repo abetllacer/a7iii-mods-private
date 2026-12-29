@@ -147,7 +147,7 @@ Cinema Mods loads into **volatile camera RAM** over USB (pulling the battery res
 
 | File | SHA-256 |
 |---|---|
-| [`downloads/A7III-Cinema-Mods-v0.9.7-macOS.dmg`](downloads/A7III-Cinema-Mods-v0.9.7-macOS.dmg) | `6c13bd1c76f7b30900b2ef647c28809e86afe306bb9f5829595ae4228257de58` |
+| [`downloads/A7III-Cinema-Mods-v0.9.7-macOS.dmg`](downloads/A7III-Cinema-Mods-v0.9.7-macOS.dmg) | `cdf2409414f5d16badbdd68018c2f806b59e9953a9ca766ad1940cacdda27963` |
 | [`downloads/A7III-Cinema-Mods-v0.9.7-Windows.exe`](downloads/A7III-Cinema-Mods-v0.9.7-Windows.exe) | `904a9c414689440dacd991ede3a8755c0f557afb41e8427cbb4466f92e863476` |
 | [`downloads/A7III-Final-Pack-v0.9.7.apk`](downloads/A7III-Final-Pack-v0.9.7.apk) | `315119cbb8a1fe9cc36ac908790a2a45592a1e4cb8772dc12aee94c722a73824` |
 | [`MLV2.TAR`](MLV2.TAR) (`512000` B) | `f47930920b62a41d546e98dbf279e8fe33cd4215720d406d6dc9d027c4827d5c` |
