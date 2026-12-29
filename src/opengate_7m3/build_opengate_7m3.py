@@ -10,6 +10,7 @@ Hooks (reference layout, originals re-checked in the extracted 4.04 libraries on
 12 stock context bytes in av-cam.bin.
 Output: build/OpenGate7M3.mod (or build_dev/) + symbols.json. Never touches components/ or any pack.
 """
+import os
 import argparse
 import hashlib
 import json
@@ -21,16 +22,17 @@ from elftools.elf.elffile import ELFFile
 
 HERE = pathlib.Path(__file__).resolve().parent
 CUSTOM_ROOT = HERE.parents[1]
-RE_PYTHON = "/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/research/tools/re_venv/bin/python"
+RE_PYTHON = os.environ.get("RE_PYTHON", sys.executable)
 BIONZ_ROOT = pathlib.Path(
-    "/Users/lovewaveph/.gemini/antigravity/brain/9ae097a2-c108-466b-8b59-cff87720e01c/scratch/bionz-x-research"
+    str(pathlib.Path(__file__).resolve().parents[2] / "tools" / "mlv2_build")
 )
 MOD_LD = BIONZ_ROOT / "tools/native_camera/mlv2/mod_v2.ld"
 REF_LAYOUT = BIONZ_ROOT / "tools/native_camera/mlv2/reference_layout_ilce7m3.txt"
 BAD_RELOCS = {2, 24, 25, 26, 27, 21, 22, 38, 96}   # a7: + R_ARM_GOT_PREL (GOT words are never relocated)
 BSS = 256                      # struct og_state (upstream size); cfg[] at +4
 NAME = "Open Gate 3:2"
-OG_ITEMS = ["LV Desqueeze:0:Top|Centred|Off", "3/2 File Tag:0:On|Off"]   # a9: cfg[CFG_DSQ] 0 top 1 centred 2 off; cfg[CFG_TAG]
+OG_ITEMS = ["LV Desqueeze:0:Top|Centred|Off", "3/2 File Tag:0:On|Off",
+            "Anamorphic:0:1.0x|1.33x|1.5x|1.8x|2.0x"]   # cfg[0] top/centred/off, cfg[1] tag, cfg[2] anamorphic
 ROWTEST_MENU = OG_ITEMS + ["HD Test:0:+16 fixed|Full fixed|FE stock"]  # a12u front-end test: cfg[CFG_ROWS] = 2
 ROWTEST_VARIANTS = "0x400:16df:HD16f,0x40:208f:HD208f,0x1000:16ds:FEstk"  # FE before-scaler fields only; FE stock
 HD60_MENU = OG_ITEMS + ["HD60 Test:0:+128 rows|Full P860|Full P800"]   # a13t HD 60p test: cfg[CFG_ROWS] = 2
@@ -56,16 +58,17 @@ DEV_MENU = ["Mode:0:OpenGate R726 3:2|R731 3:2|R739 3:2|A3rL17 17:10|Probe read-
 HOOKS = [
     ("libObj.so", 0x06562DA4, "2de9f04784b004af054688463c6a", "og_ds_col_hook"),     # live layout dispatcher
     ("libmpr.so", 0x07E06914, "2de9f04fb7b004af4ff00008", "og_tkhd_c"),              # tkhd payload serializer
+    ("libmpr.so", 0x07DFC270, "2de9f04fabb006af90460023", "og_avc1_c"),              # avc1 serializer (+pasp 27:32)
 ]
-AVCAM = pathlib.Path("/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/emulator/a7m3_inputs/av-cam.bin")
+AVCAM = pathlib.Path(os.environ.get("A7M3_AVCAM", "emulator/a7m3_inputs/av-cam.bin"))
 AVCAM_BASE = 0x635C6000
 DSQ_CTX = (0x63D7B22A, "4368012b03d006d3022b0ed1")   # a8 LCD desqueeze branch at +4 (03d0 -> 05d0), must match av-cam
 TOP_CTX = (0x63A6E928, "012b3bd1408a122171f706f3")   # a9 top site at +2 (3bd1 408a -> 12d0 3ae0), must match av-cam
-FW_LIB = pathlib.Path("/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/emulator/a7m3_extracted_404/usr/lib")
+FW_LIB = pathlib.Path(os.environ.get("A7M3_FW_LIB", "emulator/a7m3_extracted_404/usr/lib"))
 FW_LIB_SHA = {"libObj.so": "1117453a", "libmpr.so": "16b0260a"}
-N_RELOC_WORDS = 6              # isMovieRecording, isPlaybackOpen, 2 x libObj API (a7), 1 x libObj, 1 x libmpr (a6)
-EXPORTS = ["og_on", "og_off", "og_cfg", "og_vu_api", "og_obj_api", "og_tick_cb", "__smod_bss", "og_ds_col_hook",
-           "og_tkhd_c"]
+N_RELOC_WORDS = 9              # isMovieRecording, isPlaybackOpen, 2 x libObj API, 2 x libmpr API, 1 x libObj, 2 x libmpr
+EXPORTS = ["og_on", "og_off", "og_cfg", "og_vu_api", "og_obj_api", "og_mpr_api", "og_tick_cb", "__smod_bss",
+           "og_ds_col_hook", "og_tkhd_c", "og_avc1_c"]
 
 
 def run(cmd, cwd=None):

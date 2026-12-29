@@ -13,8 +13,11 @@
  * or if libObj.so / libSysDef.so is not mapped; flushes ARM I-cache via cacheflush syscall (0xf0002).
  */
 #include <stdint.h>
+#include "../cinema_common/cinema_pr_hub.h"
 
 #define LOG_PATH "/tmp_bt/mods/face_120p.log"
+#define PR_HUB_SLOT_F120 3u          /* 0 HUD, 1 RL, 2 FS3D, 3 F120, 4 About, 5 FC, 6 OG, 7 MC */
+#define F120_REPAIR_MS   1000u       /* 1 Hz RTOS reload check */
 
 #define NR_READ       3
 #define NR_WRITE      4
@@ -23,6 +26,7 @@
 #define NR_MPROTECT   125
 #define NR_PREAD64    180
 #define NR_PWRITE64   181
+#define NR_CLOCK_GETTIME 263
 #define NR_CACHEFLUSH 0x0f0002
 
 #define PROT_RX       5 /* PROT_READ | PROT_EXEC */
@@ -263,9 +267,20 @@ struct f120_state {
     uint32_t obj_base;
     uint32_t sys_base;
     uint32_t active;
+    uint32_t gfxeng;
+    uint32_t pr_in_chain;
+    uint32_t last_chk_ms;
 };
 extern uint8_t __smod_bss[] __attribute__((visibility("hidden")));
+extern const uint32_t f120_api[] __attribute__((visibility("hidden")));
 #define S ((volatile struct f120_state *)__smod_bss)
+
+static uint32_t f120_now_ms(void)
+{
+    long ts[2] = { 0L, 0L };
+    if (sc3(NR_CLOCK_GETTIME, 1L /* CLOCK_MONOTONIC */, (long)ts, 0) < 0) return 0u;
+    return (uint32_t)((uint32_t)ts[0] * 1000u + (uint32_t)ts[1] / 1000000u);
+}
 
 static int bytes_eq(const volatile uint8_t *p, const uint8_t *q, uint8_t n)
 {
@@ -279,9 +294,93 @@ static void bytes_cp(volatile uint8_t *p, const uint8_t *q, uint8_t n)
     for (uint8_t i = 0; i < n; i++) p[i] = q[i];
 }
 
+static void f120_rtos_apply(int on, const char *log_tag)
+{
+    static const uint8_t LIRO_MAGIC[4] = { 'O', 'R', 'I', 'L' };
+    int mfd = (int)sc3(NR_OPEN, (long)"/dev/mem", 2 /* O_RDWR */, 0);
+    if (mfd < 0) {
+        log_line("f120_mem_err", (uint32_t)(-mfd));
+        return;
+    }
+    uint8_t hdr[4];
+    if (pread_mem(mfd, RTOS_LIRO_PA, hdr, 4) != 0 || !bytes_eq(hdr, LIRO_MAGIC, 4)) {
+        log_line("f120_liro_bad", 0u);
+    } else {
+        int ok = 1;
+        for (int i = 0; i < N_RTOS; i++) {
+            uint8_t cur[4] = { 0, 0, 0, 0 };
+            if (pread_mem(mfd, RTOS_P[i].pa, cur, RTOS_P[i].len) != 0 ||
+                (!bytes_eq(cur, RTOS_P[i].stock, RTOS_P[i].len) &&
+                 !bytes_eq(cur, RTOS_P[i].target, RTOS_P[i].len))) {
+                log_line("f120_rtos_fp", (uint32_t)i);
+                ok = 0;
+                break;
+            }
+        }
+        if (ok) {
+            for (int i = 0; i < N_RTOS; i++)
+                pwrite_mem(mfd, RTOS_P[i].pa, on ? RTOS_P[i].target : RTOS_P[i].stock, RTOS_P[i].len);
+            log_line(log_tag, (uint32_t)N_RTOS);
+        }
+    }
+    {
+        uint8_t b_en = 0xffu, b_ok = 0xffu, b_dbg = 0xffu, b_mode = 0xffu;
+        uint8_t csz[4] = { 0, 0, 0, 0 };
+        pread_mem(mfd, RTOS_FACE_EN_PA, &b_en, 1);
+        pread_mem(mfd, RTOS_CANVAS_OK_PA, &b_ok, 1);
+        pread_mem(mfd, RTOS_PRC_DBG_PA, &b_dbg, 1);
+        pread_mem(mfd, RTOS_PRC_MODE_PA, &b_mode, 1);
+        pread_mem(mfd, RTOS_CANVAS_SZ_PA, csz, 4);
+        log_line("f120_rtos", ((uint32_t)b_en << 24) | ((uint32_t)b_ok << 16) |
+                              ((uint32_t)b_dbg << 8) | (uint32_t)b_mode);
+        log_line("f120_csz", ((uint32_t)csz[0]) | ((uint32_t)csz[1] << 8) |
+                             ((uint32_t)csz[2] << 16) | ((uint32_t)csz[3] << 24));
+    }
+    sc3(NR_CLOSE, mfd, 0, 0);
+}
+
+static int f120_recording_now(void)
+{
+    if (f120_api[1] < 0x00010000u) return 0;
+    uint32_t (*is_rec)(uint32_t, uint32_t) = (uint32_t (*)(uint32_t, uint32_t))f120_api[1];
+    return is_rec(0u, 0u) ? 1 : 0;
+}
+
+/* PRH1 slot 3 callback: re-apply the 5 RTOS av-cam.bin patches if power OFF -> ON reloaded RTOS from flash. */
+__attribute__((used)) void f120_tick_cb(void)
+{
+    volatile struct f120_state *s = S;
+    if (!s->active) return;
+    uint32_t now = f120_now_ms();
+    if (s->last_chk_ms && now - s->last_chk_ms < F120_REPAIR_MS) return;
+    s->last_chk_ms = now ? now : 1u;
+    if (f120_recording_now()) return;                           /* never patch live RTOS .text during recording */
+
+    int mfd = (int)sc3(NR_OPEN, (long)"/dev/mem", 2 /* O_RDWR */, 0);
+    if (mfd < 0) return;
+    uint8_t cur[4] = { 0, 0, 0, 0 };
+    int need_repair = (pread_mem(mfd, RTOS_P[0].pa, cur, RTOS_P[0].len) == 0 &&
+                       bytes_eq(cur, RTOS_P[0].stock, RTOS_P[0].len));
+    sc3(NR_CLOSE, mfd, 0, 0);
+    if (need_repair) {
+        f120_rtos_apply(1, "f120_repair");
+    }
+}
+
 __attribute__((used)) void f120_life(int on)
 {
     volatile struct f120_state *s = S;
+    if (f120_recording_now()) {
+        log_line("f120_rec_skip", on ? 1u : 0u);
+        return;
+    }
+    if (!on) {
+        s->active = 0u;
+        if (s->pr_in_chain && s->gfxeng) {
+            pr_hub_unregister((uint8_t *)(uintptr_t)s->gfxeng, PR_HUB_SLOT_F120);
+        }
+        s->pr_in_chain = 0u;
+    }
     if (!s->obj_base) s->obj_base = find_lib_base("/libObj.so");
     if (!s->sys_base) s->sys_base = find_lib_base("/libSysDef.so");
     if (!s->obj_base || !s->sys_base) {
@@ -328,50 +427,19 @@ __attribute__((used)) void f120_life(int on)
     }
 
     /* RTOS av-cam.bin patches (5 sites: GetPrcRequest cat 1/2 + Sequence byte_1598 all 3 gates) */
-    {
-        static const uint8_t LIRO_MAGIC[4] = { 'O', 'R', 'I', 'L' };
-        int mfd = (int)sc3(NR_OPEN, (long)"/dev/mem", 2 /* O_RDWR */, 0);
-        if (mfd < 0) {
-            log_line("f120_mem_err", (uint32_t)(-mfd));
-        } else {
-            uint8_t hdr[4];
-            if (pread_mem(mfd, RTOS_LIRO_PA, hdr, 4) != 0 || !bytes_eq(hdr, LIRO_MAGIC, 4)) {
-                log_line("f120_liro_bad", 0u);
-            } else {
-                int ok = 1;
-                for (int i = 0; i < N_RTOS; i++) {
-                    uint8_t cur[4] = { 0, 0, 0, 0 };
-                    if (pread_mem(mfd, RTOS_P[i].pa, cur, RTOS_P[i].len) != 0 ||
-                        (!bytes_eq(cur, RTOS_P[i].stock, RTOS_P[i].len) &&
-                         !bytes_eq(cur, RTOS_P[i].target, RTOS_P[i].len))) {
-                        log_line("f120_rtos_fp", (uint32_t)i);
-                        ok = 0;
-                        break;
-                    }
-                }
-                if (ok) {
-                    for (int i = 0; i < N_RTOS; i++)
-                        pwrite_mem(mfd, RTOS_P[i].pa, on ? RTOS_P[i].target : RTOS_P[i].stock, RTOS_P[i].len);
-                    log_line(on ? "f120_rtos_on" : "f120_rtos_off", (uint32_t)N_RTOS);
-                }
-            }
-            {
-                uint8_t b_en = 0xffu, b_ok = 0xffu, b_dbg = 0xffu, b_mode = 0xffu;
-                uint8_t csz[4] = { 0, 0, 0, 0 };
-                pread_mem(mfd, RTOS_FACE_EN_PA, &b_en, 1);
-                pread_mem(mfd, RTOS_CANVAS_OK_PA, &b_ok, 1);
-                pread_mem(mfd, RTOS_PRC_DBG_PA, &b_dbg, 1);
-                pread_mem(mfd, RTOS_PRC_MODE_PA, &b_mode, 1);
-                pread_mem(mfd, RTOS_CANVAS_SZ_PA, csz, 4);
-                log_line("f120_rtos", ((uint32_t)b_en << 24) | ((uint32_t)b_ok << 16) |
-                                      ((uint32_t)b_dbg << 8) | (uint32_t)b_mode);
-                log_line("f120_csz", ((uint32_t)csz[0]) | ((uint32_t)csz[1] << 8) |
-                                     ((uint32_t)csz[2] << 16) | ((uint32_t)csz[3] << 24));
-            }
-            sc3(NR_CLOSE, mfd, 0, 0);
-        }
-    }
+    f120_rtos_apply(on, on ? "f120_rtos_on" : "f120_rtos_off");
 
     s->active = on ? 1u : 0u;
+    if (on && !s->pr_in_chain && f120_api[0] >= 0x00010000u) {
+        void *(*get_inst)(void) = (void *(*)(void))f120_api[0];
+        uint8_t *ge = (uint8_t *)get_inst();
+        if (ge) {
+            s->gfxeng = (uint32_t)(uintptr_t)ge;
+            if (pr_hub_register(ge, PR_HUB_SLOT_F120, (uint32_t)(uintptr_t)&f120_tick_cb)) {
+                s->pr_in_chain = 1u;
+                s->last_chk_ms = f120_now_ms();
+            }
+        }
+    }
     log_line(on ? "f120_on" : "f120_off", ((uint32_t)N_OBJ << 16) | (uint32_t)N_SYSDEF);
 }

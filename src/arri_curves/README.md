@@ -48,8 +48,8 @@ Upstream prism-research also has an analytical "S-Cinetone" (`fit_presets.py` `A
 but its tone curve puts black near 23 % and grey near 70 %, so it is not used.
 
 Only the tone curve changes. Colour comes from the Picture Profile's **Color Mode** (S-Cinetone's own colour
-science is not in the A7 III). Pro or Movie gives the closest Rec.709 look; S-Gamut3.Cine will look flat in
-colour.
+science is not in the A7 III): **Pro** or **Movie** gives a direct Rec.709 look in-camera, while
+**S-Gamut3.Cine** gives wide colour gamut flexibility for grading in post.
 
 Source: [Sony S-Cinetone Whitepaper v1 (PDF)](https://pro.sony/s3/2020/03/24095333/S-Cinetone-whitepaper_v2.pdf),
 page 4 (tone curves: full range, middle range, low-light) and page 5 (black level 1.5 %, roll-off from 70 %).
@@ -73,7 +73,7 @@ RR = result (`77` w written, `61` a already, `78` x unknown content, `72` r roll
 ## Camera test (pack a12)
 
 1. Pull the battery for 10 s, power on. Movie mode, XAVC S 4K 24p (or any movie format).
-2. Pick a Picture Profile and set **Gamma S-Log3**, **Color Mode Pro**. Turn **Gamma Disp. Assist OFF**.
+2. Pick a Picture Profile and set **Gamma S-Log3** and **Color Mode Pro** (or **Movie** for Rec.709, or **S-Gamut3.Cine** for grading flexibility). Turn **Gamma Disp. Assist OFF**.
    Record a 5 s stock clip.
 3. Load the pack, then unplug USB.
 4. MENU → MODS → **Arri Curves >** → Curve **S-Cinetone** → Mod Status **ON**.

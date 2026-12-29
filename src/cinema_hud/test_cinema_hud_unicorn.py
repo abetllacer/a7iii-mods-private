@@ -17,7 +17,7 @@ from unicorn import (
     Uc, UC_ARCH_ARM, UC_MODE_THUMB, UC_HOOK_INTR, UC_HOOK_CODE,
     UC_HOOK_MEM_WRITE_PROT, UC_HOOK_MEM_WRITE, UC_PROT_READ, UC_PROT_WRITE, UC_PROT_EXEC, UC_PROT_ALL,
 )
-from unicorn.arm_const import (UC_ARM_REG_CPSR, 
+from unicorn.arm_const import (UC_ARM_REG_CPSR, UC_ARM_REG_C1_C0_2, UC_ARM_REG_FPEXC,
     UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3, UC_ARM_REG_R4,
     UC_ARM_REG_R5, UC_ARM_REG_R7, UC_ARM_REG_SP, UC_ARM_REG_LR, UC_ARM_REG_PC,
 )
@@ -27,6 +27,9 @@ BUILD = HERE / os.environ.get("CINEMA_HUD_BUILD", "build")   # h15: CINEMA_HUD_B
 MOD = BUILD / "CinemaHUD.mod"
 SYMS = json.loads((BUILD / "symbols.json").read_text())
 DPROBE = "hud_dp_api" in SYMS["symbols"]
+FNTILES = "fnt_api" in SYMS["symbols"]
+FNT_SETTEXT_FP = bytes.fromhex("d0f8dc322de9f0418b4200af")
+FNT_ICON_FP = bytes.fromhex("b0b500af0446fff7bcffb0f1")
 
 MOD_BASE, STACK_TOP = 0x50000000, 0x50400000
 ANON_BASE = 0x52000000           # keeper stack (mmap anon)
@@ -69,6 +72,13 @@ SI_MOVST_FP = bytes.fromhex("044b054a7b4480b500af9b581868c0f3c02080bd38005f00545
 SI_PBBASE_FP = bytes.fromhex("0e4b0f4a7b4480b500af9b58186810f0800f0bd110f0400f0ad110f0200f09d110f0100f08d100f0005080bd"
                              "802080bd402080bd202080bd102080bd84025f0054540000")
 OBJ_SETMODE, OBJ_GETPARENT, OBJ_GPH = LIVE_OBJ + 0x5e255c, LIVE_OBJ + 0x5e2808, LIVE_OBJ + 0x5fb828
+OBJ_SETFILTER, OBJ_RA_SETFILTER = LIVE_OBJ + 0x5e2524, LIVE_OBJ + 0x5f6bf4
+FFC_SETFILTER_FP = bytes.fromhex("80b5303000afbde8804014f061bb80b5")
+FFC_RA_SETFILTER_FP = bytes.fromhex("b0b50a4600af00f13c010446ecf748fc")
+FFC_UI_CLASSES = [0x8dc020, 0x8d9fa8, 0x8d5a20, 0x8d1b70, 0x8d8980, 0x8db1c0, 0x8bb4b8, 0x8dced0, 0x8d9c10]
+OBJ_QUAD, OBJ_QUADUV = LIVE_OBJ + 0x80aa40, LIVE_OBJ + 0x80a758
+QUAD_FP = bytes.fromhex("2de9f04f2ded068b87b09846")
+QUADUV_FP = bytes.fromhex("2de9f04f2ded068b87b09946")
 SETMODE_FP = bytes.fromhex("b0b5c9b290f8213000af0446")       # the 12 bytes the loader checks and replaces
 OBJ_WDTOR = LIVE_OBJ + 0x5e25f8                                 # ux::wgtsys::Widget::~Widget() D2
 WDTOR_FP = bytes.fromhex("98b50446094b00af094a7b44")
@@ -106,7 +116,7 @@ SI_TW_FP = {   # libObj offset -> bytes, in hud_si_api order [4], [7]..[11]
 ST_NODE_MAX, ST_DEPTH, ST_VT_MAX = 2048, 32, 160
 SI_TRK = 128                 # SI_TRK_MAX
 SI_EV = 16                   # SI_EV_MAX
-LIB_DIR = pathlib.Path("/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/emulator/a7m3_extracted_404/usr/lib")
+LIB_DIR = pathlib.Path(os.environ.get("A7M3_FW_LIB", "emulator/a7m3_extracted_404/usr/lib"))
 
 LR_SENT = 0x500ff000
 PLANE_PA, PLANE2_PA = 0xfe33a000, 0xfe3d0000
@@ -115,6 +125,13 @@ W, H = 640, 480
 COL_RED = (255, 0, 0, 255)
 COL_YELLOW = (255, 232, 0, 255)
 COL_CYAN = (0, 232, 255, 255)
+COL_WHITE = (255, 255, 255, 255)
+
+def cross_rects(og=0):
+    y = 0 if og == 3 else 26 if og == 2 else 60
+    h = 428 if og >= 2 else 360
+    cy = y + h // 2
+    return [("rect", COL_WHITE, (312, cy, 16, 1)), ("rect", COL_WHITE, (320, cy - 8, 1, 16))]
 AVCAM_VA, AVCAM_PA = 0x55000000, 0x03e0d000   # page holding Open Gate's fe_rec_0a rows (read-only)
 DSQ_VA, DSQ_PA = 0x55100000, 0x03d7b000       # a13: page holding Open Gate's LV Desqueeze branch (read-only)
 DSQ_CTX_STOCK = bytes.fromhex("4368012b03d006d3022b0ed1")    # a17: at +0x22A; +0x22E = 03d0 stock / 05d0 desqueezed
@@ -123,16 +140,19 @@ TOP_VA, TOP_PA = 0x55200000, 0x03a6e000       # a19: page holding Open Gate a9's
 TOP_CTX_STOCK = bytes.fromhex("012b3bd1408a122171f706f3")    # at +0x928; +0x92A..D = 3bd1 408a / 12d0 3ae0 (top)
 TOP_CTX_ON = bytes.fromhex("012b12d03ae0122171f706f3")
 HD_VA, HD_PA = 0x55300000, 0x03e15000         # HD Open Gate's fhd_dfe_drv words at +0x7d0 / +0x810 (read-only)
+ANAM_VA, ANAM_PA = 0x55800000, 0x04696000     # Anamorphic mailbox page (read-only)
 # h13 Focus Frame: the real 4.04 av-cam pages (MapGen's idle-frame run tables; the four MapGen stubs, read only)
 AVCAM_BIN = LIB_DIR.parents[2] / "a7m3_inputs" / "av-cam.bin"
 AV_BASE, AV_PA_DELTA = 0x635C6000, 0x60000000
 FFC_VA, FFC_PA = 0x55400000, 0x04743000
 FFC_CODE_VA, FFC_CODE_PA = 0x55500000, 0x03765000
+P422_VA, P422_PA = 0x55600000, 0x03e34000     # Pro 422 Advanced avc + br encoder table page (read-only)
 FFC_TAB_OFFS = (0xd88, 0x9b8)                 # thick (OSD type 0x1e), thin (0x1f, 0x24, 0x25)
 FFC_GREY, FFC_YELLOW = 0xaaaf, 0xfe0f
 _AV = AVCAM_BIN.read_bytes()
 FFC_PAGE0 = _AV[FFC_PA + AV_PA_DELTA - AV_BASE:FFC_PA + AV_PA_DELTA - AV_BASE + 0x1000]
 FFC_CODE0 = _AV[FFC_CODE_PA + AV_PA_DELTA - AV_BASE:FFC_CODE_PA + AV_PA_DELTA - AV_BASE + 0x1000]
+P422_PAGE0 = _AV[P422_PA + AV_PA_DELTA - AV_BASE:P422_PA + AV_PA_DELTA - AV_BASE + 0x1000]
 del _AV
 
 
@@ -175,7 +195,8 @@ EX_FN = {
 }
 # model names in viewUnified2 .rodata (data words, no Thumb bit) and libObj ParamList ctor / dtor / get
 EX_STR = {12: (LIVE_VU + 0x63fc55, b"@M00B\0"), 13: (LIVE_VU + 0x641a1d, b"@M007\0"),
-          14: (LIVE_VU + 0x652b94, b"model/POWER\0"), 15: (LIVE_VU + 0x63fcaa, b"model/CAMERA\0")}
+          14: (LIVE_VU + 0x652b94, b"model/POWER\0"), 15: (LIVE_VU + 0x63fcaa, b"model/CAMERA\0"),
+          22: (LIVE_VU + 0x64029b, b"@M00A\0")}
 MR_OBJ = {
     16: (LIVE_OBJ + 0x863aaa, "2de9f041044600af0c200e469cf4cee74ff000080546fff76cf9256004209cf4"),
     17: (LIVE_OBJ + 0x862e4c, "4268b0b50446136800af013b1360abb9fff749ff25682db12846fff7baff2846"),
@@ -253,6 +274,20 @@ DS_PARTS = [(LIVE_VU + 0x2d1a0c, 0x2d1a0c, 80),   # Sony's helper: ("model/DISPL
 DS_REAL = [_lib_bytes("viewUnified2.so", off, n) for _, off, n in DS_PARTS]
 DS_PAGE = LIVE_VU + 0x2d1000
 DS_SCREEN_ON, DS_HDMI_ONLY = DS_PARTS[0][0], DS_PARTS[1][0]
+# h17d additions on HDINFO: Face Box @M00B 0x78 {0x36f: 7/3} helpers + enterConcurrentHdmiMode 18-byte site (+0x2d2b80)
+HD_PARTS = DS_PARTS + [
+    (LIVE_VU + 0x2d1a5c, 0x2d1a5c, 76),   # Sony's helper: ("@M00B", 0x78, {0x36f: 7}) Face Box on (Thumb)
+    (LIVE_VU + 0x2d19bc, 0x2d19bc, 76),   # Sony's helper: ("@M00B", 0x78, {0x36f: 3}) Face Box stock (Thumb)
+    (LIVE_VU + 0x2d2b80, 0x2d2b80, 18),   # enterConcurrentHdmiMode 18-byte patch site
+]
+HD_REAL = [_lib_bytes("viewUnified2.so", off, n) for _, off, n in HD_PARTS]
+DS_DISPLAY_OFF = 0x6400df
+DS_DISPLAY_REAL = _lib_va("viewUnified2.so", DS_DISPLAY_OFF, 14)
+assert DS_DISPLAY_REAL == b"model/DISPLAY\0"
+DS_FB_ON, DS_FB_OFF = HD_PARTS[5][0], HD_PARTS[6][0]
+DS_PATCH_ADDR = HD_PARTS[7][0]
+DS_PATCH_STOCK = bytes.fromhex("02d12046fef742ff2046fef717ff07f11000")
+DS_PATCH_TARGET = bytes.fromhex("02d12046fef7f2fe2046fef767ff07f11000")
 DSCREEN = "hud_ds_api" in SYMS["symbols"]
 HDINFO = DSCREEN and b"Both Screens" in (BUILD / "CinemaHUD.mod").read_bytes()   # h17: build_hdinfo vs build_dscreen
 AM_THR = [0x0107069f + i for i in range(15)]   # Bkup_Read ids of the 15 step thresholds
@@ -312,23 +347,23 @@ def ex_text(x, y, t, cap, col, dot=EX_GREY, see=False):
     return out
 
 
-def expo_rects(line, y0, ev=None, wb=None, top=None, py=60, mx=None, see=None):
+def expo_rects(line, y0, ev=None, wb=None, top=None, py=60, mx=None, see=None, slot=0, rem=None):
     """The strip exactly as cinema_expo.inc.h draws it. line = the micro line ("A  *  B  *  C[  *  D]"); a strip of 52+
     rows gets layout H (EV scale) from the same values, a shorter one the micro line itself. ev = EV steps for the
     marker (default: from the line's last value). wb = white balance label (right of ISO / end of the micro line).
     top = (record label, PP label or None, battery %): design H's top bar over rows 0..py-1, drawn last (test f).
     mx = the marker's offset from the centre in px (h11: Sony's meter in 1/2 EV steps), instead of 15 x ev.
-    see = h18 see-through (Sony Info: Hide): no black strip or band, black edges first; default: Hide = a top bar with
-    a timer (4-tuple top)."""
+    see = h18 see-through: always transparent (1 px black outlines, no black top band or bottom strip in Hide or Show)."""
     if see is None:
-        see = bool(top) and len(top) > 3
+        see = True
     h = 480 - y0
     out = [] if see else [("rect", EX_BLACK, (0, y0, 640, h))]
     if h < 52:
         if wb:
             line = line + "  *  " + wb
-        return expo_top(out + ex_text(320 - ex_w(line, 14) // 2, y0 + (h - 14) // 2, line, 14, EX_WHITE, see=see),
-                        top, py, y0, see)
+        out = expo_top(out + ex_text(320 - ex_w(line, 14) // 2, y0 + (h - 14) // 2, line, 14, EX_WHITE, see=see),
+                       top, py, y0, see, slot=slot)
+        return out + (expo_rem(y0, rem, slot, see=see) if top else [])
     parts = line.split("  *  ")
     sh, ir, iso = parts[:3]
     lbl = parts[3] if len(parts) > 3 else None
@@ -357,7 +392,7 @@ def expo_rects(line, y0, ev=None, wb=None, top=None, py=60, mx=None, see=None):
         mark = [("rect", EX_AMBER, (mx - i, ly + 8 + i, 2 * i + 1, 1)) for i in range(5)]
         out += edges(mark) if see else mark
         out += ex_text(mx - ex_w(lbl, 14) // 2, y0 + b + 4, lbl, 14, EX_AMBER, EX_AMBER, see=see)
-    return expo_top(out, top, py, y0, see)
+    return expo_top(out, top, py, y0, see, slot=slot) + (expo_rem(y0, rem, slot, see=see) if top else [])
 
 
 EX_RED = (0xe8, 0x2c, 0x2c, 255)
@@ -383,24 +418,65 @@ def expo_timer(x, y, rec_sec=None, see=True):
     return out + ex_text(x, y, t, 12, EX_GREY if rec_sec is None else EX_WHITE, EX_DIM, see=see)
 
 
-def expo_top(out, top, py, y0, see=False):
-    """py >= 26: black band above the picture; py 0 (Open Gate Top): a row inside the strip at y0 + 4 ("Top A").
-    top = (record label, PP label or None, battery %[, timer: seconds recording or None = standby]). h8: the timer is
-    drawn only with Sony Info: Hide, so a 3-tuple (Show) has none."""
+def expo_sd(x, y, slot, see=True, col=EX_WHITE):
+    """Solid SD card badge (11 x 11 px, chamfered top-right, dark cutout '1' or '2') with h18 1 px black outline."""
+    body = [("rect", col, r) for r in ((x, y, 8, 1), (x, y + 1, 9, 1), (x, y + 2, 10, 1), (x, y + 3, 11, 8))]
+    out = edges(body) if see else body
+    dx, dy = x + (4 if slot == 1 else 3), y + 2
+    if slot == 1:
+        cut = ((dx, dy + 1, 1, 1), (dx + 1, dy, 1, 6), (dx, dy + 6, 3, 1))
+    else:
+        cut = ((dx + 1, dy, 3, 1), (dx, dy + 1, 1, 1), (dx + 4, dy + 1, 1, 2),
+               (dx + 2, dy + 3, 2, 1), (dx + 1, dy + 4, 1, 1), (dx, dy + 5, 1, 1), (dx, dy + 6, 5, 1))
+    return out + [("rect", EX_BLACK, r) for r in cut]
+
+
+def expo_rem(y0, rem, slot, see=True):
+    """Lower-left per-slot remaining recording time labels (x=32, bottom row y0-44); active EX_WHITE, standby EX_GREY."""
+    if not rem:
+        return []
+    v0, v1 = rem[0] is not None, rem[1] is not None
+    if not v0 and not v1:
+        return []
+    base_y = y0 - 44
+    out, y = [], (base_y - 16) if (v0 and v1) else base_y
+    for s, sec in ((1, rem[0]), (2, rem[1])):
+        if sec is None:
+            continue
+        txt = f"{sec // 3600}H {(sec % 3600) // 60}M" if sec >= 3600 else f"{sec // 60}M {sec % 60}S"
+        fg = EX_WHITE if (slot == 3 or slot == s) else EX_GREY
+        out += expo_sd(32, y, s, see=see, col=fg) + ex_text(48, y, txt, 12, fg, EX_DIM, see=see)
+        y += 16
+    return out
+
+
+def expo_top(out, top, py, y0, see=False, slot=0):
+    """py >= 26: black band above the picture; py 0 (Open Gate Top): bottom strip top row unless Sony Info Hide floats
+    OPENGATE far-left, timer centred, Pro 422 far-right at y=12. top = (rec_lbl, PP or None, bat %[, rec_sec[, p422]])."""
     if not top:
         return out
     left, pp, pct = top[:3]
     timer = len(top) > 3
     rec_sec = top[3] if timer else None
+    p4 = top[4] if len(top) > 4 else ""
+    og_top = py < 26 and left.startswith("OPENGATE ") and timer
     if py >= 26:
         y, xl, xr = (py - 12) // 2 + 2, 16, 640 - 16
         if not see:
             out = out + [("rect", EX_BLACK, (0, 0, 640, py))]
     else:
         y, xl, xr = y0 + 4, 20, 640 - 18
-    out = out + ex_text(xl, y, left, 12, EX_GREY, EX_DIM, see=see)
-    if timer:
-        out += expo_timer(None if py >= 26 else xl + ex_w(left, 12) + 16, y, rec_sec, see=see)
+    if og_top:
+        out = out + ex_text(16, 12, left, 12, EX_GREY, EX_DIM, see=see)
+        out += expo_timer(None, 12, rec_sec, see=see)
+        if p4:
+            out += ex_text(640 - 16 - ex_w(p4, 12), 12, p4, 12, EX_GREY, EX_DIM, see=see)
+    else:
+        ltxt = f"{left} {p4}".strip()
+        out = out + ex_text(xl, y, ltxt, 12, EX_GREY, EX_DIM, see=see)
+        if timer:
+            tx = None if py >= 26 else xl + ex_w(ltxt, 12) + 16
+            out += expo_timer(tx, y, rec_sec, see=see)
     q = f"{pct}%"
     xq = xr - ex_w(q, 12)
     xb = xq - 30
@@ -408,8 +484,15 @@ def expo_top(out, top, py, y0, see=False):
     bat = [("rect", EX_GREY, r) for r in ((xb, y, 22, 1), (xb, y + 10, 22, 1), (xb, y, 1, 11), (xb + 21, y, 1, 11),
                                           (xb + 22, y + 3, 2, 5), (xb + 2, y + 2, max(1, (18 * pct + 50) // 100), 7))]
     out += edges(bat) if see else bat
+    xslot = xb
+    if slot == 3:
+        xslot = xb - 10 - 25
+        out += expo_sd(xslot, y, 1, see=see) + expo_sd(xslot + 14, y, 2, see=see)
+    elif slot in (1, 2):
+        xslot = xb - 10 - 11
+        out += expo_sd(xslot, y, slot, see=see)
     if pp:
-        out += ex_text(xb - 22 - ex_w(pp, 12), y, pp, 12, EX_GREY, EX_DIM, see=see)
+        out += ex_text(xslot - (10 if slot else 22) - ex_w(pp, 12), y, pp, 12, EX_GREY, EX_DIM, see=see)
     return out
 
 
@@ -500,6 +583,8 @@ class Cam:
         self.code_size = csz
 
         self.uc = uc = Uc(UC_ARCH_ARM, UC_MODE_THUMB)
+        uc.reg_write(UC_ARM_REG_C1_C0_2, uc.reg_read(UC_ARM_REG_C1_C0_2) | (0xf << 20))
+        uc.reg_write(UC_ARM_REG_FPEXC, 0x40000000)
         uc.mem_map(MOD_BASE, 0x100000)
         uc.mem_map(STACK_TOP - 0x20000, 0x20000)
         uc.mem_map(ANON_BASE, 0x20000)
@@ -510,6 +595,8 @@ class Cam:
         uc.mem_map(DSQ_VA, 0x1000, UC_PROT_READ)     # a13: desqueeze branch page, READ-ONLY as well
         uc.mem_map(TOP_VA, 0x1000, UC_PROT_READ)     # a19: top site page, READ-ONLY as well
         uc.mem_map(HD_VA, 0x1000, UC_PROT_READ)      # HD Open Gate words page, READ-ONLY as well
+        uc.mem_map(ANAM_VA, 0x1000, UC_PROT_READ)    # Anamorphic mailbox page, READ-ONLY as well
+        uc.mem_map(P422_VA, 0x1000, UC_PROT_READ)    # Pro 422 Advanced table page, READ-ONLY as well
         uc.mem_map(FFC_VA, 0x1000, UC_PROT_READ | UC_PROT_WRITE)   # h13: idle-frame tables (checked by snapshots)
         uc.mem_write(FFC_VA, FFC_PAGE0)
         uc.mem_map(FFC_CODE_VA, 0x1000, UC_PROT_ALL)
@@ -522,9 +609,13 @@ class Cam:
             uc.mem_map(LIVE_OBJ + pg, 0x1000, UC_PROT_READ | UC_PROT_EXEC)
         uc.mem_map(PEND_BYTE & ~0xfff, 0x1000, UC_PROT_READ | UC_PROT_WRITE)   # libObj .bss page of the count
         for pg, sz in ((0x2cc000, 0x2000), (0x2dc000, 0x1000), (0x2e6000, 0x1000), (0x456000, 0x1000),
-                       (0x2db000, 0x1000), (0x3de000, 0x1000), (0x63f000, 0x1000), (0x641000, 0x1000),
-                       (0x652000, 0x1000), (0x161000, 0x1000)):
-            uc.mem_map(LIVE_VU + pg, sz, UC_PROT_READ | UC_PROT_EXEC)   # Exposure Info getters
+                       (0x2db000, 0x1000), (0x3de000, 0x1000), (0x63f000, 0x1000),
+                       (0x641000, 0x1000), (0x652000, 0x1000), (0x161000, 0x1000)):
+            uc.mem_map(LIVE_VU + pg, sz, UC_PROT_READ | UC_PROT_EXEC)   # Exposure Info getters & model names
+        if FNTILES:
+            for pg in (0x104000, 0x10d000, 0x815000):
+                uc.mem_map(LIVE_OBJ + pg, 0x1000, UC_PROT_READ | UC_PROT_EXEC)
+            uc.mem_map(0x1547c000, 0x1000, UC_PROT_READ)                # CautionConfig CmnViewSettingNode::initSettingNode page
 
         uc.mem_map(HEAP_VA, 0x1000000, UC_PROT_READ | UC_PROT_WRITE)   # Sony's heap: lists, elements, names
         for pg in (0x743000, 0x726000, 0x159000):              # h14: audio meter names and the Bkup_Read stub
@@ -542,9 +633,14 @@ class Cam:
         self.dp_bk = {}           # h15: backup id -> bytes (absent: Backup_get_datasize answers -1)
         uc.mem_map(DS_PAGE, 0x1000, UC_PROT_READ | UC_PROT_EXEC)   # h16: Sony's two helpers + literals, READ-ONLY
         if dscreen:
-            for i, ((a, _, n), b) in enumerate(zip(DS_PARTS, DS_REAL)):
+            parts = HD_PARTS[:7] if HDINFO else DS_PARTS
+            real = HD_REAL[:7] if HDINFO else DS_REAL
+            for i, ((a, _, n), b) in enumerate(zip(parts, real)):
                 uc.mem_write(a, b if i not in ds_bad else b"\x00" * n)
-        self.ds_calls = []        # h16: ("on" | "off", now_ms) of every call of Sony's two helpers
+            if HDINFO and not DPROBE:
+                uc.mem_write(LIVE_VU + DS_DISPLAY_OFF, DS_DISPLAY_REAL if 8 not in ds_bad else b"\x00" * 14)
+        self.ds_calls = []        # h16: ("on" | "off", now_ms) of every call of Sony's two display helpers
+        self.fb_calls = []        # h17d: (7 | 3, now_ms) of every @M00B 0x78 {0x36f: v} Face Box helper call
         self.ds_effect = True     # h16: Sony applies the request: the screen value follows it
         self.dp_size_calls = []   # ids of every Backup_get_datasize call
         self.dp_read_calls = []   # (id, buffer) of every Backup_read call
@@ -559,11 +655,14 @@ class Cam:
         # Sony Info: view-status getters, getParent (+ helper), and setMode with the loader's jump already written
         uc.mem_map(LIVE_VU + 0x2f3000, 0x1000, UC_PROT_READ | UC_PROT_EXEC)
         uc.mem_map(LIVE_OBJ + 0x5e2000, 0x1000, UC_PROT_READ | UC_PROT_EXEC)
+        uc.mem_map(LIVE_OBJ + 0x5f6000, 0x1000, UC_PROT_READ | UC_PROT_EXEC)
         uc.mem_map(LIVE_OBJ + 0x5fb000, 0x1000, UC_PROT_READ | UC_PROT_EXEC)
-        for pg in (0x826000, 0x82e000, 0x82f000):                # h4: the tree walk's node helpers (bytes only)
+        for pg in (0x80a000, 0x826000, 0x82e000, 0x82f000):     # h4 tree walk + h13c quad batcher pages
             uc.mem_map(LIVE_OBJ + pg, 0x1000, UC_PROT_READ | UC_PROT_EXEC)
         for off, fp in SI_TW_FP.items():
             uc.mem_write(LIVE_OBJ + off, fp if "tw" not in si_bad else b"\x70\x47" * (len(fp) // 2))
+        uc.mem_write(OBJ_SETFILTER, FFC_SETFILTER_FP if "ffc_set" not in si_bad else b"\x70\x47" * 8)
+        uc.mem_write(OBJ_RA_SETFILTER, FFC_RA_SETFILTER_FP if "ffc_ra" not in si_bad else b"\x70\x47" * 8)
         for key, a, fp in (("movst", SI_MOVST, SI_MOVST_FP), ("pbbase", SI_PBBASE, SI_PBBASE_FP),
                            ("gp", OBJ_GETPARENT, SI_GP_FP), ("gph", OBJ_GPH, SI_GPH_FP)):
             uc.mem_write(a, fp if key not in si_bad else b"\x70\x47" * (len(fp) // 2))
@@ -576,11 +675,17 @@ class Cam:
             uc.mem_write(t - REF_OBJ + LIVE_OBJ, bytes(jump))
         uc.mem_write(OBJ_SETMODE + 12, b"\xb0\xbd")              # Sony's continuation, reduced to its pop {r4,r5,r7,pc}
         uc.mem_write(OBJ_WDTOR + 12, b"\x98\xbd")                # ~Widget's continuation, reduced to pop {r3,r4,r7,pc}
+        ep = bytes.fromhex("07b0bdec068bbde8f08f")               # add sp,#0x1c; vpop {d8-d10}; pop.w {r4-fp,pc}
+        uc.mem_write(OBJ_QUAD + 12, ep)
+        uc.mem_write(OBJ_QUADUV + 12, ep)
+        self.quad_seen = []
+        self.quad_ret = 1
         self.movie_view, self.pb_base = 1, 0
         self.parents = {}         # widget -> parent widget (Widget::getParent)
         self.setmode_seen = []    # (r0, r1, r3, r4) when Sony's setMode continues at +0x5e2568
         self.wdtor_seen = []      # (r0, r2, r3, r4, r7, sp) when ~Widget continues at +0x5e2604
         self.si_calls = {"movst": 0, "pbbase": 0, "gp": 0, "tw": 0}
+        self.ffc_ui_calls = []    # h13c: (w, 4-byte CColor) passed to Widget::setFilterColor
         self.prev, self.next, self.child = {}, {}, {}   # h4 tree links (Widget::getPrevSibling / Next / FirstChild)
         uc.mem_write(MOD_BASE, bytes(code))
         uc.mem_write(ISREC, ISREC_FP if isrec_fp else b"\x70\x47" * 8)
@@ -627,7 +732,10 @@ class Cam:
         uc.mem_write(LR_SENT & ~0xfff, b"\0")
 
         self.bss = MOD_BASE + SYMS["symbols"]["__smod_bss"]
-        self.set_cfg(cfg or self.defaults())
+        if cfg is None:
+            self.set_cfg(self.defaults(), raw=True)
+        else:
+            self.set_cfg(cfg)
         self.maps_plane = PLANE_PA
         self.rec = 0
         self.isrec_calls = 0
@@ -653,6 +761,10 @@ class Cam:
         self.top_maps = []
         self.hd_maps = []
         self.set_hd(HD_STOCK)
+        self.anam_maps = []
+        self.set_anam(0, 0, 0, active=False)
+        self.p422_maps = []
+        self.set_p422(None)
         self.ffc_maps = []        # (open flags, prot, length) of every Focus Frame table-page map
         self.ffc_code_maps = []   # same for the MapGen stubs page
         self.ffc_fail = self.ffc_code_fail = False
@@ -667,10 +779,13 @@ class Cam:
         uc.hook_add(UC_HOOK_CODE, self._bkup, begin=AM_BKUP, end=AM_BKUP + 1)
         uc.hook_add(UC_HOOK_CODE, self._dp_size, begin=DP_SIZE_STUB, end=DP_SIZE_STUB + 1)
         uc.hook_add(UC_HOOK_CODE, self._dp_read, begin=DP_READ_STUB, end=DP_READ_STUB + 1)
-        for a in (DS_SCREEN_ON, DS_HDMI_ONLY):
+        ds_hooks = (DS_SCREEN_ON, DS_HDMI_ONLY, DS_FB_ON, DS_FB_OFF) if HDINFO else (DS_SCREEN_ON, DS_HDMI_ONLY)
+        for a in ds_hooks:
             uc.hook_add(UC_HOOK_CODE, self._ds_req, begin=a, end=a + 1)
+        for a in (OBJ_QUAD + 12, OBJ_QUADUV + 12):
+            uc.hook_add(UC_HOOK_CODE, self._quad_api, begin=a, end=a + 1)
         for a in (SI_MOVST, SI_PBBASE, OBJ_GETPARENT, OBJ_SETMODE + 12, OBJ_WDTOR + 12, OBJ_PREVSIB, OBJ_NEXTSIB,
-                  OBJ_FIRSTCH):
+                  OBJ_FIRSTCH, OBJ_SETFILTER):
             uc.hook_add(UC_HOOK_CODE, self._si_api, begin=a, end=a + 1)
         for fn_addr in (OBJ_GET_INST, OBJ_GET_CANVAS, OBJ_SET_SCISS, OBJ_BEGIN_SC, OBJ_END_SC, OBJ_FILL_RECT):
             uc.hook_add(UC_HOOK_CODE, self._obj_api, begin=fn_addr, end=fn_addr + 1)
@@ -704,12 +819,13 @@ class Cam:
             name = self._cstr(r0)
             grp, pl, req = (uc.reg_read(x) for x in (UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3))
             assert pl in self.pl_live, "only on a list the mod constructed"
-            if req:              # only Sony's battery query: "model/POWER" 1 with {0x107 = battery index}
-                assert (name, grp) == ("model/POWER", 1), (name, grp)
+            if req:              # battery ("model/POWER" 1 {0x107}) or SD slot existence/remain ("@M00A" 0x40/0x4f {0x12000001})
+                assert (name, grp) in (("model/POWER", 1), ("@M00A", 0x40), ("@M00A", 0x4f)), (name, grp)
                 assert req in self.pl_live and req != pl
                 cont = self._rd32(req)
                 els = [self._rd32(q) for q in range(self._rd32(cont), self._rd32(cont + 4), 4)]
-                assert len(els) == 1 and self._rd32(els[0] + 8) == 0x107 and self._rd32(els[0] + 4) == 1, els
+                want_eid = 0x107 if name == "model/POWER" else 0x12000001
+                assert len(els) == 1 and self._rd32(els[0] + 8) == want_eid and self._rd32(els[0] + 4) == 1, els
                 ents = self.model_req.get((name, grp, self._rd32(els[0] + 0x10)))
             else:
                 ents = self.model.get((name, grp))
@@ -756,8 +872,12 @@ class Cam:
         uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
 
     def _ds_req(self, uc, addr, size, _):
-        """Sony's helpers +0x2d1a0c / +0x2d196c (Thumb; they use no argument): one queued requestModelExecute each."""
+        """Sony's helpers +0x2d1a0c/+0x2d196c and +0x2d1a5c/+0x2d19bc (Thumb): one queued requestModelExecute each."""
         assert uc.reg_read(UC_ARM_REG_CPSR) & 0x20, "Thumb code: entered with the Thumb bit set"
+        if addr in (DS_FB_ON, DS_FB_OFF):
+            self.fb_calls.append((7 if addr == DS_FB_ON else 3, self.now_ms))
+            uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
+            return
         on = addr == DS_SCREEN_ON
         self.ds_calls.append(("on" if on else "off", self.now_ms))
         if self.ds_effect and HDINFO:                # h17: group 0x0c id 0x1200600b follows the info layer request
@@ -808,6 +928,27 @@ class Cam:
             self.model[("model/AUDIO_LEVEL_METER", grp)] = [(eid, 6, blk)]
         self.model[("model/AUDIO_LEVEL_METER", 1)] = [(0x101, 1, rule[1])]
         self.model[("model/MIC", 7)] = [(0x1200c006, 1, mic)]
+
+    def slots(self, prio=0, dual=1, rm=0, relay=0, exist=(1, 1), rem_bytes=(None, None)):
+        """Configure Dual Slot backup settings (Bkup_Read), slot presence (@M00A 0x40), and free bytes (@M00A 0x4f)."""
+        for bid, val in ((0x01070a45, prio), (0x01070a03, dual), (0x01070a4f, rm), (0x01070a46, relay)):
+            if val is None:
+                self.bkup.pop(bid, None)
+            else:
+                self.bkup[bid] = bytes([val])
+        for slot, ex in ((1, exist[0]), (2, exist[1])):
+            if ex is None:
+                self.model_req.pop(("@M00A", 0x40, slot), None)
+            else:
+                self.model_req[("@M00A", 0x40, slot)] = [(0x40, 5, ex)]
+        for slot, rb in ((1, rem_bytes[0]), (2, rem_bytes[1])):
+            if rb is None:
+                self.model_req.pop(("@M00A", 0x4f, slot), None)
+            else:
+                blk = self._alloc(16)
+                self._wr32(blk + 8, rb & 0xffffffff)
+                self._wr32(blk + 12, (rb >> 32) & 0xffffffff)
+                self.model_req[("@M00A", 0x4f, slot)] = [(0x53, 6, blk)]
 
     def _rd32(self, a):
         return struct.unpack("<I", self.uc.mem_read(a, 4))[0]
@@ -982,6 +1123,21 @@ class Cam:
         self.uc.mem_write(HD_VA + 0x810, struct.pack("<I", words[1]))
         self.uc.mem_protect(HD_VA, 0x1000, UC_PROT_READ)
 
+    def set_anam(self, top, bot, idx, active=True):
+        self.uc.mem_protect(ANAM_VA, 0x1000, UC_PROT_ALL)
+        magic = 0x414e414d if active else 0
+        tb = (top & 0xffff) | ((bot & 0xffff) << 16)
+        self.uc.mem_write(ANAM_VA + 0x240, struct.pack("<III", magic, tb, idx))
+        self.uc.mem_protect(ANAM_VA, 0x1000, UC_PROT_READ)
+
+    def set_p422(self, writes):
+        """Reset PA 0x03e34000 to real 4.04 stock av-cam.bin bytes, then apply optional (off, data) patches."""
+        self.uc.mem_protect(P422_VA, 0x1000, UC_PROT_ALL)
+        self.uc.mem_write(P422_VA, P422_PAGE0)
+        for off, data in (writes or ()):
+            self.uc.mem_write(P422_VA + off, data)
+        self.uc.mem_protect(P422_VA, 0x1000, UC_PROT_READ)
+
     def set_top(self, ctx):
         self.uc.mem_protect(TOP_VA, 0x1000, UC_PROT_ALL)
         self.uc.mem_write(TOP_VA + 0x928, ctx)
@@ -992,8 +1148,15 @@ class Cam:
         self.uc.mem_write(DSQ_VA + 0x22A, ctx)
         self.uc.mem_protect(DSQ_VA, 0x1000, UC_PROT_READ)
 
-    def set_cfg(self, cfg):
-        self.uc.mem_write(self.bss, bytes(cfg))
+    def set_cfg(self, cfg, raw=False):
+        if raw:
+            self.uc.mem_write(self.bss, bytes(cfg))
+            return
+        # Map legacy test fixture order [frame, blink, social, area, expo, sony, hdmi, focus]
+        # to current SMNU order        [expo, sony, frame, blink, social, area, hdmi, focus].
+        c = list(cfg) + [0] * max(0, 8 - len(cfg))
+        reordered = [c[4], c[5], c[0], c[1], c[2], c[3], c[6], c[7]]
+        self.uc.mem_write(self.bss, bytes(reordered))
 
     def set_osd_opaque(self, opaque):
         """Fill the emulated OSD buffer with transparent or opaque Sony menu pixels."""
@@ -1024,6 +1187,12 @@ class Cam:
                                     uc.reg_read(UC_ARM_REG_R4), uc.reg_read(UC_ARM_REG_R7),
                                     uc.reg_read(UC_ARM_REG_SP)))
             return
+        if addr == OBJ_SETFILTER:
+            col = bytes(uc.mem_read(uc.reg_read(UC_ARM_REG_R1), 4))
+            uc.mem_write(r0 + 0x6c, col)
+            self.ffc_ui_calls.append((r0, col))
+            uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
+            return
         if addr == SI_MOVST:
             self.si_calls["movst"] += 1
             ret = self.movie_view
@@ -1039,6 +1208,43 @@ class Cam:
         uc.reg_write(UC_ARM_REG_R0, ret)
         uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
 
+    def _quad_api(self, uc, addr, size, ud):
+        batcher = uc.reg_read(UC_ARM_REG_R0)
+        r1 = uc.reg_read(UC_ARM_REG_R1)
+        r2 = uc.reg_read(UC_ARM_REG_R2)
+        rgba = uc.reg_read(UC_ARM_REG_R3)
+        sp = uc.reg_read(UC_ARM_REG_SP)
+        sp0 = self._rd32(sp + 0x58)
+        sp1 = self._rd32(sp + 0x5c)
+        self.quad_seen.append((addr - 12, batcher, r1, r2, rgba, sp0, sp1))
+        if self.quad_ret and batcher:
+            vptr = self._rd32(batcher + 0x50)
+            col = bytes(uc.mem_read(rgba, 4))
+            for i in range(4):
+                base = vptr + i * 0x40
+                uc.mem_write(base + 0x0c, struct.pack("<ffff", *(b / 255.0 for b in col)))
+            self._wr32(batcher + 0x50, vptr + 0x100)
+        uc.reg_write(UC_ARM_REG_R0, self.quad_ret)
+
+    def call_quad(self, fn_addr, batcher, r1, r2, rgba_ptr, sp0, sp1):
+        uc = self.uc
+        sp = STACK_TOP - 64
+        self._wr32(sp, sp0)
+        self._wr32(sp + 4, sp1)
+        uc.reg_write(UC_ARM_REG_SP, sp)
+        uc.reg_write(UC_ARM_REG_R0, batcher)
+        uc.reg_write(UC_ARM_REG_R1, r1)
+        uc.reg_write(UC_ARM_REG_R2, r2)
+        uc.reg_write(UC_ARM_REG_R3, rgba_ptr)
+        uc.reg_write(UC_ARM_REG_R4, 0x44444444)
+        uc.reg_write(UC_ARM_REG_R7, 0x77777777)
+        uc.reg_write(UC_ARM_REG_LR, LR_SENT | 1)
+        uc.emu_start(fn_addr | 1, LR_SENT, count=200000)
+        assert not self.bad_writes, f"bad writes: {[hex(x) for x in self.bad_writes]}"
+        assert uc.reg_read(UC_ARM_REG_SP) == sp, "stack balanced"
+        assert (uc.reg_read(UC_ARM_REG_R4), uc.reg_read(UC_ARM_REG_R7)) == (0x44444444, 0x77777777)
+        return uc.reg_read(UC_ARM_REG_R0)
+
     def widget(self, vt_off, wid, mode=1):
         """A Sony widget: vptr (viewUnified2 vtable address point) at +0, mode at +0x21, ID at +0x24, Element at +0x30
         (node flags at +0x38, bit 1 = visible)."""
@@ -1047,7 +1253,11 @@ class Cam:
         self.uc.mem_write(w + 0x21, bytes([mode]))
         self._wr32(w + 0x24, wid)
         self._wr32(w + 0x38, 0 if mode == 3 else 2)
+        self._wr32(w + 0x6c, 0xffffffff)
         return w
+
+    def ffilter(self, w):
+        return bytes(self.uc.mem_read(w + 0x6c, 4))
 
     def place(self, w, x, y, ww, hh):
         """h8: Element world position (floats at widget +0x5c / +0x60) and width / height words (+0x88 / +0x8c)."""
@@ -1195,12 +1405,18 @@ class Cam:
             elif (pgoff << 12) == HD_PA:
                 self.hd_maps.append((self.files[fd][3], prot, length))
                 ret = HD_VA
+            elif (pgoff << 12) == P422_PA:
+                self.p422_maps.append((self.files[fd][3], prot, length))
+                ret = P422_VA
             elif (pgoff << 12) == TOP_PA:
                 self.top_maps.append((self.files[fd][3], prot, length))
                 ret = TOP_VA
             elif (pgoff << 12) == DSQ_PA:
                 self.dsq_maps.append((self.files[fd][3], prot, length))
                 ret = DSQ_VA
+            elif (pgoff << 12) == ANAM_PA:
+                self.anam_maps.append((self.files[fd][3], prot, length))
+                ret = ANAM_VA
             elif (pgoff << 12) == FFC_PA:
                 self.ffc_maps.append((self.files[fd][3], prot, length))
                 ret = 0xfffffff3 if self.ffc_fail else FFC_VA
@@ -1293,15 +1509,21 @@ class TestCinemaHudGpu(unittest.TestCase):
     def test_01_header_submenu_relocs(self):
         c = Cam()
         self.assertEqual(c.name, "Cinema HUD")
-        self.assertEqual(c.nh, 3)  # Sony Info: Widget::setMode and Widget::~Widget (test h2); h8: render entry
-        self.assertEqual([(t, orig[:12]) for t, orig in c.hooks],
-                         [(0x068a255c, bytes.fromhex("b0b5c9b290f8213000af0446")),
-                          (0x068a25f8, bytes.fromhex("98b50446094b00af094a7b44")),
-                          (OBJ_RENDER_IN - LIVE_OBJ + REF_OBJ, RENDER_IN_FP)])
+        want_hooks = [(0x068a255c, bytes.fromhex("b0b5c9b290f8213000af0446")),
+                      (0x068a25f8, bytes.fromhex("98b50446094b00af094a7b44")),
+                      (OBJ_RENDER_IN - LIVE_OBJ + REF_OBJ, RENDER_IN_FP),
+                      (OBJ_QUAD - LIVE_OBJ + REF_OBJ, QUAD_FP),
+                      (OBJ_QUADUV - LIVE_OBJ + REF_OBJ, QUADUV_FP)]
+        if FNTILES:
+            want_hooks += [(0x063cdcc4, FNT_SETTEXT_FP), (0x06ad5a7c, FNT_ICON_FP)]
+        self.assertEqual(c.nh, len(want_hooks))
+        self.assertEqual([(t, orig[:12]) for t, orig in c.hooks], want_hooks)
         self.assertTrue(c.flags & 8, "auto-on: the loader switches it ON when the pack loads")
-        self.assertEqual(len(c.relocs), 124 + (11 if DPROBE else 0) + (5 if DSCREEN else 0))   # + hud_dp_api, hud_ds_api
+        want_ds = 8 if (HDINFO and DPROBE) else 9 if HDINFO else 5 if DSCREEN else 0
+        self.assertEqual(len(c.relocs), 138 + (11 if DPROBE else 0) + want_ds + (23 if FNTILES else 0))
         libs = [lib for _, lib, _ in c.relocs]
-        self.assertEqual(libs.count("viewUnified2.so"), 95 + (1 if DPROBE else 0) + (5 if DSCREEN else 0))
+        self.assertEqual(libs.count("viewUnified2.so"),
+                         105 + (1 if DPROBE else 0) + want_ds + (4 if FNTILES else 0))
         olds = [old for _, _, old in c.relocs]
         for a, _ in EX_FN.values():
             self.assertIn((a - LIVE_VU + REF_VU) | 1, olds, f"getter {a - LIVE_VU:#x}")
@@ -1309,7 +1531,13 @@ class TestCinemaHudGpu(unittest.TestCase):
             self.assertIn(a - LIVE_VU + REF_VU, olds, f"model name {a - LIVE_VU:#x} (data: no Thumb bit)")
         for a, _ in AM_PARTS.values():   # h14: two names (data) and the Bkup_Read stub (ARM: no Thumb bit either)
             self.assertIn(a - LIVE_VU + REF_VU, olds, f"audio meter part {a - LIVE_VU:#x}")
-        self.assertEqual(libs.count("libObj.so"), 29 + (10 if DPROBE else 0))
+        self.assertEqual(libs.count("libObj.so"), 33 + (10 if DPROBE else 0) + (9 if FNTILES else 0))
+        if FNTILES:
+            self.assertEqual(libs.count("CautionConfig.so"), 10)
+        self.assertIn(0x068a2525, olds, "h13c: Widget::setFilterColor")
+        self.assertIn(0x068b6bf5, olds, "h13c: RenderAttr::setFilterColor")
+        for vt in FFC_UI_CLASSES:
+            self.assertIn(vt + REF_VU, olds, f"h13c AF vtable {vt:#x}")
         self.assertIn((OBJ_RTAB - LIVE_OBJ + REF_OBJ) | 1, olds, "h8: render's call, replayed")
         self.assertIn((OBJ_RENDER_BACK - LIVE_OBJ + REF_OBJ) | 1, olds, "h8: render's return point")
         for va in (0x068a283f, 0x068a2849, 0x068a2879, 0x068bb866, 0x06ae6e76, 0x06ae6f4e, 0x06aeefb2, 0x06aef3c0):
@@ -1322,12 +1550,12 @@ class TestCinemaHudGpu(unittest.TestCase):
         self.assertEqual(m, 0x554e4d53)
         self.assertEqual(cfg_off, 0)
         self.assertEqual([lbl for lbl, _, _ in items],
-                         ["Red Frame", "Frame Blink", "Social Guide", "Guide Area", "Exposure Info", "Sony Info",
+                         ["Cine View", "Sony Info", "Red Frame", "Frame Blink", "Social Guide", "Guide Area",
                           "HDMI 4K Info+Face", "Focus Frame"])
-        self.assertEqual(items[3], ("Guide Area", 0, ["Auto", "16:9 video", "Open Gate 3:2"]))
-        self.assertEqual(items[4], ("Exposure Info", 0, ["Off", "On"]))
-        self.assertEqual(items[5], ("Sony Info", 0, ["Show", "Hide: Segments", "Hide: Lines", "Hide: Butterfly"]),
-                         "default Show: Sony's items stay; h14: each Hide draws our audio meter in its own style")
+        self.assertEqual(items[0], ("Cine View", 1, ["Off", "On"]))
+        self.assertEqual(items[1], ("Sony Info", 1, ["Show", "Hide: Segments", "Hide: Lines", "Hide: Butterfly"]),
+                         "default Hide: Segments, wired on with Cine View")
+        self.assertEqual(items[5], ("Guide Area", 0, ["Auto", "16:9 video", "Open Gate 3:2"]))
 
     def test_02_register_and_unregister_postrender(self):
         c = Cam()
@@ -1451,11 +1679,11 @@ class TestCinemaHudGpu(unittest.TestCase):
             c.gfx_events.clear()
             c.post_render()
             rects = [e for e in c.gfx_events if e[0] == "rect"]
-            self.assertEqual(len(rects), 8)  # 4 yellow social + 4 red frame
+            self.assertEqual(len(rects), 10)  # 4 yellow social + 2 white center cross + 4 red frame
             gx, gy, gw, gh = guide_rect(gid)
             self.assertEqual(rects[0], ("rect", COL_YELLOW, (gx, gy, gw, 2)))
             self.assertEqual(rects[1], ("rect", COL_YELLOW, (gx, gy + gh - 2, gw, 2)))
-            self.assertEqual(rects[4], ("rect", COL_RED, (0, 0, 640, 4)))
+            self.assertEqual(rects[6], ("rect", COL_RED, (0, 0, 640, 4)))
 
     def test_09_overlay_busy_and_photo_mode_suppress_draw(self):
         c = Cam(cfg=[2, 0, 1], in_scene=0)
@@ -1471,7 +1699,7 @@ class TestCinemaHudGpu(unittest.TestCase):
         c.call("hud_step", 200)
         c.gfx_events.clear()
         c.post_render()
-        self.assertEqual(len([e for e in c.gfx_events if e[0] == "rect"]), 8)
+        self.assertEqual(len([e for e in c.gfx_events if e[0] == "rect"]), 10)
 
         # Leave movie mode (no /dev/mem plane) -> stops drawing immediately
         c.maps_plane = 0
@@ -1489,8 +1717,8 @@ class TestCinemaHudGpu(unittest.TestCase):
         c.gfx_events.clear()
         c.post_render()
         rects = [e for e in c.gfx_events if e[0] == "rect"]
-        self.assertEqual(len(rects), 4)
-        self.assertTrue(all(r[1] == COL_YELLOW for r in rects))
+        self.assertEqual(len(rects), 6)
+        self.assertTrue(all(r[1] in (COL_YELLOW, COL_WHITE) for r in rects))
 
     def test_11_periodic_pr_log_and_zero_threads(self):
         c = Cam(cfg=[2, 0, 1], in_scene=1)
@@ -1524,11 +1752,11 @@ class TestCinemaHudGpu(unittest.TestCase):
             self.assertEqual(c.call("hud_tile_set", v), 1)
             self.assertEqual(c.redraws, n + 1, "Sony asked to redraw the whole screen")
             self.assertEqual(c.call("hud_tile_get"), v)
-            self.assertEqual(c.uc.mem_read(c.bss + 2, 1)[0], 0, "the loader's submenu byte is left alone")
+            self.assertEqual(c.uc.mem_read(c.bss + 4, 1)[0], 0, "the loader's submenu byte is left alone")
             c.gfx_events.clear()
             c.post_render()                           # the very next frame, no step in between
             rects = [e for e in c.gfx_events if e[0] == "rect"]
-            self.assertEqual(len(rects), 4, "only the new guide")
+            self.assertEqual(len(rects), 6, "only the new guide + center cross")
             gx, gy, gw, gh = guide_rect(gid)
             self.assertEqual(rects[0], ("rect", COL_YELLOW, (gx, gy, gw, 2)), v)
         self.assertEqual(c.call("hud_tile_set", 2), 1)
@@ -1587,7 +1815,7 @@ class TestCinemaHudGpu(unittest.TestCase):
             c.gfx_events.clear()
             c.post_render()
             rects = [e for e in c.gfx_events if e[0] == "rect"]
-            want = (outline(COL_CYAN, (0, 60, 640, 360)) if v >= 4 else []) + outline(COL_YELLOW, crop_rect(*SOCIAL[v], 0))
+            want = (outline(COL_CYAN, (0, 60, 640, 360)) if v >= 4 else []) + outline(COL_YELLOW, crop_rect(*SOCIAL[v], 0)) + cross_rects(0)
             self.assertEqual(rects, want, v)
 
     def test_16_open_gate_auto_geometry(self):
@@ -1603,8 +1831,9 @@ class TestCinemaHudGpu(unittest.TestCase):
         self.assertEqual(len(c.dsq_maps), len(c.avcam_maps), "desqueeze branch read once per Open Gate check")
         for flags, prot, length in c.dsq_maps:
             self.assertEqual((flags, prot, length), (0x80000, 1, 4096))
-        self.assertEqual(sorted(set(c.munmaps)), [(AVCAM_VA, 4096), (DSQ_VA, 4096)])
-        self.assertEqual(len(c.munmaps), len(c.avcam_maps) + len(c.dsq_maps), "every map is unmapped again")
+        self.assertEqual(sorted(set(c.munmaps)), [(AVCAM_VA, 4096), (DSQ_VA, 4096), (ANAM_VA, 4096)])
+        self.assertEqual(len(c.munmaps), len(c.avcam_maps) + len(c.dsq_maps) + len(c.anam_maps),
+                         "every map is unmapped again")
         c.now_ms += 100
         c.call("hud_step", c.now_ms)
         expect = {4: ((0, 88, 640, 304), (200, 60, 240, 360)), 5: ((0, 88, 640, 304), (149, 60, 341, 360)),
@@ -1615,7 +1844,7 @@ class TestCinemaHudGpu(unittest.TestCase):
             c.gfx_events.clear()
             c.post_render()
             rects = [e for e in c.gfx_events if e[0] == "rect"]
-            self.assertEqual(rects, (outline(COL_CYAN, fr) if fr else []) + outline(COL_YELLOW, cr), v)
+            self.assertEqual(rects, (outline(COL_CYAN, fr) if fr else []) + outline(COL_YELLOW, cr) + cross_rects(1), v)
         # Open Gate OFF (rows back to stock): the next once-a-second check returns to 16:9, no redraw from the render
         c.set_og(OG_STOCK)
         r = c.redraws
@@ -1625,7 +1854,7 @@ class TestCinemaHudGpu(unittest.TestCase):
         c.gfx_events.clear()
         c.post_render()
         rects = [e for e in c.gfx_events if e[0] == "rect"]
-        self.assertEqual(rects, outline(COL_YELLOW, crop_rect(9, 16, 0)))
+        self.assertEqual(rects, outline(COL_YELLOW, crop_rect(9, 16, 0)) + cross_rects(0))
 
     def test_17_guide_area_forced_and_unknown(self):
         c = Cam(cfg=[0, 0, 0, 2], in_scene=0)          # Open Gate 3:2 forced: no fe_rec read (desqueeze branch only)
@@ -1655,7 +1884,7 @@ class TestCinemaHudGpu(unittest.TestCase):
         c2.call("hud_tile_set", 3)
         c2.gfx_events.clear()
         c2.post_render()
-        self.assertEqual([e for e in c2.gfx_events if e[0] == "rect"], outline(COL_YELLOW, crop_rect(9, 16, 0)))
+        self.assertEqual([e for e in c2.gfx_events if e[0] == "rect"], outline(COL_YELLOW, crop_rect(9, 16, 0)) + cross_rects(0))
         c3 = Cam(cfg=[0, 0, 0, 0], in_scene=0)
         c3.avcam_fail = True
         c3.call("hud_life", 1)
@@ -1667,6 +1896,24 @@ class TestCinemaHudGpu(unittest.TestCase):
             c3.call("hud_step", c3.now_ms)
         self.assertEqual(len([x for x in c3.log if "hud_og" in x]), n, "a failure is logged once, not every second")
 
+
+    def test_18b_anamorphic_guides(self):
+        """Anamorphic 2.0x in Open Gate (top=133, bot=133, h=214) -> Grid and 2.35:1 guide fit inside y=133..347."""
+        c = Cam(cfg=[0, 0, 0, 0], in_scene=0)
+        c.set_og(OG_R726)
+        c.set_dsq(DSQ_CTX_ON)
+        c.set_anam(133, 133, 4, active=True)   # 2.0x Open Gate -> 3.0:1 (640x214 centred)
+        c.call("hud_life", 1)
+        c.now_ms += 100
+        c.call("hud_step", c.now_ms)
+        c.call("hud_grid_set", 1)               # Rule of thirds
+        c.call("hud_tile_set", 13)              # 2.35:1 marker
+        c.gfx_events.clear()
+        c.post_render()
+        rects = [e for e in c.gfx_events if e[0] == "rect"]
+        self.assertTrue(any(r[2][1] == 133 and r[2][3] == 214 for r in rects), rects)
+        yellow = [r for r in rects if r[1] == COL_YELLOW]
+        self.assertEqual(yellow, outline(COL_YELLOW, (69, 133, 501, 214)), yellow)
 
     def test_18_open_gate_desqueeze_geometry(self):
         """a13: Open Gate R726 + LV Desqueeze branch (07d0) -> crops of the 3:2 picture in Sony's 3:2 window."""
@@ -1684,7 +1931,7 @@ class TestCinemaHudGpu(unittest.TestCase):
             c.gfx_events.clear()
             c.post_render()
             rects = [e for e in c.gfx_events if e[0] == "rect"]
-            want = (outline(COL_CYAN, crop_rect(16, 9, 2)) if v >= 4 else []) + outline(COL_YELLOW, crop_rect(*SOCIAL[v], 2))
+            want = (outline(COL_CYAN, crop_rect(16, 9, 2)) if v >= 4 else []) + outline(COL_YELLOW, crop_rect(*SOCIAL[v], 2)) + cross_rects(2)
             self.assertEqual(rects, want, v)
         # desqueeze put back (Open Gate still on): next check -> squeezed geometry
         c.set_dsq(DSQ_CTX_STOCK)
@@ -1693,7 +1940,7 @@ class TestCinemaHudGpu(unittest.TestCase):
         c.call("hud_tile_set", 3)
         c.gfx_events.clear()
         c.post_render()
-        self.assertEqual([e for e in c.gfx_events if e[0] == "rect"], outline(COL_YELLOW, crop_rect(9, 16, 1)))
+        self.assertEqual([e for e in c.gfx_events if e[0] == "rect"], outline(COL_YELLOW, crop_rect(9, 16, 1)) + cross_rects(1))
 
     def test_19_desqueeze_read_only_when_open_gate(self):
         """No Open Gate rows -> the branch is never read; a foreign context counts as not desqueezed."""
@@ -1706,7 +1953,7 @@ class TestCinemaHudGpu(unittest.TestCase):
         c.call("hud_tile_set", 3)
         c.gfx_events.clear()
         c.post_render()
-        self.assertEqual([e for e in c.gfx_events if e[0] == "rect"], outline(COL_YELLOW, crop_rect(9, 16, 0)))
+        self.assertEqual([e for e in c.gfx_events if e[0] == "rect"], outline(COL_YELLOW, crop_rect(9, 16, 0)) + cross_rects(0))
         c2 = Cam(cfg=[0, 0, 0, 2], in_scene=0)        # forced Open Gate, context not Sony's: squeezed geometry
         c2.set_dsq(bytes.fromhex("4368012b07d004d3022b06d2"))
         c2.call("hud_life", 1)
@@ -1715,7 +1962,7 @@ class TestCinemaHudGpu(unittest.TestCase):
         c2.call("hud_tile_set", 3)
         c2.gfx_events.clear()
         c2.post_render()
-        self.assertEqual([e for e in c2.gfx_events if e[0] == "rect"], outline(COL_YELLOW, crop_rect(9, 16, 1)))
+        self.assertEqual([e for e in c2.gfx_events if e[0] == "rect"], outline(COL_YELLOW, crop_rect(9, 16, 1)) + cross_rects(1))
         c3 = Cam(cfg=[0, 0, 0, 2], in_scene=0)        # forced Open Gate + desqueeze
         c3.set_dsq(DSQ_CTX_ON)
         c3.call("hud_life", 1)
@@ -1739,7 +1986,7 @@ class TestCinemaHudGpu(unittest.TestCase):
                 c.gfx_events.clear()
                 c.post_render()
                 rects = [e for e in c.gfx_events if e[0] == "rect"]
-                self.assertEqual(rects, outline(COL_YELLOW, crop_rect(*SOCIAL[v], og)), (og, v))
+                self.assertEqual(rects, outline(COL_YELLOW, crop_rect(*SOCIAL[v], og)) + cross_rects(og), (og, v))
                 for _, _, (x, y, w, h) in rects:
                     self.assertTrue(0 <= x and x + w <= 640 and 60 <= y and y + h <= 420, (v, x, y, w, h))
 
@@ -1750,8 +1997,8 @@ class TestCinemaHudGpu(unittest.TestCase):
         cb, _ = c.ge_slot()
         mb = (cb & ~0xfff) + 0x100
         rd = lambda a: struct.unpack("<I", c.uc.mem_read(a, 4))[0]
-        self.assertEqual(rd(mb + 24), (MOD_BASE + SYMS["symbols"]["hud_grid_get"]) | 1)
-        self.assertEqual(rd(mb + 28), (MOD_BASE + SYMS["symbols"]["hud_grid_set"]) | 1)
+        self.assertEqual(rd(mb + 24), 0, "FNT_TILE_GRID is owned by OpenGate7M3, not CinemaHUD")
+        self.assertEqual(rd(mb + 28), 0)
         self.assertEqual(c.call("hud_grid_get"), 0, "Off at ON")
         c.now_ms += 100
         c.call("hud_step", c.now_ms)
@@ -1770,14 +2017,14 @@ class TestCinemaHudGpu(unittest.TestCase):
         c.gfx_events.clear()
         c.post_render()
         self.assertEqual([e for e in c.gfx_events if e[0] == "rect"],
-                         thirds(0) + outline(COL_YELLOW, crop_rect(185, 100, 0)), "thirds first, guide on top")
+                         thirds(0) + outline(COL_YELLOW, crop_rect(185, 100, 0)) + cross_rects(0), "thirds first, guide on top")
         self.assertEqual(c.call("hud_grid_set", 2), 0)
         self.assertEqual(c.call("hud_grid_set", -1), 0)
         self.assertEqual(c.call("hud_grid_get"), 1)
         self.assertEqual(c.call("hud_grid_set", 0), 1)
         c.gfx_events.clear()
         c.post_render()
-        self.assertEqual([e for e in c.gfx_events if e[0] == "rect"], outline(COL_YELLOW, crop_rect(185, 100, 0)))
+        self.assertEqual([e for e in c.gfx_events if e[0] == "rect"], outline(COL_YELLOW, crop_rect(185, 100, 0)) + cross_rects(0))
         c.call("hud_life", 0)
         self.assertEqual((rd(mb + 24), rd(mb + 28)), (0, 0), "MODS OFF greys the Grid tile too")
         self.assertEqual(c.call("hud_grid_set", 1), 0, "OFF: picks refused")
@@ -1819,7 +2066,7 @@ class TestCinemaHudGpu(unittest.TestCase):
         c.gfx_events.clear()
         c.post_render()
         self.assertEqual([e for e in c.gfx_events if e[0] == "rect"],
-                         thirds(3) + outline(COL_CYAN, crop_rect(16, 9, 3)) + outline(COL_YELLOW, crop_rect(9, 16, 3)))
+                         thirds(3) + outline(COL_CYAN, crop_rect(16, 9, 3)) + outline(COL_YELLOW, crop_rect(9, 16, 3)) + cross_rects(3))
         self.assertEqual(thirds(3)[0][2], (213, 0, 1, 428))
         c.set_top(TOP_CTX_STOCK)                      # Open Gate switched to Centred: next check -> rows 26..453
         c.now_ms += 1100
@@ -1857,9 +2104,9 @@ class TestCinemaHudGpu(unittest.TestCase):
             c.gfx_events.clear()
             c.post_render()
             self.assertEqual(c.gfx_events, [], "nothing drawn after the recording")
-        self.assertEqual(c.full_repaints, 1)
+        self.assertEqual(c.full_repaints, 3)
         self.assertFalse(c.frame_on_lcd, "the whole-screen repaint removed the frame")
-        self.assertEqual(c.pend_writes, [(PEND_BYTE, 1, 1)], "one request only")
+        self.assertEqual(len(c.pend_writes), 3, "3-buffer swapchain flush")
         self.assertEqual(c.redraws, 0, "the old in-render request is not used")
         i = c.log.index("hud_clr 00000002")
         self.assertEqual(c.log[i + 1], "hud_clr_n 00000001", c.log)
@@ -1874,9 +2121,9 @@ class TestCinemaHudGpu(unittest.TestCase):
         c.call("hud_step", c.now_ms)
         for _ in range(5):
             c.post_render()
-        self.assertEqual(c.full_repaints, 2)
+        self.assertEqual(c.full_repaints, 6)
         self.assertFalse(c.frame_on_lcd)
-        self.assertEqual(len(c.pend_writes), 2)
+        self.assertEqual(len(c.pend_writes), 6)
 
     def test_25_blink_off_phase_also_cleaned(self):
         c = Cam(cfg=[3, 1, 0], in_scene=0)  # Thick, Blink ON
@@ -1972,8 +2219,9 @@ class TestCinemaHudGpu(unittest.TestCase):
         c.call("hud_step", c.now_ms)
         c.post_render()                      # Sony repaints (2 -> 1); the frame goes off in this render's callback
         self.assertEqual(c.pend_writes, [], "count already 1: no write")
-        c.post_render()                      # Sony repaints again (1 -> 0)
-        self.assertEqual(c.full_repaints, 2)
+        for _ in range(4):
+            c.post_render()                  # Sony repaints + 3-buffer flush completes
+        self.assertEqual(c.full_repaints, 4)
         self.assertFalse(c.frame_on_lcd)
         self.assertEqual(c.pend(), 0)
 
@@ -1998,7 +2246,7 @@ class TestCinemaHudGpu(unittest.TestCase):
             c.gfx_events.clear()
             c.post_render()
             self.assertEqual([e for e in c.gfx_events if e[0] == "rect"],
-                             thirds(3) + outline(COL_CYAN, crop_rect(16, 9, 3)) + outline(COL_YELLOW, crop_rect(9, 16, 3)))
+                             thirds(3) + outline(COL_CYAN, crop_rect(16, 9, 3)) + outline(COL_YELLOW, crop_rect(9, 16, 3)) + cross_rects(3))
             c.set_top(TOP_CTX_STOCK)                  # Centred
             c.now_ms += 1100
             c.call("hud_step", c.now_ms)
@@ -2074,7 +2322,7 @@ class TestExposureInfo(unittest.TestCase):
 
     def test_30_default_off_reads_nothing(self):
         c = self.on(cfg=(0, 0, 0, 0))
-        self.assertTrue(any("hud_exp_fp 003ffffe" in x for x in c.log), c.log)
+        self.assertTrue(any("hud_exp_fp 007ffffe" in x for x in c.log), c.log)
         self.assertEqual(self.draw(c), [])
         self.assertEqual(sum(c.ex_calls.values()), 0, "Exposure Info off: Sony's getters are never called")
 
@@ -2098,7 +2346,7 @@ class TestExposureInfo(unittest.TestCase):
                          ("hud_exp_ap3", 2200), ("hud_exp_ev", 0x00010003), ("hud_exp_wb", 0xffff0000)):
             self.assertIn(f"{tag} {val:08x}", c.log)
         n = len(expo_rects(self.LINE, 420))
-        self.assertLess(n, 260, f"layout H: {n} rectangles")
+        self.assertLess(n, 420, f"layout H transparent: {n} rectangles")
 
     def test_32_formats(self):
         cases = [
@@ -2129,14 +2377,14 @@ class TestExposureInfo(unittest.TestCase):
 
     def test_33_fingerprints_fail_closed(self):
         c = self.on(ex_bad=(1,))
-        self.assertTrue(any("hud_exp_fp 003ffffc" in x for x in c.log), c.log)
+        self.assertTrue(any("hud_exp_fp 007ffffc" in x for x in c.log), c.log)
         self.assertEqual(self.draw(c), [], "shutter getter not 4.04: no strip at all")
         self.assertEqual(sum(c.ex_calls.values()), 0)
         c = self.on(ex_bad=(5, 6))
         self.assertEqual(self.draw(c), expo_rects("1/50  *  F--  *  ISO 800", 420), "no aperture, no EV marker")
         self.assertEqual((c.ex_calls[5], c.ex_calls[6], c.ex_calls[7]), (0, 0, 1))
         c = self.on(ex_bad=(8, 10, 14))
-        self.assertTrue(any("hud_exp_fp 003fbafe" in x for x in c.log), c.log)
+        self.assertTrue(any("hud_exp_fp 007fbafe" in x for x in c.log), c.log)
         c.model[("@M00B", 0x13)] = [(0x138, 1, 1), (0x141, 1, 52)]
         self.assertEqual(self.draw(c), expo_rects(self.LINE, 420), "no model reader: the strip without WB")
         self.assertEqual((c.ex_calls[8], c.ex_calls[16]), (0, 0), "getModelInfo / ParamList never called")
@@ -2194,28 +2442,28 @@ class TestExposureInfo(unittest.TestCase):
     def test_37_read_throttle_and_value_log(self):
         c = self.on()
         self.draw(c)
-        self.draw(c, dt=30)
-        self.draw(c, dt=30)
-        self.assertEqual(c.ex_calls[1], 1, "Sony's getters at most every 100 ms")
-        self.draw(c, dt=60)
+        self.draw(c, dt=5)
+        self.draw(c, dt=5)
+        self.assertEqual(c.ex_calls[1], 1, "Sony's fast exposure getters at most every 50 ms")
+        self.draw(c, dt=45)
         self.assertEqual(c.ex_calls[1], 2)
         n = sum(1 for x in c.log if x.startswith("hud_exp_ss"))
         self.assertEqual(n, 1, "unchanged values: logged once")
         c.ex["ssd"] = 100
-        self.assertEqual(self.draw(c, dt=120), expo_rects("1/100  *  F2.8  *  ISO 800  *  +0.3", 420))
+        self.assertEqual(self.draw(c, dt=55), expo_rects("1/100  *  F2.8  *  ISO 800  *  +0.3", 420))
         self.assertIn("hud_exp_ss 00010064", c.log)
         self.assertEqual(sum(1 for x in c.log if x.startswith(("hud_exp_iso", "hud_exp_ev"))), 2,
                          "a shutter change logs only the shutter")
         tags = ("hud_exp_ss ", "hud_exp_iso ", "hud_exp_ap ", "hud_exp_ap3 ", "hud_exp_ev ", "hud_exp_wb ", "hud_exp_pp ",
-                "hud_exp_rec ", "hud_exp_bat ", "hud_exp_mm ")
+                "hud_exp_rec ", "hud_exp_bat ", "hud_exp_mm ", "hud_exp_slot ")
         before = sum(1 for x in c.log if x.startswith(tags))
-        self.assertEqual(before, 11, "first read: 5 values + meter + WB + PP + record + battery, then the shutter")
+        self.assertEqual(before, 12, "first read: 5 values + meter + WB + PP + record + battery + slot, then the shutter")
         for k in range(450):                      # the value log stops at 400 lines per ON
             c.ex["ssd"] = 200 + k
-            self.draw(c, dt=120)
+            self.draw(c, dt=210)
         self.assertEqual(sum(1 for x in c.log if x.startswith(tags)), 400, "all value lines share 400")
-        self.assertIn("hud_exp_ss 0001024c", c.log, "389 more shutter changes fit (1/200 .. 1/588)")
-        self.assertNotIn("hud_exp_ss 0001024d", c.log)
+        self.assertIn("hud_exp_ss 0001024b", c.log, "388 more shutter changes fit (1/200 .. 1/587)")
+        self.assertNotIn("hud_exp_ss 0001024c", c.log)
 
     def test_38_red_frame_stays_on_top(self):
         c = self.on(cfg=(2, 0, 0, 0, 1))
@@ -2276,15 +2524,15 @@ class TestExposureInfo(unittest.TestCase):
     def test_42_white_balance_every_third_read(self):
         c = self.on()
         c.model[("@M00B", 0x13)] = self.WB
-        self.assertEqual(self.draw(c, dt=110), expo_rects(self.LINE, 420, wb="AWB"))
+        self.assertEqual(self.draw(c, dt=210), expo_rects(self.LINE, 420, wb="AWB"))
         c.model[("@M00B", 0x13)] = [(0x138, 1, 0x0e), (0x141, 1, 32)]
         for _ in range(2):
-            self.assertEqual(self.draw(c, dt=110), expo_rects(self.LINE, 420, wb="AWB"))
-        self.assertEqual(self.draw(c, dt=110), expo_rects(self.LINE, 420, wb="3200K"))
+            self.assertEqual(self.draw(c, dt=210), expo_rects(self.LINE, 420, wb="AWB"))
+        self.assertEqual(self.draw(c, dt=210), expo_rects(self.LINE, 420, wb="3200K"))
         self.assertIn("hud_exp_wb 000e0020", c.log)
         del c.model[("@M00B", 0x13)]
         for _ in range(3):
-            got = self.draw(c, dt=110)
+            got = self.draw(c, dt=210)
         self.assertEqual(got, expo_rects(self.LINE, 420), "group gone: no WB label")
         self.assertEqual(c.pl_live, [])
 
@@ -2358,10 +2606,10 @@ class TestExposureInfo(unittest.TestCase):
         self.assertEqual(self.draw(c), expo_rects(self.LINE, 454, wb="AWB"))
         c = self.on()                                      # a change is logged at the next WB read (every 3rd)
         c.model[("model/CAMERA", 0x4a)] = [(0x275, 1, 10)]
-        self.draw(c, dt=110)
+        self.draw(c, dt=210)
         c.model[("model/CAMERA", 0x4a)] = [(0x275, 1, 0)]
         for _ in range(3):
-            got = self.draw(c, dt=110)
+            got = self.draw(c, dt=210)
         self.assertEqual(got, expo_rects(self.LINE, 420))
         self.assertEqual([x for x in c.log if x.startswith("hud_exp_pp")], ["hud_exp_pp 0000000a", "hud_exp_pp 00000000"])
         c = self.on(ex_bad=(15,))                          # "model/CAMERA" name not 4.04: not queried, no C groups
@@ -2391,7 +2639,8 @@ class TestExposureInfo(unittest.TestCase):
         ev = self.draw(c)
         self.assertEqual(ev, expo_rects(self.LINE, 420, wb="AWB", top=("HD 24P", "PP8", 72)))
         top = ev[len(expo_rects(self.LINE, 420, wb="AWB")):]
-        self.assertEqual(top[0], ("rect", EX_BLACK, (0, 0, 640, 60)), "the bar covers rows 0..59 (Sony's top icons)")
+        self.assertFalse(any(e[1] == EX_BLACK and (e[2][2] >= 200 or e[2][3] > 20) for e in ev),
+                         "always transparent: never draw black top/bottom bars over HDMI Out")
         self.assertTrue(all(r[2][1] + r[2][3] <= 60 for r in top), "nothing of the bar reaches the picture")
         self.assertIn("hud_exp_rec 0000030a", c.log)
         self.assertIn("hud_exp_bat 00010048", c.log)
@@ -2400,7 +2649,7 @@ class TestExposureInfo(unittest.TestCase):
         self.assertEqual(len(c.add_calls), 1)
         self.assertEqual(c.add_calls[0][0], 0x107)
         self.assertEqual((c.pl_live, c.el_live), ([], set()), "lists destructed; the request list deleted its element")
-        self.assertLess(len(ev), 520, f"strip + top bar: {len(ev)} rectangles")
+        self.assertLess(len(ev), 750, f"strip + top bar: {len(ev)} rectangles")
         for pct, pp, lab in ((100, 0, "PP OFF"), (5, 10, "PP10"), (0, 11, "PP--")):
             with self.subTest(pct=pct, pp=pp):
                 c = self.on()
@@ -2427,10 +2676,10 @@ class TestExposureInfo(unittest.TestCase):
         self.assertIn("hud_exp_rec ffffffff", c.log)
         c = self.on()                                      # a change shows at the next WB read (every 3rd)
         self.full(c, f=0)
-        self.draw(c, dt=110)
+        self.draw(c, dt=210)
         c.model[("@M0D4", 0x0a)] = [(0x200, 1, 0x0e), (0x206, 1, 0), (0x207, 1, 4)]
         for _ in range(3):
-            got = self.draw(c, dt=110)
+            got = self.draw(c, dt=210)
         self.assertEqual(got, expo_rects(self.LINE, 420, wb="AWB", top=("HD 120P", "PP8", 72)))
         self.assertEqual([x for x in c.log if x.startswith("hud_exp_rec")], ["hud_exp_rec 0000000a", "hud_exp_rec 0000040e"])
 
@@ -2534,7 +2783,7 @@ class TestExposureInfo(unittest.TestCase):
         c.model[("@M00B", 0x2f)] = self.meter(-2)
         self.assertEqual(self.draw(c), expo_rects("1/50  *  F2.8  *  ISO 800  *  -0.7", 420, ev=-2))
         c.model[("@M00B", 0x2f)] = self.meter(-2, flag=1)
-        self.assertEqual(self.draw(c, dt=120), expo_rects("1/50  *  F2.8  *  ISO 800", 420), "neither: no marker")
+        self.assertEqual(self.draw(c, dt=210), expo_rects("1/50  *  F2.8  *  ISO 800", 420), "neither: no marker")
         self.assertEqual(c.pl_live, [], "every list freed")
 
     def test_56_meter_off_the_scale_blinks(self):
@@ -2568,11 +2817,11 @@ class TestExposureInfo(unittest.TestCase):
         c = self.on()
         c.model[("@M00B", 0x2f)] = self.meter(0)
         self.draw(c)
-        self.draw(c, dt=120)
+        self.draw(c, dt=210)
         self.assertEqual([x for x in c.log if x.startswith("hud_exp_mm")], ["hud_exp_mm 00010000"], "unchanged: once")
         for k in range(200):                       # the meter moving with the light
             c.model[("@M00B", 0x2f)] = self.meter((k % 13) - 6)
-            self.draw(c, dt=110)
+            self.draw(c, dt=210)
         mm = [x for x in c.log if x.startswith("hud_exp_mm")]
         self.assertEqual(len(mm), 120, "at most 120 meter lines per ON")
         self.assertIn("hud_exp_mm 0001fffa", mm, "negative: the low 16 bits")
@@ -2581,12 +2830,12 @@ class TestExposureInfo(unittest.TestCase):
     def test_53_battery_cadence_and_layouts(self):
         c = self.on()
         self.full(c, pct=72)
-        self.draw(c, dt=110)
+        self.draw(c, dt=210)
         c.model_req[("model/POWER", 1, 1)] = [(0x108, 1, 1), (0x10b, 1, 2), (0x10c, 1, 71)]
-        for k in range(5):
-            got = self.draw(c, dt=110)
+        for k in range(9):
+            got = self.draw(c, dt=210)
             self.assertEqual(got, expo_rects(self.LINE, 420, wb="AWB", top=("HD 24P", "PP8", 72)), k)
-        got = self.draw(c, dt=110)                          # read 6: battery again
+        got = self.draw(c, dt=210)                          # read 10: battery again
         self.assertEqual(got, expo_rects(self.LINE, 420, wb="AWB", top=("HD 24P", "PP8", 71)))
         self.assertEqual(sum(1 for x in c.gmi_calls if x == ("model/POWER", 1)), 2)
         self.assertEqual([x for x in c.log if x.startswith("hud_exp_bat")], ["hud_exp_bat 00010048", "hud_exp_bat 00010047"])
@@ -2604,14 +2853,226 @@ class TestExposureInfo(unittest.TestCase):
                 c.call("hud_step", 100)
                 self.full(c)
                 got = self.draw(c)
-                self.assertEqual(got, expo_rects(self.LINE, y0, wb="AWB", top=("HD 24P", "PP8", 72), py=py), name)
+                self.assertEqual(got, expo_rects(self.LINE, y0, wb="AWB", top=("OPENGATE HD 24P", "PP8", 72), py=py), name)
                 pic = (py, (y0 if py else 428))
                 self.assertFalse([e for e in got if e[2][1] < pic[1] and e[2][1] + e[2][3] > pic[0]],
                                  f"{name}: nothing drawn over the picture rows {pic}")
                 c.model_req.clear()                         # battery not read: no top info in any layout
-                for _ in range(6):
-                    got = self.draw(c, dt=110)
+                for _ in range(10):
+                    got = self.draw(c, dt=210)
                 self.assertEqual(got, expo_rects(self.LINE, y0, wb="AWB"), name)
+
+    def test_53b_opengate_record_label_all_modes(self):
+        cases = (
+            ("4K 24P", 4, 3, "OG4K", None),
+            ("HD 24P", 0, 3, "FHD", HD_FHD),
+            ("HD 30P", 0, 2, "FHD", HD_FHD),
+            ("HD 60P", 0, 0, "FHD", HD_FHD),
+            ("HD 120P", 0, 4, "F120", HD_F120),
+        )
+        for label, a, f, kind, hd_words in cases:
+            for dsq_name, top, y0, py in (("centred", None, 454, 26), ("LV Top", TOP_CTX_ON, 428, 0)):
+                with self.subTest(label=label, layout=dsq_name):
+                    c = Cam(cfg=[0, 0, 0, 0, 1, 1], in_scene=0, audio=True)
+                    if kind == "OG4K":
+                        c.set_og(OG_R726)
+                    else:
+                        c.set_hd(hd_words)
+                    c.set_dsq(DSQ_CTX_ON)
+                    if top:
+                        c.set_top(top)
+                    c.call("hud_life", 1)
+                    c.call("hud_step", 100)
+                    self.full(c, a=a, f=f)
+                    got = self.draw(c)
+                    self.assertEqual(
+                        got,
+                        expo_rects(self.LINE, y0, wb="AWB", top=(f"OPENGATE {label}", "PP8", 72, None), py=py)
+                        + am_rects(1, y0, (0, 0), (0, 0)),
+                    )
+                    # Switching Open Gate OFF drops OPENGATE prefix at the next 1 s check
+                    c.set_og(OG_STOCK)
+                    c.set_hd(HD_STOCK)
+                    c.set_dsq(DSQ_CTX_STOCK)
+                    if top:
+                        c.set_top(TOP_CTX_STOCK)
+                    c.now_ms += 1100
+                    c.call("hud_step", c.now_ms)
+                    got_off = self.draw(c)
+                    self.assertEqual(
+                        got_off,
+                        expo_rects(self.LINE, 420, wb="AWB", top=(label, "PP8", 72, None), py=60)
+                        + am_rects(1, 420, (0, 0), (0, 0)),
+                    )
+
+    def test_53c_pro422_detection_and_lv_top_layout(self):
+        """Pro 422 Advanced detection from PA 0x03e34000 across all 6 NTSC modes, plus LV Top far-left/right layout."""
+        BR_BYTES = {
+            "100M": bytes.fromhex("68201700"),
+            "150M": bytes.fromhex("46c32300"),
+            "194M": bytes.fromhex("d1402e00"),
+            "200M": bytes.fromhex("08af2f00"),
+        }
+        # Exact (label, a, f, avc_off, avc_422_bytes, br_off, rates, hd_words) from p422a_table.h
+        modes = (
+            ("4K 24P",  4, 3, 0x209, bytes.fromhex("7a3302010406"), 0x21c, ("100M", "150M", "200M"), None),
+            ("4K 30P",  4, 2, 0x079, bytes.fromhex("7a3302010406"), 0x08c, ("100M", "150M", "200M"), None),
+            ("HD 24P",  0, 3, 0x5f1, bytes.fromhex("7a2902010406"), 0x604, ("100M", "194M"),         HD_FHD),
+            ("HD 30P",  0, 2, 0x529, bytes.fromhex("7a2902010406"), 0x53c, ("100M", "194M"),         HD_FHD),
+            ("HD 60P",  0, 0, 0x461, bytes.fromhex("7a2a02010406"), 0x474, ("100M", "194M"),         HD_FHD),
+            ("HD 120P", 0, 4, 0x2d1, bytes.fromhex("7a3302010006"), 0x2e4, ("100M", "200M"),         HD_F120),
+        )
+        # 1. Verify all modes & bitrates against real 4.04 stock av-cam.bin page + Pro 422 writes
+        for label, a, f, avc_off, avc_422, br_off, rates, hd_words in modes:
+            for rate in rates:
+                with self.subTest(mode=label, rate=rate):
+                    c = Cam(cfg=[0, 0, 0, 0, 1, 1], in_scene=0, audio=True)
+                    c.set_p422([(avc_off, avc_422), (br_off, BR_BYTES[rate])])
+                    c.call("hud_life", 1)
+                    c.call("hud_step", 100)
+                    self.full(c, a=a, f=f)
+                    got = self.draw(c)
+                    p4 = f"422 {rate}"
+                    self.assertEqual(
+                        got,
+                        expo_rects(self.LINE, 420, wb="AWB", top=(label, "PP8", 72, None, p4), py=60)
+                        + am_rects(1, 420, (0, 0), (0, 0)),
+                    )
+                    # Check Open Gate Centred (py=26) too -> combined "OPENGATE <MODE> 422 <RATE>" left of STBY
+                    if hd_words is None:
+                        c.set_og(OG_R726)
+                    else:
+                        c.set_hd(hd_words)
+                    c.set_dsq(DSQ_CTX_ON)
+                    c.now_ms += 1100
+                    c.call("hud_step", c.now_ms)
+                    got_og = self.draw(c)
+                    self.assertEqual(
+                        got_og,
+                        expo_rects(self.LINE, 454, wb="AWB", top=(f"OPENGATE {label}", "PP8", 72, None, p4), py=26)
+                        + am_rects(1, 454, (0, 0), (0, 0)),
+                    )
+                    # No overlap between left label and centred STBY 0:00:00
+                    self.assertLess(16 + ex_w(f"OPENGATE {label} {p4}", 12), 320 - ex_w("STBY 0:00:00", 12) // 2)
+
+        # 2. LV Desqueeze TOP: OPENGATE <MODE> far-left (x=16, y=12), STBY/REC centred (y=12), 422 <RATE> far-right (y=12)
+        for is_rec, rate, a, f, label in ((False, "194M", 0, 3, "HD 24P"), (True, "200M", 4, 3, "4K 24P")):
+            with self.subTest(lv_top_rec=is_rec, rate=rate):
+                c = Cam(cfg=[0, 0, 0, 0, 1, 1], in_scene=0, audio=True)
+                if a == 4:
+                    c.set_og(OG_R726)
+                    c.set_p422([(0x209, bytes.fromhex("7a3302010406")), (0x21c, BR_BYTES[rate])])
+                else:
+                    c.set_hd(HD_FHD)
+                    c.set_p422([(0x5f1, bytes.fromhex("7a2902010406")), (0x604, BR_BYTES[rate])])
+                c.set_dsq(DSQ_CTX_ON)
+                c.set_top(TOP_CTX_ON)
+                c.call("hud_life", 1)
+                c.call("hud_step", 100)
+                self.full(c, a=a, f=f)
+                sec = None
+                if is_rec:
+                    c.rec = 1
+                    for _ in range(4):
+                        if "hud_rec 00000001" in c.log:
+                            break
+                        self.draw(c, 300)
+                    sec = 12
+                    got = self.draw(c, 12000)
+                else:
+                    got = self.draw(c)
+                p4 = f"422 {rate}"
+                self.assertEqual(
+                    got,
+                    expo_rects(self.LINE, 428, wb="AWB", top=(f"OPENGATE {label}", "PP8", 72, sec, p4), py=0)
+                    + am_rects(1, 428, (0, 0), (0, 0)),
+                )
+                top_row = [e for e in got if 11 <= e[2][1] < 25 and e[1] != EX_BLACK]
+                self.assertEqual(min(e[2][0] for e in top_row), 16, "OPENGATE flush left x=16")
+                self.assertEqual(max(e[2][0] + e[2][2] for e in top_row), 625, "422 <RATE> flush right x=624 (8px M ends at 625)")
+
+                # Switching Pro 422 back to Stock drops right badge cleanly
+                c.set_p422(None)
+                c.now_ms += 1100
+                c.call("hud_step", c.now_ms)
+                got_stk = self.draw(c)
+                sec_stk = (sec + 1) if is_rec else None
+                self.assertEqual(
+                    got_stk,
+                    expo_rects(self.LINE, 428, wb="AWB", top=(f"OPENGATE {label}", "PP8", 72, sec_stk), py=0)
+                    + am_rects(1, 428, (0, 0), (0, 0)),
+                )
+
+        # 3. Sony Info: Show in LV Top stays in bottom strip (does not overlap Sony's top icons)
+        c = Cam(cfg=[0, 0, 0, 0, 1, 0], in_scene=0)
+        c.set_og(OG_R726)
+        c.set_dsq(DSQ_CTX_ON)
+        c.set_top(TOP_CTX_ON)
+        c.set_p422([(0x209, bytes.fromhex("7a3302010406")), (0x21c, BR_BYTES["200M"])])
+        c.call("hud_life", 1)
+        c.call("hud_step", 100)
+        self.full(c, a=4, f=3)
+        got_show = self.draw(c)
+        self.assertEqual(got_show, expo_rects(self.LINE, 428, wb="AWB", top=("OPENGATE 4K 24P 422 200M", "PP8", 72), py=0))
+
+        # 4. Read-only mmap contract: every P422 map uses O_RDONLY, PROT_READ, 4096 bytes
+        self.assertTrue(c.p422_maps)
+        self.assertTrue(all((fl & 3) == 0 and prot == 1 and ln == 4096 for fl, prot, ln in c.p422_maps))
+
+        # 5. XAVC S-I (All-I) + 300M detection: 4K 300M, HD 120p 300M Open Gate Centred width < STBY, 6K + XavcSI 194M, LV TOP
+        BR_BYTES["300M"] = bytes.fromhex("8b864700")
+        ALL_I = bytes.fromhex("010001000100")
+        si_cases = (
+            ("4K 24P",  4, 3, 0x200, 0x209, bytes.fromhex("7a3302010406"), 0x21c, "300M", True,  "S-I 422 300M"),
+            ("4K 30P",  4, 2, 0x070, 0x079, bytes.fromhex("7a3302010406"), 0x08c, "300M", False, "422 300M"),
+            ("HD 24P",  0, 3, 0x5e8, 0x5f1, bytes.fromhex("7a2902010406"), 0x604, "194M", True,  "S-I 422 194M"),
+            ("HD 120P", 0, 4, 0x2c8, 0x2d1, bytes.fromhex("7a3302010006"), 0x2e4, "300M", True,  "S-I 422 300M"),
+        )
+        for label, a, f, gop_off, avc_off, avc_422, br_off, rate, is_alli, want_p4 in si_cases:
+            with self.subTest(xsi_mode=label, rate=rate, all_i=is_alli):
+                c = Cam(cfg=[0, 0, 0, 0, 1, 1], in_scene=0, audio=True)
+                patches = [(avc_off, avc_422), (br_off, BR_BYTES[rate])]
+                if is_alli:
+                    patches.append((gop_off, ALL_I))
+                c.set_p422(patches)
+                if a == 4:
+                    c.set_og(OG_R726)
+                else:
+                    c.set_hd(HD_F120 if f == 4 else HD_FHD)
+                c.set_dsq(DSQ_CTX_ON)
+                c.call("hud_life", 1)
+                c.call("hud_step", 100)
+                self.full(c, a=a, f=f)
+                got_og = self.draw(c)
+                self.assertEqual(
+                    got_og,
+                    expo_rects(self.LINE, 454, wb="AWB", top=(f"OPENGATE {label}", "PP8", 72, None, want_p4), py=26)
+                    + am_rects(1, 454, (0, 0), (0, 0)),
+                )
+                self.assertLess(16 + ex_w(f"OPENGATE {label} {want_p4}", 12), 320 - ex_w("STBY 0:00:00", 12) // 2)
+
+        # LV Desqueeze TOP with S-I 422 300M flush right (ends at x=625) & All-I without 4:2:2 ("S-I")
+        for patches, want_p4 in (
+            ([(0x200, ALL_I), (0x209, bytes.fromhex("7a3302010406")), (0x21c, BR_BYTES["300M"])], "S-I 422 300M"),
+            ([(0x200, ALL_I)], "S-I"),
+        ):
+            c = Cam(cfg=[0, 0, 0, 0, 1, 1], in_scene=0, audio=True)
+            c.set_og(OG_R726)
+            c.set_dsq(DSQ_CTX_ON)
+            c.set_top(TOP_CTX_ON)
+            c.set_p422(patches)
+            c.call("hud_life", 1)
+            c.call("hud_step", 100)
+            self.full(c, a=4, f=3)
+            got = self.draw(c)
+            self.assertEqual(
+                got,
+                expo_rects(self.LINE, 428, wb="AWB", top=("OPENGATE 4K 24P", "PP8", 72, None, want_p4), py=0)
+                + am_rects(1, 428, (0, 0), (0, 0)),
+            )
+            top_row = [e for e in got if 11 <= e[2][1] < 25 and e[1] != EX_BLACK]
+            self.assertEqual(min(e[2][0] for e in top_row), 16)
+            self.assertEqual(max(e[2][0] + e[2][2] for e in top_row), 624 if want_p4 == "S-I" else 625)
 
 
 
@@ -2672,10 +3133,12 @@ class TestExposureInfo(unittest.TestCase):
                 break
             self.draw(c, 300)
         ev = self.draw(c, 65000)
-        self.assertEqual(ev, expo_rects(self.LINE, 428, wb="AWB", top=("HD 120P", "PP8", 72, 65), py=0))
-        tx = [e for e in ev if e[1] in (EX_RED, EX_WHITE) and e[2][1] < 432 + 12 and e[2][1] >= 432]
-        self.assertLess(max(e[2][0] + e[2][2] for e in tx if e[2][0] < 320), 320 - 90 - 18,
-                        "the timer ends left of the EV label at -2.0")
+        self.assertEqual(ev, expo_rects(self.LINE, 428, wb="AWB", top=("OPENGATE HD 120P", "PP8", 72, 65), py=0))
+        tx = [e for e in ev if e[1] in (EX_RED, EX_WHITE) and 12 <= e[2][1] < 24]
+        self.assertTrue(tx)
+        x0 = 320 - (ex_w("0:01:05", 12) + 13) // 2
+        self.assertEqual(min(e[2][0] for e in tx), x0, "LV Top + OPENGATE: timer centred at top-centre y=12")
+        self.assertLess(max(e[2][0] + e[2][2] for e in tx), 360)
 
 
     RH_OFF = 16 + 256 + 2304 + 3264 + 64             # struct rh_state in the BSS (cinema_expo.inc.h RH_OFF)
@@ -2749,10 +3212,21 @@ class TestExposureInfo(unittest.TestCase):
         self.assertTrue(c.render(), "Hide on, no Sony render for 500 ms: the heartbeat (our step runs)")
         self.assertEqual((c.full_repaints, self.rh(c)["why"]), (2, 1 | 4))
         c.uc.mem_write(c.bss + self.RH_OFF + 20, struct.pack("<I", 1))      # a drawing change right after a repaint
-        c.now_ms = 760
-        self.assertFalse(c.render(), "at most one every 150 ms")
-        c.now_ms = 850
-        self.assertTrue(c.render())
+        c.now_ms = 710
+        self.assertFalse(c.render(), "dial/drawing changes wait 16 ms frame interval")
+        c.now_ms = 720
+        self.assertTrue(c.render(), "a drawing change repaints promptly after 16 ms")
+        # dial change inside hud_render_hook updates and repaints on Frame 1 itself (no 2-render lag)
+        c.ex["ssd"] = 125
+        c.now_ms = 770
+        c.gfx_events.clear()
+        self.assertTrue(c.render(dirty=True), "Frame-1 dial update forces full repaint immediately")
+        self.assertEqual(self.rh(c)["want"], 0, "cleared on the same render")
+        self.assertEqual(strip_events(c), expo_rects("1/125  *  F2.8  *  ISO 800  *  +0.3", 420, wb="AWB",
+                                                     top=("HD 24P", "PP8", 72, None)))
+        c.ex["ssd"] = 50
+        c.now_ms = 820
+        c.render()
         # recording: our timer's second reaches the LCD within one tick of changing
         c.rec = 1
         c.now_ms = 1000
@@ -2786,12 +3260,14 @@ class TestExposureInfo(unittest.TestCase):
         v = int(line[0].split()[1], 16)
         self.assertEqual((v >> 16, (v >> 8) & 0xff, v & 0xff), (c.renders - r0, c.full_repaints - n0, 1 | 2 | 4))
         self.assertEqual(self.rh(c)["calls"], 0, "counted again from the next window")
-        # a busy plane (menu): no heartbeat
+        # a busy plane (menu): no heartbeat and clears any dangling rh->want (no 100% forced menu redraws!)
+        c.uc.mem_write(c.bss + self.RH_OFF + 20, struct.pack("<I", 1))
         c.set_osd_opaque(True)
         c.now_ms = 12100
         c.render(dirty=True)
+        self.assertEqual(self.rh(c)["want"], 0)
         n = c.full_repaints
-        for t in range(12200, 14000, 100):
+        for t in range(12200, 14000, 20):
             c.now_ms = t
             c.render()
         self.assertEqual(c.full_repaints, n)
@@ -3194,8 +3670,8 @@ class TestSonyInfo(unittest.TestCase):
         self.step(c, 2)
         c.gfx_events.clear()
         c.post_render()
-        self.assertTrue(set(expo_rects(TestExposureInfo.LINE, 420, see=False)) <= set(strip_events(c)),
-                        "getters unused; h18: Hide cannot hide Sony's items, so the black strip stays")
+        self.assertTrue(set(expo_rects(TestExposureInfo.LINE, 420, see=True)) <= set(strip_events(c)),
+                        "getters unused; still transparent (no black strip)")
         self.assertEqual(c.si_calls["movst"] + c.si_calls["pbbase"], 0)
 
     # ---- test h4: Sony's widget tree walk ----
@@ -3721,9 +4197,10 @@ class TestHdmi4K(unittest.TestCase):
                       for k in range(0, 0x1000, 2) if b[k:k + 2] != a[k:k + 2])
 
     def test_60_menu_relocs_default_off(self):
-        c = Cam()
-        self.assertEqual(c.submenu()[3][6], ("HDMI 4K Info+Face", 0, ["Off", "On"] + (["Both Screens"] if HDINFO else ["Keep Screen"] if DSCREEN else [])),
-                         "default Off (h16 test build: + Keep Screen)")
+        c = Cam(cfg=self.OFF)
+        want_def = 2 if HDINFO else 0
+        self.assertEqual(c.submenu()[3][6], ("HDMI 4K Info+Face", want_def, ["Off", "On"] + (["Both Screens"] if HDINFO else ["Keep Screen"] if DSCREEN else [])),
+                         "Both Screens default 2 in clean/hdinfo build; else Off")
         base = SYMS["symbols"]["hud_hdmi_api"]
         rel = {off: (lib, old) for off, lib, old in c.relocs}
         self.assertEqual([rel.get(base + 4 * i) for i in range(3)],
@@ -4021,12 +4498,13 @@ def am_col(i):
     return EX_RED if i >= 14 else EX_AMBER if i >= 12 else EX_WHITE
 
 
-def am_rects(style, xpp, y, strip, lv, pk, see=True):
-    """h14: our audio meter exactly as cinema_audio.inc.h draws it, right-aligned left of PP (xpp = PP's left edge).
-    style 1 Segments, 2 Lines, 3 Butterfly (compact in the Open Gate Top row); lv / pk = (CH1, CH2) steps 0..15.
-    see (h18, default: the meter is drawn only with Hide): one dark backing first, 1 px round the meter."""
-    w = {1: 59, 2: 59, 3: 61 if strip else 93}[style]
-    x = xpp - (8 if strip else 16) - w
+def am_rects(style, y0, lv, pk, see=True, n_cards=0):
+    """h14: floating lower-left audio meter stacked above SD remaining (x=32, y=y0-44 / -62 / -78 for 0/1/2 cards).
+    Clears Sony Bottom-Right Histogram (500..632, 348..420), TouchPosition, AF-C (Show), 1:1 Social Guide, Red Frame."""
+    w = {1: 59, 2: 59, 3: 93}[style]
+    base_y = y0 - 44
+    rem_top = (base_y - 16) if n_cards == 2 else base_y
+    x, y = 32, (rem_top - 18) if n_cards > 0 else base_y
     out = [("rect", EX_BLACK, (x - 1, y - 1 if style == 3 else y, w + 2, 12))] if see else []
     if style == 1:
         for c in (0, 1):
@@ -4048,7 +4526,7 @@ def am_rects(style, xpp, y, strip, lv, pk, see=True):
             if pk[c]:
                 out.append(("rect", am_col(pk[c]), (x + pk[c] * L // 15 - 1, yy - 1, 1, 4)))
     else:
-        pitch, bw, cx = (2, 1, x + 30) if strip else (3, 2, x + 46)
+        pitch, bw, cx = 3, 2, x + 46
         out.append(("rect", EX_GREY, (cx, y, 1, 10)))
         for i in range(1, 16):
             for c in (0, 1):
@@ -4058,17 +4536,21 @@ def am_rects(style, xpp, y, strip, lv, pk, see=True):
     return out
 
 
-def am_xpp(py, pp="PP8", pct=72):
+def am_xpp(py, pp="PP8", pct=72, slot=0):
     """Left edge of the PP label in design H's top bar (band: right margin 16; Open Gate Top row: 18)."""
     xr = 640 - 16 if py >= 26 else 640 - 18
     xb = xr - ex_w(f"{pct}%", 12) - 30
-    return xb - 22 - ex_w(pp, 12) if pp else xb
+    xslot = xb - 35 if slot == 3 else xb - 21 if slot in (1, 2) else xb
+    return xslot - (10 if slot else 22) - ex_w(pp, 12) if pp else xslot
 
 
 def am_bounds(rects):
     xs = [r[2][0] for r in rects] + [r[2][0] + r[2][2] for r in rects]
     ys = [r[2][1] for r in rects] + [r[2][1] + r[2][3] for r in rects]
     return min(xs), min(ys), max(xs), max(ys)
+
+
+SLOT_BK_IDS = {0x01070a45, 0x01070a03, 0x01070a4f, 0x01070a46}
 
 
 class TestAudioMeter(unittest.TestCase):
@@ -4130,15 +4612,16 @@ class TestAudioMeter(unittest.TestCase):
         c.audio(a=(350, 150), b=(1250, 650), thr=self.STEPS)
         ev = self.draw(c)
         base = expo_rects(self.LINE, 420, wb="AWB", top=("HD 24P", "PP8", 72, None))
-        meter = am_rects(1, am_xpp(60), 26, False, (3, 1), (12, 6))
+        meter = am_rects(1, 420, (3, 1), (12, 6))
         self.assertEqual(ev, base + meter)
         x0, y0, x1, y1 = am_bounds(meter)
-        self.assertLessEqual(y1, 60, "inside the bar, above the picture")
-        tm = expo_timer(None, 26)
-        self.assertGreater(x0, am_bounds(tm)[2] + 16, "clear of the centred timer")
-        self.assertLess(x1, am_xpp(60), "left of PP")
+        self.assertGreaterEqual(x0, 31, "inset 24 px inside 8 px Red Rec border")
+        self.assertLessEqual(x1, 126, "clears 1:1 Social Guide (140) & Sony Histogram (500..630)")
+        self.assertGreaterEqual(y0, 72, "clears top bar")
+        self.assertLessEqual(y1, 420 - 31, "32 px clear above bottom strip (y0=420)")
         self.assertIn("hud_am_fp 0000000f", c.log)
-        self.assertEqual([i for i, _ in c.bk_calls], AM_THR + [AM_SHOW], "thresholds once, then Sony's show byte")
+        self.assertEqual([i for i, _ in c.bk_calls if i not in SLOT_BK_IDS], AM_THR + [AM_SHOW],
+                         "thresholds once, then Sony's show byte")
         thr = [x for x in self.am_lines(c) if x.startswith("hud_am_thr")]
         self.assertEqual(thr, [f"hud_am_thr {(i << 16) | t:08x}" for i, t in enumerate(self.STEPS)])
         for want in ("hud_am_rule 00010001", "hud_am_mic 00000006", "hud_am_s 015e0096", "hud_am_p 04e2028a",
@@ -4152,12 +4635,12 @@ class TestAudioMeter(unittest.TestCase):
             with self.subTest(a=a, b=b, mic=mic):
                 c = self.on()
                 c.audio(a=a, b=b, mic=mic)
-                self.assertEqual(self.draw(c), base + am_rects(1, am_xpp(60), 26, False, lv, pk))
+                self.assertEqual(self.draw(c), base + am_rects(1, 420, lv, pk))
         c = self.on()                                         # it moves: a later read redraws the new steps
         c.audio()
-        self.assertEqual(self.draw(c), base + am_rects(1, am_xpp(60), 26, False, (0, 0), (0, 0)), "silence: all dim")
+        self.assertEqual(self.draw(c), base + am_rects(1, 420, (0, 0), (0, 0)), "silence: all dim")
         c.audio(a=(1100, 450), b=(1100, 450))
-        self.assertEqual(self.draw(c, 110), base + am_rects(1, am_xpp(60), 26, False, (10, 4), (10, 4)))
+        self.assertEqual(self.draw(c, 110), base + am_rects(1, 420, (10, 4), (10, 4)))
         self.assertEqual(sum(1 for i, _ in c.bk_calls if i in AM_THR), 15, "thresholds read once per ON")
 
     def test_91b_see_through_with_hide(self):
@@ -4193,12 +4676,12 @@ class TestAudioMeter(unittest.TestCase):
                         else:
                             self.assertFalse(cells - dark, f"{e}: its 1 px edge is drawn before it")
                     self.assertLess(len(ev), 1000, f"{len(ev)} rectangles")
-        c = self.on(sony=0)                                   # Show: Sony's icons sit there, so the black stays
+        c = self.on(sony=0)                                   # Show: also transparent (zero black bars over HDMI Out)
         ev = self.draw(c)
-        self.assertEqual(ev[0], ("rect", EX_BLACK, (0, 420, 640, 60)))
-        self.assertIn(("rect", EX_BLACK, (0, 0, 640, 60)), ev)
+        self.assertFalse([e for e in ev if e[1] == EX_BLACK and (e[2][2] >= 200 or e[2][3] > 20)],
+                         "Sony Info Show must never draw black top/bottom bars")
         n_show, n_hide = len(ev), len(self.draw(self.on()))
-        print(f"\n  h18 rectangles, 16:9 + top bar: Show {n_show}, Hide (see-through + meter) {n_hide}")
+        print(f"\n  h18 rectangles, 16:9 + top bar: Show (transparent) {n_show}, Hide (transparent + meter) {n_hide}")
 
     def test_92_three_styles_in_every_layout(self):
         """Hide: Segments / Lines / Butterfly in 16:9 video, Open Gate Centred (band above), squeezed, and Open Gate
@@ -4223,20 +4706,15 @@ class TestAudioMeter(unittest.TestCase):
                     c.audio(a=(1250, 650), b=(1450, 900))
                     ev = self.draw(c)
                     line = "1/50  *  F2.8  *  ISO 800  *  +2.0"
-                    base = expo_rects(line, y0, wb="AWB", top=("HD 24P", "PP8", 72, None), py=py)
-                    y = (py - 12) // 2 + 2 if py >= 26 else y0 + 4
-                    meter = am_rects(style, am_xpp(py), y, py < 26, (12, 6), (14, 8))
+                    lbl = "HD 24P" if name == "16:9" else "OPENGATE HD 24P"
+                    base = expo_rects(line, y0, wb="AWB", top=(lbl, "PP8", 72, None), py=py)
+                    meter = am_rects(style, y0, (12, 6), (14, 8))
                     self.assertEqual(ev, base + meter)
                     x0, my0, x1, my1 = am_bounds(meter)
-                    pic = (py, y0 if py else 428)
-                    self.assertTrue(my1 <= pic[0] or my0 >= pic[1], f"meter rows {my0}..{my1} vs picture {pic}")
-                    self.assertLess(x1, am_xpp(py) - 4, "left of PP")
-                    if py >= 26:
-                        self.assertGreater(x0, am_bounds(expo_timer(None, y))[2] + 8, "clear of the centred timer")
-                    else:
-                        amber = [e for e in base if e[1] == EX_AMBER and y0 + 4 <= e[2][1] < y0 + 18]
-                        self.assertTrue(amber)
-                        self.assertGreater(x0, am_bounds(amber)[2] + 4, "right of the EV value at +2.0")
+                    self.assertGreaterEqual(x0, 31, "clears 8 px Red Rec border with inset")
+                    self.assertLessEqual(x1, 126, "clears 1:1 Social Guide (140) & Sony Histogram (500..630)")
+                    self.assertGreaterEqual(my0, 250, "sits in lower-left wing below Sony AF-C (~160..235)")
+                    self.assertLessEqual(my1, y0 - 31, "32 px clear above bottom strip")
 
     def test_93_show_off_and_bad_parts_read_nothing(self):
         """With Show (Sony's own meter), Exposure Info Off, or any part not Sony's 4.04 bytes: no meter, no Bkup_Read,
@@ -4244,11 +4722,11 @@ class TestAudioMeter(unittest.TestCase):
         c = self.on(sony=0)
         c.audio(a=(900, 900), b=(900, 900))
         self.assertEqual(self.draw(c), expo_rects(self.LINE, 420, wb="AWB", top=("HD 24P", "PP8", 72)))
-        self.assertEqual((c.bk_calls, self.am_calls(c)), ([], []))
+        self.assertEqual(([i for i, _ in c.bk_calls if i not in SLOT_BK_IDS], self.am_calls(c)), ([], []))
         c = self.on(expo=0)
         c.audio(a=(900, 900), b=(900, 900))
         self.assertEqual(self.draw(c), [])
-        self.assertEqual((c.bk_calls, self.am_calls(c)), ([], []))
+        self.assertEqual(([i for i, _ in c.bk_calls if i not in SLOT_BK_IDS], self.am_calls(c)), ([], []))
         base = expo_rects(self.LINE, 420, wb="AWB", top=("HD 24P", "PP8", 72, None))
         for bad, fp in (("alm", 0xe), ("mic", 0xd), ("bk", 0xb)):
             with self.subTest(bad=bad):
@@ -4256,10 +4734,10 @@ class TestAudioMeter(unittest.TestCase):
                 c.audio(a=(900, 900), b=(900, 900))
                 self.assertEqual(self.draw(c), base, "Exposure Info as before, no meter")
                 self.assertIn(f"hud_am_fp {fp:08x}", c.log)
-                self.assertEqual((c.bk_calls, self.am_calls(c)), ([], []))
+                self.assertEqual(([i for i, _ in c.bk_calls if i not in SLOT_BK_IDS], self.am_calls(c)), ([], []))
         c = self.on(audio=False)                              # the older harness: no parts at all
         self.assertIn("hud_am_fp 00000008", c.log)
-        silent = base + am_rects(1, am_xpp(60), 26, False, (0, 0), (0, 0))
+        silent = base + am_rects(1, 420, (0, 0), (0, 0))
         c = self.on()                                         # Sony has no meter values (e.g. audio recording off)
         c.audio(a=None, b=None)
         self.assertEqual(self.draw(c), silent)
@@ -4276,11 +4754,11 @@ class TestAudioMeter(unittest.TestCase):
         c.audio()
         c.model[("model/AUDIO_LEVEL_METER", 2)] = [(0x104, 1, 1200)]
         self.assertEqual(self.draw(c), silent)
-        c = self.on()                                         # PP absent: right-aligned left of the battery
+        c = self.on()                                         # PP absent: still draws cleanly bottom-right
         c.audio(a=(500, 500), b=(500, 500))
         c.model.pop(("model/CAMERA", 0x4a))
         self.assertEqual(self.draw(c), expo_rects(self.LINE, 420, wb="AWB", top=("HD 24P", None, 72, None)) +
-                         am_rects(1, am_xpp(60, pp=None), 26, False, (4, 4), (4, 4)))
+                         am_rects(1, 420, (4, 4), (4, 4)))
 
     def rh(self, c):
         k = ("calls", "forced", "why", "sig", "sig_last", "want", "full_ms", "tvis", "live", "total", "full_now", "pre",
@@ -4327,6 +4805,22 @@ class TestAudioMeter(unittest.TestCase):
         c.render()
         self.assertEqual(forced(c, 220, 2220), [])
 
+        # Fast 15 Hz (66 ms) audio reaction: changing level repaints on Frame 1 immediately (why bit 0)
+        c = self.on()
+        c.audio()
+        c.now_ms = 200
+        self.assertTrue(c.render(dirty=True))
+        c.now_ms = 220
+        self.assertTrue(c.render())
+        c.audio(a=(1200, 300), b=(1300, 500))
+        c.now_ms = 240                                        # < 50 ms / 66 ms after t=200: still waits
+        c.render()
+        c.now_ms = 270                                        # 70 ms >= 66 ms: Frame-1 repaint with new bars (even without dirty)
+        c.gfx_events.clear()
+        self.assertTrue(c.render())
+        self.assertEqual(strip_events(c), expo_rects(self.LINE, 420, wb="AWB", top=("HD 24P", "PP8", 72, None)) +
+                         am_rects(1, 420, (11, 2), (12, 4)))
+
     def test_95_logs_capped_and_windowed(self):
         """Per ON: 15 threshold lines, a capped number of sample lines; every 10 s window: reads, highest raw values."""
         c = self.on()
@@ -4343,6 +4837,353 @@ class TestAudioMeter(unittest.TestCase):
         self.assertGreaterEqual(r, 80, "about 9 reads a second")
         self.assertTrue(any(x.startswith("hud_am_mx ") for x in lines))
         self.assertTrue(any(x.startswith("hud_am_pmx ") for x in lines))
+
+
+class TestSlotBadge(unittest.TestCase):
+    """Solid SD slot badge ([1], [2], [1][2]) between PP and Battery in all modes and Show/Hide states."""
+    LINE = TestExposureInfo.LINE
+
+    def setUp(self):
+        self.ex = TestExposureInfo("test_30_default_off_reads_nothing")
+
+    def on(self, sony=1, **kw):
+        c = Cam(cfg=[0, 0, 0, 0, 1, sony], in_scene=0, audio=True, **kw)
+        return c
+
+    def draw(self, c, dt=200):
+        c.now_ms += dt
+        c.gfx_events.clear()
+        c.post_render()
+        return strip_events(c)
+
+    def test_hfr_recording_budget(self):
+        for top in (False, True):
+            c = self.on(sony=3)
+            c.set_hd(HD_F120)
+            c.set_dsq(DSQ_CTX_ON)
+            if top:
+                c.set_top(TOP_CTX_ON)
+            c.set_p422([(0x2d1, bytes.fromhex("7a3302010006")), (0x2e4, bytes.fromhex("08af2f00"))])
+            c.slots(prio=0, dual=1, rm=0, relay=0, exist=(1, 1),
+                    rem_bytes=(3063 * 25000000, 5580 * 25000000))
+            c.call("hud_life", 1)
+            c.call("hud_step", 100)
+            self.ex.full(c, a=0, f=4)
+            c.audio(a=(900, 900), b=(900, 900))
+            standby = self.draw(c, 300)
+            c.rec = 1
+            for _ in range(3):
+                self.draw(c, 300)
+            ev = self.draw(c, 1000)
+            self.assertIn("hud_rec 00000001", c.log)
+            self.assertIn(EX_RED, {e[1] for e in ev})
+            self.assertTrue(all(0 <= x < x+w <= 640 and 0 <= y < y+h <= 480
+                                for _, _, (x,y,w,h) in ev))
+            print("HFR layout", "top" if top else "centred", "standby", len(standby), "recording", len(ev))
+            before = dict(c.ex_calls)
+            self.draw(c, 85)
+            self.assertEqual(c.ex_calls[1]-before[1], 1)
+            self.assertEqual(c.ex_calls[8]-before[8], 0, "no extra model query")
+            self.assertLessEqual(len(ev), 440)
+            c.now_ms += 200
+            c.render(dirty=True)
+            c.now_ms += 125
+            c.ex["ssd"] = 125
+            c.gfx_events.clear()
+            self.assertTrue(c.render(), "dial change drives a repaint on this tick")
+            self.assertNotEqual(strip_events(c), ev)
+            draws = [c.now_ms]
+            for _ in range(50):
+                c.now_ms += 40
+                if c.render():
+                    draws.append(c.now_ms)
+            self.assertLessEqual(max(b-a for a,b in zip(draws, draws[1:] + [c.now_ms])), 360)
+            self.assertLessEqual(len(draws), 11, "avoid a full-screen repaint loop")
+            c.ex["ssd"] = 50
+            c.rec = 0
+            for _ in range(3):
+                after = self.draw(c, 300)
+            self.assertEqual(after, standby)
+
+    def test_hfr_stable_cache_logs_and_recovery(self):
+        c = self.on(sony=3)
+        c.set_hd(HD_F120)
+        c.set_dsq(DSQ_CTX_ON)
+        c.set_p422([(0x2d1, bytes.fromhex("7a3302010006")), (0x2e4, bytes.fromhex("08af2f00"))])
+        c.call("hud_life", 1)
+        c.call("hud_step", 100)
+        self.ex.full(c, a=0, f=4)
+        c.audio(a=(900, 900), b=(900, 900))
+        self.draw(c, 300)
+        c.rec = 1
+        c.avcam_fail = True
+        self.draw(c, 400)
+        c.avcam_fail = False
+        self.draw(c, 1100)
+        self.assertTrue(c.log[-1:] and any(x.startswith("hud_og 06") for x in c.log))
+        c.opened.clear()
+        repaints = c.full_repaints
+        for _ in range(500):
+            c.now_ms += 20
+            c.render()
+        self.assertNotIn("/dev/mem", c.opened)
+        self.assertIn("/proc/self/maps", c.opened, "keep validating the live plane")
+        self.assertNotIn("/tmp_bt/mods/cinema_hud.log", c.opened)
+        self.assertLessEqual(c.full_repaints - repaints, 32)
+        self.assertGreaterEqual(c.full_repaints - repaints, 25)
+        c.rec = 0
+        self.draw(c, 400)
+        self.assertIn("/dev/mem", c.opened, "exit must invalidate the mode snapshot")
+        lines = c.fs["/tmp_bt/mods/cinema_hud.log"].decode().splitlines()
+        for tag in ("hud_pr_rec", "hud_gap_ms", "hud_post_ms", "hud_read_ms", "hud_step_ms"):
+            self.assertEqual(sum(line.startswith(tag + " ") for line in lines), 1, tag)
+        self.assertFalse(any(line.startswith("hud_log_drop") for line in lines))
+
+    def test_96_m00a_constant_is_sonys_4_04_bytes(self):
+        self.assertEqual(_lib_bytes("viewUnified2.so", 0x64029b, 6), b"@M00A\0")
+
+    def test_97_slot_rules_and_presence_fallback(self):
+        cases = [
+            # prio, dual, rm, relay, exist, want_slot
+            (0, 1, 0, 0, (1, 1), 1),   # Standard Slot 1
+            (1, 1, 0, 0, (1, 1), 2),   # Standard Slot 2
+            (0, 1, 2, 0, (1, 1), 2),   # Sort Stills/Movies -> opposite of Still prio 1 -> 2
+            (1, 1, 2, 0, (1, 1), 1),   # Sort Stills/Movies -> opposite of Still prio 2 -> 1
+            (0, 1, 4, 0, (1, 1), 3),   # Simultaneous Movie Rec (rm=4) -> [1][2]
+            (1, 1, 5, 0, (1, 1), 3),   # Simultaneous Stills+Movie (rm=5) -> [1][2]
+            (0, 1, 0, 1, (1, 1), 2),   # Auto-Switch Relay active (prio 1 -> 2)
+            (1, 1, 0, 1, (1, 1), 1),   # Auto-Switch Relay active (prio 2 -> 1)
+            (1, 0, 0, 0, (1, 1), 1),   # Dual slot disabled -> Slot 1
+            (0, 1, 0, 0, (0, 1), 2),   # Target Slot 1 empty, only Slot 2 present -> [2]
+            (0, 1, 4, 0, (1, 0), 1),   # Simultaneous requested, only Slot 1 present -> [1]
+            (0, 1, 0, 0, (0, 0), 0),   # Both slots empty -> hidden
+            (0, 1, 0, 0, (1, None), 0),  # "@M00A" error -> fail closed
+        ]
+        for prio, dual, rm, relay, exist, want_slot in cases:
+            with self.subTest(prio=prio, dual=dual, rm=rm, relay=relay, exist=exist):
+                c = self.on(sony=0)
+                c.slots(prio=prio, dual=dual, rm=rm, relay=relay, exist=exist)
+                c.call("hud_life", 1)
+                c.call("hud_step", 100)
+                self.ex.full(c)
+                self.assertEqual(
+                    self.draw(c),
+                    expo_rects(self.LINE, 420, wb="AWB", top=("HD 24P", "PP8", 72), slot=want_slot),
+                )
+
+    def test_98_slot_badge_all_modes_and_butterfly_fit(self):
+        """16:9, OPENGATE squeezed, OPENGATE centred (worst-case HD 120P S-I 422 300M + PP OFF + Butterfly),
+        and OPENGATE LV Top (Hide & Show): zero collisions and every white pixel rests on EX_BLACK."""
+        for name, og, dsq, top, sony, lbl, rec_af, patches, p4, pp_v, py, y0, slot in (
+            ("16:9 Show [1]", False, None, None, 0, "HD 24P", (0, 3), [], "", 8, 60, 420, 1),
+            ("OG Squeezed Hide [2]", True, None, None, 3, "OPENGATE HD 24P", (0, 3), [], "", 8, 60, 420, 2),
+            ("OG Centred Worst Hide [2]", True, DSQ_CTX_ON, None, 3, "OPENGATE HD 120P", (0, 4),
+             [(0x2c8, bytes.fromhex("010001000100")), (0x2d1, bytes.fromhex("7a3302010006")),
+              (0x2e4, bytes.fromhex("8b864700"))], "S-I 422 300M", 0, 26, 454, 2),
+            ("OG Centred Dual Hide [1][2]", True, DSQ_CTX_ON, None, 1, "OPENGATE 4K 24P", (4, 3),
+             [(0x209, bytes.fromhex("7a3302010406")), (0x21c, bytes.fromhex("08af2f00"))],
+             "422 200M", 8, 26, 454, 3),
+            ("OG LV Top Hide [1]", True, DSQ_CTX_ON, TOP_CTX_ON, 3, "OPENGATE HD 24P", (0, 3),
+             [(0x5f1, bytes.fromhex("7a2902010406")), (0x604, bytes.fromhex("68201700"))],
+             "422 100M", 8, 0, 428, 1),
+            ("OG LV Top Show [2]", True, DSQ_CTX_ON, TOP_CTX_ON, 0, "OPENGATE HD 24P", (0, 3),
+             [(0x5f1, bytes.fromhex("7a2902010406")), (0x604, bytes.fromhex("68201700"))],
+             "422 100M", 8, 0, 428, 2),
+        ):
+            with self.subTest(name=name):
+                c = self.on(sony=sony)
+                if og:
+                    c.set_og(OG_R726)
+                if dsq:
+                    c.set_dsq(dsq)
+                if top:
+                    c.set_top(top)
+                if patches:
+                    c.set_p422(patches)
+                rm = 4 if slot == 3 else 0
+                prio = 1 if slot == 2 else 0
+                c.slots(prio=prio, dual=1, rm=rm, relay=0, exist=(1, 1))
+                c.call("hud_life", 1)
+                c.call("hud_step", 100)
+                self.ex.full(c, a=rec_af[0], f=rec_af[1], pp=pp_v)
+                c.audio(a=(900, 900), b=(900, 900))
+                ev = self.draw(c)
+                pp_s = "PP OFF" if pp_v == 0 else "PP8"
+                top_arg = (lbl, pp_s, 72, None, p4) if sony else (f"{lbl} {p4}".strip(), pp_s, 72)
+                want = expo_rects(self.LINE, y0, wb="AWB", top=top_arg, py=py, slot=slot)
+                if sony:
+                    meter = am_rects(sony, y0, (8, 8), (8, 8))
+                    want += meter
+                    mx0, _, mx1, my1 = am_bounds(meter)
+                    self.assertGreaterEqual(mx0, 31, f"{name}: audio meter inset cleanly left")
+                    self.assertLessEqual(mx1, 126, f"{name}: audio meter clears 1:1 guide & Sony Histogram")
+                    self.assertLessEqual(my1, y0 - 31, f"{name}: audio meter clears bottom strip")
+                self.assertEqual(ev, want)
+                # Every white pixel in the Solid SD badge is surrounded by its 1 px EX_BLACK edge
+                dark = set()
+                for _, col, (rx, ry, rw, rh) in ev:
+                    if col == EX_BLACK:
+                        dark |= {(i, j) for i in range(rx, rx + rw) for j in range(ry, ry + rh)}
+                    elif col == EX_WHITE:
+                        cells = {(i, j) for i in range(rx - 1, rx + rw + 1) for j in range(ry - 1, ry + rh + 1)}
+                        self.assertFalse(cells - dark, f"{name}: missing EX_BLACK edge behind white rect")
+
+    def test_99_slot_badge_fail_closed_and_dynamic_update(self):
+        c = self.on(sony=0, ex_bad=(22,))
+        c.slots(prio=1)
+        c.call("hud_life", 1)
+        c.call("hud_step", 100)
+        self.ex.full(c)
+        self.assertTrue(any("hud_exp_fp 003ffffe" in x for x in c.log), c.log)
+        self.assertFalse([g for g in c.gmi_calls if g[0] == "@M00A"])
+        self.assertEqual(self.draw(c), expo_rects(self.LINE, 420, wb="AWB", top=("HD 24P", "PP8", 72), slot=0))
+
+        c = self.on(sony=0, am_bad=("bk",))
+        c.slots(prio=1)
+        c.call("hud_life", 1)
+        c.call("hud_step", 100)
+        self.ex.full(c)
+        self.assertEqual(c.bk_calls, [])
+        self.assertEqual(self.draw(c), expo_rects(self.LINE, 420, wb="AWB", top=("HD 24P", "PP8", 72), slot=0))
+
+        # Dynamic slot swap triggers render hook want=1 on Frame 1
+        c = self.on(sony=0)
+        c.slots(prio=0)
+        c.call("hud_life", 1)
+        c.call("hud_step", 100)
+        self.ex.full(c)
+        self.assertEqual(self.draw(c), expo_rects(self.LINE, 420, wb="AWB", top=("HD 24P", "PP8", 72), slot=1))
+        c.slots(prio=1)
+        for _ in range(10):
+            c.now_ms += 210
+            c.render()
+        self.assertEqual(self.draw(c), expo_rects(self.LINE, 420, wb="AWB", top=("HD 24P", "PP8", 72), slot=2))
+
+    def test_100_remain_format_and_active_colors(self):
+        """Per-slot remaining time bottom-left: <1h '51M 3S', >=1h '1H 33M', active EX_WHITE vs standby EX_GREY, >4GB 64-bit."""
+        mbps_200 = 200 * 125000
+        cases = [
+            # prio, rm, exist, rem_bytes, want_slot, want_rem
+            (0, 0, (1, 1), (3063 * mbps_200, 5580 * mbps_200), 1, (3063, 5580)),   # [1] 51M 3S (white), [2] 1H 33M (grey)
+            (1, 0, (1, 1), (3063 * mbps_200, 5639 * mbps_200), 2, (3063, 5639)),   # [1] 51M 3S (grey), [2] 1H 33M (white)
+            (0, 4, (1, 1), (45 * mbps_200, 0), 3, (45, 0)),                         # Dual [1][2]: both white, 0M 45S & 0M 0S
+            (0, 0, (1, 0), (3063 * mbps_200, 5580 * mbps_200), 1, (3063, None)),   # Single card Slot 1 at y0 - 22
+            (0, 0, (0, 1), (3063 * mbps_200, 5580 * mbps_200), 2, (None, 5580)),   # Single card Slot 2 at y0 - 22
+        ]
+        for prio, rm, exist, rb, want_slot, want_rem in cases:
+            with self.subTest(prio=prio, rm=rm, exist=exist, want_rem=want_rem):
+                c = self.on(sony=0)
+                c.set_p422([(0x5f1, bytes.fromhex("7a2902010406")), (0x604, bytes.fromhex("08af2f00"))])  # HD 24P 422 200M
+                c.slots(prio=prio, dual=1, rm=rm, relay=0, exist=exist, rem_bytes=rb)
+                c.call("hud_life", 1)
+                c.call("hud_step", 100)
+                self.ex.full(c)
+                ev = self.draw(c)
+                self.assertEqual(
+                    ev,
+                    expo_rects(self.LINE, 420, wb="AWB", top=("HD 24P 422 200M", "PP8", 72),
+                               slot=want_slot, rem=want_rem),
+                )
+                dark = set()
+                for _, col, (rx, ry, rw, rh) in ev:
+                    if col == EX_BLACK:
+                        dark |= {(i, j) for i in range(rx, rx + rw) for j in range(ry, ry + rh)}
+                    elif col in (EX_WHITE, EX_GREY):
+                        cells = {(i, j) for i in range(rx - 1, rx + rw + 1) for j in range(ry - 1, ry + rh + 1)}
+                        self.assertFalse(cells - dark, f"missing EX_BLACK outline behind {col} rect {(rx, ry, rw, rh)}")
+
+    def test_101_remain_bitrates_and_all_framing_modes(self):
+        """Verify stock + modded bitrates and zero overlap across 16:9, OG Squeezed, OG Centred, OG LV Top."""
+        for name, og, dsq, top, sony, lbl, af, q, patches, p4, py, y0, mbps in (
+            ("Stock HD 24P 50M", False, None, None, 0, "HD 24P", (0, 3), 0x0a, [], "", 60, 420, 50),
+            ("Stock 4K 24P 60M", True, None, None, 1, "OPENGATE 4K 24P", (4, 3), 0x0a, [], "", 60, 420, 60),
+            ("Stock 4K 24P 100M", False, None, None, 0, "4K 24P", (4, 3), 0x0e, [], "", 60, 420, 100),
+            ("Mod OG Centred S-I 300M", True, DSQ_CTX_ON, None, 3, "OPENGATE HD 120P", (0, 4), 0x0e,
+             [(0x2c8, bytes.fromhex("010001000100")), (0x2d1, bytes.fromhex("7a3302010006")),
+              (0x2e4, bytes.fromhex("8b864700"))], "S-I 422 300M", 26, 454, 300),
+            ("Mod OG LV Top Hide 150M", True, DSQ_CTX_ON, TOP_CTX_ON, 3, "OPENGATE HD 24P", (0, 3), 0x0a,
+             [(0x5f1, bytes.fromhex("7a2902010406")), (0x604, bytes.fromhex("46c32300"))], "422 150M", 0, 428, 150),
+            ("Mod OG LV Top Show 194M", True, DSQ_CTX_ON, TOP_CTX_ON, 0, "OPENGATE HD 24P", (0, 3), 0x0a,
+             [(0x5f1, bytes.fromhex("7a2902010406")), (0x604, bytes.fromhex("d1402e00"))], "422 194M", 0, 428, 194),
+        ):
+            with self.subTest(name=name):
+                c = self.on(sony=sony)
+                if og:
+                    c.set_og(OG_R726)
+                if dsq:
+                    c.set_dsq(dsq)
+                if top:
+                    c.set_top(top)
+                if patches:
+                    c.set_p422(patches)
+                bps = mbps * 125000
+                c.slots(prio=0, dual=1, rm=0, relay=0, exist=(1, 1), rem_bytes=(3063 * bps, 5580 * bps))
+                c.call("hud_life", 1)
+                c.call("hud_step", 100)
+                self.ex.full(c, a=af[0], f=af[1])
+                c.model[("@M0D4", 0x0a)] = [(0x200, 1, q), (0x206, 1, af[0]), (0x207, 1, af[1])]
+                c.audio(a=(900, 900), b=(900, 900))
+                ev = self.draw(c)
+                top_arg = (lbl, "PP8", 72, None, p4) if sony else (f"{lbl} {p4}".strip(), "PP8", 72)
+                want = expo_rects(self.LINE, y0, wb="AWB", top=top_arg, py=py, slot=1)
+                rem_only = expo_rem(y0, (3063, 5580), 1)
+                want += rem_only
+                if sony:
+                    meter = am_rects(sony, y0, (8, 8), (8, 8), n_cards=2)
+                    want += meter
+                    mx0, my0, mx1, my1 = am_bounds(meter)
+                    self.assertLessEqual(my1, min(r[1] for _, _, r in rem_only) - 5,
+                                         f"{name}: audio stacks cleanly above SD remaining")
+                    self.assertGreaterEqual(mx0, 31, f"{name}: audio clears Red Rec border")
+                    self.assertLessEqual(mx1, 126, f"{name}: audio clears 1:1 Social Guide")
+                self.assertEqual(ev, want)
+                xs = [r[0] for _, _, r in rem_only]
+                ys = [r[1] + r[3] for _, _, r in rem_only]
+                self.assertGreaterEqual(min(xs), 31, f"{name}: inset 24 px inside 8 px Red Rec border")
+                self.assertLessEqual(max(ys), y0 - 31, f"{name}: sits 32 px clear above bottom strip")
+
+        # 1-card Hide case: audio moves down cleanly to y0 - 62 above single SD row at y0 - 44
+        c = self.on(sony=3)
+        bps = 50 * 125000
+        c.slots(prio=0, dual=1, rm=0, relay=0, exist=(1, 0), rem_bytes=(3063 * bps, 0))
+        c.call("hud_life", 1)
+        c.call("hud_step", 100)
+        self.ex.full(c)
+        c.audio(a=(900, 900), b=(900, 900))
+        ev1 = self.draw(c)
+        rem1 = expo_rem(420, (3063, None), 1)
+        m1 = am_rects(3, 420, (8, 8), (8, 8), n_cards=1)
+        self.assertEqual(ev1, expo_rects(self.LINE, 420, wb="AWB", top=("HD 24P", "PP8", 72, None), py=60, slot=1)
+                         + rem1 + m1)
+        self.assertLessEqual(am_bounds(m1)[3], min(r[1] for _, _, r in rem1) - 5)
+
+    def test_102_remain_fail_closed_and_live_countdown(self):
+        # Missing type-6 0x53 element or zero pointer -> draws nothing in bottom-left
+        for bad in ([], [(0x53, 1, 123)], [(0x53, 6, 0)]):
+            c = self.on(sony=0)
+            c.slots(prio=0)
+            c.model_req[("@M00A", 0x4f, 1)] = bad
+            c.model_req[("@M00A", 0x4f, 2)] = bad
+            c.call("hud_life", 1)
+            c.call("hud_step", 100)
+            self.ex.full(c)
+            self.assertEqual(self.draw(c), expo_rects(self.LINE, 420, wb="AWB", top=("HD 24P", "PP8", 72), slot=1))
+
+        # Live countdown ticks from 51M 3S -> 51M 2S and sets rh->want=1
+        bps = 50 * 125000
+        c = self.on(sony=0)
+        c.slots(prio=0, rem_bytes=(3063 * bps, 5580 * bps))
+        c.call("hud_life", 1)
+        c.call("hud_step", 100)
+        self.ex.full(c)
+        self.assertEqual(self.draw(c), expo_rects(self.LINE, 420, wb="AWB", top=("HD 24P", "PP8", 72),
+                                                   slot=1, rem=(3063, 5580)))
+        c.slots(prio=0, rem_bytes=(3062 * bps, 5580 * bps))
+        for _ in range(10):
+            c.now_ms += 210
+            c.render()
+        self.assertEqual(self.draw(c), expo_rects(self.LINE, 420, wb="AWB", top=("HD 24P", "PP8", 72),
+                                                   slot=1, rem=(3062, 5580)))
 
 
 @unittest.skipUnless(DPROBE, "h15 display probe: CINEMA_HUD_BUILD=build_dprobe (test build only)")
@@ -4580,7 +5421,7 @@ class TestDisplayProbe(unittest.TestCase):
         before = [bytes(c.uc.mem_read(pg, 0x1000)) for pg in DP_PAGES]
         self.steps(c, 63 + 80)
         self.assertEqual([bytes(c.uc.mem_read(pg, 0x1000)) for pg in DP_PAGES], before)
-        self.assertEqual(set(c.fs), {"/tmp_bt/mods/cinema_hud.log"})
+        self.assertEqual(set(c.fs), {"/tmp_bt/mods/cinema_hud.log", "/tmp_bt/mods/fn_tiles.log"} if FNTILES else {"/tmp_bt/mods/cinema_hud.log"})
         self.assertEqual(c.pl_live, [], "every list it opened is closed")
 
 
@@ -4767,7 +5608,7 @@ class TestKeepScreen(unittest.TestCase):
         c.call("hud_cfg", 2)
         self.steps(c, 1000)
         self.assertEqual(bytes(c.uc.mem_read(DS_PAGE, 0x1000)), before)
-        self.assertEqual(set(c.fs), {"/tmp_bt/mods/cinema_hud.log"}, "no /dev/mem, no other file")
+        self.assertEqual(set(c.fs), {"/tmp_bt/mods/cinema_hud.log", "/tmp_bt/mods/fn_tiles.log"} if FNTILES else {"/tmp_bt/mods/cinema_hud.log"}, "no /dev/mem, no other file")
         self.assertEqual(c.ffc_maps + c.ffc_code_maps, [], "no Focus Frame write route")
         self.assertTrue(all(fl & 3 == 0 and prot == 1 for fl, prot, _ in c.avcam_maps),
                         "only Cinema HUD's existing read-only Open Gate reads")
@@ -4776,7 +5617,7 @@ class TestKeepScreen(unittest.TestCase):
         self.assertEqual(c.pl_live, [])
 
 
-@unittest.skipUnless(HDINFO, "h17 Both Screens: CINEMA_HUD_BUILD=build_hdinfo (test build only)")
+@unittest.skipUnless(HDINFO, "h17 Both Screens: normal build + build_hdinfo")
 class TestBothScreens(unittest.TestCase):
     """h17 (cinema_hdinfo.inc.h): with HDMI connected and Info Off (Sony: camera screen + HDMI, info layer off), Sony's own
     info layer request {0x12006010: 1} (helper +0x2d196c, "off" in ds_calls), judged, sent again after Sony's own resets
@@ -4787,7 +5628,7 @@ class TestBothScreens(unittest.TestCase):
 
     def on(self, cfg=BOTH, **kw):
         kw.setdefault("dscreen", True)
-        c = Cam(cfg=cfg, dprobe=True, audio=True, **kw)
+        c = Cam(cfg=cfg, dprobe=DPROBE, audio=True, **kw)
         c.call("hud_life", 1)
         return c
 
@@ -4822,20 +5663,31 @@ class TestBothScreens(unittest.TestCase):
 
     def test_113_parts_and_menu(self):
         c = Cam(dscreen=True)
-        words = struct.unpack("<5I", c.uc.mem_read(MOD_BASE + SYMS["symbols"]["hud_ds_api"], 20))
-        self.assertEqual(list(words), [DS_PARTS[0][0] | 1, DS_PARTS[1][0] | 1] + [a for a, _, _ in DS_PARTS[2:]])
+        nwords = 8 if DPROBE else 9
+        words = struct.unpack(f"<{nwords}I", c.uc.mem_read(MOD_BASE + SYMS["symbols"]["hud_ds_api"], nwords * 4))
+        want = ([HD_PARTS[0][0] | 1, HD_PARTS[1][0] | 1] + [a for a, _, _ in HD_PARTS[2:5]]
+                + [HD_PARTS[5][0] | 1, HD_PARTS[6][0] | 1, HD_PARTS[7][0]])
+        if not DPROBE:
+            want.append(LIVE_VU + DS_DISPLAY_OFF)
+        self.assertEqual(list(words), want)
         self.assertEqual((DS_REAL[0][26], DS_REAL[1][26]), (0, 1), "+0x2d1a0c sends 0, +0x2d196c sends 1")
-        self.assertEqual(c.submenu()[3][6], ("HDMI 4K Info+Face", 0, ["Off", "On", "Both Screens"]))
+        self.assertEqual((HD_REAL[5][26], HD_REAL[6][26]), (7, 3), "+0x2d1a5c sends 7, +0x2d19bc sends 3")
+        self.assertEqual(HD_REAL[7], DS_PATCH_STOCK, "4.04 stock enterConcurrentHdmiMode bytes match")
+        self.assertEqual(c.submenu()[3][6], ("HDMI 4K Info+Face", 2, ["Off", "On", "Both Screens"]))
         c = self.on()
-        self.assertIn("hud_ds_fp 0000071f", c.log)
+        self.assertIn("hud_ds_fp 0000077f", c.log)
 
     def test_114_any_bad_part_never_requests(self):
+        bad_disp = {"dp_bad": (10,)} if DPROBE else {"ds_bad": (8,)}
         for bad in ({"ds_bad": (0,)}, {"ds_bad": (1,)}, {"ds_bad": (2,)}, {"ds_bad": (3,)}, {"ds_bad": (4,)},
-                    {"dscreen": False}, {"dp_bad": (10,)}, {"am_bad": ("bk",)}, {"ex_bad": (8,)}):
+                    {"ds_bad": (5,)}, {"ds_bad": (6,)},
+                    {"dscreen": False}, bad_disp, {"am_bad": ("bk",)}, {"ex_bad": (8,)}):
             c = self.on(**bad)
             self.state(c)
             self.steps(c, 20000)
             self.assertEqual(c.ds_calls, [], bad)
+            self.assertEqual(c.fb_calls, [], bad)
+            self.assertEqual(bytes(c.uc.mem_read(DS_PATCH_ADDR, 18)), DS_PATCH_STOCK, bad)
 
     def test_115_one_request_after_settle_then_ok(self):
         c = self.on()
@@ -4844,10 +5696,13 @@ class TestBothScreens(unittest.TestCase):
         self.assertEqual(c.ds_calls, [], "h17c: layer off 0.3 s, Sony's screen still 0.5 s (plug-in counts as a change)")
         self.steps(c, 300)
         self.assertEqual(self.kinds(c), [self.SEND])
+        self.assertEqual(c.fb_calls, [(7, c.ds_calls[0][1])], "h17d: Face Box on HDMI requested alongside info layer")
+        self.assertEqual(bytes(c.uc.mem_read(DS_PATCH_ADDR, 18)), DS_PATCH_TARGET)
         self.steps(c, 30000)
         self.assertEqual(self.kinds(c), [self.SEND], "the layer came on: nothing more")
-        self.assertEqual(self.ds(c), ["hud_ds_fp 0000071f", "hud_ds_st 04010001", "hud_ds_ly 00000000",
-                                      "hud_ds_send 00000001", "hud_ds_ly 00000100", "hud_ds_ok 00000001"])
+        self.assertEqual(self.ds(c), ["hud_ds_fp 0000077f", "hud_dsp_on 00000002", "hud_ds_st 04010001",
+                                      "hud_ds_ly 00000000", "hud_ds_send 00000001", "hud_ds_ly 00000100",
+                                      "hud_ds_ok 00000001"])
         self.assertEqual(c.pl_live, [], "every list it opened is closed")
 
     def test_116_no_effect_pauses_then_stops_after_three(self):
@@ -4918,6 +5773,8 @@ class TestBothScreens(unittest.TestCase):
         c.call("hud_cfg", 2)
         self.steps(c, 3000)
         self.assertEqual(self.kinds(c), [self.SEND, self.UNDO], "Sony's Info Off request, once")
+        self.assertEqual([v for v, _ in c.fb_calls], [7, 3], "Face Box 7 on send, restored to 3 on undo")
+        self.assertEqual(bytes(c.uc.mem_read(DS_PATCH_ADDR, 18)), DS_PATCH_STOCK)
         self.assertIn("hud_ds_undo 00000001", c.log)
         self.steps(c, 20000)
         self.assertEqual(len(c.ds_calls), 2)
@@ -4926,11 +5783,23 @@ class TestBothScreens(unittest.TestCase):
         self.steps(c, 3000)
         c.call("hud_life", 0)
         self.assertEqual(c.ds_calls, [])
+        self.assertEqual(c.fb_calls, [])
         c = self.on()                                # Cinema HUD OFF after ours: undone once
         self.state(c)
         self.steps(c, 6000)
         c.call("hud_life", 0)
         self.assertEqual(self.kinds(c), [self.SEND, self.UNDO])
+        self.assertEqual([v for v, _ in c.fb_calls], [7, 3])
+        self.assertEqual(bytes(c.uc.mem_read(DS_PATCH_ADDR, 18)), DS_PATCH_STOCK)
+        c = self.on()                                # zero-dropout path raised ly=1 without resend: undo restores both
+        self.state(c, ly=1)
+        self.steps(c, 2000)
+        self.assertEqual(c.ds_calls, [])
+        c.set_cfg([2, 0, 0, 0, 0, 0, 0, 0])
+        c.call("hud_cfg", 2)
+        self.assertEqual(self.kinds(c), [self.UNDO])
+        self.assertEqual([v for v, _ in c.fb_calls], [3])
+        self.assertEqual(bytes(c.uc.mem_read(DS_PATCH_ADDR, 18)), DS_PATCH_STOCK)
         c = self.on()                                # Info On by the user after ours: Sony's, nothing to undo
         self.state(c)
         self.steps(c, 6000)
@@ -4938,6 +5807,7 @@ class TestBothScreens(unittest.TestCase):
         self.steps(c, 1000)
         c.call("hud_life", 0)
         self.assertEqual(self.kinds(c), [self.SEND], "Sony's own Info On path: nothing of ours to undo")
+        self.assertEqual(bytes(c.uc.mem_read(DS_PATCH_ADDR, 18)), DS_PATCH_STOCK)
 
     def test_119_sony_resets_after_menus_capped_per_connection(self):
         c = self.on()
@@ -4967,7 +5837,10 @@ class TestBothScreens(unittest.TestCase):
         c.call("hud_cfg", 2)
         self.steps(c, 1000)
         self.assertEqual(bytes(c.uc.mem_read(DS_PAGE, 0x1000)), before)
-        self.assertEqual(set(c.fs), {"/tmp_bt/mods/cinema_hud.log"}, "no /dev/mem, no other file")
+        self.assertEqual(c.hdmi_pages(), [
+            _lib_bytes(lib, off, 0x1000) for _, lib, off in HDMI_PAGES
+        ], "enterConcurrentHdmiMode stock bytes fully restored")
+        self.assertEqual(set(c.fs), {"/tmp_bt/mods/cinema_hud.log", "/tmp_bt/mods/fn_tiles.log"} if FNTILES else {"/tmp_bt/mods/cinema_hud.log"}, "no /dev/mem, no other file")
         self.assertEqual(c.ffc_maps + c.ffc_code_maps, [], "no Focus Frame write route")
         self.assertTrue(all(fl & 3 == 0 and prot == 1 for fl, prot, _ in c.avcam_maps),
                         "only Cinema HUD's existing read-only Open Gate reads")
@@ -5086,6 +5959,518 @@ class TestBothScreens(unittest.TestCase):
         c.render(dirty=True)
         self.assertEqual(forced(c, 110, 3000), [110], "only the first drawing's one repaint (every build)")
         self.assertFalse(rh(c)[2] & 32)
+
+    def test_124_quick_disp_equal_trk_n_skips_not_fails(self):
+        """h17d Fix 1: replacing widgets across DISP such that si->trk_n returns equal must still bump ds_sig."""
+        for sony_info in (0, 1):
+            c = self.on(cfg=[2, 0, 0, 0, 0, sony_info, 2, 0])
+            self.wid = getattr(self, "wid", 0x6000) + 10
+            w_old = c.widget(SI_VT[0], self.wid, 1)
+            self.assertEqual(c.set_mode(w_old, 2), 2)
+            c.ds_effect = False
+            self.state(c)
+            self.steps(c, 700)
+            self.assertEqual(len(c.ds_calls), 1, sony_info)
+            c.ds_effect = True
+            # Equal-trk_n widget churn (-1 destroyed, +1 shown): trk_n ends back at 1
+            c.destroy(w_old)
+            w_new = c.widget(SI_VT[1], self.wid + 1, 1)
+            self.assertEqual(c.set_mode(w_new, 2), 2)
+            self.steps(c, 3000)
+            self.assertIn("hud_ds_skip 00000000", c.log, sony_info)
+            self.assertNotIn("hud_ds_fail", " ".join(c.log), sony_info)
+            self.assertEqual(len(c.ds_calls), 2, sony_info)
+            self.assertEqual(c.model[("model/DISPLAY", 0x0c)][0][2], 1, sony_info)
+
+    def test_125_face_box_and_zero_dropout_patch_lifecycle(self):
+        """h17d Fix 2 + Fix 3: 0 -> Both Screens patches +0x2d2b80 R-X, restores exact stock bytes on 2 -> 0 / OFF."""
+        stock_pages = [_lib_bytes(lib, off, 0x1000) for _, lib, off in HDMI_PAGES]
+        c = self.on(cfg=[2, 0, 0, 0, 0, 0, 0, 0])
+        self.assertEqual(c.hdmi_pages(), stock_pages, "Off touches nothing")
+        c.set_cfg(self.BOTH)
+        c.call("hud_cfg", 2)
+        self.assertIn("hud_dsp_on 00000002", c.log)
+        vu_now, ob_now = c.hdmi_pages()
+        self.assertEqual(ob_now, stock_pages[1], "libObj page untouched by Both Screens")
+        diffs = [k for k, (a, b) in enumerate(zip(stock_pages[0], vu_now)) if a != b]
+        patch_off = DS_PATCH_ADDR - HDMI_PAGES[0][0]
+        self.assertTrue(diffs and all(patch_off <= k < patch_off + 18 for k in diffs), diffs)
+        self.assertEqual(vu_now[patch_off:patch_off + 18], DS_PATCH_TARGET)
+        self.assertEqual(c.mprots[-1], (HDMI_PAGES[0][0], 0x1000, 5), "restored R-X after patch")
+        c.set_cfg([2, 0, 0, 0, 0, 0, 0, 0])
+        c.call("hud_cfg", 2)
+        self.assertIn("hud_dsp_off 00000001", c.log)
+        self.assertEqual(c.hdmi_pages(), stock_pages, "exact stock bytes restored on 2 -> 0")
+        self.assertEqual(c.mprots[-1], (HDMI_PAGES[0][0], 0x1000, 5), "restored R-X after unpatch")
+
+    def test_126_zero_dropout_fault_injection_and_h12_mutual_exclusion(self):
+        """h17d Fix 3: foreign/bad bytes, mprotect fail, rollback on spoil, and mutual exclusion h12 <-> Both Screens."""
+        stock_pages = [_lib_bytes(lib, off, 0x1000) for _, lib, off in HDMI_PAGES]
+        # 1. Foreign bytes already equal to target: never claim ownership, never overwrite on disable
+        c = Cam(cfg=[2, 0, 0, 0, 0, 0, 0, 0], dprobe=True, dscreen=True, audio=True)
+        c.uc.mem_protect(HDMI_PAGES[0][0], 0x1000, 7)
+        c.uc.mem_write(DS_PATCH_ADDR, DS_PATCH_TARGET)
+        c.uc.mem_protect(HDMI_PAGES[0][0], 0x1000, 5)
+        c.set_cfg(self.BOTH)
+        c.call("hud_life", 1)
+        self.assertIn("hud_dsp_other 00000002", c.log)
+        c.set_cfg([2, 0, 0, 0, 0, 0, 0, 0])
+        c.call("hud_cfg", 2)
+        self.assertEqual(bytes(c.uc.mem_read(DS_PATCH_ADDR, 18)), DS_PATCH_TARGET, "never overwrote foreign target")
+
+        # 2. Bad / foreign bytes: fail closed without mprotect
+        c = Cam(cfg=[2, 0, 0, 0, 0, 0, 0, 0], dprobe=True, dscreen=True, audio=True)
+        c.uc.mem_protect(HDMI_PAGES[0][0], 0x1000, 7)
+        c.uc.mem_write(DS_PATCH_ADDR, b"\x00\xbf" + DS_PATCH_STOCK[2:])
+        c.uc.mem_protect(HDMI_PAGES[0][0], 0x1000, 5)
+        c.set_cfg(self.BOTH)
+        c.call("hud_life", 1)
+        self.assertIn("hud_dsp_bad 00000000", c.log)
+        self.assertEqual(c.mprots, [], "refused before mprotect")
+
+        # 3. mprotect failure: fail closed, stock intact
+        c = Cam(cfg=[2, 0, 0, 0, 0, 0, 0, 0], dprobe=True, dscreen=True, audio=True)
+        c.mprot_fail = HDMI_PAGES[0][0]
+        c.set_cfg(self.BOTH)
+        c.call("hud_life", 1)
+        self.assertIn("hud_dsp_mprot 00000000", c.log)
+        self.assertEqual(c.hdmi_pages(), stock_pages)
+
+        # 4. Readback spoil: rolls back to exact stock bytes and R-X
+        c = Cam(cfg=[2, 0, 0, 0, 0, 0, 0, 0], dprobe=True, dscreen=True, audio=True)
+        c.flush_spoil = (DS_PATCH_ADDR + 6, struct.unpack_from("<H", DS_PATCH_STOCK, 6)[0])
+        c.set_cfg(self.BOTH)
+        c.call("hud_life", 1)
+        self.assertTrue(any(x.startswith("hud_dsp_rollback ") for x in c.log), c.log)
+        self.assertEqual(c.hdmi_pages(), stock_pages, "rollback restored exact stock")
+        self.assertEqual(c.mprots[-1], (HDMI_PAGES[0][0], 0x1000, 5))
+
+        # 5. Direct switching 1 (h12) <-> 2 (Both Screens) <-> 1, then HUD OFF
+        c = self.on(cfg=[2, 0, 0, 0, 0, 0, 1, 0])
+        self.assertIn("hud_hdmi_on 0000002a", c.log)
+        self.assertEqual(c.hdmi_read(), HDMI_TGT)
+        c.set_cfg(self.BOTH)
+        c.call("hud_cfg", 2)
+        self.assertIn("hud_hdmi_off 00000015", c.log)
+        self.assertIn("hud_dsp_on 00000002", c.log)
+        self.assertEqual(bytes(c.uc.mem_read(DS_PATCH_ADDR, 18)), DS_PATCH_TARGET)
+        self.assertEqual(c.hdmi_pages()[1], stock_pages[1])
+        c.set_cfg([2, 0, 0, 0, 0, 0, 1, 0])
+        c.call("hud_cfg", 2)
+        self.assertIn("hud_dsp_off 00000001", c.log)
+        self.assertEqual(c.hdmi_read(), HDMI_TGT)
+        self.assertFalse(any("bad" in x or "rollback" in x or "busy" in x for x in c.log), c.log)
+        c.call("hud_life", 0)
+        self.assertEqual(c.hdmi_pages(), stock_pages, "HUD OFF restored stock pages")
+
+
+class TestFocusFrameUI(unittest.TestCase):
+    """h13c: Focus Frame Yellow on Sony's Linux GLES AF focus-frame widgets via Widget::setFilterColor + quad overdrive."""
+    STOCK = [2, 0, 0, 0, 0, 0, 0, 0]
+    YELLOW = [2, 0, 0, 0, 0, 0, 0, 1]
+    YELLOW_BYTES = bytes([0xff, 0xee, 0x01, 0xff])
+
+    def test_126_af_widgets_tinted_sony_info_show_and_stills(self):
+        for movie_view in (1, 0):                            # both Movie and Stills (P/A/S/M) modes
+            c = Cam(cfg=self.YELLOW)
+            c.movie_view = movie_view
+            root = c.widget(0x8dc570, 1, mode=1)
+            af = [c.widget(vt, 100 + i, mode=1) for i, vt in enumerate(FFC_UI_CLASSES)]
+            badge = c.widget(0x8bc9f0, 200, mode=1)          # ACT_IconAfArea status badge: must NEVER tint
+            unrelated = c.widget(0x8c75d8, 201, mode=1)      # ACT_IconShutterSpeed
+            c.tree(root, af + [badge, unrelated])
+            c.call("hud_life", 1)
+            c.set_mode(unrelated, 1)                         # gives tree walk root even with Sony Info: Show
+            c.set_mode(af[0], 1)                             # direct setMode on PAS_AfWindow_C
+            c.pend_writes.clear()
+            c.call("hud_step", 100)
+            for w in af:
+                self.assertEqual(c.ffilter(w), self.YELLOW_BYTES, f"movie_view={movie_view} w={w:#x}")
+            self.assertEqual(c.ffilter(badge), b"\xff\xff\xff\xff", "status badge untouched")
+            self.assertEqual(c.ffilter(unrelated), b"\xff\xff\xff\xff")
+            self.assertIn("hud_fu_on 00000009", c.log)
+            self.assertTrue(c.pend_writes, "Filter change triggers Sony screen redraw")
+
+    def test_127_alpha_preserving_and_stock_restore(self):
+        c = Cam(cfg=self.YELLOW)
+        af0 = c.widget(FFC_UI_CLASSES[0], 301, mode=1)
+        af_dim = c.widget(FFC_UI_CLASSES[1], 302, mode=1)
+        c.uc.mem_write(af_dim + 0x6c, bytes([0xff, 0xff, 0xff, 0x80]))
+        c.call("hud_life", 1)
+        c.set_mode(af0, 1)
+        c.set_mode(af_dim, 1)
+        c.call("hud_step", 100)
+        self.assertEqual(c.ffilter(af0), self.YELLOW_BYTES)
+        self.assertEqual(c.ffilter(af_dim), bytes([0xff, 0xee, 0x01, 0x80]))
+        c.set_cfg(self.STOCK)
+        c.call("hud_cfg", 2)
+        self.assertEqual(c.ffilter(af0), b"\xff\xff\xff\xff")
+        self.assertEqual(c.ffilter(af_dim), bytes([0xff, 0xff, 0xff, 0x80]))
+        self.assertIn("hud_fu_off 00000002", c.log)
+        # Re-enable Yellow, then Cinema HUD OFF must also restore original filterColor
+        c.set_cfg(self.YELLOW)
+        c.call("hud_cfg", 2)
+        self.assertEqual(c.ffilter(af0), self.YELLOW_BYTES)
+        self.assertEqual(c.ffilter(af_dim), bytes([0xff, 0xee, 0x01, 0x80]))
+        c.call("hud_life", 0)
+        self.assertEqual(c.ffilter(af0), b"\xff\xff\xff\xff")
+        self.assertEqual(c.ffilter(af_dim), bytes([0xff, 0xff, 0xff, 0x80]))
+
+    def test_128_fingerprint_fail_closed_and_playback(self):
+        for bad in ("ffc_set", "ffc_ra"):
+            c = Cam(cfg=self.YELLOW, si_bad=(bad,))
+            af = c.widget(FFC_UI_CLASSES[0], 401, mode=1)
+            c.call("hud_life", 1)
+            c.set_mode(af, 1)
+            c.call("hud_step", 100)
+            self.assertEqual(c.ffc_ui_calls, [], bad)
+            self.assertEqual(c.ffilter(af), b"\xff\xff\xff\xff", bad)
+            self.assertTrue(any(x.startswith("hud_fu_fp ") and not x.endswith("00000003") for x in c.log), (bad, c.log))
+        # Playback entry restores stock, leaving Playback re-applies
+        c = Cam(cfg=self.YELLOW)
+        af = c.widget(FFC_UI_CLASSES[0], 402, mode=1)
+        c.call("hud_life", 1)
+        c.set_mode(af, 1)
+        c.call("hud_step", 100)
+        self.assertEqual(c.ffilter(af), self.YELLOW_BYTES)
+        c.pb_base = 1
+        c.call("hud_step", 300)
+        self.assertEqual(c.ffilter(af), b"\xff\xff\xff\xff")
+        c.pb_base = 0
+        c.call("hud_step", 500)
+        self.assertEqual(c.ffilter(af), self.YELLOW_BYTES)
+
+    def test_129_wdtor_and_foreign_safety(self):
+        c = Cam(cfg=self.YELLOW)
+        af_dead = c.widget(FFC_UI_CLASSES[0], 501, mode=1)
+        af_foreign = c.widget(FFC_UI_CLASSES[2], 502, mode=1)
+        c.uc.mem_write(af_foreign + 0x6c, self.YELLOW_BYTES)
+        c.call("hud_life", 1)
+        c.set_mode(af_dead, 1)
+        c.set_mode(af_foreign, 1)
+        c.call("hud_step", 100)
+        self.assertEqual(c.ffilter(af_dead), self.YELLOW_BYTES)
+        c.destroy(af_dead)
+        calls_before = len(c.ffc_ui_calls)
+        c.call("hud_life", 0)
+        self.assertEqual(len(c.ffc_ui_calls), calls_before, "destroyed and foreign widgets never touched on OFF")
+        self.assertEqual(c.ffilter(af_foreign), self.YELLOW_BYTES)
+
+    def test_130_real_libobj_and_render_pre_hook(self):
+        real_obj = _lib_bytes("libObj.so", 0x5e2524, 16)
+        real_ra = _lib_bytes("libObj.so", 0x5f6bf4, 16)
+        self.assertEqual(real_obj, FFC_SETFILTER_FP)
+        self.assertEqual(real_ra, FFC_RA_SETFILTER_FP)
+        # Render pre-hook (si_pre) applies yellow immediately BEFORE Sony draws
+        c = Cam(cfg=self.YELLOW)
+        af = c.widget(FFC_UI_CLASSES[0], 601, mode=1)
+        c.call("hud_life", 1)
+        c.set_mode(af, 1)
+        c.call("hud_render_hook")
+        self.assertEqual(c.ffilter(af), self.YELLOW_BYTES)
+
+    def test_131_flexible_spot_and_over_48_widgets(self):
+        c = Cam(cfg=self.YELLOW)
+        root = c.widget(0x8ae510, 1, mode=1)                 # ACT_IconAfWindow_C
+        static_af = [c.widget(0x8dc020, 100 + i, mode=1) for i in range(48)]
+        flex_container = c.widget(0x8d8600, 200, mode=1)     # PAS_AfWindowFlex_C: must NOT tint itself
+        flex_spot = c.widget(0x8dc020, 201, mode=1)          # dynamically spawned PAS_AfWindow_C inside Flex
+        assist = c.widget(0x8d9fa8, 202, mode=1)             # PAS_AssistFrame_C
+        c.tree(root, static_af + [flex_container, assist])
+        c.tree(flex_container, [flex_spot])
+        c.call("hud_life", 1)
+        for w in static_af:
+            c.set_mode(w, 1)
+        c.call("hud_step", 100)                              # si_walk finds flex_spot & assist beyond slot 48
+        self.assertFalse(any(x.startswith("hud_fu_full") for x in c.log), c.log)
+        self.assertEqual(c.ffilter(flex_container), b"\xff\xff\xff\xff", "container never double-multiplies child")
+        self.assertEqual(c.ffilter(flex_spot), self.YELLOW_BYTES, "Flexible Spot child tinted cleanly with B=1")
+        self.assertEqual(c.ffilter(assist), self.YELLOW_BYTES)
+        self.assertIn("hud_fu_on 00000032", c.log)           # 48 + flex_spot + assist = 50 (0x32)
+
+    def test_132_quad_overdrive_fast_and_sentinel_paths(self):
+        self.assertEqual(_lib_bytes("libObj.so", 0x80aa40, 12), QUAD_FP)
+        self.assertEqual(_lib_bytes("libObj.so", 0x80a758, 12), QUADUV_FP)
+        c = Cam(cfg=self.YELLOW)
+        c.call("hud_life", 1)
+        batcher = c._alloc(0x80)
+        vbuf = c._alloc(0x400)
+        c_white = c._alloc(4)
+        c_sent = c._alloc(4)
+        c.uc.mem_write(c_white, bytes([0xff, 0xff, 0xff, 0x80]))
+        c.uc.mem_write(c_sent, bytes([0xff, 0xee, 0x01, 0x80]))
+        for fn in (OBJ_QUAD, OBJ_QUADUV):
+            # 1) Fast path: normal color passes straight through without boost
+            c._wr32(batcher + 0x50, vbuf)
+            r = c.call_quad(fn, batcher, 0x1111, 0x2222, c_white, 0xaaaa0001, 0xbbbb0002)
+            self.assertEqual(r, 1)
+            self.assertEqual(c.quad_seen[-1], (fn, batcher, 0x1111, 0x2222, c_white, 0xaaaa0001, 0xbbbb0002))
+            self.assertEqual(c._rd32(batcher + 0x50), vbuf + 0x100)
+            for i in range(4):
+                rgba_f = struct.unpack("<ffff", c.uc.mem_read(vbuf + i * 0x40 + 0x0c, 16))
+                self.assertAlmostEqual(rgba_f[0], 1.0, places=5)
+                self.assertAlmostEqual(rgba_f[3], 0x80 / 255.0, places=5)
+            # 2) Sentinel path: stack args preserved, RGB boosted to (2.75f, 2.55f, 0.0f), alpha untouched
+            c._wr32(batcher + 0x50, vbuf + 0x100)
+            r = c.call_quad(fn, batcher, 0x3333, 0x4444, c_sent, 0xcccc0003, 0xdddd0004)
+            self.assertEqual(r, 1)
+            self.assertEqual(c.quad_seen[-1], (fn, batcher, 0x3333, 0x4444, c_sent, 0xcccc0003, 0xdddd0004))
+            for i in range(4):
+                rgba_f = struct.unpack("<ffff", c.uc.mem_read(vbuf + 0x100 + i * 0x40 + 0x0c, 16))
+                self.assertAlmostEqual(rgba_f[0], 2.75, places=5)
+                self.assertAlmostEqual(rgba_f[1], 2.55, places=5)
+                self.assertAlmostEqual(rgba_f[2], 0.0, places=5)
+                self.assertAlmostEqual(rgba_f[3], 0x80 / 255.0, places=5)
+            # 3) Batch flush (ret == 0): must NOT touch vertices
+            c._wr32(batcher + 0x50, vbuf + 0x200)
+            c.uc.mem_write(vbuf + 0x100 + 0x0c, struct.pack("<ffff", 9.0, 9.0, 9.0, 9.0))
+            c.quad_ret = 0
+            r = c.call_quad(fn, batcher, 1, 2, c_sent, 3, 4)
+            c.quad_ret = 1
+            self.assertEqual(r, 0)
+            self.assertEqual(struct.unpack("<ffff", c.uc.mem_read(vbuf + 0x100 + 0x0c, 16)), (9.0, 9.0, 9.0, 9.0))
+        # 4) Stock / OFF never overdrives even if sentinel pointer passed
+        c.set_cfg(self.STOCK)
+        c.call("hud_cfg", 2)
+        c._wr32(batcher + 0x50, vbuf)
+        c.call_quad(OBJ_QUAD, batcher, 1, 2, c_sent, 3, 4)
+        rgba_f = struct.unpack("<ffff", c.uc.mem_read(vbuf + 0x0c, 16))
+        self.assertAlmostEqual(rgba_f[0], 1.0, places=5)
+
+
+@unittest.skipUnless(FNTILES, "merged FnTiles inside CinemaHUD.mod")
+class TestFnTilesMerged(unittest.TestCase):
+    """Verify FnTiles merged into CinemaHUD.mod: hud_life(1/0) lifecycle, 4.04 libObj/CC/vu4 hooks,
+    movie/photo Fn list swapping, tile text/icons, Guides & Grid mailbox integration, and clean OFF restore."""
+
+    def test_133_merged_fntiles_lifecycle_hooks_and_restore(self):
+        from elftools.elf.elffile import ELFFile
+        VU4 = 0x30000000
+        FAKE = 0x5C000000
+        ANON = 0x52000000
+        REF_CC, REF_VU4 = 0x14DFA000, VU4
+        CC_VT, CC_INIT = 0x15712EC0, 0x1547C869
+        VT_DRIVE, VT_FLASH = 0x1574C538, 0x1572AD28
+        PROPS_DRIVE, PROPS_FLASH, PROPS_WFL = 0x157E6CA8, 0x15863D98, 0x157D2F50
+        ITEM_DRIVE, ITEM_FLASH, ITEM_WFL = 0x1586C440, 0x1586DCF4, 0x1586CFA8
+        MGR, MGR_VT = 0x14DCDC18, 0x14BEB718
+        ROOT, LIST = VU4 + 0x2A73C0, VU4 + 0x2A05EC
+        MGR4, GUARD4 = VU4 + 0x2A4E58, VU4 + 0x2A4E54
+        GOT_VIEW, GOT_MGR4, GOT_GUARD4 = VU4 + 0x29E370, VU4 + 0x29D074, VU4 + 0x29E778
+        F_MGR = [FAKE + 0x100 + 0x10 * i for i in range(5)]
+        OTHER_NODES, CLONES, DB = FAKE + 0x1000, FAKE + 0x4000, FAKE + 0x8000
+        GETINST, ISMOVIE, TEXTDIRECT = REF_OBJ + 0x5e1078, REF_VU + 0x2eec14, REF_OBJ + 0x10d26a
+        DLOPEN, DLSYM = REF_OBJ + 0x105a04, REF_OBJ + 0x104ae4
+        IDX, TBASE = REF_OBJ + 0x8159fe, REF_OBJ + 0x8159e8
+        SETTEXT, SETTEXT_RESUME = REF_OBJ + 0x10dcc4, REF_OBJ + 0x10dcd0
+        ICONFN, REDRAW_REQ = REF_OBJ + 0x815a7c, REF_OBJ + 0x5e1320
+        AM_BK_REF, GMI_REF = REF_VU + 0x159c54, REF_VU + 0x2db39a
+        PL_CTOR_REF, PL_DTOR_REF = REF_OBJ + 0x863aaa, REF_OBJ + 0x862e4c
+        VIEW_VPTR, PRESS_RET, REDRAW = VU4 + 0x292190, VU4 + 0x19AFCF, VU4 + 0x199E34
+
+        def segs_of(name):
+            raw_so = (LIB_DIR / name).read_bytes()
+            with (LIB_DIR / name).open("rb") as f:
+                return [(s["p_vaddr"], s["p_filesz"], s["p_memsz"], raw_so[s["p_offset"]:s["p_offset"] + s["p_filesz"]])
+                        for s in ELFFile(f).iter_segments() if s["p_type"] == "PT_LOAD"]
+
+        bases = {"libObj.so": REF_OBJ, "viewUnified2.so": REF_VU, "CautionConfig.so": REF_CC, "viewUnified4.so": REF_VU4}
+        all_segs = {n: segs_of(n) for n in bases}
+        ranges = sorted(((bases[n] + va) & ~0xfff, (bases[n] + va + msz + 0xfff) & ~0xfff)
+                        for n, sgs in all_segs.items() for va, _, msz, _ in sgs)
+        merged = []
+        for lo, hi in ranges:
+            if merged and lo <= merged[-1][1]:
+                merged[-1][1] = max(merged[-1][1], hi)
+            else:
+                merged.append([lo, hi])
+
+        uc = Uc(UC_ARCH_ARM, UC_MODE_THUMB)
+        for lo, hi in merged:
+            uc.mem_map(lo, hi - lo, UC_PROT_ALL)
+        for n, sgs in all_segs.items():
+            for va, _, _, data in sgs:
+                uc.mem_write(bases[n] + va, data)
+        for b, sz in ((MOD_BASE, 0x100000), (STACK_TOP - 0x40000, 0x40000), (ANON, 0x100000),
+                      (GFXENG_VA, 0x1000), (CANVAS_VA, 0x1000), (FAKE, 0x10000)):
+            uc.mem_map(b, sz, UC_PROT_ALL)
+
+        raw = MOD.read_bytes()
+        magic, ver, flags, nm, csz, fnv, bss_sz, on_off, off_off, nh = struct.unpack_from("<III32s6I", raw, 0)
+        code = bytearray(raw[68 + 40 * nh: 68 + 40 * nh + csz])
+        uc.mem_write(MOD_BASE, bytes(code))
+        for i in range(nh):
+            t, ln, fix, orig, tmpl = struct.unpack_from("<IBB2x16s16s", raw, 68 + i * 40)
+            p = bytearray(tmpl[:ln])
+            if fix != 0xff:
+                struct.pack_into("<I", p, fix, MOD_BASE + struct.unpack_from("<I", p, fix)[0])
+            uc.mem_write(t, bytes(p))
+
+        w32 = lambda a, v: uc.mem_write(a, struct.pack("<I", v & 0xffffffff))
+        r32 = lambda a: struct.unpack("<I", uc.mem_read(a, 4))[0]
+        uc.mem_write(GFXENG_VA + 0x22c, struct.pack("<I", 0))
+        uc.mem_write(CANVAS_VA + 0x404, b"\x00")
+        for i in range(0x10C // 4):
+            w32(CC_VT + 4 * i, 0x7E000001 + 4 * i)
+        w32(CC_VT + 0x10, CC_INIT)
+        for vt, tag in ((VT_DRIVE, 0x7C000001), (VT_FLASH, 0x7B000001)):
+            for i in range(0x10C // 4):
+                w32(vt + 4 * i, r32(CC_VT + 4 * i))
+            for off in (8, 12, 8 + 0xE4):
+                w32(vt + off, tag + off)
+        for i in range(0x70 // 4):
+            w32(MGR_VT + 4 * i, 0x7D000001 + 4 * i)
+        for slot, f in zip((0x0C, 0x24, 0x2C, 0x44, 0x58), F_MGR):
+            w32(MGR_VT + 8 + slot, f | 1)
+        w32(MGR, MGR_VT + 8)
+        for item, props, vt in ((ITEM_DRIVE, PROPS_DRIVE, VT_DRIVE), (ITEM_FLASH, PROPS_FLASH, VT_FLASH),
+                                (ITEM_WFL, PROPS_WFL, CC_VT)):
+            uc.mem_write(item, bytes(40))
+            w32(item, vt + 8)
+            w32(item + 0x0C, props)
+        w32(ROOT, CC_VT + 8)
+        w32(ROOT + 4, LIST)
+        w32(ROOT + 8, 82)
+        for i in range(82):
+            node = OTHER_NODES + 40 * i
+            uc.mem_write(node, bytes(40))
+            w32(node, CC_VT + 8)
+            w32(node + 0x0C, 0x15800000 + 16 * i)
+            w32(LIST + 4 * i, node)
+        w32(LIST + 0, ITEM_DRIVE)
+        w32(LIST + 4 * 18, ITEM_FLASH)
+        w32(LIST + 4 * 65, ITEM_WFL)
+        w32(DB, 0x00660000)
+        w32(GOT_VIEW, VIEW_VPTR - 8)
+        w32(GOT_MGR4, MGR4)
+        w32(GOT_GUARD4, GUARD4)
+        w32(MGR4, MGR_VT + 8)
+        w32(GUARD4, 1)
+
+        state = {"anon": ANON, "movie": 1, "fs": {}, "files": {}, "fd": 10, "texts": [], "redraws": 0, "clones": CLONES}
+
+        def svc(u, intno, ud):
+            r = [u.reg_read(x) for x in (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3, UC_ARM_REG_R4, UC_ARM_REG_R5)]
+            nr, ret = u.reg_read(UC_ARM_REG_R7), 0
+            if nr == 5:
+                p = bytes(u.mem_read(r[0], 64)).split(b"\0")[0].decode()
+                fd = state["fd"]; state["fd"] += 1
+                state["files"][fd] = p
+                ret = fd if p != "/sys/module/mmap/parameters/debug" else 0xfffffffe
+            elif nr == 4:
+                p = state["files"][r[0]]
+                state["fs"][p] = state["fs"].get(p, b"") + bytes(u.mem_read(r[1], r[2]))
+                ret = r[2]
+            elif nr == 192 and (r[3] & 0x20):
+                ret = state["anon"]
+                state["anon"] += (r[1] + 0xfff) & ~0xfff
+            elif nr == 263:
+                u.mem_write(r[1], b"\0" * 8)
+            u.reg_write(UC_ARM_REG_R0, ret)
+
+        def fw(u, addr, sz, ud):
+            r = [u.reg_read(x) for x in (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3)]
+            ret = None
+            if addr == GETINST:
+                ret = GFXENG_VA
+            elif addr == DLOPEN:
+                ret = 0x7777
+            elif addr == DLSYM:
+                ret = VU4 + 0x197AD5
+            elif addr == ISMOVIE:
+                ret = state["movie"]
+            elif addr == TEXTDIRECT:
+                state["texts"].append((r[0], bytes(u.mem_read(r[1], 48)).split(b"\0")[0].decode()))
+            elif addr == IDX:
+                ret = 0x40
+            elif addr == TBASE:
+                ret = 0x06f00000
+            elif addr == (CC_INIT & ~1):
+                for idx in (0, 18, 65):
+                    nd = r32(LIST + 4 * idx)
+                    if r32(nd + 0x10) == 0:
+                        w32(nd + 0x10, nd)
+            elif addr == REDRAW_REQ:
+                state["redraws"] += 1
+            elif addr == SETTEXT_RESUME:
+                state["texts"].append(("sony", r[1]))
+            elif addr == AM_BK_REF:
+                ret = 0xffffffff
+            elif addr == GMI_REF:
+                ret = 0
+            elif addr == PL_CTOR_REF:
+                w32(r[0], FAKE + 0x400)
+                w32(FAKE + 0x400, FAKE + 0x500)
+                w32(FAKE + 0x404, FAKE + 0x500)
+                ret = r[0]
+            elif addr == PL_DTOR_REF:
+                ret = r[0]
+            elif addr == REDRAW:
+                state["redraws"] += 1
+            u.reg_write(UC_ARM_REG_PC, u.reg_read(UC_ARM_REG_LR))
+            if ret is not None:
+                u.reg_write(UC_ARM_REG_R0, ret & 0xffffffff)
+
+        uc.hook_add(UC_HOOK_INTR, svc)
+        for a in (GETINST, DLOPEN, DLSYM, ISMOVIE, TEXTDIRECT, IDX, TBASE, CC_INIT & ~1,
+                  SETTEXT_RESUME, REDRAW_REQ, AM_BK_REF, GMI_REF, PL_CTOR_REF, PL_DTOR_REF, REDRAW, *F_MGR):
+            uc.hook_add(UC_HOOK_CODE, fw, begin=a, end=a + 1)
+
+        def call(addr, *args):
+            for reg, val in zip((UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3), args):
+                uc.reg_write(reg, val & 0xffffffff)
+            uc.reg_write(UC_ARM_REG_SP, STACK_TOP - 64)
+            uc.reg_write(UC_ARM_REG_LR, LR_SENT | 1)
+            uc.emu_start(addr | 1, LR_SENT, count=1000000)
+            return uc.reg_read(UC_ARM_REG_R0)
+
+        bss = MOD_BASE + SYMS["symbols"]["__smod_bss"]
+        uc.mem_write(bss, bytes([0, 0, 2, 0, 0, 0, 2, 0]))
+        call(MOD_BASE + SYMS["symbols"]["hud_life"], 1)
+        flog = state["fs"].get("/tmp_bt/mods/fn_tiles.log", b"").decode()
+        self.assertIn("fnt_on ", flog)
+        self.assertNotIn("fnt_fail", flog)
+        self.assertEqual(r32(MGR), r32(MGR4))
+        self.assertNotEqual(r32(ROOT), CC_VT + 8)
+
+        # Open Fn root in movie mode -> slots 0, 18, 65 replaced by False Color, Guides, Grid
+        call(r32(r32(ROOT) + 8), ROOT, 0, 0)
+        ours_drive, ours_flash, ours_wfl = r32(LIST + 0), r32(LIST + 4 * 18), r32(LIST + 4 * 65)
+        self.assertNotIn(ours_drive, (ITEM_DRIVE,))
+        self.assertNotIn(ours_flash, (ITEM_FLASH,))
+        self.assertNotIn(ours_wfl, (ITEM_WFL,))
+
+        # Text & icon hooks work from the merged mod
+        r = call(SETTEXT, FAKE + 0x200, 0x02fe0001)   # Guides title
+        self.assertEqual(state["texts"][-1], (FAKE + 0x200, "Guides"))
+        rec_p = call(ICONFN, DB, 0x46)                  # Guides icon
+        self.assertGreater(rec_p, ANON)
+
+        # Guides / Grid Fn tile setters update Cinema HUD and call full redraw
+        mgr_vt, out_p = r32(MGR), FAKE + 0x300
+        self.assertEqual(call(r32(mgr_vt + 0x44), MGR, 0x7f1, 3), 1)
+        w32(out_p, 0xff)
+        self.assertEqual(call(r32(mgr_vt + 0x0c), MGR, 0x7f1, out_p), 1)
+        self.assertEqual(r32(out_p), 3)
+        self.assertEqual(call(r32(mgr_vt + 0x44), MGR, 0x7f2, 1), 0, "0x7f2 Desqueeze owned by OpenGate7M3")
+        w32(out_p, 0xff)
+        self.assertEqual(call(r32(mgr_vt + 0x0c), MGR, 0x7f2, out_p), 1)
+        self.assertEqual(r32(out_p), 0)
+        self.assertGreaterEqual(state["redraws"], 1)
+
+        # Switch to photo mode -> Sony items back
+        state["movie"] = 0
+        call(r32(r32(ROOT) + 8), ROOT, 0, 0)
+        self.assertEqual((r32(LIST + 0), r32(LIST + 4 * 18), r32(LIST + 4 * 65)), (ITEM_DRIVE, ITEM_FLASH, ITEM_WFL))
+
+        # Movie again, then hud_life(0) -> restores both Cinema HUD and FnTiles completely
+        state["movie"] = 1
+        call(r32(r32(ROOT) + 8), ROOT, 0, 0)
+        call(MOD_BASE + SYMS["symbols"]["hud_life"], 0)
+        flog2 = state["fs"].get("/tmp_bt/mods/fn_tiles.log", b"").decode()
+        self.assertIn("fnt_off 0003", flog2)
+        self.assertEqual((r32(ROOT), r32(MGR), r32(MGR4)), (CC_VT + 8, MGR_VT + 8, MGR_VT + 8))
+        self.assertEqual((r32(LIST + 0), r32(LIST + 4 * 18), r32(LIST + 4 * 65)), (ITEM_DRIVE, ITEM_FLASH, ITEM_WFL))
 
 
 if __name__ == "__main__":

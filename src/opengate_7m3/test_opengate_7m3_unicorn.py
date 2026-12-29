@@ -515,9 +515,9 @@ class TestOpenGateA7Mods(unittest.TestCase):
 
 
 # ---------------------------------------------------------------- a6: LV desqueeze branch + 3:2 file tag hook
-FW_LIB = Path("/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/emulator/a7m3_extracted_404/usr/lib")
+FW_LIB = Path(os.environ.get("A7M3_FW_LIB", "emulator/a7m3_extracted_404/usr/lib"))
 REF = {"libObj.so": 0x062C0000, "libmpr.so": 0x075EF000}
-HOOK_LIBS = ["libObj.so", "libmpr.so"]
+HOOK_LIBS = ["libObj.so", "libmpr.so", "libmpr.so"]
 COL_RESUME, TKHD_RESUME = 0x06562DB2, 0x07E06920
 DESC = 0x21500000
 TK_STACK = 0x20800000
@@ -626,7 +626,8 @@ class TestOpenGateHooks(unittest.TestCase):
         blob = MOD.read_bytes()
         m = up.parse_mod(blob)
         want = {0x06562DA4: ("og_ds_col_hook", "2de9f04784b004af054688463c6a"),
-                0x07E06914: ("og_tkhd_c", "2de9f04fb7b004af4ff00008")}
+                0x07E06914: ("og_tkhd_c", "2de9f04fb7b004af4ff00008"),
+                0x07DFC270: ("og_avc1_c", "2de9f04fabb006af90460023")}
         self.assertEqual([h["target"] for h in m["hooks"]], list(want))
         from elftools.elf.elffile import ELFFile
         for h, lib in zip(m["hooks"], HOOK_LIBS):
@@ -1184,7 +1185,7 @@ class TestOpenGateRepair(unittest.TestCase):
 
 
 # ---------------------------------------------------------------- a8: Sony's own LCD bar code, stock vs desqueeze
-AVCAM_BIN = Path("/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/emulator/a7m3_inputs/av-cam.bin")
+AVCAM_BIN = Path(os.environ.get("A7M3_AVCAM", "emulator/a7m3_inputs/av-cam.bin"))
 AVCAM_VA = 0x635C6000
 BARS_FN = 0x63D7B354                    # bar chooser: r0 flag (1 = LCD/EVF output), r1 info, r2 margins
 BARS_INFO, BARS_OUT, BARS_STACK, BARS_STOP = 0x20000000, 0x20000100, 0x20100000, 0x20200000

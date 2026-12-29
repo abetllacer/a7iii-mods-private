@@ -17,6 +17,7 @@ LCD is in use, and a read from a gated block could stall the bus).
 
 Outputs: lcd_regs.h (uint16 entries: page idx << 12 | offset) and lcd_regs.json (for decode_lcd_check.py).
 """
+import os
 import hashlib
 import json
 import pathlib
@@ -26,7 +27,7 @@ import sys
 import capstone
 
 HERE = pathlib.Path(__file__).resolve().parent
-AVCAM = pathlib.Path("/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/emulator/a7m3_inputs/av-cam.bin")
+AVCAM = pathlib.Path(os.environ.get("A7M3_AVCAM", "emulator/a7m3_inputs/av-cam.bin"))
 AVCAM_SHA = "e1b0f84e8323005a34b43de6dd0083fca712d2c654f0d9716512e0a54631bbe7"
 BASE = 0x635C6000
 PAGES = [0xF3440000, 0xF3441000, 0xF3442000, 0xF3443000, 0xF3445000]

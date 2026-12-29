@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Build and pack Pro422Bitrate.mod (SMOD v2 toggle, 0 hooks, 0 relocs) for Sony A7 III (ILCE-7M3 FW 4.04)."""
+import os
 import argparse
 import json
 import pathlib
@@ -13,9 +14,9 @@ CUSTOM_ROOT = HERE.parents[1]
 OUT_DIR = HERE / "build"
 OUT_MOD = CUSTOM_ROOT / "components" / "Pro422Bitrate.mod"
 
-RE_PYTHON = "/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/research/tools/re_venv/bin/python"
+RE_PYTHON = os.environ.get("RE_PYTHON", sys.executable)
 BIONZ_ROOT = pathlib.Path(
-    "/Users/lovewaveph/.gemini/antigravity/brain/9ae097a2-c108-466b-8b59-cff87720e01c/scratch/bionz-x-research"
+    str(pathlib.Path(__file__).resolve().parents[2] / "tools" / "mlv2_build")
 )
 MOD_LD = BIONZ_ROOT / "tools/native_camera/mlv2/mod_v2.ld"
 

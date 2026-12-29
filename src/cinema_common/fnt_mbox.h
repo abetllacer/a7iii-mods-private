@@ -1,6 +1,6 @@
 /* fnt_mbox.h — Fn Tiles mailbox in the permanent PRH1 hub page (see cinema_pr_hub.h).
  *
- * The loader has no way for one mod to switch another, and core.bin cannot be rebuilt (HANDOFF.md). Every GPU mod
+ * The loader has no way for one mod to switch another (core.bin source is in src/mods_control/mlv2_core/core.c). Every GPU mod
  * already shares one permanent 4 KiB hub page (never unmapped, never zeroed by the loader); bytes 0x00..0x5b hold the
  * PRH1 dispatcher. This mailbox sits at hub + 0x100.
  *

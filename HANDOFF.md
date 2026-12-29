@@ -1,4 +1,13 @@
-# Handoff — A7 III MODS: final v6 + Cinema HUD HDMI work (Both Screens h17c, see-through h18), all private — 2026-12-24 21:30 +08:00
+# Handoff — A7 III MODS: FX3 Final v8 + `MODS Control` + Android APK (Private, 2026-12-27)
+
+**Current handoff document:** See [docs/FX3_FINAL_V8_HANDOFF_20261227.md](docs/FX3_FINAL_V8_HANDOFF_20261227.md) (and standalone private release in `../private_share/A7III-MODS-v8-fx3-final-private-20261227/`).
+- Latest private pack (`fx3-upgrades-test-20261227`, 15 mods): `MLV2.TAR` `501,760 B` (`a0276e68...`), `libJit.so` `17,116 B` (`233bf426...`).
+- Latest Android APK (`0.9.3-fx3-final`, versionCode `20`): `A7IIIModsInstaller-v8-fx3-final-v0.9.3-debug.apk` (`c54782a6...`).
+- **Not pushed to GitHub (private only).** Protected packs (`MLV2.TAR`, `experimental/cinema_update/`, `experimental/final_update_v7/`) are untouched.
+
+---
+
+# Previous Handoff — A7 III MODS: final v6 + Cinema HUD HDMI work (Both Screens h17c, see-through h18), all private — 2026-12-24 21:30 +08:00
 
 **This section is the current state. Where it differs from older sections below, this one wins.**
 - The section "Previous handoff (2026-12-24 18:00)" right below is still correct for everything not mentioned here:
@@ -19,8 +28,8 @@
 3. `experimental/final_update_v6/README.md`, the user guide for the current final pack.
 4. `docs/HDMI_4K_OVERLAY_RESEARCH.md`, the last third (from "Keep digging: where the camera screen gets switched
    off"). Everything about this evening's HDMI work is there, with addresses.
-5. `experimental/hud_hdinfo_c/README.md`, the newest test pack and its camera steps. **The owner's visual verdict on
-   it is the first thing to collect** (§1).
+5. `experimental/hud_hdinfo_c/README.md`, the newest test pack and its camera steps. The owner's verdict on it:
+   "Looks good" (§1).
 
 **Paths:**
 - `<repo>` = this repository (`mods_menu_custom_opengate`, a git worktree).
@@ -82,7 +91,8 @@ everything before it.
 | `hud_keepscreen` | h16 `9b617fe7` (`--dscreen`) | `24dbd1db…` | HDMI item value **Keep Screen** | Keep Screen **failed**; 4K face AF **verified** with this pack (§3.3) |
 | `hud_hdinfo` | h17 `c1702b9b` (`--hdinfo`) | `0b4b69f9…` | HDMI item value **Both Screens** | both screens work; info lost after DISP |
 | `hud_hdinfo_b` | h17b `a3ec8e83` (`--hdinfo`) | `f745e5c1…` | re-send after Sony's resets | works, info back 4–5 s late, not while recording |
-| **`hud_hdinfo_c`** | **h17c + h18 `cd269820`** (`--hdinfo`) | **`9aa6158643fc9cec…`** (450560 B) | faster re-send, also while recording; **see-through Exposure Info with Hide** | run 12-24 21:02: timing works (§3.4); **owner's look at the monitor not reported yet** |
+| **`hud_hdinfo_c`** | **h17c + h18 `cd269820`** (`--hdinfo`) | **`9aa6158643fc9cec…`** (450560 B) | faster re-send, also while recording; **see-through Exposure Info with Hide** | run 12-24 21:02: timing works (§3.4); **owner: "Looks good"** on the monitor (21:40) |
+| **`hud_hdinfo_d`** | **h17d + h18 `35d0aa7c`** (`--hdinfo`) | **`2d8d8f05f08259ad…`** (460800 B) | quick-DISP churn `ds_sig`, HDMI Face Box `{0x36f: 7/3}`, zero-dropout `+0x2d2b80` patch (`h12`-exclusive) + Levels audit | **built + 139 Unicorn tests OK; not camera-tested** |
 
 **Cinema HUD builds** (`src/cinema_hud/`, `build_cinema_hud.py [flag]`, output folder per build):
 
@@ -91,7 +101,7 @@ everything before it.
 | `build/` | none | **`e5fc9077…`** | the normal build: h14 + **h18 see-through** (+ the render-hook field `rh->ds`, unused here). **In no pack yet.** |
 | `build_dprobe/` | `--dprobe` | `1637cfa6…` | normal + h15b read-only display probe |
 | `build_dscreen/` | `--dscreen` | `a0c32c42…` | probe + h16 Keep Screen (menu `Off / On / Keep Screen`) |
-| `build_hdinfo/` | `--hdinfo` | `cd269820…` | probe + h17c Both Screens (menu `Off / On / Both Screens`) = the mod in `hud_hdinfo_c` |
+| `build_hdinfo/` | `--hdinfo` | **`35d0aa7c…`** | probe + **h17d** Both Screens (zero-dropout `+0x2d2b80`, Face Box `{0x36f: 7/3}`, DISP churn fix) = `hud_hdinfo_d` (`cd269820` was h17c in `hud_hdinfo_c`) |
 
 - The packs `hud_audio`…`hud_hdinfo_b` hold older builds of these (h14 `1077b651` etc.). Rebuilding today gives the
   hashes above, because h18 touched the shared drawing code.
@@ -99,14 +109,14 @@ everything before it.
 
 **Pack builder:** `tools/cinema/build_ogrowtest_pack.py <flag>`, run from `<repo>` with the re_venv Python (§0.4).
 - Flags since 12-23: `--expo`, `--final6`, `--noscan`, `--meter`, `--hdmi4k`, `--focus`, `--focusb`, `--audio`,
-  `--dprobe`, `--dprobeb`, `--dscreen`, `--hdinfo`, `--hdinfo-b`, `--hdinfo-c`.
+  `--dprobe`, `--dprobeb`, `--dscreen`, `--hdinfo`, `--hdinfo-b`, `--hdinfo-c`, **`--hdinfo-d`**.
 - Each flag pins the new module's sha256 and checks that every protected and kept pack is unchanged (its `KEEP` list).
   For a new pack, copy the `--hdinfo-c` block, then update `OUT`, `VERSION`, `NEW`, `NEW_SHA`, `INFO` and add the
   previous pack to `KEEP`.
 - The builder keeps a `README.md` already in the output folder. Write the README before or after the build, and put
   the real MLV2.TAR size and hash in its load step.
-- Packs built with the quiet-USB launcher go into `PACKS` in `tools/cinema/test_launcher_quiet_usb.py` (all 11 are
-  listed now; 41 tests OK).
+- Packs built with the quiet-USB launcher go into `PACKS` in `tools/cinema/test_launcher_quiet_usb.py` (all 12 are
+  listed now; 44 tests OK).
 
 ### 0.3 Sources, tests and notes
 
@@ -121,18 +131,18 @@ everything before it.
 | `cinema_hdmi.inc.h` | h12 HDMI 4K Info+Face (klauckter's 3 patches, verify / readback / rollback) |
 | `cinema_dprobe.inc.h` | h15b read-only display probe (test builds only) |
 | `cinema_dscreen.inc.h` | h16 Keep Screen (`--dscreen` only; failed, keep for reference) |
-| `cinema_hdinfo.inc.h` | **h17c Both Screens** (`--hdinfo` only) |
+| `cinema_hdinfo.inc.h` | **h17d Both Screens** (`--hdinfo` only) |
 | `cinema_ffc.inc.h` | h13b Focus Frame (does not work on camera) |
 | `expo_font.h` | generated by `tools/cinema/gen_expo_font.py`: glyph tables + **h18 edge tables** `EXF*_EOFF` / `EXF*_ERECT` |
 | `cinema_hud_trampoline.S` | Sony addresses (`hud_vu_api[]`, `hud_obj_api[]`, `hud_ds_api[]` …), hook entries |
-| `test_cinema_hud_unicorn.py` | **136 tests**; run once per build with `CINEMA_HUD_BUILD=<dir>`. All OK 12-24 21:00 on all four builds (skips: 30 / 20 / 12 / 8, the tests for other builds). Run without `-I`. |
+| `test_cinema_hud_unicorn.py` | **139 tests**; run once per build with `CINEMA_HUD_BUILD=<dir>`. All OK on all four builds (skips: 33 / 23 / 15 / 8, the tests for other builds). Run without `-I`. |
 
 **Cinema HUD menu** (8 items, the loader's maximum per mod): Red Frame, Frame Blink, Social Guide, Guide Area,
 Exposure Info (Off / On), Sony Info (Show / Hide: Segments / Hide: Lines / Hide: Butterfly), HDMI 4K Info+Face (Off /
 On, plus Keep Screen or Both Screens in those test builds), Focus Frame (Stock / Yellow). v6 (h9) has only the first
 six, with Sony Info = Show / Hide.
 
-**Launcher tests** (`tools/cinema/`), all OK 12-24 21:30: `test_launcher_quiet_usb.py` 41, `test_launcher_receipt_fix.py`
+**Launcher tests** (`tools/cinema/`), all OK: `test_launcher_quiet_usb.py` 44, `test_launcher_receipt_fix.py`
 10, `test_launcher_stale_check.py` 8.
 
 **Other mods:** not changed since 12-23 (Open Gate 113 tests with its env vars, Fn Tiles 18, False Color 64, Arri
@@ -205,14 +215,13 @@ The owner's words (12-24): "i need a display still in my a73 coz in 1080p its ju
 then "we need it transparent too like the sony stock, or just fully make our new info ui transparent, no solid black
 render"; and "when recording, the ui goes away … takes around 5 seconds again".
 
-**First thing to do:** ask the owner what they saw in the `hud_hdinfo_c` run (log `20261224_210226`). The log can't
-show it:
-- On the monitor with Sony Info: Hide: are the black bars gone, are the letters readable on bright and dark scenes?
-- Any doubled, smeared or ghost digits when the dials turn (see-through draws onto Sony's buffer; a full repaint
-  should clear old drawings)?
-- Does the camera screen look as before?
-- How fast did the info come back after DISP and after the menu, and did it stay while recording?
-- Sony Info: **Show** was not checked: in step 11 the owner set Exposure Info Off instead (`hud_cfg 10220200`).
+**Where it stands (21:40):** the `hud_hdinfo_c` run (log `20261224_210226`) works on camera, and the owner's verdict
+on the monitor is **"Looks good"** (asked: black bars gone, text readable, no doubled or smeared digits when the dials
+turn). Left:
+- the quick-DISP fails (§3.4, §5 step 2);
+- Sony Info: **Show** on the monitor was not checked: in step 11 the owner set Exposure Info Off instead
+  (`hud_cfg 10220200`);
+- whether and how this goes into a final pack (§5 step 4).
 
 ## 2. Camera & Hardware State
 
@@ -283,7 +292,8 @@ to `0x6a8`). So Sony's meter values reach our meter. The owner has not said how 
 - With **Show** the black stays on purpose (Sony's icons sit in those rows).
 - Only opaque colours are used: half-transparent fills would pile up in Sony's buffer (src-over blending).
 - Draw cost on camera: 829–945 rectangles, slowest draw 9–16 ms per log window (h14: about 555 rectangles, 5–10 ms).
-- Camera: drawn and timed in the 21:02 run; **the owner's visual verdict is pending**.
+- Camera: drawn and timed in the 21:02 run; **owner: "Looks good"** on the monitor (no bars, readable, no doubled
+  digits).
 
 ### 3.6 Answered on the way
 
@@ -312,8 +322,8 @@ to `0x6a8`). So Sony's meter values reach our meter. The owner has not said how 
 
 ## 5. Exact Next Steps (owner decides; ask first)
 
-1. **Collect the owner's verdict on `hud_hdinfo_c`** (§1 questions). If something looks wrong, read the log again
-   before changing code (`hud_exp_cost`, `hud_rh`, `hud_ds_*`).
+1. ~~Collect the owner's verdict on `hud_hdinfo_c`~~: done, "Looks good" (21:40). If the owner later reports a
+   problem, read the log again before changing code (`hud_exp_cost`, `hud_rh`, `hud_ds_*`).
 2. **Fix the quick-DISP fails** (if the owner wants Both Screens kept): add Sony Info's hide count (`si->hides`, which
    rose at every DISP press in the run) or Sony's screen id to the Both Screens screen signature in
    `cinema_hdinfo.inc.h`, so a reset during quick presses counts as a skip, not a fail. Add an emulator test with
@@ -1336,8 +1346,8 @@ Safety before any camera step: stock-byte checks in every writer, read-back, rol
 # Sony A7 III (`ILCE-7M3` FW `4.04`) Custom Mod Loader v2 — Complete Handoff
 
 **Last Updated:** 2026-12-08 04:05 (movie-mode bar FIXED and camera-verified for Recipe Lab + Film Sims 3D: movie OSD plane is `/dev/mem` PA `0xfe33a000`, see §4.32. Pro 422 + RL/FS3D clips are clean in VLC; glitches are only the camera's own playback, which cannot decode 4:2:2 10-bit. Earlier: 2026-12-08 03:00 (added `Pro422Bitrate.mod` covering all 6 NTSC modes — 10/10 Unicorn + full QEMU Tab 7 ON/OFF verified; pre-change working 5-mod pack backed up in `backup_pre_pro422_20261208/`, see §4.30). Earlier: MTF stock tabs work / Tab 7 open (`HANDOFF_MENU_TOUCH.md`), guard fix, Tab 7, key IDs, banner, FS3D install checks, auto-lock, dial lock, OSD fix, stock colour on OFF (§4.18–§4.29, camera-verified).
-**Pack Directory:** `/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/mods_menu_custom/`
-**Emulator Directory:** `/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/emulator/`
+**Pack Directory:** `<workspace>/mods_menu_custom/`
+**Emulator Directory:** `<workspace>/emulator/`
 **Status (2026-12-09, §4.36):** pack **`MLV2.TAR` `ba116dfa…` + `libJit.so` `898ea523…`** = stability pack + photo banner back on the camera's own `/dev/stream` views + Picture Effect guard (RL skips PE recipes under an active FS3D look; FS3D holds BYPASS while RL's recipe uses a PE). Unicorn RL/FS3D/P422 pass, transport 5/5, `--check` Bundle OK. **Camera PASS 2026-12-09 10:14 (§4.36):** photo banners show for both mods, PE guard works both ways, no crash. Previous: `aaeb4a0a…` (§4.35, photo banner still missing on camera), in `backup_pre_peguard_20261209/`.
 **Status before (2026-12-08, §4.33):** pack **`MLV2.TAR` `4f1502b0…` + `libJit.so` `001cb06d…`** = `a05a8637` + Pro 422 read-only pre-state log line (not yet on camera). Previous: **`MLV2.TAR` `a05a8637…` + `libJit.so` `890e37e1…`** (6 mods; RecipeLab.mod 10,776 B, FilmSims3D.mod 157,428 B) is camera-verified: movie-mode bar works, Pro 422 records High 4:2:2 10-bit. Open: MTF touch in the MODS tab (`HANDOFF_MENU_TOUCH.md`), C0009 recorded stock 4:2:0 with Pro 422 on (§4.32). Earlier status: Custom **6-mod bundle** (`MLV2.TAR` `c1bc83b9…` + `libJit.so` `d7ab3bbe…`) verified in Unicorn + QEMU `sony-a7m3` (`A7M3_RAM_INSTALLED`, `PERSISTENT_UNCHANGED`, Tab 7 `Mods 1/1` visually verified with all 6 mods, `Pro 422 Bitrate` toggled ON→OFF with all 30 blocks verified in live QEMU RAM). Ready for physical A7 III RAM-only USB camera test.
 
@@ -1423,12 +1433,12 @@ Therefore `FilmSims3D.mod` uses the runtime-safe free LIRO tail (do **NOT** use 
 ## 3. Toolchain & Exact Build / Test Commands
 
 - **Python RE venv** (`ziglang`, `unicorn`, `capstone`, `pyelftools`):
-  `/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/research/tools/re_venv/bin/python`
+  `<workspace>/research/tools/re_venv/bin/python`
 - **Compiler flags (Zig):** `-target thumb-linux-gnueabi -mcpu=cortex_a5` (do NOT use `-mno-movt` or `--target=thumbv7-linux-gnueabi`).
 
 ```bash
-PY=/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/research/tools/re_venv/bin/python
-BASE=/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/mods_menu_custom
+PY=<workspace>/research/tools/re_venv/bin/python
+BASE=<workspace>/mods_menu_custom
 
 # 1. Rebuild & test RecipeLab.mod
 $PY $BASE/src/recipe_lab/build_recipe_lab.py
@@ -1447,9 +1457,9 @@ $PY $BASE/build_custom_pack.py
 
 ## 4. Sony A7 III (`sony-a7m3`) QEMU Emulator Setup & Status
 
-- **Directory:** `/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/emulator/`
+- **Directory:** `<workspace>/emulator/`
 - **Compiled QEMU v11.1.3 (SDL2):** `emulator/sony-a6400-qemu-11.1.3/build/qemu-system-arm`
-- **Staged A7 III `4.04` firmware inputs:** `emulator/a7m3_inputs/` (extracted from `/Users/lovewaveph/Documents/Codex/2026-11-26/my-x20-2/work/firmware_extracted/firmware.tar_unpacked`)
+- **Staged A7 III `4.04` firmware inputs:** `emulator/a7m3_inputs/` (extracted from `<local_path>`)
 - **Homebrew deps installed:** `dosfstools` (`mkfs.fat`) & `mtools` (`mcopy`); prepend `/opt/homebrew/opt/dosfstools/sbin:/opt/homebrew/sbin:/opt/homebrew/bin` to `PATH` when regenerating FAT images.
 - **Scripts:**
   - `emulator/launch_a7m3_emulator.sh` — interactive SDL launcher with serial console.
@@ -1460,7 +1470,7 @@ $PY $BASE/build_custom_pack.py
   - Real QEMU receipt confirmed: `A7M3_RAM_READY im_pid=158`, `card.tar: OK`, `MLV2_RESULT=0`, and all 5 `.mod` files extracted into `/tmp_bt/mods/`.
 - **Remaining 1-step QEMU UI check (Not Yet Visually Confirmed on Tab 7):**
   - During interactive SDL testing, the A7 III screen went black after ~60s idle (Auto Power Save), and pressing/holding `M` did not open the MENU.
-  - **Next session first action (if testing in QEMU):** Inspect `bionz-x-research/docs/evidence/0808-*.md` (`run145`) at `/Users/lovewaveph/.gemini/antigravity/brain/9ae097a2-c108-466b-8b59-cff87720e01c/scratch/bionz-x-research` to get the exact `sony-a7m3` MENU key / QMP input sequence and wake-from-Auto-Power-Save key, then capture a screenshot of Tab 7 `MODS` showing all 5 mods (`Arri Curves`, `Menu Touch Full`, `Mods Tab Look`, `Recipe Lab`, `Film Sims 3D`).
+  - **Next session first action (if testing in QEMU):** Inspect `bionz-x-research/docs/evidence/0808-*.md` (`run145`) at `<scratch>/bionz-x-research` to get the exact `sony-a7m3` MENU key / QMP input sequence and wake-from-Auto-Power-Save key, then capture a screenshot of Tab 7 `MODS` showing all 5 mods (`Arri Curves`, `Menu Touch Full`, `Mods Tab Look`, `Recipe Lab`, `Film Sims 3D`).
 
 ### 4.1 Session 2026-12-07 findings (Tab 7 check: BLOCKED by guard freeze deadlock in QEMU)
 - **Key sequence (from bionz E0793/E0794, confirmed):** QMP `send-key` qcode `ret` (1000 ms hold) through Language → Privacy → Set Area/Date/Time → Area → `Date/Time Setup`: `down`(150), `ret` (editor), `ret` (accept JAN-1-2018), `down`×2, `ret` → PlayMemories `ret` → version notice `down`, `ret` → shooting screen `P`. MENU = qcode `m`. Wake from Auto Power Save = half-press `s` (README). Mods appear from the next MENU root (press MENU twice). Then `right` ×6 for Tab 7.
@@ -2195,7 +2205,7 @@ Next step 2 of §4.27 is done. MTF now writes a RAM-only log, so one camera run 
 2. Ensure host Python has `pyusb` and `libusb-package`.
 3. Run the 100% RAM-only launcher:
    ```bash
-   python3 /Users/lovewaveph/Movies/Sony-A7III-10bit-Research/mods_menu_custom/run_a7m3_ram_test.py --run
+   python3 <workspace>/mods_menu_custom/run_a7m3_ram_test.py --run
    ```
 4. Open camera **MENU → Tab 7 (`MODS`)**:
    - Verify all 5 items appear (`Arri Curves`, `Menu Touch Full`, `Mods Tab Look`, `Recipe Lab`, `Film Sims 3D`).
@@ -2216,22 +2226,22 @@ Next step 2 of §4.27 is done. MTF now writes a RAM-only log, so one camera run 
 
 ## 7. Key Reference Paths on Disk
 
-- **Custom Pack:** `/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/mods_menu_custom/`
-- **Emulator:** `/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/emulator/`
-- **Unpacked A7 III `4.04` FW (outside sandbox):** `/Users/lovewaveph/Documents/Codex/2026-11-26/my-x20-2/work/firmware_extracted/firmware.tar_unpacked/`
-- **RE Python venv:** `/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/research/tools/re_venv/bin/python`
+- **Custom Pack:** `<workspace>/mods_menu_custom/`
+- **Emulator:** `<workspace>/emulator/`
+- **Unpacked A7 III `4.04` FW (outside sandbox):** `<local_path>`
+- **RE Python venv:** `<workspace>/research/tools/re_venv/bin/python`
 - **Reference Repos:**
-  - `/Users/lovewaveph/.gemini/antigravity/scratch/ZVE10-Plugin`
-  - `/Users/lovewaveph/.gemini/antigravity/brain/9ae097a2-c108-466b-8b59-cff87720e01c/scratch/bionz-x-research`
-  - `/Users/lovewaveph/.gemini/antigravity/brain/9ae097a2-c108-466b-8b59-cff87720e01c/scratch/recipe-lab-sony-pmca`
+  - `<scratch>/ZVE10-Plugin`
+  - `<scratch>/bionz-x-research`
+  - `<scratch>/recipe-lab-sony-pmca`
 
 ---
 
 ## 8. Ready-to-Paste Prompt for Next Session
 
-> Read `/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/mods_menu_custom/HANDOFF.md` §4.31 and §4.32. Current pack is `MLV2.TAR a05a8637…` (6 mods, movie-mode bar fixed and camera-verified). Open items: (1) one clip (C0009) recorded stock 8-bit 4:2:0 while Pro 422 Bitrate was ON; find what restores the stock encoder rows; (2) Menu Touch Full cannot touch rows in the MODS tab (`HANDOFF_MENU_TOUCH.md`). Rules: RAM-only, I run all sudo commands, no `--run` without my go-ahead.
+> Read `<workspace>/mods_menu_custom/HANDOFF.md` §4.31 and §4.32. Current pack is `MLV2.TAR a05a8637…` (6 mods, movie-mode bar fixed and camera-verified). Open items: (1) one clip (C0009) recorded stock 8-bit 4:2:0 while Pro 422 Bitrate was ON; find what restores the stock encoder rows; (2) Menu Touch Full cannot touch rows in the MODS tab (`HANDOFF_MENU_TOUCH.md`). Rules: RAM-only, I run all sudo commands, no `--run` without my go-ahead.
 
 (Previous prompt, kept:)
-> Read `/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/mods_menu_custom/HANDOFF.md` §4.27 and §4.28. Menu Touch Full still does nothing in MENU on my A7 III FW 4.04. The diagnostics pack (`a8de140d`) is built; I ran the camera test in §4.28 and fetched logs to `mods_menu_custom/camera_logs/<latest>/menu_touch_full.log`. Read it with the §4.28 table, find where touch is lost, and fix it. Keep everything RAM-only; I run the sudo commands.
+> Read `<workspace>/mods_menu_custom/HANDOFF.md` §4.27 and §4.28. Menu Touch Full still does nothing in MENU on my A7 III FW 4.04. The diagnostics pack (`a8de140d`) is built; I ran the camera test in §4.28 and fetched logs to `mods_menu_custom/camera_logs/<latest>/menu_touch_full.log`. Read it with the §4.28 table, find where touch is lost, and fix it. Keep everything RAM-only; I run the sudo commands.
 
 (Previous prompt, kept: run the RAM-only USB test on the physical camera per §5; check RL / FS3D keys and `key_raw` log lines.)

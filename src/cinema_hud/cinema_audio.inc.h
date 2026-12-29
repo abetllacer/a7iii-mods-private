@@ -23,10 +23,7 @@
 #define AM_BYTES    96u
 #define AM_N        15                 /* Sony's 15 steps */
 #define AM_LOG_MAX  80u                /* sample / change lines per ON */
-#define AM_BAND_GAP 16                 /* top band: px between the meter and PP (or the battery) */
-#define AM_STRIP_GAP 8                 /* Open Gate Top info row: the same, tighter */
-#define AM_STRIP_MIN_X 426             /* Open Gate Top: right of the amber EV value (centre 320 + 90, half label) */
-#define AM_BAND_MIN_X 370              /* top band: right of the centred timer */
+#define AM_RULE_N   9u                 /* show rule + mic check every 9th audio read (~300 ms at 30 Hz) */
 #define AM_ID_SHOW  0x010703d0u        /* Sony's show byte (Bkup_Read), logged only */
 #define AM_ID_THR0  0x0107069fu        /* + i: the 15 step thresholds (Bkup_Read, halfwords) */
 #define AM_MIC_ID   0x1200c006u
@@ -80,13 +77,14 @@ static void am_on(volatile struct hud_state *s)
 }
 
 static int am_ok(void) { return (AM->fp & AM_NEED) == AM_NEED; }
+static int am_bk_ok(void) { return (AM->fp & 4u) != 0u; }
 
 static void am_log(const char *tag, uint32_t v)
 {
     volatile struct am_state *a = AM;
     if (a->logs >= AM_LOG_MAX) return;
     a->logs++;
-    cs_log(HUD_LOG, tag, v);
+    perf_log(tag, v);
 }
 
 /* Sony's read-only backup getter into a zeroed 32-byte buffer (Sony's own slots are 1 or 2 bytes). 0 = read. */
@@ -126,12 +124,13 @@ static uint32_t am_steps(volatile const struct am_state *a, uint32_t raw)
     return 0u;
 }
 
-/* From ex_read (UI thread, inside postRender, outside the scene), with Hide on. n = Exposure Info read count. */
-static void am_read(volatile struct hud_state *s, uint32_t n)
+/* From ex_read (UI thread, inside render hook / postRender), with Hide on. Returns 1 if any bar or peak changed. */
+static int am_read(volatile struct hud_state *s)
 {
     volatile struct am_state *a = AM;
     (void)s;
-    if (!am_ok()) return;
+    if (!am_ok()) return 0;
+    uint8_t lv0 = a->lv[0], lv1 = a->lv[1], pk0 = a->pk[0], pk1 = a->pk[1];
     const char *alm = (const char *)(uintptr_t)hud_vu_api[18];
     uint8_t buf[32];
     if (!a->thr_done) {                                  /* once per ON, as Sony's widget does at its start */
@@ -139,11 +138,11 @@ static void am_read(volatile struct hud_state *s, uint32_t n)
         for (int i = 0; i < AM_N; i++) {
             int32_t r = am_bk(AM_ID_THR0 + (uint32_t)i, buf);
             a->thr[i] = r == 0 ? (uint16_t)(buf[0] | ((uint32_t)buf[1] << 8)) : 0xffffu;
-            cs_log(HUD_LOG, "hud_am_thr", ((uint32_t)i << 16) | a->thr[i]);
+            perf_log("hud_am_thr", ((uint32_t)i << 16) | a->thr[i]);
         }
     }
     struct mr_list pl;
-    if (n % EX_WB_N == 0u) {                             /* Sony's show rule (logged) and the mic type */
+    if (a->n % AM_RULE_N == 0u) {                        /* Sony's show rule (logged) and the mic type */
         int32_t r = am_bk(AM_ID_SHOW, buf);
         uint32_t v = 0xffffu;
         if (mr_open(&pl, alm, 1u)) v = am_int(&pl, 0x101u) & 0xffffu;
@@ -176,10 +175,11 @@ static void am_read(volatile struct hud_state *s, uint32_t n)
         a->lv[c] = (uint8_t)(p < q ? p : q);
         a->pk[c] = (uint8_t)(p < q ? q : p);
     }
-    if (a->a[0] | a->a[1] | a->b[0] | a->b[1]) {         /* the first sound: raw samples, for the scale */
+    if (!ex_hfr(s) && (a->a[0] | a->a[1] | a->b[0] | a->b[1])) {         /* the first sound: raw samples, for the scale */
         am_log("hud_am_s", ((uint32_t)a->a[0] << 16) | a->a[1]);
         am_log("hud_am_p", ((uint32_t)a->b[0] << 16) | a->b[1]);
     }
+    return a->lv[0] != lv0 || a->lv[1] != lv1 || a->pk[0] != pk0 || a->pk[1] != pk1;
 }
 
 /* Log window (pr_log): reads << 16 | reads with both blocks; highest raw per id. */
@@ -188,9 +188,9 @@ static void am_log_window(void)
     volatile struct am_state *a = AM;
     if (!a->reads) return;
     uint32_t r = a->reads > 0xffffu ? 0xffffu : a->reads, d = a->data > 0xffffu ? 0xffffu : a->data;
-    cs_log(HUD_LOG, "hud_am_n", (r << 16) | d);
-    cs_log(HUD_LOG, "hud_am_mx", ((uint32_t)a->mx_a[0] << 16) | a->mx_a[1]);
-    cs_log(HUD_LOG, "hud_am_pmx", ((uint32_t)a->mx_b[0] << 16) | a->mx_b[1]);
+    perf_log("hud_am_n", (r << 16) | d);
+    perf_log("hud_am_mx", ((uint32_t)a->mx_a[0] << 16) | a->mx_a[1]);
+    perf_log("hud_am_pmx", ((uint32_t)a->mx_b[0] << 16) | a->mx_b[1]);
     a->reads = a->data = 0u;
     a->mx_a[0] = a->mx_a[1] = a->mx_b[0] = a->mx_b[1] = 0u;
 }
@@ -200,10 +200,10 @@ static const hud_gpu_color_t *am_col(int i)              /* step i (1..15): whit
     return i >= 14 ? &EX_RED : i >= 12 ? &EX_AMBER : &EX_WHITE;
 }
 
-/* Width of the meter for a style: 1 Segments, 2 Lines, 3 Butterfly (compact in the Open Gate Top row). */
-static int am_width(uint32_t style, int strip)
+/* Width of the meter for a style: 1 Segments (59), 2 Lines (59), 3 Butterfly (93). */
+static int am_width(uint32_t style)
 {
-    return style == 3u ? (strip ? 61 : 93) : 59;
+    return style == 3u ? 93 : 59;
 }
 
 /* Design A "twin segments": 15 blocks of 3 x 4 px (1 px apart), CH1 rows y+1..y+4, CH2 rows y+7..y+10. */
@@ -240,36 +240,33 @@ static int am_draw_lines(void *canvas, volatile const struct am_state *a, int x,
     return n;
 }
 
-/* Design C "butterfly": a grey centre tick (1 x 10), CH1 grows left, CH2 right; 2 px blocks 3 px apart (band) or
- * 1 px blocks 2 px apart (Open Gate Top row), rows y+3..y+6. x = the left edge. */
-static int am_draw_fly(void *canvas, volatile const struct am_state *a, int x, int y, int strip)
+/* Design C "butterfly": a grey centre tick (1 x 10), CH1 grows left, CH2 right; 2 px blocks 3 px apart,
+ * rows y+3..y+6. x = the left edge. */
+static int am_draw_fly(void *canvas, volatile const struct am_state *a, int x, int y)
 {
-    int pitch = strip ? 2 : 3, bw = strip ? 1 : 2, cx = x + (strip ? 30 : 46);
+    const int pitch = 3, bw = 2, cx = x + 46;
     gpu_fill_rect(canvas, cx, y, 1, 10, &EX_GREY);
     for (int i = 1; i <= AM_N; i++) {
         for (int c = 0; c < 2; c++) {
             int lit = i <= a->lv[c] || i == a->pk[c];
-            int xx = c == 0 ? cx - pitch * i - (bw - 1) : cx + pitch * i;   /* band: 2 px blocks, symmetric gaps */
+            int xx = c == 0 ? cx - pitch * i - (bw - 1) : cx + pitch * i;   /* 2 px blocks, symmetric gaps */
             gpu_fill_rect(canvas, xx, y + 3, bw, 4, lit ? am_col(i) : &EX_DIM);
         }
     }
     return 1 + 2 * AM_N;
 }
 
-/* In the top bar, right-aligned left of PP (or the battery) at xr_pp; text top y. Returns the rectangles drawn. */
-static int am_draw_top(void *canvas, volatile const struct hud_state *s, int xr_pp, int y, int strip)
+/* Floating lower-left wing above the SD remaining labels (Hide: Segments / Lines / Butterfly): caller passes
+ * (x, y) grouped cleanly at x = EX_LEFT_X (32) above the bottom-left SD stack so it clears Sony's Bottom-Right
+ * Histogram (500..632, 348..420), TouchPosition, Digital Level (center), AF-C (Show), 1:1 Social Guide, and Red Frame. */
+static int am_draw_float(void *canvas, int x, int y)
 {
     volatile struct am_state *a = AM;
     uint32_t st = CFG(CFG_SONY);
     a->drawn = 0u;
     if (!am_ok() || st < 1u || st > 3u) return 0;
-    int w = am_width(st, strip), x = xr_pp - (strip ? AM_STRIP_GAP : AM_BAND_GAP) - w;
-    if (x < (strip ? AM_STRIP_MIN_X : AM_BAND_MIN_X)) {  /* does not fit: no meter (logged once per ON) */
-        if (!a->fit_logged) { a->fit_logged = 1u; cs_log(HUD_LOG, "hud_am_fit", (uint32_t)x & 0xffffu); }
-        return 0;
-    }
+    int w = am_width(st);
     a->drawn = 1u;
-    (void)s;
     int n = 0;
     if (ex_see()) {                                      /* h18 see-through: one dark backing, 1 px round the meter */
         gpu_fill_rect(canvas, x - 1, st == 3u ? y - 1 : y, w + 2, 12, &EX_BLACK);
@@ -277,7 +274,7 @@ static int am_draw_top(void *canvas, volatile const struct hud_state *s, int xr_
     }
     if (st == 1u) return n + am_draw_seg(canvas, a, x, y);
     if (st == 2u) return n + am_draw_lines(canvas, a, x, y);
-    return n + am_draw_fly(canvas, a, x, y, strip);
+    return n + am_draw_fly(canvas, a, x, y);
 }
 
 /* Each strip draw starts with no meter drawn (the top bar may be off). */

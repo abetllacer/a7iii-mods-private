@@ -4,6 +4,7 @@ EXPERIMENTAL. SMOD v2 + SMNU submenu, 0 hooks, 0 relocations. Regenerates arri_c
 Output: build/ArriCurves.mod + build/symbols.json (offsets for the Unicorn test).
 It is packed only by tools/cinema/build_opengate_pack.py (in place of the shipped ArriCurves.mod).
 """
+import os
 import json
 import pathlib
 import shutil
@@ -13,9 +14,9 @@ from elftools.elf.elffile import ELFFile
 
 HERE = pathlib.Path(__file__).resolve().parent
 OUT_DIR = HERE / "build"
-RE_PYTHON = "/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/research/tools/re_venv/bin/python"
+RE_PYTHON = os.environ.get("RE_PYTHON", sys.executable)
 BIONZ_ROOT = pathlib.Path(
-    "/Users/lovewaveph/.gemini/antigravity/brain/9ae097a2-c108-466b-8b59-cff87720e01c/scratch/bionz-x-research"
+    str(pathlib.Path(__file__).resolve().parents[2] / "tools" / "mlv2_build")
 )
 MOD_LD = BIONZ_ROOT / "tools/native_camera/mlv2/mod_v2.ld"
 BAD_RELOCS = {2, 24, 25, 26, 27, 21, 22, 38}

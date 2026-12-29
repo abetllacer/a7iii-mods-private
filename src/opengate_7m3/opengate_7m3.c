@@ -248,10 +248,12 @@ enum { OG_MODE_OFF = 0, OG_MODE_A2 = 1, OG_MODE_A3 = 2, OG_MODE_B = 3, OG_MODE_A
 #if OG_DEV_MENU
 #define CFG_DSQ   5
 #define CFG_TAG   6
+#define CFG_ANAM  7
 #else
 #define CFG_DSQ   0
 #define CFG_TAG   1
-#define CFG_ROWS  2   /* HD test build only: HD Test (a12u: +16 fixed | Full fixed | FE stock) */
+#define CFG_ANAM  2
+#define CFG_ROWS  3   /* HD test build only: HD Test (a12u: +16 fixed | Full fixed | FE stock) */
 #endif
 enum { DFE_OFF = 0, DFE_EVERY = 1, DFE_MODECHG = 2 };    /* cfg[CFG_DFE]; 0 (default) = Off, passive */
 enum { SITE_STOCK = 0, SITE_WANT = 1, SITE_OTHER = 2 };
@@ -308,6 +310,8 @@ struct og_state {
     uint8_t  via6k;              /* a12: 1 = R726 held for XAVC S HD 24p through the 6K mod's mode 0x1f path */
     uint8_t  want6k;             /* a12: this ON asked for the 6K path (Record Setting XAVC S HD 24p at ON) */
     uint8_t  six_lost;           /* a12: 6K seen OFF at a Playback entry while via6k: the HD tag stops */
+    uint8_t  last_dsq_pos;       /* 0 = Top, 1 = Centred (remembered across Fn tile Off -> 1.0x..2.0x) */
+    uint8_t  anam_held;          /* 1 while ANAM_BR_PA -> ANAM_STUB_PA is installed */
     uint8_t  spare_a12[2];
     /* a15: auto switch at Playback entries */
     uint32_t sig;                /* Record Setting + lockouts at the last ON or switch (og_sig_now; 0 = unread) */
@@ -318,6 +322,10 @@ struct og_state {
     uint16_t au_n;               /* switches done since ON */
     uint8_t  spare_a15[2];
     uint32_t au_ms;              /* a15b: time of the last Record Setting check while Playback stayed open */
+    uint32_t pa_seen;            /* avc1 calls seen by pasp hook */
+    uint16_t pa_rw;              /* pasp 27:32 boxes written to avc1 */
+    uint8_t  pa_nlog;            /* pasp write calls logged since ON (bounded) */
+    uint8_t  rp_poll_t;          /* standby .data sentinel poll counter (200ms ticks; fixes power-off/on black bar) */
 };
 
 /* ---------------------------------------------------------------- platform layer */
@@ -1173,31 +1181,109 @@ static int dsq_store(pg_t *g, uint32_t pa, uint32_t v) {
     return 0;
 }
 
+/* Anamorphic / 3:2 bar-margin stub in unused RTOS scratch RAM (0x04696200..+0x48, verified 0 in av-cam.bin).
+ * Redirects 0x63d7b23c (b.w #0x63a6e918) -> 0x64696200, calls 0x63a6e918, then overrides [r4,#8]/[r4,#0xa]
+ * from the 8-byte data-RAM mailbox at 0x64696240 when magic == ANAM_MAGIC (zero .text writes on ratio switch). */
+#define ANAM_STUB_PA  0x04696200u
+#define ANAM_MBOX_PA  0x04696240u
+#define ANAM_BR_PA    0x03D7B23Cu
+#define ANAM_MAGIC    0x414e414du   /* "ANAM" */
+static const uint16_t ANAM_BR_STOCK[2] = {0xf4f3u, 0xbb6cu};
+static const uint16_t ANAM_BR_PATCH[2] = {0xf11au, 0x9fe0u};
+static const uint32_t ANAM_STUB_WORDS[12] = {
+    0x460cb510u, 0x47984b07u, 0x68134a07u, 0x428b4907u,
+    0x8893d104u, 0x88d38123u, 0xbf008163u, 0xbf00bd10u,
+    0x00000000u, 0x63a6e919u, 0x64696240u, 0x414e414du,
+};
+
+static void anam_margins(int is_og, int dsq_want, uint8_t anam, uint16_t *top_out, uint16_t *bot_out) {
+    /* Total vertical bar height on 640x480 LCD for 1.0x, 1.33x, 1.5x, 1.8x, 2.0x */
+    static const uint16_t TOT_OG[5]  = {52u, 160u, 196u, 244u, 266u};
+    static const uint16_t TOT_169[5] = {120u, 210u, 240u, 280u, 300u};
+    uint32_t idx = anam <= 4u ? (uint32_t)anam : 0u;
+    uint16_t tot = is_og ? TOT_OG[idx] : TOT_169[idx];
+    if (anam == 0u && dsq_want == DSQ_W_TOP) { *top_out = 0u; *bot_out = tot; }
+    else { *top_out = (uint16_t)(tot / 2u); *bot_out = (uint16_t)(tot - tot / 2u); }
+}
+
+static void anam_sync(pg_t *g, int is_og, int dsq_want, uint8_t anam) {
+    int active = (dsq_want != DSQ_W_OFF || anam > 0u);
+    if (!active) {
+        volatile uint8_t *mp = pg_at(g, ANAM_MBOX_PA);
+        if (mp) { st_w(mp, 4, 0u); st_w(mp + 4u, 4, 0u); st_w(mp + 8u, 4, 0u); }
+        volatile uint8_t *bp = pg_at(g, ANAM_BR_PA);
+        if (bp && ld_w(bp, 2) == ANAM_BR_PATCH[0] && ld_w(bp + 2u, 2) == ANAM_BR_PATCH[1]) {
+            st_w(bp, 2, ANAM_BR_STOCK[0]);
+            st_w(bp + 2u, 2, ANAM_BR_STOCK[1]);
+        }
+        ST->anam_held = 0u;
+        return;
+    }
+    volatile uint8_t *sp = pg_at(g, ANAM_STUB_PA);
+    if (sp) {
+        int empty_or_ours = 1;
+        for (uint32_t i = 0u; i < 12u; i++) {
+            uint32_t v = ld_w(sp + 4u * i, 4);
+            if (v != 0u && v != ANAM_STUB_WORDS[i]) { empty_or_ours = 0; break; }
+        }
+        if (empty_or_ours) {
+            for (uint32_t i = 0u; i < 12u; i++)
+                if (ld_w(sp + 4u * i, 4) != ANAM_STUB_WORDS[i]) st_w(sp + 4u * i, 4, ANAM_STUB_WORDS[i]);
+            volatile uint8_t *bp = pg_at(g, ANAM_BR_PA);
+            if (bp && ((ld_w(bp, 2) == ANAM_BR_STOCK[0] && ld_w(bp + 2u, 2) == ANAM_BR_STOCK[1]) ||
+                       (ld_w(bp, 2) == ANAM_BR_PATCH[0] && ld_w(bp + 2u, 2) == ANAM_BR_PATCH[1]))) {
+                st_w(bp, 2, ANAM_BR_PATCH[0]);
+                st_w(bp + 2u, 2, ANAM_BR_PATCH[1]);
+                ST->anam_held = 1u;
+            }
+        }
+    }
+    uint16_t top = 0u, bot = 0u;
+    anam_margins(is_og, dsq_want, anam, &top, &bot);
+    volatile uint8_t *mp = pg_at(g, ANAM_MBOX_PA);
+    if (mp) {
+        st_w(mp + 4u, 4, (uint32_t)top | ((uint32_t)bot << 16));
+        st_w(mp + 8u, 4, (uint32_t)(anam <= 4u ? anam : 0u));
+        dmb();
+        st_w(mp, 4, ANAM_MAGIC);
+    }
+    dsb();
+}
+
 /* Bring both sites to the layout 'want' (DSQ_W_*). Refused with nothing written when either site is foreign or
  * unmapped. ON order: the a8 branch, then the top site; OFF order: the top site, then the a8 branch. Returns 1 written
  * and read back, 0 already so, -1 refused or -2 readback mismatch. */
-static int dsq_put(pg_t *g, int want) {
-    int st = dsq_state(g), tg = dsq_target(want);
+static int dsq_put_with_anam(pg_t *g, int want, uint8_t anam) {
+    if (anam > 4u) anam = 0u;
+    int eff_want = (anam > 0u) ? DSQ_W_CENTRED : want;
+    int st = dsq_state(g), tg = dsq_target(eff_want);
     ST->dsq_st = (uint8_t)st;
     if (st == DSQ_FOREIGN || st == DSQ_MAPERR || st == DSQ_UNSEEN) return -1;
-    if (st == tg) return 0;
-    const uint16_t *bv = want == DSQ_W_TOP ? OG_TOP_PATCH : OG_TOP_STOCK;
-    const uint32_t a_pa = OG_DSQ_CTX_PA + OG_DSQ_OFF, b_pa = OG_TOP_CTX_PA + OG_TOP_OFF;
-    int e = 0;
-    if (want != DSQ_W_OFF) {
-        e |= dsq_store(g, a_pa, OG_DSQ_PATCH);
-        if (!e) e |= dsq_store(g, b_pa, bv[0]);
-        if (!e) e |= dsq_store(g, b_pa + 2u, bv[1]);
-    } else {
-        e |= dsq_store(g, b_pa, bv[0]);
-        if (!e) e |= dsq_store(g, b_pa + 2u, bv[1]);
-        if (!e) e |= dsq_store(g, a_pa, OG_DSQ_STOCK);
+    if (st != tg) {
+        const uint16_t *bv = eff_want == DSQ_W_TOP ? OG_TOP_PATCH : OG_TOP_STOCK;
+        const uint32_t a_pa = OG_DSQ_CTX_PA + OG_DSQ_OFF, b_pa = OG_TOP_CTX_PA + OG_TOP_OFF;
+        int e = 0;
+        if (eff_want != DSQ_W_OFF) {
+            e |= dsq_store(g, a_pa, OG_DSQ_PATCH);
+            if (!e) e |= dsq_store(g, b_pa, bv[0]);
+            if (!e) e |= dsq_store(g, b_pa + 2u, bv[1]);
+        } else {
+            e |= dsq_store(g, b_pa, bv[0]);
+            if (!e) e |= dsq_store(g, b_pa + 2u, bv[1]);
+            if (!e) e |= dsq_store(g, a_pa, OG_DSQ_STOCK);
+        }
+        dsb();
+        (void)e;                               /* a page that will not map shows up in the readback below */
+        st = dsq_state(g);
+        ST->dsq_st = (uint8_t)st;
+        if (st != tg) return -2;
     }
-    dsb();
-    (void)e;                                   /* a page that will not map shows up in the readback below */
-    st = dsq_state(g);
-    ST->dsq_st = (uint8_t)st;
-    return st == tg ? 1 : -2;
+    anam_sync(g, og_is32(ST->applied), want, anam);
+    return 1;
+}
+
+static int dsq_put(pg_t *g, int want) {
+    return dsq_put_with_anam(g, want, ST->cfg[CFG_ANAM]);
 }
 
 /* fixed-width names in one string: no pointer table (the loader allows no absolute relocation) */
@@ -1297,7 +1383,7 @@ static int og_restore(uintptr_t mpr_base, int mpr_ident) {
         }
     }
     if (og_is32(ST->applied)) {   /* a6: desqueeze branch (only R726 / FHD24 write it); foreign stays as is */
-        int r = dsq_put(&g, 0);
+        int r = dsq_put_with_anam(&g, 0, 0);
         lb_dsq(&l, " dsq=", r);
         if (r == -2) rc = -1;
     }
@@ -1606,7 +1692,7 @@ fail:
         int32_t last = -1;
         for (uint32_t i = 0; i < OG_AV_N_UNITS; i++) if (unit_on(&OG_AV_UNITS[i], bit, sys)) last = (int32_t)i;
         if (av_rollback(&g, bit, sys, last)) left = 1;
-        if (og_is32(m) && dsq_put(&g, 0) == -2) left = 1;   /* a6: an earlier session's branch too */
+        if (og_is32(m) && dsq_put_with_anam(&g, 0, 0) == -2) left = 1;   /* a6: an earlier session's branch too */
         if (left || ST->flags_set || ST->mpr_patched) {
             ST->pending = 1;                        /* keep the record of what is still held */
             lb_str(&l, " st=failed_rollback_incomplete (held; OFF retries)");
@@ -2041,7 +2127,7 @@ static void og_gate_probe(void) {
  * (cinema_settings.h, camera-confirmed ids). 0 = go, -1 = refused (logged). */
 /* a11: Record Setting now: 1 = XAVC S 4K 24p, 2 = XAVC S HD 24p, 0 = other, -1 = unreadable (logged by callers). */
 static int og_rec_setting(uint32_t *fmt, uint32_t *fps) {
-    uint32_t base = cset_libbackup();
+    uint32_t base = ST->lb_base ? ST->lb_base : (ST->lb_base = cset_libbackup());
     *fmt = base ? cset_read_u8(base, CSET_ID_FORMAT) : CSET_UNKNOWN;
     *fps = base ? cset_read_u8(base, CSET_ID_FPS) : CSET_UNKNOWN;
     if (!base) return -1;
@@ -2187,6 +2273,12 @@ static void og_hooks_log(lbuf_t *l) { (void)l; }
 #else
 extern uint32_t og_tkhd_orig(uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3, uint32_t a4, uint32_t a5,
                              uint32_t a6);
+extern uint32_t og_avc1_orig(uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3, uint32_t off_lo, uint32_t off_hi,
+                             uint32_t codec_type, uint32_t desc, uint32_t out_sz, uint32_t accum_sz);
+extern const uint32_t og_mpr_api[] __attribute__((visibility("hidden")));
+typedef uint32_t (*og_mpr_seek_fn_t)(uint32_t stream, uint32_t wr, uint32_t off_lo, uint32_t off_hi, uint32_t whence);
+typedef uint32_t (*og_mpr_write_fn_t)(uint32_t stream, uint32_t wr, uint32_t buf, uint32_t r3,
+                                      uint32_t len_lo, uint32_t len_hi, uint32_t out_sz, uint32_t accum_sz);
 
 /* Record Setting now (two Backup_read calls through the cached libbackup base): 1 = the format of the held 3:2 mode
  * at 24p (R726: XAVC S 4K, a11 FHD24: XAVC S HD), else 0. */
@@ -2242,10 +2334,15 @@ static void og_hooks_log(lbuf_t *l) {
     lb_str(l, " via6k="); lb_ch(l, (char)('0' + (ST->via6k & 1u)));
     lb_str(l, " layouts="); lb_dec(l, ST->lv_seen);
     lb_str(l, " tkhd seen/rw="); lb_dec(l, ST->tg_seen); lb_ch(l, '/'); lb_dec(l, ST->tg_rw);
+    lb_str(l, " pasp seen/rw="); lb_dec(l, ST->pa_seen); lb_ch(l, '/'); lb_dec(l, ST->pa_rw);
     lb_str(l, " ticks="); lb_dec(l, ST->ticks);
     lb_str(l, " repair checks/stored="); lb_dec(l, ST->rp_checks); lb_ch(l, '/'); lb_dec(l, ST->rp_fixed);
 }
 
+static uint16_t tg_rd16(uint32_t a) {
+    const volatile uint8_t *p = (const volatile uint8_t *)(uintptr_t)a;
+    return (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
+}
 static uint32_t tg_rd32(uint32_t a) {
     const volatile uint8_t *p = (const volatile uint8_t *)(uintptr_t)a;
     return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
@@ -2253,6 +2350,22 @@ static uint32_t tg_rd32(uint32_t a) {
 static void tg_wr32(uint32_t a, uint32_t v) {
     volatile uint8_t *p = (volatile uint8_t *)(uintptr_t)a;
     p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24);
+}
+static uint64_t tg_rd64(uint32_t a) {
+    return (uint64_t)tg_rd32(a) | ((uint64_t)tg_rd32(a + 4u) << 32);
+}
+static void tg_wr64(uint32_t a, uint64_t v) {
+    tg_wr32(a, (uint32_t)v);
+    tg_wr32(a + 4u, (uint32_t)(v >> 32));
+}
+
+/* Expected 3:2 display height (16.16) if this track matches the active 3:2 Open Gate mode and CFG_TAG=On; else 0. */
+static uint32_t og_tag_height(uint32_t w_px, uint32_t h_px) {
+    if (!og_hooks_live() || ST->cfg[CFG_TAG] != 0u || !ST->s4k24) return 0u;
+    if (w_px == 3840u && h_px == 2160u && ST->applied == OG_MODE_R726 && !ST->via6k) return FP16(2560);
+    if (w_px == 1920u && h_px == 1080u && (og_is_fhd(ST->applied) || ST->via6k)) return FP16(1280);
+    if (w_px == 1280u && h_px == 720u) return 0x03555555u;   /* 853.33 = 1280 x 2/3 (proxy) */
+    return 0u;
 }
 
 /* libmpr tkhd payload serializer entry (hook jumps here with the caller's registers and stack). a4 = desc. */
@@ -2266,11 +2379,8 @@ __attribute__((visibility("default"))) uint32_t og_tkhd_c(uint32_t a0, uint32_t 
         ver = *(const volatile uint8_t *)(uintptr_t)a4;
         w = tg_rd32(a4 + 0x5Cu);
         h_in = tg_rd32(a4 + 0x60u);
-        if (ver <= 1u && w == FP16(3840) && h_in == FP16(2160) && ST->applied == OG_MODE_R726 && !ST->via6k)
-            h_out = FP16(2560);
-        else if (ver <= 1u && w == FP16(1920) && h_in == FP16(1080) && (og_is_fhd(ST->applied) || ST->via6k))
-            h_out = FP16(1280);                                        /* a11 FHD24, a12 R726 via 6K: 1920 x 1280 */
-        else if (ver <= 1u && w == FP16(1280) && h_in == FP16(720)) h_out = 0x03555555u;   /* 853.33 = 1280 x 2/3 */
+        if (ver <= 1u && (w & 0xFFFFu) == 0u && (h_in & 0xFFFFu) == 0u)
+            h_out = og_tag_height(w >> 16, h_in >> 16);
         if (h_out) tg_wr32(a4 + 0x60u, h_out);
     }
     uint32_t r = og_tkhd_orig(a0, a1, a2, a3, a4, a5, a6);
@@ -2293,6 +2403,79 @@ __attribute__((visibility("default"))) uint32_t og_tkhd_c(uint32_t a0, uint32_t 
     }
     return r;
 }
+
+static void og_build_pasp(uint8_t out[16], uint8_t anam) {
+    static const uint32_t ANAM_NUM[5] = {1u, 4u, 3u, 9u, 2u};
+    static const uint32_t ANAM_DEN[5] = {1u, 3u, 2u, 5u, 1u};
+    uint32_t idx = anam <= 4u ? (uint32_t)anam : 0u;
+    uint32_t h = 27u * ANAM_NUM[idx];
+    uint32_t v = 32u * ANAM_DEN[idx];
+    out[0] = 0x00u; out[1] = 0x00u; out[2] = 0x00u; out[3] = 0x10u;
+    out[4] = 'p';   out[5] = 'a';   out[6] = 's';   out[7] = 'p';
+    out[8]  = (uint8_t)(h >> 24); out[9]  = (uint8_t)(h >> 16); out[10] = (uint8_t)(h >> 8); out[11] = (uint8_t)h;
+    out[12] = (uint8_t)(v >> 24); out[13] = (uint8_t)(v >> 16); out[14] = (uint8_t)(v >> 8); out[15] = (uint8_t)v;
+}
+
+/* libmpr VisualSampleEntry ('avc1', codec_type == 2) body serializer entry (+0x80D270):
+ * ABI note (verified in FW 4.04 libmpr.so): a1 is box_mode_p (non-NULL on both passes, *a1 = 0/1);
+ * a2 is write_ctx (0 in Pass 1 sub_80D642 sizing where stream->seek/write must NEVER be called; non-0 in
+ * Pass 2 sub_80D514 MP4 mux write).
+ * In Pass 1 (a2 == 0) reserves +16 B when active 3:2 Open Gate matches.
+ * In Pass 2 (a2 != 0) appends the 16 B 'pasp' 27:32 child box at off64 + body_sz iff Pass 1 reserved
+ * those +16 B ([desc+0..7] == 8 + body_sz + 16, or == 0 if unboxed), keeping moov/avc1 sizes exact. */
+__attribute__((visibility("default"))) uint32_t og_avc1_c(uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3,
+                                                          uint32_t off_lo, uint32_t off_hi, uint32_t codec_type,
+                                                          uint32_t desc, uint32_t out_sz, uint32_t accum_sz) {
+    uint64_t accum_before = accum_sz ? tg_rd64(accum_sz) : 0ULL;
+    int ok = ST->magic == OG_MAGIC;
+    if (ok) ST->pa_seen++;
+    uint32_t w_px = 0u, h_px = 0u, tag_h = 0u;
+    if (ok && codec_type == 2u && a0 != 0u && desc != 0u) {
+        w_px = tg_rd16(desc + 0x12u);
+        h_px = tg_rd16(desc + 0x14u);
+        tag_h = og_tag_height(w_px, h_px);
+    }
+    uint32_t r = og_avc1_orig(a0, a1, a2, a3, off_lo, off_hi, codec_type, desc, out_sz, accum_sz);
+    int emit = 0;
+    if (ok && r == 0u && codec_type == 2u && a0 != 0u && desc != 0u) {
+        uint64_t body_sz = out_sz ? tg_rd64(out_sz) : (accum_sz ? (tg_rd64(accum_sz) - accum_before) : 0ULL);
+        uint64_t expected_total = tg_rd64(desc);
+        if (expected_total == 8ULL + body_sz + 16ULL) emit = 1;
+        else if (expected_total == 8ULL + body_sz) emit = 0;
+        else emit = (tag_h != 0u);
+        if (emit) {
+            if (a2 != 0u) {
+                uint64_t end_off = (((uint64_t)off_hi << 32) | (uint64_t)off_lo) + body_sz;
+                og_mpr_seek_fn_t seek_fn = (og_mpr_seek_fn_t)(uintptr_t)og_mpr_api[0];
+                og_mpr_write_fn_t write_fn = (og_mpr_write_fn_t)(uintptr_t)og_mpr_api[1];
+                uint32_t sr = seek_fn(a0, a2, (uint32_t)end_off, (uint32_t)(end_off >> 32), 0u);
+                if (sr != 0u) r = sr;
+                else {
+                    uint8_t pasp[16];
+                    og_build_pasp(pasp, ST->cfg[CFG_ANAM]);
+                    uint32_t wr = write_fn(a0, a2, (uint32_t)(uintptr_t)pasp, 0u, 16u, 0u, 0u, 0u);
+                    if (wr != 0u) r = wr;
+                }
+            }
+            if (r == 0u) {
+                if (out_sz) tg_wr64(out_sz, tg_rd64(out_sz) + 16ULL);
+                if (accum_sz) tg_wr64(accum_sz, tg_rd64(accum_sz) + 16ULL);
+                if (a2 != 0u) ST->pa_rw++;
+            }
+        }
+    }
+    if (ok && a2 != 0u && ST->pa_nlog < TG_LOG_MAX) {
+        ST->pa_nlog++;
+        lbuf_t l;
+        l.n = 0;
+        lb_str(&l, "PASP ct="); lb_dec(&l, codec_type);
+        lb_str(&l, " "); lb_dec(&l, w_px); lb_ch(&l, 'x'); lb_dec(&l, h_px);
+        lb_str(&l, emit ? " -> 27:32" : " -> stock");
+        lb_str(&l, " r="); lb_hex(&l, r);
+        lb_flush(&l);
+    }
+    return r;
+}
 #endif
 
 /* ---------------------------------------------------------------- a7: power-on repair
@@ -2309,6 +2492,7 @@ __attribute__((visibility("default"))) uint32_t og_tkhd_c(uint32_t a0, uint32_t 
  * Playback then starts 4K with the full table (the rows are read at 4K entry), as after Mod Status OFF and ON. */
 #if !defined(OG_HOST_SIM)
 #include "../cinema_common/cinema_pr_hub.h"
+#include "../cinema_common/fnt_mbox.h"
 #define OG_HUB_SLOT   6u    /* PRH1: 0 HUD, 1 Recipe Lab, 2 FS3D, 3 AC, 4 LV Probe, 5 False Color, 6 Open Gate */
 #define OG_TICK_MS    200u
 #define OG_RP_PA_MAX  12u   /* unit addresses listed per repair */
@@ -2481,6 +2665,8 @@ static void og_repair(void) {
         r_ds = dsq_put(&g, ST->dsq_want);
         if (r_ds < 0) bad = 1;
         else ds_fixed = r_ds == 1;
+    } else if (!bad && (ST->anam_held || ST->cfg[CFG_ANAM] > 0u)) {
+        anam_sync(&g, og_is32(ST->applied), ST->dsq_want, ST->cfg[CFG_ANAM]);
     }
     if (!bad && av_verify(&g, bit, sys) < 0) bad = 1;
     lbuf_t l;
@@ -2503,7 +2689,7 @@ static void og_repair(void) {
                 left++;
             }
         }
-        if (ds_fixed && dsq_put(&g, 0) < 0) left++;
+        if (ds_fixed && dsq_put_with_anam(&g, 0, 0) < 0) left++;
         ST->rp_state = RP_STOPPED;
         if (left) ST->pending = 1;                  /* hooks pass through; OFF restores what is still held */
         lb_str(&l, " st=store_failed rollback=");
@@ -2697,10 +2883,27 @@ static int og_auto(void) {
 }
 #endif
 
+/* Fast 1-page read-only check of the av-cam .data reglist sentinel (reset to stock on power-OFF/ON). */
+static int og_sentinel_at_stock(void) {
+    if (!ST->applied || !og_hooks_live()) return 0;
+    lbuf_t m; m.n = 0;
+    pg_t g; g.page = 0xffffffffu; g.va = (volatile uint8_t *)0; g.maps = 0; g.prot = 1;
+    g.fd = open_devmem(&m);
+    if (g.fd < 0) return 0;
+    uint32_t pa    = og_is_fhd(ST->applied) ? 0x046f04e4u : 0x046f04e0u;
+    uint32_t stock = og_is_fhd(ST->applied) ? 0x00101611u : 0x1317ae15u;
+    const volatile uint8_t *p = pg_at(&g, pa);
+    int r = (p != (const volatile uint8_t *)0) && (ld_w(p, 4) == stock);
+    pg_drop(&g);
+    sc3(6, g.fd, 0, 0);
+    return r;
+}
+
 __attribute__((used)) void og_tick_cb(void) {
     if (ST->magic != OG_MAGIC || !ST->tick_live) return;
     uint32_t now = og_now_ms();
-    if (ST->tick_ms && now - ST->tick_ms < OG_TICK_MS) return;
+    uint32_t prev_ms = ST->tick_ms;
+    if (prev_ms && now - prev_ms < OG_TICK_MS) return;
     ST->tick_ms = now ? now : 1u;
     ST->ticks++;
     int pb = og_playback();                         /* 2 = not the 4.04 function: counts as not open */
@@ -2719,6 +2922,16 @@ __attribute__((used)) void og_tick_cb(void) {
 #endif
     if (pb != 1 || ST->pb_prev == 1) {
         ST->pb_prev = (uint8_t)pb;
+        /* Standby power-on repair: if av-cam restarted while camera was OFF->ON in movie mode (pb == 0),
+         * repair the .data reglist words before recording starts so no black bar bakes into the footage. */
+        if (pb == 0 && ST->applied && ST->rp_state != RP_STOPPED &&
+            ((prev_ms && now - prev_ms > 1500u) || ST->rp_poll_t == 0u || ++ST->rp_poll_t >= 5u)) {
+            ST->rp_poll_t = 1u;
+            if (og_recording() == 0 && og_sentinel_at_stock() && og_lock_try()) {
+                if (ST->tick_live) og_repair();
+                og_lock_give();
+            }
+        }
         return;
     }
     if (!og_lock_try()) return;                     /* og_run is busy: the entry is seen again next tick */
@@ -2731,6 +2944,29 @@ __attribute__((used)) void og_tick_cb(void) {
 #endif
     if (ST->tick_live && og_is32(ST->applied)) og_camlog();   /* a11b/a12: diagnostic while a 3:2 mode is held */
     og_lock_give();
+}
+
+static void og_cfg_dsq(void);
+
+__attribute__((used)) static int og_dsq_get(void) {
+    if (ST->magic != OG_MAGIC || !og_hooks_live()) return 0;
+    if (ST->cfg[CFG_DSQ] == 2u && ST->cfg[CFG_ANAM] == 0u) return 0;  /* Off */
+    uint8_t anam = ST->cfg[CFG_ANAM] <= 4u ? ST->cfg[CFG_ANAM] : 0u;
+    return (int)(1u + anam);                                          /* 1=1.0x, 2=1.33x, 3=1.5x, 4=1.8x, 5=2.0x */
+}
+
+__attribute__((used)) static int og_dsq_set(int v) {
+    if (ST->magic != OG_MAGIC || !og_hooks_live() || v < 0 || v > 5) return 0;
+    if (ST->cfg[CFG_DSQ] <= 1u) ST->last_dsq_pos = ST->cfg[CFG_DSQ];
+    if (v == 0) {
+        ST->cfg[CFG_DSQ] = 2u;
+        ST->cfg[CFG_ANAM] = 0u;
+    } else {
+        ST->cfg[CFG_DSQ] = ST->last_dsq_pos <= 1u ? ST->last_dsq_pos : 0u;
+        ST->cfg[CFG_ANAM] = (uint8_t)(v - 1);
+    }
+    og_cfg_dsq();
+    return 1;
 }
 
 /* From og_run (menu thread, lock held) after an ON that leaves R726 held. */
@@ -2761,6 +2997,7 @@ static void og_tick_in(void) {
         ST->ge = 0;
         lb_str(&l, "off (hub)");
     } else {
+        fnt_publish(ge, FNT_TILE_GRID, (uint32_t)(uintptr_t)&og_dsq_get, (uint32_t)(uintptr_t)&og_dsq_set);
 #if OG_AUTO
         lb_str(&l, "on (slot 6: at each Playback entry the Record Setting check, then the held units)");
 #else
@@ -2774,7 +3011,10 @@ static void og_tick_in(void) {
 static void og_tick_out(void) {
     ST->tick_live = 0;
     dmb();
-    if (ST->ge) pr_hub_unregister((uint8_t *)(uintptr_t)ST->ge, OG_HUB_SLOT);
+    if (ST->ge) {
+        fnt_unpublish((uint8_t *)(uintptr_t)ST->ge, FNT_TILE_GRID);
+        pr_hub_unregister((uint8_t *)(uintptr_t)ST->ge, OG_HUB_SLOT);
+    }
     ST->ge = 0;
 }
 #endif
@@ -2975,7 +3215,7 @@ static void og_cfg_dsq(void) {
     if (!og_hooks_live()) return;                   /* not held: the next ON applies the selection */
     int want = dsq_want_of(ST->cfg[CFG_DSQ]);
     int cur = ST->dsq_want;
-    if (want == cur && (ST->dsq_held || want == DSQ_W_OFF)) return;
+    (void)cur;
     lbuf_t l;
     l.n = 0;
     lb_str(&l, "OG_DSQ" OG_BUILD_TAG " change="); lb_str(&l, dsq_want_name(cur));
@@ -2993,15 +3233,10 @@ static void og_cfg_dsq(void) {
     }
 #endif
     lb_flush(&l);
-    if (og_gate_state() < 0) {                      /* logs its gate line */
+    if (og_recording() != 0) {
         ST->dsq_want = (uint8_t)want;
         ST->dsq_held = 1u;                          /* the Playback-entry check brings the sites to dsq_want */
-#if !defined(OG_HOST_SIM)
-        if (ST->rp_state == RP_STOPPED)
-            log1(" dsq=kept (repairs are stopped: Playback, then Open Gate OFF and ON)", "");
-        else
-#endif
-            log1(" dsq=deferred (written at the next Playback entry: press Playback once)", "");
+        log1(" dsq=deferred (recording: written at the next Playback entry)", "");
     } else {
         lbuf_t m;
         m.n = 0;

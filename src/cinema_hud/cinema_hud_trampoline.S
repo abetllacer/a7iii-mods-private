@@ -34,6 +34,7 @@ hud_vu_api:
     .word 0x14aafa5e   /* [18] +0x743a5e "model/AUDIO_LEVEL_METER" (data) */
     .word 0x14a9219c   /* [19] +0x72619c "model/MIC" (data) */
     .word 0x144c5c54   /* [20] +0x159c54 PLT stub of BackupManager::Bkup_Read(int, void *) (ARM, no Thumb bit) */
+    .word 0x149ac29b   /* [21] +0x64029b "@M00A" (data, slot media existence) */
 
 /* libObj.so (ILCE-7M3 4.04, ref base 0x062c0000) GPU / GraphicsEngine API table, relocated by RLC1.
  *   [0] +0x5e1079 Thumb  ux::gfxeng::GraphicsEngine::sys_getInstance()
@@ -95,8 +96,10 @@ hud_si_api:
     .word 0x068bb866
     .word 0x06ae6e76
     .word 0x06ae6f4e
-    .word 0x06aeefb2
-    .word 0x06aef3c0
+    .word 0x06aeefb2   /* [10] WidgetNode / LayoutMaster child/sibling helper (16B + tail FP) */
+    .word 0x06aef3c0   /* [11] node helper callee (FP) */
+    .word 0x068a2525   /* [12] +0x5e2524|1 ux::wgtsys::Widget::setFilterColor (h13c AF yellow) */
+    .word 0x068b6bf5   /* [13] +0x5f6bf4|1 ux::gfxeng::RenderAttr::setFilterColor (16B FP) */
 
 /* ux::wgtsys::Widget::setMode(WidgetMode) (libObj 4.04 +0x5e255c): the loader replaces its first 12 bytes with a jump
  * to hud_setmode_entry (build_cinema_hud.py HOOKS). These are those 12 bytes, then back to +0x5e2568 (cmp r3, r1). */
@@ -250,6 +253,30 @@ hud_trampoline_end:
     bx lr
     .balign 4
 
+/* h13c: AF focus-frame leaf widget vtables (viewUnified2 4.04). Separated by bx lr stubs so every RLC1 data run
+ * stays well under the 256-byte limit. Never includes ACT_IconAfArea (+0x8bc9f0, status-bar AF badge) or parent
+ * container PAS_AfWindowFlex_C (+0x8d8600, whose GEN_FlexItemMove child is PAS_AfWindow_C: tinting both would double-
+ * multiply worldFilterColor and clear the B=1 overdrive sentinel on Flexible Spot). */
+.balign 4
+.global hud_ffc_vt
+.hidden hud_ffc_vt
+hud_ffc_vt:
+    .word 0x14c48020   /* [0] +0x8dc020 PAS_AfWindow_C (includes Flex children spawned at 0x5abd58) */
+    .word 0x14c45fa8   /* [1] +0x8d9fa8 PAS_AssistFrame_C */
+    .word 0x14c41a20   /* [2] +0x8d5a20 PAS_AfWindowSquare_C */
+    .word 0x14c3db70   /* [3] +0x8d1b70 PAS_AfWindowSemiWide_C */
+    .word 0x14c44980   /* [4] +0x8d8980 PAS_ZoneArea_C */
+    .word 0x14c471c0   /* [5] +0x8db1c0 PAS_FocusWindow */
+    .word 0x14c274b8   /* [6] +0x8bb4b8 ACT_IconPinpointAF */
+    .word 0x14c48ed0   /* [7] +0x8dced0 PAS_IconMario */
+    .word 0x14c45c10   /* [8] +0x8d9c10 PAS_IconRosario */
+
+.balign 4
+.thumb_func
+hud_ffc_vt_end:
+    bx lr
+    .balign 4
+
 /* Sony Info test h5: 22 more classes, [48]..[69], left on the LCD after test h4 (its walk census) or the same kind of
  * status item (network, location, copyright, S&Q, gamma assist, card writing). Same slots as the 48 (+0x18 setMode,
  * +0x48 reset, +0x10c getDefWidgetMode). A second list, after code, so neither data run passes 256 bytes. */
@@ -346,13 +373,18 @@ hud_dp_api:
 #endif
 
 #if HUD_DSCREEN
-/* h16 Keep Screen (TEST BUILD ONLY, build_cinema_hud.py --dscreen; cinema_dscreen.inc.h), relocated by RLC1
+/* Both Screens / Keep Screen (cinema_hdinfo.inc.h / cinema_dscreen.inc.h), relocated by RLC1
  * (viewUnified2 4.04 offsets + ref base 0x1436c000):
  *   [0] +0x2d1a0c (Thumb) Sony's helper: requestModelExecute("model/DISPLAY", 0x13, {0x12006010: 0}) (80-byte fp)
  *   [1] +0x2d196c (Thumb) Sony's helper: requestModelExecute("model/DISPLAY", 0x13, {0x12006010: 1}) (80-byte fp)
  *   [2] +0x2d1968 literal 0x01070a47 (Sony's Info test +0x2d193c)
  *   [3] +0x2d1938 literal 0x01070b63 (Sony's test +0x2d190c)
- *   [4] +0x2d1280 literal 0x12006007 (Sony's line-out type id) */
+ *   [4] +0x2d1280 literal 0x12006007 (Sony's line-out type id)
+ *   plus HUD_HDINFO only:
+ *   [5] +0x2d1a5c (Thumb) Sony's helper: requestModelExecute("model/DISPLAY", 0x13, {0x36f: 7}) (76-byte fp)
+ *   [6] +0x2d19bc (Thumb) Sony's helper: requestModelExecute("model/DISPLAY", 0x13, {0x36f: 3}) (76-byte fp)
+ *   [7] +0x2d2b80 enterConcurrentHdmiMode 18-byte site
+ *   [8] +0x6400df "model/DISPLAY" (data, when !HUD_DPROBE) */
 .balign 4
 .global hud_ds_api
 .hidden hud_ds_api
@@ -362,6 +394,110 @@ hud_ds_api:
     .word 0x1463d968
     .word 0x1463d938
     .word 0x1463d280
+#if HUD_HDINFO
+    .word 0x1463da5d
+    .word 0x1463d9bd
+    .word 0x1463eb80
+#if !HUD_DPROBE
+    .word 0x149ac0df
 #endif
+#endif
+#endif
+
+/* h13c vertex-colour overdrive hooks (libObj.so 4.04 +0x80aa40 DrawTexturedQuad, +0x80a758 DrawTexturedQuadUV).
+ * Both take (batcher, ..., rgba_ptr, sp_arg0, sp_arg1). Non-sentinel calls take a 6-reg fast path into *_orig
+ * (replaying exact 12-byte prologue with original registers & 8B-aligned sp). Sentinel {0xff, 0xee, 0x01, A}
+ * forwards both stack arguments, lets Sony build the 4 vertices (advancing batcher+0x50 by 0x100 when ret!=0),
+ * and rewrites those 4 vertices' RGB floats to (2.75f, 2.55f, 0.0f) so Sony's ~45% grey AF bitmaps clamp to
+ * full neon yellow while black 1px outlines (0.0) remain crisp black. */
+.balign 4
+.global hud_quad_orig
+.hidden hud_quad_orig
+.thumb_func
+hud_quad_orig:
+    push.w {r4, r5, r6, r7, r8, sb, sl, fp, lr}
+    vpush {d8, d9, d10}
+    sub sp, #0x1c
+    mov r8, r3
+    ldr.w pc, .Lq_back
+    .balign 4
+.Lq_back:
+    .word 0x06acaa4d
+
+.balign 4
+.global hud_quad_entry
+.hidden hud_quad_entry
+.thumb_func
+hud_quad_entry:
+    push {r0, r1, r2, r3, r4, lr}
+    mov r0, r3
+    bl ffc_ui_is_sentinel
+    cmp r0, #0
+    pop {r0, r1, r2, r3, r4, lr}
+    bne 1f
+    b hud_quad_orig
+1:
+    push {r4, r5, r6, lr}
+    mov r4, r0
+    sub sp, sp, #8
+    ldr r5, [sp, #24]
+    str r5, [sp, #0]
+    ldr r5, [sp, #28]
+    str r5, [sp, #4]
+    bl hud_quad_orig
+    add sp, sp, #8
+    mov r5, r0
+    cmp r5, #0
+    beq 2f
+    mov r0, r4
+    bl ffc_ui_boost_quad
+2:
+    mov r0, r5
+    pop {r4, r5, r6, pc}
+
+.balign 4
+.global hud_quaduv_orig
+.hidden hud_quaduv_orig
+.thumb_func
+hud_quaduv_orig:
+    push.w {r4, r5, r6, r7, r8, sb, sl, fp, lr}
+    vpush {d8, d9, d10}
+    sub sp, #0x1c
+    mov sb, r3
+    ldr.w pc, .Lquv_back
+    .balign 4
+.Lquv_back:
+    .word 0x06aca765
+
+.balign 4
+.global hud_quaduv_entry
+.hidden hud_quaduv_entry
+.thumb_func
+hud_quaduv_entry:
+    push {r0, r1, r2, r3, r4, lr}
+    mov r0, r3
+    bl ffc_ui_is_sentinel
+    cmp r0, #0
+    pop {r0, r1, r2, r3, r4, lr}
+    bne 1f
+    b hud_quaduv_orig
+1:
+    push {r4, r5, r6, lr}
+    mov r4, r0
+    sub sp, sp, #8
+    ldr r5, [sp, #24]
+    str r5, [sp, #0]
+    ldr r5, [sp, #28]
+    str r5, [sp, #4]
+    bl hud_quaduv_orig
+    add sp, sp, #8
+    mov r5, r0
+    cmp r5, #0
+    beq 2f
+    mov r0, r4
+    bl ffc_ui_boost_quad
+2:
+    mov r0, r5
+    pop {r4, r5, r6, pc}
 
 .section .note.GNU-stack,"",%progbits

@@ -1,5 +1,0 @@
-Eye AF Movie test d (EXPERIMENTAL, private). Not a release. Battery pull before loading.
-MLV2.TAR  92160 B  4acd9180712a95c4170b037dcf14b8eab16f2825cd028fe97b62e7708cf8e503
-libJit.so 17116 B  65d97c826b697341041cbfc0e7368421f545e4f81ea678f4189153616063e04e
-  EyeAFMovie.mod  Eye AF Movie test  2940 B  9988cdfb1d213226aa4125b6e66d3376c52f39993f009965c42c206c267e4808  hooks 0
-  core: guard, mlv2.req, core.bin (from the MODS loader, unchanged)

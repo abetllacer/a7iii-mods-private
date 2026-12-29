@@ -42,7 +42,9 @@
  *     same: Sony's meter when Sony shows one, the exposure comp otherwise. Not camera-tested yet. */
 #include "expo_font.h"
 
-#define EX_READ_MS   100u
+#define EX_READ_MS   50u               /* fast exposure getters (shutter, aperture, ISO) at 20 Hz standby pace */
+#define EX_AM_MS     66u               /* fast audio meter polling (~15 Hz while Hide applies) */
+#define EX_AUX_MS    200u              /* meter, and periodic WB/PP/battery cadence */
 #define EX_LOG_MAX   400u              /* value log lines per ON (one line per changed value) */
 #define EX_MIN_H     20                /* strip height when the picture leaves less room */
 #define EX_NEED      0x1eu             /* shutter + ISO getters must match; aperture / EV are optional ("--") */
@@ -50,11 +52,14 @@
 #define EX_EV_MAX    6                 /* scale ends: +-6 thirds = +-2.0 EV, the movie-mode limit */
 #define EX_EV_PX     15                /* px per 1/3 EV: 6 x 15 = 90, half the 181 px scale line */
 #define EX_WB_N      3u                /* white balance, picture profile, record setting every 3rd read */
-#define EX_BAT_N     6u                /* battery every 6th read (Sony redraws ~1.7 times/s in standby: ~3.5 s) */
+#define EX_BAT_N     10u               /* battery + SD slot every 10th aux read (~2.0 s in standby) */
 #define EX_TOP_MIN   26                /* top bar in the band above a picture that starts this low (16:9 video:
                                           * row 60, Open Gate Centred: row 26); Open Gate Top (row 0): a row in the strip */
+#define EX_LEFT_X    32                /* lower-left wing inset from left edge (clears 8 px Red Rec border) */
+#define EX_REM_BOT   44                /* bottom SD row offset above y0 (32 px clear above bottom strip) */
 #define BAT_NEED     (MR_NEED | (1u << 14) | (1u << 19) | (1u << 20) | (1u << 21))
 #define MR_NEED      ((1u << 8) | (1u << 16) | (1u << 17) | (1u << 18))   /* getModelInfo + ParamList ctor/dtor/get */
+#define SLOT_NEED    (MR_NEED | (1u << 19) | (1u << 20) | (1u << 22))    /* "@M00A" 0x40 with {0x12000001 = slot} */
 #define MR_MAX       96u               /* list elements walked at most */
 #define EX_MM_LOG_MAX 120u             /* h11: meter log lines per ON (the meter moves with the light) */
 #define EX_MM_BLINK_MS 625u            /* h11: off the scale: shown / hidden phases (Sony's own blink is 0x271 = 625) */
@@ -98,7 +103,8 @@ _Static_assert(sizeof(struct tm_state) <= TM_BYTES, "timer state must fit its BS
  * At most one every RH_GAP_MS. No log, no file; the clock is read only when bit 1 or 2 can apply. */
 #define RH_OFF      (TM_OFF + TM_BYTES)
 #define RH_BYTES    64u
-#define RH_GAP_MS   150u
+#define RH_DIAL_GAP_MS 16u             /* same-frame / 60 Hz repaint when dial/HUD values changed */
+#define RH_GAP_MS   150u               /* heartbeat / timer / audio meter repaint floor */
 #define RH_BEAT_MS  500u
 #define RH_MM_BEAT_MS 250u
 #define RH_AM_BEAT_MS 150u                /* h14: audio meter with sound on it (RH_GAP_MS still applies) */
@@ -152,6 +158,64 @@ static void rh_done(void)
     }
 }
 
+/* One bounded, private buffer after the existing Fn tile state. Only the
+ * UI thread writes it. Store complete lines, never pointers into a module. */
+struct hud_perf {
+    uint32_t len, dropped, last_hook, hook_gap, read_max, step_max, post_max;
+    uint32_t last_pre, audio_dirty, last_full, mode_valid;
+    char lines[4000];
+};
+_Static_assert(sizeof(struct hud_perf) <= 4096u, "HUD telemetry overflow");
+#define HP ((volatile struct hud_perf *)(__smod_bss + HUD_PERF_OFF))
+static int ex_hfr(volatile const struct hud_state *s);
+static void perf_line(const char *tag, uint32_t v)
+{
+    volatile struct hud_perf *p = HP;
+    uint32_t n = p->len;
+    if (n > sizeof(p->lines) - 48u) { p->dropped++; return; }
+    while (*tag && n - p->len < 30u) p->lines[n++] = *tag++;
+    p->lines[n++] = ' ';
+    for (int sh = 28; sh >= 0; sh -= 4) {
+        unsigned d = (v >> sh) & 15u;
+        p->lines[n++] = (char)(d < 10u ? '0'+d : 'a'+d-10u);
+    }
+    p->lines[n++] = '\n';
+    p->len = n;
+}
+static void perf_log(const char *tag, uint32_t v)
+{
+    if (ex_hfr(S)) perf_line(tag, v);
+    else cs_log(HUD_LOG, tag, v);
+}
+static void perf_peak(volatile uint32_t *peak, uint32_t ms)
+{
+    if (ms > *peak) *peak = ms;
+}
+static void perf_flush(void)
+{
+    volatile struct hud_perf *p = HP;
+    if (p->last_hook || p->len || p->post_max) {
+        perf_line("hud_gap_ms", p->hook_gap);
+        perf_line("hud_read_ms", p->read_max);
+        perf_line("hud_step_ms", p->step_max);
+        perf_line("hud_post_ms", p->post_max);
+        int fd = (int)cs_sc3(CS_NR_OPEN, (long)HUD_LOG, CS_O_LOGAPPEND, 0644);
+        if (fd >= 0) {
+            uint32_t off = 0;
+            while (off < p->len) {
+                long n = cs_sc3(CS_NR_WRITE, fd, (long)(p->lines + off), p->len-off);
+                if (n <= 0) break;
+                off += (uint32_t)n;
+            }
+            cs_sc3(CS_NR_CLOSE, fd, 0, 0);
+        }
+        if (p->dropped) cs_log(HUD_LOG, "hud_log_drop", p->dropped);
+    }
+    p->len = p->dropped = p->last_hook = p->hook_gap = 0u;
+    p->read_max = p->step_max = p->post_max = p->last_pre = 0u;
+    p->audio_dirty = p->last_full = p->mode_valid = 0u;
+}
+
 static void tm_reset(void)
 {
     volatile uint8_t *p = (volatile uint8_t *)TM;
@@ -169,6 +233,7 @@ static void tm_stop(uint32_t now)
 {
     volatile struct tm_state *tm = TM;
     if (!tm->t0) return;
+    perf_flush();
     uint32_t h = tm->hooks > 0xffffu ? 0xffffu : tm->hooks, g = tm->gap_max > 0xffffu ? 0xffffu : tm->gap_max;
     uint32_t d = tm->draws > 0xffffu ? 0xffffu : tm->draws;
     cs_log(HUD_LOG, "hud_tm", (tm->kicks << 16) | h);          /* repaint requests << 16 | setMode calls */
@@ -186,6 +251,8 @@ static void tm_kick(volatile struct hud_state *s)
     if (!tm->t0) return;
     tm->hooks++;
     if (!s->redraw_ok || CFG(CFG_EXPO) != 1u || !HUD_HIDE() || !tm->drawn) return;   /* Hide: few renders */
+    /* Do not wake Sony again when a full repaint is already pending. */
+    if (ex_hfr(s) && s->pend && *(volatile uint8_t *)(uintptr_t)s->pend) return;
     uint32_t now = cs_now_ms();
     if (tm->drawn == (now - tm->t0) / 1000u + 1u) return;      /* the second on screen is still right */
     if (tm->kick_ms && now - tm->kick_ms < TM_KICK_MS) return;
@@ -195,8 +262,8 @@ static void tm_kick(volatile struct hud_state *s)
 }
 
 /* h14: the audio meter (cinema_audio.inc.h, included after this file). */
-static void am_read(volatile struct hud_state *s, uint32_t n);
-static int am_draw_top(void *canvas, volatile const struct hud_state *s, int xr_pp, int y, int strip);
+static int am_read(volatile struct hud_state *s);
+static int am_draw_float(void *canvas, int x, int y);
 static uint32_t am_live(void);
 static void am_begin(void);
 
@@ -245,6 +312,9 @@ static const char MR_S_M00B[6] = { '@', 'M', '0', '0', 'B', 0 };
 static const char MR_S_M007[6] = { '@', 'M', '0', '0', '7', 0 };
 static const char MR_S_POWER[12] = { 'm', 'o', 'd', 'e', 'l', '/', 'P', 'O', 'W', 'E', 'R', 0 };
 static const char MR_S_CAMERA[13] = { 'm', 'o', 'd', 'e', 'l', '/', 'C', 'A', 'M', 'E', 'R', 'A', 0 };
+static const char MR_S_M00A[6] = { '@', 'M', '0', '0', 'A', 0 };
+static int32_t am_bk(uint32_t id, uint8_t *buf);   /* cinema_audio.inc.h */
+static int am_bk_ok(void);                         /* cinema_audio.inc.h */
 static const uint8_t MR_FP_CTOR[32] = {
     0x2d, 0xe9, 0xf0, 0x41, 0x04, 0x46, 0x00, 0xaf, 0x0c, 0x20, 0x0e, 0x46, 0x9c, 0xf4, 0xce, 0xe7, 0x4f, 0xf0, 0x00,
     0x08, 0x05, 0x46, 0xff, 0xf7, 0x6c, 0xf9, 0x25, 0x60, 0x04, 0x20, 0x9c, 0xf4 };
@@ -301,6 +371,7 @@ static uint32_t ex_check_fp(void)
     if (fp_match_n(hud_obj_api[12], MR_FP_ADD, (int)sizeof(MR_FP_ADD)))     b |= 1u << 19;
     if (fp_match_n(hud_vu_api[16], MR_FP_CLONE, (int)sizeof(MR_FP_CLONE)))  b |= 1u << 20;
     if (fp_match_n(hud_vu_api[17], MR_FP_PINT, (int)sizeof(MR_FP_PINT)))    b |= 1u << 21;
+    if (ex_str_match(hud_vu_api[21], MR_S_M00A, (int)sizeof(MR_S_M00A)))     b |= 1u << 22;
     return b;
 }
 
@@ -318,10 +389,22 @@ struct mr_list { uint32_t w[8]; };     /* ParamList is 0x14 bytes (libObj 4.04 c
 
 static char *ex_put(char *p, const char *t);
 
+/* HD 120p with the Pro 422 200M badge. Read only the HUD's existing
+ * snapshot. Never request a codec or sensor change from the display path. */
+static int ex_hfr(volatile const struct hud_state *s)
+{
+    return s->rec && (s->ex_rec >> 8) == 4u && ((s->ex_p422 >> 20) & 15u) == 4u;
+}
+
+static uint32_t ex_interval(volatile const struct hud_state *s)
+{
+    return ex_hfr(s) ? 80u : s->rec ? 250u : EX_READ_MS;
+}
+
 /* One line for one value, only when it changed (the caller decides), at most EX_LOG_MAX lines per ON. */
 static void ex_log1(volatile struct hud_state *s, int changed, const char *tag, uint32_t v)
 {
-    if (!changed || s->ex_logs >= EX_LOG_MAX) return;
+    if (!changed || s->ex_logs >= EX_LOG_MAX || ex_hfr(s)) return;
     s->ex_logs++;
     cs_log(HUD_LOG, tag, v);
 }
@@ -353,6 +436,8 @@ static void mr_close(struct mr_list *pl) { ((mr_dtor_t)hud_obj_api[10])(pl); }
 static const uint32_t *mr_find(struct mr_list *pl, uint32_t id) { return ((mr_find_t)hud_obj_api[11])(pl, id, 1u); }
 
 static const uint32_t *mr_find_t5(struct mr_list *pl, uint32_t id) { return ((mr_find_t)hud_obj_api[11])(pl, id, 5u); }
+
+static const uint32_t *mr_find_t6(struct mr_list *pl, uint32_t id) { return ((mr_find_t)hud_obj_api[11])(pl, id, 6u); }
 
 /* White balance from "@M00B" group 0x13. */
 static void ex_wb_read(volatile struct hud_state *s, int first)
@@ -404,11 +489,37 @@ static void ex_wb_read(volatile struct hud_state *s, int first)
  *   icon routine +0x503738 steps at 20 / 40-50 / 60-80 %). The request element is made the way Sony makes it (its
  *   clone helper allocates it, ParamList::add hands it to the list, the list's destructor deletes it). If the list
  *   does not take it, it is not ours to free: no more battery reads this ON, so at most one 20-byte element leaks. */
+/* Query model group with a single integer request element {key = val}. Returns 1 with open `out` on success. */
+static int mr_req_uint(volatile struct hud_state *s, const char *model, int grp,
+                       uint32_t key, uint32_t val, struct mr_list *out)
+{
+    struct mr_list req;
+    for (volatile int i = 0; i < 8; i++) req.w[i] = 0u;
+    ((mr_ctor_t)hud_obj_api[9])(&req, 0u);
+    uint32_t tmpl[5] = { 0u, 0u, 0u, 0u, val };   /* the clone reads only +0x10 */
+    void *el = ((mr_clone_t)hud_vu_api[16])(tmpl);
+    int ok = 0;
+    if (el) {
+        ((mr_add_t)hud_obj_api[12])(&req, key, el);
+        if (mr_find(&req, key) != (const uint32_t *)el) {
+            s->ex_bat_bad = 1u;
+            cs_log(HUD_LOG, "hud_exp_bbad", val);
+        } else {
+            for (volatile int i = 0; i < 8; i++) out->w[i] = 0u;
+            ((mr_ctor_t)hud_obj_api[9])(out, 0u);
+            if (((mr_gmi_t)hud_vu_api[8])(model, grp, out, &req) & 0xffu) ok = 1;
+            else mr_close(out);
+        }
+    }
+    mr_close(&req);
+    return ok;
+}
+
 static void ex_bat_read(volatile struct hud_state *s, int first)
 {
     if ((s->ex_fp & BAT_NEED) != BAT_NEED || s->ex_bat_bad) return;
     const char *pw = (const char *)(uintptr_t)hud_vu_api[14];
-    struct mr_list l0, req, out;
+    struct mr_list l0, out;
     int32_t idx = -1, pct = -1;
     if (mr_open(&l0, pw, 0u)) {
         const uint32_t *src = mr_find(&l0, 0x100u), *b2 = mr_find_t5(&l0, 0x102u), *b4 = mr_find_t5(&l0, 0x104u);
@@ -417,31 +528,133 @@ static void ex_bat_read(volatile struct hud_state *s, int first)
             idx = (int32_t)ix[4];
     }
     mr_close(&l0);
-    if (idx > 0) {
-        for (volatile int i = 0; i < 8; i++) req.w[i] = 0u;
-        ((mr_ctor_t)hud_obj_api[9])(&req, 0u);
-        uint32_t tmpl[5] = { 0u, 0u, 0u, 0u, (uint32_t)idx };   /* the clone reads only +0x10 */
-        void *el = ((mr_clone_t)hud_vu_api[16])(tmpl);
-        if (el) {
-            ((mr_add_t)hud_obj_api[12])(&req, 0x107u, el);
-            if (mr_find(&req, 0x107u) != (const uint32_t *)el) {
-                s->ex_bat_bad = 1u;
-                cs_log(HUD_LOG, "hud_exp_bbad", (uint32_t)idx);
-            } else {
-                for (volatile int i = 0; i < 8; i++) out.w[i] = 0u;
-                ((mr_ctor_t)hud_obj_api[9])(&out, 0u);
-                if (((mr_gmi_t)hud_vu_api[8])(pw, 1, &out, &req) & 0xffu) {
-                    const uint32_t *v = mr_find(&out, 0x108u), *k = mr_find(&out, 0x10bu), *p = mr_find(&out, 0x10cu);
-                    if (v && v[4] == 1u && k && k[4] == 2u && p && p[4] <= 100u) pct = (int32_t)p[4];
-                }
-                mr_close(&out);
-            }
-        }
-        mr_close(&req);
+    if (idx > 0 && mr_req_uint(s, pw, 1, 0x107u, (uint32_t)idx, &out)) {
+        const uint32_t *v = mr_find(&out, 0x108u), *k = mr_find(&out, 0x10bu), *p = mr_find(&out, 0x10cu);
+        if (v && v[4] == 1u && k && k[4] == 2u && p && p[4] <= 100u) pct = (int32_t)p[4];
+        mr_close(&out);
     }
     uint32_t lv = ((uint32_t)(idx < 0 ? 0xffff : idx) << 16) | ((uint32_t)pct & 0xffffu);
     ex_log1(s, first || pct != s->ex_bat, "hud_exp_bat", lv);
     s->ex_bat = (int16_t)pct;
+}
+
+/* Slot 1/2 media existence via Sony's isMediaExistSlotOne/Two: "@M00A" 0x40 {0x12000001 = slot} id 0x40 (type 5). */
+static int mr_slot_exist(volatile struct hud_state *s, uint32_t slot)
+{
+    struct mr_list out;
+    const char *m = (const char *)(uintptr_t)hud_vu_api[21];
+    if (!mr_req_uint(s, m, 0x40, 0x12000001u, slot, &out)) return -1;
+    const uint32_t *p = mr_find_t5(&out, 0x40u);
+    int r = p ? ((p[4] & 0xffu) != 0u ? 1 : 0) : -1;
+    mr_close(&out);
+    return r;
+}
+
+static int ex_p422_mode(uint32_t rec);
+
+static uint32_t ex_div64_32(uint64_t num, uint32_t den)
+{
+    if (!den) return 0u;
+    uint64_t q = 0u, r = 0u;
+    for (int i = 63; i >= 0; i--) {
+        r = (r << 1) | ((num >> i) & 1u);
+        if (r >= den) { r -= den; q |= (1ULL << i); }
+    }
+    return q > 0x7ffffffeu ? 0x7ffffffeu : (uint32_t)q;
+}
+
+static uint32_t ex_rec_mbps(uint32_t rec, uint32_t map)
+{
+    static const uint16_t MBPS[5] = { 100u, 150u, 194u, 200u, 300u };
+    if (rec == 0xffffffffu) return 0u;
+    int m = ex_p422_mode(rec);
+    if (m >= 0) {
+        uint32_t r = (map >> (m * 4)) & 7u;
+        if (r >= 1u && r <= 5u) return MBPS[r - 1u];
+    }
+    uint32_t a = (rec >> 16) & 0xffu, f = (rec >> 8) & 0xffu, q = rec & 0xffu;
+    if ((a != 0u && a != 4u) || f >= 5u) return 0u;
+    if (q == 0x0eu) return 100u;
+    return (a == 4u || f == 4u) ? 60u : 50u;
+}
+
+/* Remaining movie recording time (seconds) on slot 1/2 via "@M00A" 0x4f {0x12000001 = slot} id 0x53 (type 6). */
+static int32_t mr_slot_remain(volatile struct hud_state *s, uint32_t slot, uint32_t mbps)
+{
+    if (!mbps) return -1;
+    struct mr_list out;
+    const char *m = (const char *)(uintptr_t)hud_vu_api[21];
+    if (!mr_req_uint(s, m, 0x4f, 0x12000001u, slot, &out)) return -1;
+    const uint32_t *p = mr_find_t6(&out, 0x53u);
+    int32_t sec = -1;
+    if (p && p[4]) {
+        const uint32_t *blk = (const uint32_t *)(uintptr_t)p[4];
+        uint64_t rb = ((uint64_t)blk[3] << 32) | blk[2];
+        sec = (int32_t)ex_div64_32(rb, mbps * 125000u);
+    }
+    mr_close(&out);
+    return sec;
+}
+
+/* Active SD recording slot mask (0 = hidden, 1 = Slot 1, 2 = Slot 2, 3 = Simultaneous 1+2) and per-slot remaining time. */
+static void ex_slot_read(volatile struct hud_state *s, int first)
+{
+    uint8_t slot = 0u;
+    uint16_t raw = 0xffffu;
+    int32_t rem0 = -1, rem1 = -1;
+    if ((s->ex_fp & SLOT_NEED) == SLOT_NEED && !s->ex_bat_bad && am_bk_ok()) {
+        uint8_t b[32];
+        if (am_bk(0x01070a45u, b) == 0) {
+            uint32_t prio = b[0], dual = 0u, rm = 0xffu, relay = 0xffu;
+            int has_dual = (am_bk(0x01070a03u, b) == 0);
+            if (has_dual) dual = b[0];
+            if (am_bk(0x01070a4fu, b) == 0) rm = b[0];
+            if (am_bk(0x01070a46u, b) == 0) relay = b[0];
+            if (!has_dual) {
+                raw = 0xfff1u;
+            } else {
+                uint8_t want = 1u;
+                if (dual != 0u) {
+                    if (rm == 4u || rm == 5u) {
+                        want = 3u;
+                    } else {
+                        uint8_t base = (prio == 1u) ? 2u : 1u;
+                        if (rm == 2u) base = (uint8_t)(3u - base);
+                        if (relay == 1u) base = (uint8_t)(3u - base);
+                        want = base;
+                    }
+                }
+                int ex1 = mr_slot_exist(s, 1u);
+                int ex2 = mr_slot_exist(s, 2u);
+                if (ex1 >= 0 && ex2 >= 0) {
+                    uint8_t pres = (uint8_t)((ex1 ? 1u : 0u) | (ex2 ? 2u : 0u));
+                    slot = (uint8_t)(want & pres);
+                    if (!slot) slot = pres;
+                    raw = (uint16_t)(((uint32_t)(pres & 3u) << 13) | ((uint32_t)(want & 3u) << 11) |
+                                     ((dual != 0u ? 1u : 0u) << 10) | ((uint32_t)(rm & 0xfu) << 6) |
+                                     ((relay == 1u ? 1u : 0u) << 5) | ((prio == 1u ? 1u : 0u) << 4) |
+                                     (uint32_t)(slot & 3u));
+                    uint32_t mbps = ex_rec_mbps(s->ex_rec, s->ex_p422);
+                    if (mbps) {
+                        if (ex1) rem0 = mr_slot_remain(s, 1u, mbps);
+                        if (ex2) rem1 = mr_slot_remain(s, 2u, mbps);
+                    }
+                } else {
+                    raw = (uint16_t)(0xfff2u | ((ex1 < 0 ? 1u : 0u) << 2) | ((ex2 < 0 ? 1u : 0u) << 3));
+                }
+            }
+        } else {
+            raw = 0xfff0u;
+        }
+    }
+    ex_log1(s, first || slot != s->ex_slot || raw != s->ex_slot_raw, "hud_exp_slot",
+            ((uint32_t)slot << 28) | raw);
+    ex_log1(s, rem0 >= 0 && (first || s->ex_rem_s[0] < 0), "hud_exp_rem1", (uint32_t)rem0);
+    ex_log1(s, rem1 >= 0 && (first || s->ex_rem_s[1] < 0), "hud_exp_rem2", (uint32_t)rem1);
+    s->ex_slot = slot;
+    s->ex_slot_raw = raw;
+    s->ex_rem_s[0] = rem0;
+    s->ex_rem_s[1] = rem1;
 }
 
 /* h11: Sony's meter, "@M00B" group 0x2f (see the top): shown (ex_mm_st 1 or 2) only when id 0x19d is 0 and the step is
@@ -474,26 +687,44 @@ static void ex_mm_read(volatile struct hud_state *s, int first)
     s->ex_mm_v = (int8_t)v;
 }
 
-/* Read every getter whose fingerprint matched (UI thread, inside postRender). Logs the raw values when they change. */
-static void ex_read(volatile struct hud_state *s)
+/* Fast exposure getters and the heavier model queries use separate clocks.
+ * HFR dial updates must not trigger extra metering or audio requests. */
+static int ex_read(volatile struct hud_state *s, uint32_t now)
 {
     uint32_t b = s->ex_fp;
+    uint32_t n = s->ex_pn++;
+    int first = n == 0u;                                    /* first read since ON: log everything once */
+    int hfr = ex_hfr(s);
+    uint32_t aux_ms = hfr ? 320u : s->rec ? 250u : EX_AUX_MS;
+    uint32_t am_ms  = hfr ? 240u : s->rec ? 120u : EX_AM_MS;
+    uint32_t bat_n  = s->rec ? 12u  : EX_BAT_N;
+    int aux_due = !s->ex_aux_ms || (now - s->ex_aux_ms >= aux_ms);
     int32_t v[9];
     for (volatile int i = 0; i < 9; i++) v[i] = 0;          /* no memset in a freestanding mod */
     if (b & (1u << 1)) v[0] = ((ex_get0_t)hud_vu_api[1])();
     if (b & (1u << 2)) v[1] = ((ex_get0_t)hud_vu_api[2])();
     if (b & (1u << 3)) v[2] = ((ex_get0_t)hud_vu_api[3])();
-    if ((b & (1u << 4)) && (b & (1u << 3))) v[3] = ((int32_t (*)(int32_t))hud_vu_api[4])(v[2]);
+    if ((b & (1u << 4)) && (b & (1u << 3))) {
+        v[3] = (!first && v[2] == s->ex_iso_code) ? s->ex_iso
+                                                  : ((int32_t (*)(int32_t))hud_vu_api[4])(v[2]);
+    }
     if (b & (1u << 5)) {
         int32_t a = 0, c = 0, d = 0;
         if (((int32_t (*)(void *, int32_t *, int32_t *, int32_t *))hud_vu_api[5])((void *)0, &a, &c, &d)) {
             v[4] = a; v[5] = c; v[6] = d;
         }
     }
-    if (b & (1u << 6)) v[7] = ((ex_get0_t)hud_vu_api[6])();
-    if (b & (1u << 7)) v[8] = ((ex_get0_t)hud_vu_api[7])();
-    uint32_t n = s->ex_pn++;
-    int first = n == 0u;                                    /* first read since ON: log everything once */
+    if (first || aux_due || !s->ex_mm_st) {
+        if (b & (1u << 6)) v[7] = ((ex_get0_t)hud_vu_api[6])();
+        if (b & (1u << 7)) v[8] = ((ex_get0_t)hud_vu_api[7])();
+    } else {
+        v[7] = s->ex_ev;
+        v[8] = s->ex_ev_step;
+    }
+    int chg = (v[0] != s->ex_ss_num || v[1] != s->ex_ss_den ||
+               v[2] != s->ex_iso_code || v[3] != s->ex_iso ||
+               v[4] != s->ex_ap[0] || v[5] != s->ex_ap[1] || v[6] != s->ex_ap[2] ||
+               v[7] != s->ex_ev || v[8] != s->ex_ev_step);
     /* One line per value that changed since the last read (12-23: five lines per change filled the 400 too early). */
     ex_log1(s, first || v[0] != s->ex_ss_num || v[1] != s->ex_ss_den,
             "hud_exp_ss", ((uint32_t)v[0] << 16) | ((uint32_t)v[1] & 0xffffu));
@@ -508,10 +739,36 @@ static void ex_read(volatile struct hud_state *s)
     s->ex_iso_code = v[2]; s->ex_iso = v[3];
     s->ex_ap[0] = v[4]; s->ex_ap[1] = v[5]; s->ex_ap[2] = v[6];
     s->ex_ev = v[7]; s->ex_ev_step = v[8];
-    ex_mm_read(s, first);                                   /* h11: every read: the meter moves with the light */
-    if (n % EX_WB_N == 0u) ex_wb_read(s, first);
-    if (n % EX_BAT_N == 0u) ex_bat_read(s, first);
-    if (HUD_HIDE()) am_read(s, n);                          /* h14: our audio meter (Hide only) */
+    uint8_t mm_st0 = s->ex_mm_st, slot0 = s->ex_slot;
+    int8_t  mm_v0 = s->ex_mm_v;
+    int16_t wb_m0 = s->ex_wb_mode, pp0 = s->ex_pp, bat0 = s->ex_bat;
+    uint16_t wb_t0 = s->ex_wb_t;
+    uint32_t rec0 = s->ex_rec;
+    int32_t rem0 = s->ex_rem_s[0], rem1 = s->ex_rem_s[1];
+    if (aux_due) {
+        s->ex_aux_ms = now ? now : 1u;
+        uint32_t an = s->ex_aux_n++;
+        ex_mm_read(s, first);                               /* h11: every aux tick (~100 ms standby, ~250 ms rec) */
+        if (an % EX_WB_N == 0u) ex_wb_read(s, first);
+        if (an % bat_n == 0u) {
+            ex_bat_read(s, first);
+            if (!s->rec || first) ex_slot_read(s, first);    /* never query @M00A SD free space mid-recording */
+        }
+    } else if (chg && !hfr) {
+        ex_mm_read(s, first);                               /* keep metering bar synced with dial click */
+    }
+    if (HUD_HIDE() && ((!hfr && aux_due) || !s->ex_am_ms || now - s->ex_am_ms >= am_ms)) {
+        s->ex_am_ms = now ? now : 1u;
+        if (am_read(s)) {
+            if (!s->rec) chg = 1;
+            else if (hfr) HP->audio_dirty = 1u;
+        }                 /* standby: Frame-1 repaint; rec: paced by RH_AM_BEAT_MS */
+    }
+    if (s->ex_mm_st != mm_st0 || s->ex_mm_v != mm_v0 || s->ex_wb_mode != wb_m0 ||
+        s->ex_wb_t != wb_t0 || s->ex_pp != pp0 || s->ex_rec != rec0 || s->ex_bat != bat0 ||
+        s->ex_slot != slot0 || s->ex_rem_s[0] != rem0 || s->ex_rem_s[1] != rem1) chg = 1;
+    if (hfr) perf_peak(&HP->read_max, cs_now_ms() - now);
+    return first ? 0 : chg;
 }
 
 /* ---- text ---- */
@@ -632,15 +889,42 @@ static char *ex_fmt_pp(char *p, int32_t pp)
     return ex_num(p, (uint32_t)pp);
 }
 
-/* "HD 24P", "4K 30P", "HD 120P" from ex_rec; "--" for a value not seen on the camera. */
-static char *ex_fmt_rec(char *p, uint32_t rec)
+/* "HD 24P", "4K 30P", "HD 120P" from ex_rec, prefixed with "OPENGATE " while Open Gate is active; "--" otherwise. */
+static char *ex_fmt_rec(char *p, uint32_t rec, int og)
 {
     static const char FR[5][5] = { "60P", "60I", "30P", "24P", "120P" };   /* chars, not pointers: no relocation */
+    if (og) p = ex_put(p, "OPENGATE ");
     uint32_t a = (rec >> 16) & 0xffu, f = (rec >> 8) & 0xffu;
     *p++ = a == 0u ? 'H' : a == 4u ? '4' : '-';
     *p++ = a == 0u ? 'D' : a == 4u ? 'K' : '-';
     *p++ = ' ';
     return ex_put(p, f < 5u ? FR[f] : "--");
+}
+
+static int ex_p422_mode(uint32_t rec)
+{
+    uint32_t a = (rec >> 16) & 0xffu, f = (rec >> 8) & 0xffu;
+    if (a == 4u) return f == 3u ? 0 : f == 2u ? 1 : -1;             /* 4K 24p, 4K 30p */
+    if (a == 0u) return f == 3u ? 2 : f == 2u ? 3 : f == 0u ? 4 : f == 4u ? 5 : -1;  /* HD 24/30/60/120p */
+    return -1;
+}
+
+/* "[S-I ][422 100M|150M|194M|200M|300M|422]" when XAVC S-I / Pro 422 is active for rec; empty when stock. */
+static char *ex_fmt_p422(char *p, uint32_t rec, uint32_t map)
+{
+    static const char RATE[5][5] = { "100M", "150M", "194M", "200M", "300M" };
+    int m = ex_p422_mode(rec);
+    if (m >= 0) {
+        uint32_t c = (map >> (m * 4)) & 0xfu;
+        uint32_t r = c & 7u;
+        if (c & 8u) p = ex_put(p, r ? "S-I " : "S-I");
+        if (r >= 1u && r <= 6u) {
+            p = ex_put(p, r <= 5u ? "422 " : "422");
+            if (r <= 5u) p = ex_put(p, RATE[r - 1u]);
+        }
+    }
+    *p = 0;
+    return p;
 }
 
 static int ex_wb_on(volatile const struct hud_state *s)
@@ -689,15 +973,13 @@ static const hud_gpu_color_t EX_GREY = { 0x8cu, 0x8cu, 0x8cu, 0xffu };
 static const hud_gpu_color_t EX_DIM = { 0x3au, 0x3au, 0x3au, 0xffu };
 static const hud_gpu_color_t EX_AMBER = { 0xffu, 0xb2u, 0x28u, 0xffu };
 
-/* h18 see-through (owner 2026-12-24: on the HDMI monitor, Both Screens, our black bars covered the picture; "transparent
- * like the sony stock"): with Sony Info: Hide (Sony's own items hidden, so nothing of Sony's is under ours) no black
- * strip and no black top band; every glyph, line and icon gets a 1 px black edge instead, drawn before it (Sony's own
- * info looks like this). On the camera screen these rows are the black letterbox anyway. With Show the black stays:
- * Sony's icons sit in those rows and would show through our text. Opaque colours only (a18: see-through colours
- * blend onto themselves in Sony's buffer). */
+/* h18 see-through (owner 2026-12-24 / 2026-12-25): on HDMI Out (Both Screens), opaque black top/bottom bars
+ * cover the live video whenever Sony Info is Show or Hide. Always draw see-through (no full-width black strip or
+ * top band; every glyph, line and icon gets a 1 px black outline instead, like Sony's own OSD info) so there are
+ * never black bars over HDMI Out in any Sony Info setting. Opaque colours only (a18: alpha blends onto itself). */
 static int ex_see(void)
 {
-    return HUD_HIDE() && (S->si_ok & 1u);
+    return 1;
 }
 
 /* One rectangle of a group drawn in two passes (h18): pass 0 its black edge (1 px all round), pass 1 itself. A group
@@ -706,6 +988,29 @@ static void ex_pr(void *canvas, int pass, int x, int y, int w, int h, const hud_
 {
     if (pass) gpu_fill_rect(canvas, x, y, w, h, c);
     else      gpu_fill_rect(canvas, x - 1, y - 1, w + 2, h + 2, &EX_BLACK);
+}
+
+/* Square digits for the high-rate recording display. Keep the normal
+ * advances, colours and label positions. Join adjacent vertical strokes. */
+static int ex_digit(void *canvas, int x, int y, int w, int h, int digit, const hud_gpu_color_t *fg)
+{
+    static const uint8_t segments[10] = {63,6,91,79,102,109,125,7,127,111};
+    unsigned m = segments[digit];
+    int n = 0, mid = h / 2;
+    if (m & 1u)  { gpu_fill_rect(canvas,x,y,w,2,fg); n++; }
+    if (m & 64u) { gpu_fill_rect(canvas,x,y+mid-1,w,2,fg); n++; }
+    if (m & 8u)  { gpu_fill_rect(canvas,x,y+h-2,w,2,fg); n++; }
+    if (m & 6u) {
+        int start = (m & 2u) ? 0 : mid-1;
+        gpu_fill_rect(canvas,x+w-2,y+start,2,((m & 4u) ? h : mid+1)-start,fg);
+        n++;
+    }
+    if (m & 48u) {
+        int start = (m & 32u) ? 0 : mid-1;
+        gpu_fill_rect(canvas,x,y+start,2,((m & 16u) ? h : mid+1)-start,fg);
+        n++;
+    }
+    return n;
 }
 
 /* Draw text with its top-left at (x, y); returns the number of rectangles. h18: see-through draws every glyph's dark
@@ -717,7 +1022,25 @@ static int ex_draw_text(void *canvas, int x, int y, const char *t, int big,
     const uint16_t *off = big == 2 ? EXF12_OFF : big ? EXF16_OFF : EXF14_OFF;
     const int8_t *rect = big == 2 ? EXF12_RECT : big ? EXF16_RECT : EXF14_RECT;
     int n = 0;
-    if (ex_see()) {
+    int fast = ex_hfr(S);
+    int cap = big == 2 ? 12 : big ? 16 : 14;
+    if (fast) {
+        /* One tight backing per word, leaving the video visible between
+         * labels. No full-width strip, alpha blending or cached GPU state. */
+        int at = x, start = x;
+        for (const char *p = t; ; p++) {
+            if (!*p || *p == ' ') {
+                if (at > start) {
+                    gpu_fill_rect(canvas, start-1, y-1, at-start+1, cap+2, &EX_BLACK);
+                    n++;
+                }
+                if (!*p) break;
+            }
+            int i = ex_idx(*p);
+            if (i >= 0) at += adv[i];
+            if (*p == ' ') start = at;
+        }
+    } else if (ex_see()) {
         const uint16_t *eo = big == 2 ? EXF12_EOFF : big ? EXF16_EOFF : EXF14_EOFF;
         const int8_t *er = big == 2 ? EXF12_ERECT : big ? EXF16_ERECT : EXF14_ERECT;
         int xe = x;
@@ -736,6 +1059,11 @@ static int ex_draw_text(void *canvas, int x, int y, const char *t, int big,
         int i = ex_idx(*t);
         if (i < 0) continue;
         const hud_gpu_color_t *c = *t == '*' ? dot : fg;
+        if (fast && *t >= '0' && *t <= '9' && *t != '1') {
+            n += ex_digit(canvas, x, y, adv[i]-2, cap, *t-'0', c);
+            x += adv[i];
+            continue;
+        }
         for (int r = off[i]; r < off[i + 1]; r++) {
             const int8_t *q = &rect[r * 4];
             gpu_fill_rect(canvas, x + q[0], y + q[1], q[2], q[3], c);
@@ -852,6 +1180,34 @@ static int ex_draw_timer(void *canvas, int x, int y)
     return n + ex_draw_text(canvas, x, y, t, 2, rec ? &EX_WHITE : &EX_GREY, &EX_DIM);
 }
 
+/* Solid SD card badge (11 x 11 px, chamfered top-right, dark cutout digit 1 or 2) with h18 1 px black edge. */
+static int ex_draw_sd(void *canvas, int x, int y, uint8_t slot, const hud_gpu_color_t *fg)
+{
+    int see = ex_see(), n = 0;
+    for (int pass = see ? 0 : 1; pass < 2; pass++) {
+        ex_pr(canvas, pass, x, y, 8, 1, fg);
+        ex_pr(canvas, pass, x, y + 1, 9, 1, fg);
+        ex_pr(canvas, pass, x, y + 2, 10, 1, fg);
+        ex_pr(canvas, pass, x, y + 3, 11, 8, fg);
+        n += 4;
+    }
+    int dx = x + (slot == 1u ? 4 : 3), dy = y + 2;
+    if (slot == 1u) {
+        gpu_fill_rect(canvas, dx, dy + 1, 1, 1, &EX_BLACK);
+        gpu_fill_rect(canvas, dx + 1, dy, 1, 6, &EX_BLACK);
+        gpu_fill_rect(canvas, dx, dy + 6, 3, 1, &EX_BLACK);
+        return n + 3;
+    }
+    gpu_fill_rect(canvas, dx + 1, dy, 3, 1, &EX_BLACK);
+    gpu_fill_rect(canvas, dx, dy + 1, 1, 1, &EX_BLACK);
+    gpu_fill_rect(canvas, dx + 4, dy + 1, 1, 2, &EX_BLACK);
+    gpu_fill_rect(canvas, dx + 2, dy + 3, 2, 1, &EX_BLACK);
+    gpu_fill_rect(canvas, dx + 1, dy + 4, 1, 1, &EX_BLACK);
+    gpu_fill_rect(canvas, dx, dy + 5, 1, 1, &EX_BLACK);
+    gpu_fill_rect(canvas, dx, dy + 6, 5, 1, &EX_BLACK);
+    return n + 7;
+}
+
 static int ex_top_on(volatile const struct hud_state *s)
 {
     if (s->ex_bat < 0) return 0;
@@ -861,8 +1217,10 @@ static int ex_top_on(volatile const struct hud_state *s)
 
 static int ex_draw_top(void *canvas, volatile const struct hud_state *s)
 {
-    char l[16], r[12], q[8];
-    int py = cg_pic_y((int)s->og), n = 0, y, xl, xr, see = ex_see();
+    char l[44], p4[16], r[12], q[8];
+    int py = cg_pic_y((int)s->og), n = 0, y, xl, xr, see = ex_see(), hide = HUD_HIDE();
+    int og_top = py < EX_TOP_MIN && s->og != 0u && hide;
+    ex_fmt_p422(p4, s->ex_rec, s->ex_p422);
     if (py >= EX_TOP_MIN) {
         y = (py - 12) / 2 + 2;
         xl = 16;
@@ -874,10 +1232,23 @@ static int ex_draw_top(void *canvas, volatile const struct hud_state *s)
         xr = CD_W - 18;
         n = 0;
     }
-    *ex_fmt_rec(l, s->ex_rec) = 0;
-    n += ex_draw_text(canvas, xl, y, l, 2, &EX_GREY, &EX_DIM);
-    if (HUD_HIDE())                            /* h8: with Show, Sony's own STBY / timer is on screen */
-        n += ex_draw_timer(canvas, py >= EX_TOP_MIN ? -1 : xl + ex_text_w(l, 2) + 16, y);   /* band: centred; strip: after */
+    if (og_top) {
+        /* Open Gate LV Desqueeze Top (Sony Info: Hide): OPENGATE <MODE> far-left (y=12), STBY/REC timer centred
+         * (y=12), "422 <BITRATE>" far-right (y=12); bottom strip top row stays free for meter / PP / bat. */
+        *ex_fmt_rec(l, s->ex_rec, 1) = 0;
+        n += ex_draw_text(canvas, 16, 12, l, 2, &EX_GREY, &EX_DIM);
+        n += ex_draw_timer(canvas, -1, 12);
+        if (p4[0]) n += ex_draw_text(canvas, (CD_W - 16) - ex_text_w(p4, 2), 12, p4, 2, &EX_GREY, &EX_DIM);
+    } else {
+        char *lp = ex_fmt_rec(l, s->ex_rec, s->og != 0u);
+        if (p4[0]) { *lp++ = ' '; lp = ex_put(lp, p4); }
+        *lp = 0;
+        n += ex_draw_text(canvas, xl, y, l, 2, &EX_GREY, &EX_DIM);
+        if (hide) {                            /* h8: with Show, Sony's own STBY / timer is on screen */
+            int tx = py >= EX_TOP_MIN ? -1 : xl + ex_text_w(l, 2) + 16;
+            n += ex_draw_timer(canvas, tx, y);
+        }
+    }
     *ex_put(ex_num(q, (uint32_t)s->ex_bat), "%") = 0;
     int xq = xr - ex_text_w(q, 2), xb = xq - 6 - 24;
     n += ex_draw_text(canvas, xq, y, q, 2, &EX_GREY, &EX_DIM);
@@ -891,13 +1262,55 @@ static int ex_draw_top(void *canvas, volatile const struct hud_state *s)
         ex_pr(canvas, pass, xb + 2, y + 2, lv < 1 ? 1 : lv, 7, &EX_GREY);
         n += 6;
     }
-    int xpp = xb;
+    int xslot = xb;
+    if (s->ex_slot == 3u) {
+        xslot = xb - 10 - 25;
+        n += ex_draw_sd(canvas, xslot, y, 1u, &EX_WHITE);
+        n += ex_draw_sd(canvas, xslot + 14, y, 2u, &EX_WHITE);
+    } else if (s->ex_slot == 1u || s->ex_slot == 2u) {
+        xslot = xb - 10 - 11;
+        n += ex_draw_sd(canvas, xslot, y, s->ex_slot, &EX_WHITE);
+    }
     if (s->ex_pp >= 0) {
         *ex_fmt_pp(r, s->ex_pp) = 0;
-        xpp = xb - 22 - ex_text_w(r, 2);
+        int xpp = xslot - (s->ex_slot ? 10 : 22) - ex_text_w(r, 2);
         n += ex_draw_text(canvas, xpp, y, r, 2, &EX_GREY, &EX_DIM);
     }
-    if (HUD_HIDE()) n += am_draw_top(canvas, s, xpp, y, py < EX_TOP_MIN);   /* h14: with Show, Sony's meter is there */
+    return n;
+}
+
+static char *ex_fmt_rem(char *p, int32_t sec)
+{
+    uint32_t u = (uint32_t)sec;
+    if (u >= 3600u) {
+        p = ex_num(p, u / 3600u);
+        *p++ = 'H'; *p++ = ' ';
+        p = ex_num(p, (u % 3600u) / 60u);
+        *p++ = 'M';
+    } else {
+        p = ex_num(p, u / 60u);
+        *p++ = 'M'; *p++ = ' ';
+        p = ex_num(p, u % 60u);
+        *p++ = 'S';
+    }
+    *p = 0;
+    return p;
+}
+
+/* Grouped lower-left cluster: per-slot remaining time (bottom row at y0 - EX_REM_BOT), inset at x = EX_LEFT_X. */
+static int ex_draw_rem(void *canvas, volatile const struct hud_state *s, int top_y)
+{
+    int n = 0, y = top_y;
+    for (uint8_t slot = 1u; slot <= 2u; slot++) {
+        int32_t sec = s->ex_rem_s[slot - 1u];
+        if (sec < 0) continue;
+        char buf[16];
+        ex_fmt_rem(buf, sec);
+        const hud_gpu_color_t *fg = (s->ex_slot == 3u || s->ex_slot == slot) ? &EX_WHITE : &EX_GREY;
+        n += ex_draw_sd(canvas, EX_LEFT_X, y, slot, fg);
+        n += ex_draw_text(canvas, EX_LEFT_X + 16, y, buf, 2, fg, &EX_DIM);
+        y += 16;
+    }
     return n;
 }
 
@@ -914,7 +1327,20 @@ static void ex_draw(void *canvas, volatile struct hud_state *s)
         n += ex_draw_text(canvas, CD_W / 2 - ex_text_w(line, 0) / 2, y0 + (h - 14) / 2, line, 0, &EX_WHITE, &EX_GREY);
     }
     am_begin();
-    if (ex_top_on(s)) n += ex_draw_top(canvas, s);
+    if (ex_top_on(s)) {
+        int nc = (s->ex_rem_s[0] >= 0 ? 1 : 0) + (s->ex_rem_s[1] >= 0 ? 1 : 0);
+        int base_y = y0 - EX_REM_BOT;
+        int rem_top = (nc == 2) ? (base_y - 16) : base_y;
+        n += ex_draw_top(canvas, s);
+        if (nc > 0) n += ex_draw_rem(canvas, s, rem_top);
+        if (HUD_HIDE()) {
+            uint32_t sig = RH->sig;
+            n += am_draw_float(canvas, EX_LEFT_X, nc > 0 ? (rem_top - 18) : base_y);
+            /* Meter samples have their own paced refresh. They must not
+             * look like a dial turn after every partial Sony repaint. */
+            if (ex_hfr(s)) RH->sig = sig;
+        }
+    }
     RH->mm = s->ex_mm_st ? 1u : 0u;                         /* h11: the render hook refreshes a meter more often */
     RH->am = am_live();                                     /* h14: and a moving audio meter */
     uint32_t ms = cs_now_ms() - t0;

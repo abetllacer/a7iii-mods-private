@@ -4,6 +4,7 @@
 EXPERIMENTAL (cinema-update). Output: build/Pro422Advanced.mod + build/symbols.json (offsets for the Unicorn test).
 --install also copies it to components/experimental/ (never to components/ used by the production pack).
 """
+import os
 import argparse
 import json
 import pathlib
@@ -16,9 +17,9 @@ HERE = pathlib.Path(__file__).resolve().parent
 CUSTOM_ROOT = HERE.parents[1]
 OUT_DIR = HERE / "build"
 EXP_DIR = CUSTOM_ROOT / "components" / "experimental"
-RE_PYTHON = "/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/research/tools/re_venv/bin/python"
+RE_PYTHON = os.environ.get("RE_PYTHON", sys.executable)
 BIONZ_ROOT = pathlib.Path(
-    "/Users/lovewaveph/.gemini/antigravity/brain/9ae097a2-c108-466b-8b59-cff87720e01c/scratch/bionz-x-research"
+    str(pathlib.Path(__file__).resolve().parents[2] / "tools" / "mlv2_build")
 )
 MOD_LD = BIONZ_ROOT / "tools/native_camera/mlv2/mod_v2.ld"
 REF_LAYOUT = BIONZ_ROOT / "tools/native_camera/mlv2/reference_layout_ilce7m3.txt"

@@ -127,6 +127,28 @@ static void log_line(const char *tag, uint32_t val)
     }
 }
 
+/* True when XavcSI.mod owns a non-stock HD 24/30/60p row (avc/br/c1/c2/ch) cleanly via High 4:2:2. */
+static int is_xsi_shared_hd(uint32_t va)
+{
+    return (va >= 0x63e34461u && va <= 0x63e34610u && va != 0x63e3458du &&
+            va != 0x63e345a0u && va != 0x63e345a4u && va != 0x63e345acu) ||
+           va == 0x63e38b84u || va == 0x63e38bd4u || va == 0x63e38c24u;
+}
+
+static int hd_blk_is_valid_xsi(uint32_t va, const uint8_t *b, uint32_t len)
+{
+    static const uint8_t R200_BR[4] = { 0x08, 0xaf, 0x2f, 0x00 };
+    static const uint8_t R300_BR[4] = { 0x8b, 0x86, 0x47, 0x00 };
+    static const uint8_t R200_C1 = 0x08u, R300_C1 = 0x09u;
+    static const uint8_t R200_C2 = 0x06u, R300_C2 = 0x07u;
+    if (len == 4u && (mem_eq(b, R200_BR, 4u) || mem_eq(b, R300_BR, 4u))) return 1;
+    if (len == 1u && (va == 0x63e34478u || va == 0x63e34540u || va == 0x63e34608u))
+        return b[0] == R200_C1 || b[0] == R300_C1;
+    if (len == 1u && (va == 0x63e34480u || va == 0x63e34548u || va == 0x63e34610u))
+        return b[0] == R200_C2 || b[0] == R300_C2;
+    return 0;
+}
+
 /*
  * SMOD v2 lifecycle entry point:
  *   on != 0 -> apply all 41 blocks (6K 24p/30p kit v3)
@@ -164,17 +186,21 @@ int sixk_life(void *bss, int on)
         return -4;
     }
 
-    /* 2b. Lockout: Pro 422 Bitrate (shares the HD encoder rows; its v7h breaks with this mode).
-     *     Its 4K 24p row (0x63e34209, never written by this mod) must be stock, else refuse ON and OFF. */
+    /* 2b. Lockout: Pro 422 Bitrate/Advanced (Long-GOP: 4K 24p avc != stock while 4K 24p gop == stock).
+     *     When XavcSI is active (4K 24p gop != stock), XavcSI does not touch v7h and shares HD 4:2:2 cleanly. */
+    int xsi_on = 0;
     {
         static const uint8_t P422_SIG_STOCK[6] = { 0x64, 0x33, 0x01, 0x00, 0x05, 0x07 };
-        uint8_t sig[6];
-        if (pread_all(fd, 0x63e34209u - PHYS_DELTA, sig, 6) < 0) {
+        static const uint8_t XSI_GOP_STOCK[6]  = { 0x03, 0x00, 0x0c, 0x00, 0x18, 0x00 };
+        uint8_t sig[6], gop[6];
+        if (pread_all(fd, 0x63e34209u - PHYS_DELTA, sig, 6) < 0 ||
+            pread_all(fd, 0x63e34200u - PHYS_DELTA, gop, 6) < 0) {
             log_line("p422_sig_err", 0);
             sys_close(fd);
             return -5;
         }
-        if (!mem_eq(sig, P422_SIG_STOCK, 6)) {
+        xsi_on = !mem_eq(gop, XSI_GOP_STOCK, 6);
+        if (!xsi_on && !mem_eq(sig, P422_SIG_STOCK, 6)) {
             log_line("sixk_p422_on", ((uint32_t)sig[0] << 24) | ((uint32_t)sig[1] << 16) | ((uint32_t)sig[2] << 8) | sig[3]);
             sys_close(fd);
             return -8;
@@ -196,13 +222,18 @@ int sixk_life(void *bss, int on)
         }
         int is_stock  = mem_eq(prev + off, STOCK_BYTES + off, len);
         int is_target = mem_eq(prev + off, TARGET_BYTES + off, len);
-        if (!is_stock && !is_target) {
+        int is_xsi    = xsi_on && is_xsi_shared_hd(BLK[i].va) &&
+                        (is_target || hd_blk_is_valid_xsi(BLK[i].va, prev + off, len));
+        if (!is_stock && !is_target && !is_xsi) {
             log_line("unexpected_blk", BLK[i].va);
             sys_close(fd);
             return -6;
         }
-        if (is_target) pre_cnt++;
-        if (on) {
+        if (is_target || is_xsi) pre_cnt++;
+        if (xsi_on && is_xsi_shared_hd(BLK[i].va) && (is_target || is_xsi)) {
+            /* Leave XavcSI's active HD 4:2:2/rate untouched in both ON and OFF. */
+            need[i] = 0;
+        } else if (on) {
             need[i] = is_target ? 0 : 1;
         } else {
             need[i] = is_stock ? 0 : 1;

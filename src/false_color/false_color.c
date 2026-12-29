@@ -806,7 +806,10 @@ static uint32_t fc_osd_busy(const volatile uint16_t *fb)
 static __attribute__((noinline)) void fc_leg_step(volatile struct fc_state *s, uint32_t now)
 {
     uint32_t want = 0u;
-    if (!s->leg_ok || !CFG(CFG_LEGEND)) {
+    /* The panel watcher still handles pending changes. A hidden legend
+     * has no reason to scan the process map or sample the movie plane. */
+    if (!s->show || !s->leg_ok || !CFG(CFG_LEGEND)) {
+        s->scan_ms = 0u;
         if (s->osd_va) { fc_unmap(s->osd_va, CS_OSD_BYTES); s->osd_va = s->osd_pa = 0u; }
         s->leg_want = 0u;
         return;

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Build Face120p.mod ("Face Track 120p", SMOD v2, 0 hooks) for Sony A7 III (ILCE-7M3 FW 4.04)."""
+import os
 import argparse
 import json
 import pathlib
@@ -12,11 +13,12 @@ HERE = pathlib.Path(__file__).resolve().parent
 CUSTOM_ROOT = HERE.parents[1]
 OUT_DIR = HERE / "build"
 EXP_DIR = CUSTOM_ROOT / "components" / "experimental"
-RE_PYTHON = "/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/research/tools/re_venv/bin/python"
+RE_PYTHON = os.environ.get("RE_PYTHON", sys.executable)
 BIONZ_ROOT = pathlib.Path(
-    "/Users/lovewaveph/.gemini/antigravity/brain/9ae097a2-c108-466b-8b59-cff87720e01c/scratch/bionz-x-research"
+    str(pathlib.Path(__file__).resolve().parents[2] / "tools" / "mlv2_build")
 )
 MOD_LD = BIONZ_ROOT / "tools/native_camera/mlv2/mod_v2.ld"
+REF_LAYOUT = BIONZ_ROOT / "tools/native_camera/mlv2/reference_layout_ilce7m3.txt"
 BAD_RELOCS = {2, 24, 25, 26, 27, 21, 22, 38}
 BSS = 64
 
@@ -52,15 +54,20 @@ def main():
           "-fno-stack-protector", "-fomit-frame-pointer", "-Wall", "-Wextra", "-Werror", "-fpie",
           "-fvisibility=hidden"]
     obj_c = OUT_DIR / "face_120p.o"
+    obj_s = OUT_DIR / "f120_trampoline.o"
     elf_out = OUT_DIR / "face_120p.elf"
     mod_out = OUT_DIR / "Face120p.mod"
     run(cc + ["-c", str(HERE / "face_120p.c"), "-o", str(obj_c)])
+    run(cc + ["-c", str(HERE / "f120_trampoline.S"), "-o", str(obj_s)])
     check_relocs(obj_c)
-    run([RE_PYTHON, "-m", "ziglang", "ld.lld", "--build-id=none", "-T", str(MOD_LD), str(obj_c), "-o", str(elf_out)])
+    check_relocs(obj_s)
+    run([RE_PYTHON, "-m", "ziglang", "ld.lld", "--build-id=none", "-T", str(MOD_LD), str(obj_s), str(obj_c), "-o", str(elf_out)])
     meta = json.loads(run([
         RE_PYTHON, "-m", "tools.research.pack_mod_v2",
         "--elf", str(elf_out), "--name", "Face Track 120p",
         "--on", "f120_life", "--off", "f120_life", "--bss", str(BSS),
+        "--reloc-layout", str(REF_LAYOUT),
+        "--data-symbol", "SYSDEF_P", "--data-symbol", "OBJ_P", "--data-symbol", "RTOS_P",
         "--out", str(mod_out),
     ], cwd=BIONZ_ROOT))
     print(json.dumps({k: meta[k] for k in ("name", "size", "sha256", "hooks")}, indent=2))

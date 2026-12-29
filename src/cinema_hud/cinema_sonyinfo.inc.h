@@ -213,6 +213,9 @@ struct si_state {
     uint32_t log_seen[3], log_hid[3];
     uint32_t fresh;               /* h9: set by the hooks (an item recorded, a tracked one destroyed): si_pre at render */
     uint32_t rehide, log_rehide;  /* h9: items we hid that came back on screen in mode 3, hidden again */
+#if HUD_HDINFO
+    uint32_t ds_chg;              /* h17d: tracked add/drop churn so DISP equal-trk_n transitions change ds_sig */
+#endif
     struct si_ev ev[SI_EV_MAX];
     struct si_trk trk[SI_TRK_MAX];
 };
@@ -313,7 +316,12 @@ static void si_drop(volatile struct si_state *si, volatile struct si_trk *t)
 {
     t->st = 0u;
     t->w = 0u;
-    if (si->trk_n) si->trk_n--;
+    if (si->trk_n) {
+        si->trk_n--;
+#if HUD_HDINFO
+        si->ds_chg++;
+#endif
+    }
 }
 
 /* Hook 1 body (cinema_hud_trampoline.S hud_setmode_entry): r0 = Widget*, r1 = WidgetMode. Returns the mode Sony's
@@ -327,6 +335,8 @@ __attribute__((used)) uint32_t hud_setmode(uint32_t w, uint32_t mode)
     tm_kick(s);                                                  /* h7: our rec timer (cinema_expo.inc.h) */
     volatile struct si_state *si = SI;
     uint32_t vp = *(const volatile uint32_t *)(uintptr_t)w;
+    uint32_t wid = *(const volatile uint32_t *)(uintptr_t)(w + 0x24u);
+    ffc_ui_setmode(s, w, vp, wid);                               /* h13c: AF focus-frame widget + walk root fallback */
     uint32_t ci = si_class(vp), lbl = 0u;
     if (ci >= SI_N) {                                            /* h7/h8: a label the walk tracks stays hidden */
         volatile struct si_tree *st = ST;
@@ -336,7 +346,6 @@ __attribute__((used)) uint32_t hud_setmode(uint32_t w, uint32_t mode)
         else return mode;
         lbl = 1u;
     }
-    uint32_t wid = *(const volatile uint32_t *)(uintptr_t)(w + 0x24u);
     volatile struct si_trk *free_t = 0;
     for (uint32_t i = 0; i < SI_TRK_MAX; i++) {
         volatile struct si_trk *t = &si->trk[i];
@@ -355,6 +364,9 @@ __attribute__((used)) uint32_t hud_setmode(uint32_t w, uint32_t mode)
     free_t->asked = (uint8_t)mode;
     free_t->st = SI_SHOWN;
     si->trk_n++;
+#if HUD_HDINFO
+    si->ds_chg++;
+#endif
     si->seen[ci >> 5] |= 1u << (ci & 31u);
     si->fresh = 1u;                                              /* h9: hidden before Sony's next draw (si_pre) */
     return mode;                                                 /* the build is left as Sony made it */
@@ -364,6 +376,8 @@ __attribute__((used)) uint32_t hud_setmode(uint32_t w, uint32_t mode)
  * Widget::~Widget). Its entry leaves the list before the memory is freed. */
 __attribute__((used)) void hud_wdtor(uint32_t w)
 {
+    if (!((volatile struct hud_state *)(__smod_bss + STATE_OFF))->on) return;
+    ffc_ui_wdtor(w);
     volatile struct si_state *si = SI;
     if (!si->trk_n) return;
     for (uint32_t i = 0; i < SI_TRK_MAX; i++)
@@ -556,11 +570,16 @@ static void si_walk(volatile struct hud_state *s, uint32_t now, int quiet)
 {
     volatile struct si_state *si = SI;
     volatile struct si_tree *st = ST;
-    if ((s->si_ok & 5u) != 5u || !si->trk_n) return;
+    volatile struct ffc_ui_state *fu = FFC_UI;
+    int si_w = si->trk_n && si_wanted(s);
+    int fu_w = ffc_ui_wanted(s);
+    if ((s->si_ok & 5u) != 5u || (!si_w && !fu_w)) return;
+    if (s->rec && !quiet && !si->fresh && !fu->fresh && st->last_ms && now - st->last_ms < 1000u) return;
     if (st->last_ms && st->last_dt >= ST_SLOW_MS && now - st->last_ms < ST_BACK_MS) return;   /* a slow walk: wait */
-    if (!si_wanted(s)) return;
-    st->last_ms = now ? now : 1u;
-    int census = !quiet && !st->dump_i && !st->sv_i;             /* a census still being logged: don't count */
+    if (!si_w && !quiet && !fu->fresh && fu->walk_ms && now - fu->walk_ms < FFC_UI_WALK_MS) return;
+    if (si_w) st->last_ms = now ? now : 1u;
+    if (fu_w) fu->walk_ms = now ? now : 1u;
+    int census = si_w && !quiet && !ex_hfr(s) && st->dumps < ST_DUMPS && !st->dump_i && !st->sv_i;     /* a census still being logged: don't count */
     uint32_t (*gp)(uint32_t) = (uint32_t (*)(uint32_t))hud_si_api[2];
     uint32_t (*ps)(uint32_t) = (uint32_t (*)(uint32_t))hud_si_api[4];
     uint32_t (*ns)(uint32_t) = (uint32_t (*)(uint32_t))hud_si_api[5];
@@ -576,6 +595,27 @@ static void si_walk(volatile struct hud_state *s, uint32_t now, int quiet)
         while (j < nroot && root[j] != w) j++;
         if (j == nroot) root[nroot++] = w;
     }
+    if (fu_w && nroot < ST_ROOT_MAX) {
+        for (uint32_t i = 0; i < FFC_UI_MAX && nroot < ST_ROOT_MAX; i++) {
+            volatile struct ffc_ui_trk *ft = &fu->trk[i];
+            if (!ft->st || !ffc_ui_alive(ft)) continue;
+            uint32_t w = ft->w, k = 0u;
+            for (uint32_t p; k < 32u && (p = gp(w)) != 0u; k++) w = p;
+            for (uint32_t p; k < 96u && (p = ps(w)) != 0u; k++) w = p;
+            uint32_t j = 0u;
+            while (j < nroot && root[j] != w) j++;
+            if (j == nroot) root[nroot++] = w;
+        }
+        if (!nroot) {
+            uint32_t aw = ffc_ui_alive_any(fu), k = 0u;
+            if (aw) {
+                for (uint32_t p; k < 32u && (p = gp(aw)) != 0u; k++) aw = p;
+                for (uint32_t p; k < 96u && (p = ps(aw)) != 0u; k++) aw = p;
+                root[nroot++] = aw;
+            }
+        }
+    }
+    if (!nroot) return;
     if (census) {
         st->nvt = 0u;
         for (uint32_t i = 0; i < ST_HASH; i++) st->vt[i] = 0u;
@@ -594,13 +634,16 @@ static void si_walk(volatile struct hud_state *s, uint32_t now, int quiet)
             if (nodes >= ST_NODE_MAX) { st->bad |= 1u; break; }
             uint32_t vp = *(const volatile uint32_t *)(uintptr_t)n;
             uint32_t v = si_vis(n), e = v & (sp ? effs[sp - 1u] : 1u);
-            st_visit(si, st, n, vp, e, census);
-            if ((vp == lvt0 || vp == lvt1) && e && sp >= 2u &&   /* h7/h8: the 0:00 = a label right on a layout */
-                *(const volatile uint32_t *)(uintptr_t)stack[sp - 1u] == lm &&
-                *(const volatile uint32_t *)(uintptr_t)stack[sp - 2u] == wn) {
-                uint32_t kd = vp == lvt0 ? 0u : 1u;
-                if (!lw[kd]) lw[kd] = n;
-                ln[kd]++;
+            if (fu_w) ffc_ui_visit(n, vp);
+            if (si_w) {
+                st_visit(si, st, n, vp, e, census);
+                if ((vp == lvt0 || vp == lvt1) && e && sp >= 2u &&   /* h7/h8: the 0:00 = a label right on a layout */
+                    *(const volatile uint32_t *)(uintptr_t)stack[sp - 1u] == lm &&
+                    *(const volatile uint32_t *)(uintptr_t)stack[sp - 2u] == wn) {
+                    uint32_t kd = vp == lvt0 ? 0u : 1u;
+                    if (!lw[kd]) lw[kd] = n;
+                    ln[kd]++;
+                }
             }
             if (census && e && sp && st->nsv < ST_SV && !st_container(vp, vu, ob)) {   /* on screen, not a container */
                 volatile uint32_t *q = st->sv[st->nsv++];
@@ -631,15 +674,17 @@ static void si_walk(volatile struct hud_state *s, uint32_t now, int quiet)
         }
     }
     uint32_t dt = cs_now_ms() - t0;
-    if (dt > st->ms_max) st->ms_max = dt;
-    st->last_dt = dt;
-    st->walks++;
-    st->nodes = nodes;
-    st->nroot = nroot;
-    st->pruned = pruned;
-    for (uint32_t kd = 0; kd < SI_NL; kd++) {
-        if (lw[kd] && st_lbl_fast(s, si, st, kd, lw[kd], ln[kd])) st->lbl_w[kd] = 0u;
-        else if (!quiet) st_label(s, si, st, kd, lw[kd], ln[kd], now);
+    if (si_w) {
+        if (dt > st->ms_max) st->ms_max = dt;
+        st->last_dt = dt;
+        st->walks++;
+        st->nodes = nodes;
+        st->nroot = nroot;
+        st->pruned = pruned;
+        for (uint32_t kd = 0; kd < SI_NL; kd++) {
+            if (lw[kd] && st_lbl_fast(s, si, st, kd, lw[kd], ln[kd])) st->lbl_w[kd] = 0u;
+            else if (!quiet) st_label(s, si, st, kd, lw[kd], ln[kd], now);
+        }
     }
     if (!census || st->added != added0) return;                  /* not counted, or the screen is still changing */
     if (st->dump_ms && now - st->dump_ms < ST_DUMP_GAP) return;
@@ -757,12 +802,22 @@ static void si_apply(volatile struct hud_state *s, int force_show)
 static uint32_t si_pre(volatile struct hud_state *s)
 {
     volatile struct si_state *si = SI;
-    if (!si->fresh) return 0u;
+    volatile struct ffc_ui_state *fu = FFC_UI;
+    uint32_t si_f = si->fresh, fu_f = fu->fresh;
+    if (!si_f && !fu_f) return 0u;
     si->fresh = 0u;
-    if (!(s->si_ok & 1u) || !si->trk_n || !si_wanted(s)) return 0u;
+    fu->fresh = 0u;
+    if (!(s->si_ok & 1u)) return 0u;
     uint32_t h0 = si->hides;
-    si_walk(s, cs_now_ms(), 1);
-    si_apply(s, 0);
+    int si_w = si_f && si->trk_n && si_wanted(s);
+    int fu_w = fu_f && !fu->trk_n && ffc_ui_wanted(s);
+    if (si_w || fu_w) {
+        uint32_t now = cs_now_ms();
+        si_walk(s, now, 1);
+        if (si_w && ex_hfr(s)) HP->last_pre = now;
+    }
+    if (si_w) si_apply(s, 0);
+    ffc_ui_apply(s, 0);
     return si->hides - h0;
 }
 

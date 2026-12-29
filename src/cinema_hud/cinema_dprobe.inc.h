@@ -32,7 +32,7 @@
  * values are the camera's saved settings (the Backup.bin rule). */
 extern const uint32_t hud_dp_api[] __attribute__((visibility("hidden")));
 
-#define DP_OFF            (AM_OFF + AM_BYTES)
+#define DP_OFF            (FFC_UI_OFF + FFC_UI_BYTES)
 #define DP_BYTES          832u
 #define DP_START_MS       3000u
 #define DP_HB_MS          2000u            /* h15b: a time stamp at least this often */

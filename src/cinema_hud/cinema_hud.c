@@ -80,10 +80,10 @@
 #define HUD_MAGIC  0x48554433u   /* "HUD3" (GPU postRender layout) */
 
 /* Submenu option bytes at __smod_bss + 0 (pack: --submenu-bss-off 0), in item order. */
-enum { CFG_FRAME, CFG_BLINK, CFG_SOCIAL, CFG_AREA, CFG_EXPO, CFG_SONY, CFG_HDMI, CFG_FOCUS, CFG_N };   /* Guide Area: 0 Auto, 1 16:9 video, 2 Open Gate;
-                                                                       * Exposure Info: 0 Off, 1 On (micro line);
-                                                                       * Sony Info: 0 Show, 1 Hide;
-                                                                       * HDMI 4K Info+Face: 0 Off, 1 On;
+enum { CFG_EXPO, CFG_SONY, CFG_FRAME, CFG_BLINK, CFG_SOCIAL, CFG_AREA, CFG_HDMI, CFG_FOCUS, CFG_N };   /* Cine View: 0 Off, 1 On;
+                                                                       * Sony Info: 0 Show, 1..3 Hide;
+                                                                       * Guide Area: 0 Auto, 1 16:9 video, 2 Open Gate;
+                                                                       * HDMI 4K Info+Face: 0 Off, 1 On, 2 Both Screens;
                                                                        * Focus Frame: 0 Stock, 1 Yellow */
 #define STATE_OFF 16u
 
@@ -93,6 +93,9 @@ enum { CFG_FRAME, CFG_BLINK, CFG_SOCIAL, CFG_AREA, CFG_EXPO, CFG_SONY, CFG_HDMI,
 #define CANVAS_IN_SCENE_OFF 0x404u
 
 extern uint8_t __smod_bss[] __attribute__((visibility("hidden")));
+#if HUD_FNTILES
+extern void fnt_life(int on) __attribute__((visibility("hidden")));
+#endif
 extern long hud_spawn_thread(void (*entry)(void), uint32_t stack_top) __attribute__((visibility("hidden")));
 /* viewUnified2.so API table (RLC1): [0] WrapperSettingUtil::isMovieRecording, [1..7] Exposure Info getters,
  * [8..14] Exposure Info probes (cinema_expo.inc.h) */
@@ -138,8 +141,6 @@ typedef struct {
 struct hud_state {
     uint32_t magic;
     uint32_t on;            /* 1 between on() and off() */
-    uint32_t keeper;        /* 1 while the keeper thread runs */
-    uint32_t kstack;
     uint32_t plane_pa;      /* movie plane PA seen in maps (0 = none) */
     uint32_t plane_va;      /* our own READ-ONLY map of plane_pa (overlay_busy only) */
     uint32_t map_pa[2], map_va[2];
@@ -154,22 +155,26 @@ struct hud_state {
     uint8_t  hdmi_seen;     /* h12: the menu value last acted on (0 Off, 1 On) */
     uint8_t  ffc;           /* h13 Focus Frame: 0 = Sony's grey (or not ours), 1 = recoloured by this mod, 2 = refused */
     uint8_t  ffc_seen;      /* h13: the menu value last acted on (0 Stock, 1 Yellow) */
-    uint32_t q_ok;          /* 1 = isMovieRecording holds the 4.04 bytes */
-    uint32_t pr_ok;         /* 1 = postRender holds the 4.04 bytes */
+    uint8_t  ex_slot;       /* active SD card recording slot mask: 0 = hidden, 1 = Slot 1, 2 = Slot 2, 3 = Simultaneous 1+2 */
+    uint8_t  q_ok;          /* 1 = isMovieRecording holds the 4.04 bytes */
+    uint8_t  pr_ok;         /* 1 = postRender holds the 4.04 bytes */
+    uint8_t  pr_in_chain;   /* 1 while hud_post_render_cb is linked in the postRender chain */
+    uint8_t  redraw_ok;     /* 1 = hud_obj_api[7] holds the 4.04 bytes */
+    uint8_t  og;            /* guide geometry: 0 = 16:9 video, 1 = Open Gate 3:2, 2 = Open Gate desqueezed (read at draw time) */
+    uint8_t  og_cls;        /* last av-cam check: 0 not read, 1 stock, 2 Open Gate R726, 3 other, 4 map error */
+    uint8_t  anam;          /* active anamorphic preset 0..4 (1.0x, 1.33x, 1.5x, 1.8x, 2.0x) from ANAM mailbox */
+    uint8_t  grid;          /* Grid tile (FnTiles: Wireless Flash tile in movie mode): 0 Off, 1 rule of thirds */
+    uint16_t anam_top, anam_bot; /* active desqueeze bar margins from ANAM mailbox (0/0 when inactive) */
+    uint8_t  frame_shown;   /* 1 = the red frame was drawn in an earlier render */
     uint32_t gfxeng;        /* GraphicsEngine* where we registered postRender callback */
     uint32_t prev_pr_cb;    /* chained previous postRender callback (0 if none) */
-    uint32_t pr_in_chain;   /* 1 while hud_post_render_cb is linked in the postRender chain */
     uint32_t win_ms, win_left;
     uint32_t pr_calls, pr_drawn, pr_in_scene;
     uint32_t tile_ge;       /* GraphicsEngine the Fn tile was published with (FnTiles mailbox), 0 = not published */
     uint32_t guide;         /* active Social Guide 0..CG_SOCIAL_N-1 (Fn tile; MODS sets 0..3) */
     uint32_t social_seen;   /* Social Guide byte as the loader last wrote it (a tile pick does not touch it) */
-    uint32_t redraw_ok;     /* 1 = hud_obj_api[7] holds the 4.04 bytes */
-    uint32_t og;            /* guide geometry: 0 = 16:9 video, 1 = Open Gate 3:2, 2 = Open Gate desqueezed (read at draw time) */
-    uint32_t og_cls;        /* last av-cam check: 0 not read, 1 stock, 2 Open Gate R726, 3 other, 4 map error */
     uint32_t last_og_ms;
-    uint32_t grid;          /* Grid tile (FnTiles: Wireless Flash tile in movie mode): 0 Off, 1 rule of thirds */
-    uint32_t frame_shown;   /* 1 = the red frame was drawn in an earlier render */
+    uint32_t anam_va;       /* persistent read-only map of ANAM_MBOX_PAGE (zero-syscall 20 Hz guide sync) */
     uint32_t clr_left;      /* renders left that ask Sony for a whole-screen repaint after the frame went off */
     uint32_t pend;          /* address of Sony's "full redraws pending" count (0 = fingerprints did not match) */
     uint32_t clr_n;         /* clean-ups through the count since the last log line */
@@ -179,9 +184,12 @@ struct hud_state {
 #endif
     uint32_t ex_fp;         /* Exposure Info: bit i = hud_vu_api[i] (1..15), bit 16+j = hud_obj_api[9+j] (j 0..3),
                              * bits 20 / 21 = hud_vu_api[16] / [17] match 4.04 */
-    uint32_t ex_ms;         /* last getter read (0 = none yet) */
-    uint32_t ex_shown;      /* 1 = the strip was drawn in an earlier render */
-    uint32_t ex_logs, ex_pn;        /* value log lines this ON, getter reads this ON */
+    uint32_t ex_ms;         /* last fast exposure getter read (0 = none yet) */
+    uint32_t ex_aux_ms;     /* last slow/aux read (meter, WB, PP, rec, battery) */
+    uint32_t ex_am_ms;      /* last fast audio meter read (~30 Hz while Hide applies) */
+    uint8_t  ex_shown;      /* 1 = the strip was drawn in an earlier render */
+    uint16_t ex_slot_raw;   /* packed SD slot state for log deduplication (0xffff = unreadable) */
+    uint32_t ex_logs, ex_pn, ex_aux_n;  /* value log lines, fast reads, aux reads this ON */
     int16_t  ex_wb_mode;            /* WB mode code ("@M00B" 0x13 id 0x138), -1 = not read */
     uint16_t ex_wb_t;               /* id 0x141: colour temperature / 100 K */
     int16_t  ex_pp;                 /* picture profile ("model/CAMERA" 0x4a id 0x275): 0 Off, 1..10; -1 = not read */
@@ -196,6 +204,9 @@ struct hud_state {
     uint32_t ex_draws;
     uint32_t si_ok;                 /* Sony Info: bit 0 = movie-view / playback getters 4.04, bit 1 = getParent 4.04,
                                      * bit 2 = sibling / child getters 4.04 (tree walk, h4) */
+    uint32_t ex_p422;               /* Pro 422 Advanced map (PA 0x03e34000): nibble m (0..5) = 0 Stock, 1 100M, 2 150M,
+                                     * 3 194M, 4 200M, 5 other 4:2:2 */
+    int32_t  ex_rem_s[2];           /* per-slot remaining movie time (s) from @M00A 0x4f id 0x53; -1 = hidden/unreadable */
 };
 _Static_assert(sizeof(struct hud_state) + STATE_OFF <= 16 + 256, "hud_state must fit the BSS");
 #define S ((volatile struct hud_state *)(__smod_bss + STATE_OFF))
@@ -298,13 +309,13 @@ _Static_assert(TOP_PAGE >= 0x02e68000u && TOP_PAGE + 0x1000u <= 0x048c6000u, "in
 static const uint8_t DSQ_CTX[12] = { 0x43, 0x68, 0x01, 0x2b, 0x05, 0xd0, 0x06, 0xd3, 0x02, 0x2b, 0x0e, 0xd1 };
 static const uint8_t TOP_CTX[12] = { 0x01, 0x2b, 0x12, 0xd0, 0x3a, 0xe0, 0x12, 0x21, 0x71, 0xf7, 0x06, 0xf3 };
 
-static uint32_t page_has(uint32_t page, uint32_t off, const uint8_t *ctx)
+static uint32_t page_has(uint32_t page, uint32_t off, const uint8_t *ctx, uint32_t *error)
 {
     long fd = cs_sc3(CS_NR_OPEN, (long)"/dev/mem", CS_O_RDONLY_CLOEXEC, 0);
-    if (fd < 0) return 0u;
+    if (fd < 0) { *error = 1u; return 0u; }
     long m = cs_sc6(CS_NR_MMAP2, 0, 4096, 1 /* PROT_READ */, 1 /* MAP_SHARED */, fd, (long)(page >> 12));
     cs_sc3(CS_NR_CLOSE, fd, 0, 0);
-    if (cs_is_err(m) || !m) return 0u;
+    if (cs_is_err(m) || !m) { *error = 1u; return 0u; }
     uint32_t ok = 1u;
     const volatile uint8_t *p = (const volatile uint8_t *)(uintptr_t)((uint32_t)m + off);
     for (int i = 0; i < 12; i++)
@@ -313,16 +324,81 @@ static uint32_t page_has(uint32_t page, uint32_t off, const uint8_t *ctx)
     return ok;
 }
 
-static uint32_t dsq_read(void)
+static uint32_t dsq_read(uint32_t *error)
 {
-    if (!page_has(DSQ_PAGE, DSQ_OFF, DSQ_CTX)) return 0u;
-    return page_has(TOP_PAGE, TOP_OFF, TOP_CTX) ? 2u : 1u;
+    if (!page_has(DSQ_PAGE, DSQ_OFF, DSQ_CTX, error)) return 0u;
+    return page_has(TOP_PAGE, TOP_OFF, TOP_CTX, error) ? 2u : 1u;
+}
+
+#define ANAM_MBOX_PAGE 0x04696000u
+#define ANAM_MBOX_OFF  0x240u
+#define ANAM_MBOX_MAGIC 0x414e414du
+_Static_assert(ANAM_MBOX_PAGE >= 0x02e68000u && ANAM_MBOX_PAGE + 0x1000u <= 0x048c6000u, "inside the av-cam memrsv");
+
+static void anam_read(uint8_t *anam_out, uint16_t *top_out, uint16_t *bot_out, uint32_t *error)
+{
+    *anam_out = 0u; *top_out = 0u; *bot_out = 0u;
+    long fd = cs_sc3(CS_NR_OPEN, (long)"/dev/mem", CS_O_RDONLY_CLOEXEC, 0);
+    if (fd < 0) { *error = 1u; return; }
+    long m = cs_sc6(CS_NR_MMAP2, 0, 4096, 1 /* PROT_READ */, 1 /* MAP_SHARED */, fd, (long)(ANAM_MBOX_PAGE >> 12));
+    cs_sc3(CS_NR_CLOSE, fd, 0, 0);
+    if (cs_is_err(m) || !m) { *error = 1u; return; }
+    const volatile uint32_t *mp = (const volatile uint32_t *)(uintptr_t)((uint32_t)m + ANAM_MBOX_OFF);
+    if (mp[0] == ANAM_MBOX_MAGIC) {
+        uint32_t tb = mp[1], idx = mp[2];
+        uint16_t top = (uint16_t)(tb & 0xffffu), bot = (uint16_t)(tb >> 16);
+        if (top + bot < (uint16_t)CD_H) {
+            *top_out = top;
+            *bot_out = bot;
+            *anam_out = idx <= 4u ? (uint8_t)idx : 0u;
+        }
+    }
+    cs_sc3(CS_NR_MUNMAP, m, 4096, 0);
+}
+
+/* Pro 422 Advanced + XAVC S-I readout for Cine View (read-only /dev/mem, one 4 KiB page PA 0x03e34000 in av-cam memrsv).
+ * All 6 NTSC encoder slots in p422a_table.h / xavc_si_table.h live on this page (m = 0:4k24, 1:4k30, 2:hd24..5:hd120).
+ * Per 4-bit nibble: bit 3 (0x8) = All-I (M=1,N=1,IDR=1); bits 0..2 = 4:2:2 bitrate (0=stock/!422, 1=100M, 2=150M,
+ * 3=194M, 4=200M, 5=300M, 6=other 4:2:2). */
+#define P422_PAGE 0x03e34000u
+_Static_assert(P422_PAGE >= 0x02e68000u && P422_PAGE + 0x1000u <= 0x048c6000u, "inside the av-cam memrsv");
+
+static uint32_t p422_read(uint32_t *error)
+{
+    static const uint16_t GOP_OFF[6] = { 0x200u, 0x070u, 0x5e8u, 0x520u, 0x458u, 0x2c8u };
+    static const uint16_t AVC_OFF[6] = { 0x209u, 0x079u, 0x5f1u, 0x529u, 0x461u, 0x2d1u };
+    static const uint16_t BR_OFF[6]  = { 0x21cu, 0x08cu, 0x604u, 0x53cu, 0x474u, 0x2e4u };
+    long fd = cs_sc3(CS_NR_OPEN, (long)"/dev/mem", CS_O_RDONLY_CLOEXEC, 0);
+    if (fd < 0) { *error = 1u; return 0u; }
+    long m = cs_sc6(CS_NR_MMAP2, 0, 4096, 1 /* PROT_READ */, 1 /* MAP_SHARED */, fd, (long)(P422_PAGE >> 12));
+    cs_sc3(CS_NR_CLOSE, fd, 0, 0);
+    if (cs_is_err(m) || !m) { *error = 1u; return 0u; }
+    uint32_t base = (uint32_t)m, map = 0u;
+    for (int i = 0; i < 6; i++) {
+        const volatile uint8_t *gop = (const volatile uint8_t *)(uintptr_t)(base + GOP_OFF[i]);
+        uint32_t all_i = (gop[0] == 1u && gop[1] == 0u && gop[2] == 1u &&
+                          gop[3] == 0u && gop[4] == 1u && gop[5] == 0u) ? 8u : 0u;
+        const volatile uint8_t *avc = (const volatile uint8_t *)(uintptr_t)(base + AVC_OFF[i]);
+        uint32_t c = 0u;
+        if (avc[0] == 0x7au && avc[2] == 0x02u && avc[3] == 0x01u) {
+            uint32_t br = *(const volatile uint32_t *)(uintptr_t)(base + BR_OFF[i]);
+            c = br == 0x00172068u ? 1u :
+                br == 0x0023c346u ? 2u :
+                br == 0x002e40d1u ? 3u :
+                br == 0x002faf08u ? 4u :
+                br == 0x0047868bu ? 5u : 6u;
+        }
+        map |= (all_i | c) << (i * 4);
+    }
+    cs_sc3(CS_NR_MUNMAP, m, 4096, 0);
+    return map;
 }
 
 /* Update s->og from the Guide Area option (Auto reads av-cam, 4K R726 rows then the HD words): 0 16:9 video, 1 Open
  * Gate (squeezed in 16:9),
  * 2 Open Gate with LV Desqueeze (3:2 window centred, rows 26..453), 3 desqueezed at the top (rows 0..427, a19).
  * Returns 1 when the geometry changed. */
+static void hud_mode_valid(uint32_t valid);
 static int og_update(volatile struct hud_state *s, uint32_t now)
 {
     uint32_t area = CFG(CFG_AREA), og = 0u;
@@ -341,12 +417,55 @@ static int og_update(volatile struct hud_state *s, uint32_t now)
         }
         og = cls == 2u || cls == 5u || cls == 6u ? 1u : 0u;
     }
-    if (og) og += dsq_read();
+    uint32_t error = 0u;
+    if (og) og += dsq_read(&error);
+    uint8_t anam = 0u;
+    uint16_t anam_top = 0u, anam_bot = 0u;
+    if (s->og_cls != 4u) anam_read(&anam, &anam_top, &anam_bot, &error);
+    uint32_t p422 = CFG(CFG_EXPO) == 1u ? p422_read(&error) : 0u;
+    if (p422 != s->ex_p422) {
+        s->ex_p422 = p422;
+        cs_log(HUD_LOG, "hud_p422", p422);
+    }
     s->last_og_ms = now ? now : 1u;
-    if (og == s->og) return 0;
+    /* A failed page read must not lock in a false layout for the take. */
+    hud_mode_valid(!error && (area != 0u || s->og_cls == 6u));
+    if (og == s->og && anam == s->anam && anam_top == s->anam_top && anam_bot == s->anam_bot) return 0;
     s->og = og;
+    s->anam = anam;
+    s->anam_top = anam_top;
+    s->anam_bot = anam_bot;
     __sync_synchronize();
-    cs_log(HUD_LOG, "hud_area", (area << 8) | og);
+    cs_log(HUD_LOG, "hud_area", (area << 8) | og | ((uint32_t)anam << 16));
+    return 1;
+}
+
+/* Zero-syscall 20 Hz anamorphic mailbox sync while guides/grid are visible. */
+static int anam_fast_sync(volatile struct hud_state *s)
+{
+    if (s->og_cls == 4u) return 0;
+    if (!s->anam_va) {
+        s->anam_va = cs_map_pa(ANAM_MBOX_PAGE, 4096u, 1 /* PROT_READ */);
+        if (!s->anam_va) return 0;
+    }
+    const volatile uint32_t *mp = (const volatile uint32_t *)(uintptr_t)(s->anam_va + ANAM_MBOX_OFF);
+    uint8_t anam = 0u;
+    uint16_t anam_top = 0u, anam_bot = 0u;
+    if (mp[0] == ANAM_MBOX_MAGIC) {
+        uint32_t tb = mp[1], idx = mp[2];
+        uint16_t top = (uint16_t)(tb & 0xffffu), bot = (uint16_t)(tb >> 16);
+        if (top + bot < (uint16_t)CD_H) {
+            anam_top = top;
+            anam_bot = bot;
+            anam = idx <= 4u ? (uint8_t)idx : 0u;
+        }
+    }
+    if (anam == s->anam && anam_top == s->anam_top && anam_bot == s->anam_bot) return 0;
+    s->anam = anam;
+    s->anam_top = anam_top;
+    s->anam_bot = anam_bot;
+    __sync_synchronize();
+    cs_log(HUD_LOG, "hud_area", (CFG(CFG_AREA) << 8) | s->og | ((uint32_t)anam << 16));
     return 1;
 }
 
@@ -386,7 +505,9 @@ static void gpu_outline(void *canvas, int x, int y, int w, int h, int t, const h
 }
 
 #include "cinema_expo.inc.h"
+static void hud_mode_valid(uint32_t valid) { HP->mode_valid = valid; }
 #include "cinema_audio.inc.h"
+#include "cinema_ffc_ui.inc.h"
 #include "cinema_sonyinfo.inc.h"
 #include "cinema_hdmi.inc.h"
 #include "cinema_ffc.inc.h"
@@ -412,8 +533,7 @@ __attribute__((used)) void hud_step(uint32_t now);
 
 /* Built-in Sony GraphicsEngine::postRender callback (runs on Sony's UI thread right before eglSwapBuffers).
  * Must stay hidden so &hud_post_render_cb is pure PC-relative under -fpie (never a GOT load). */
-__attribute__((used))
-void hud_post_render_cb(void)
+static void hud_draw_frame(void)
 {
     volatile struct hud_state *s = S;
     if (!s->on) return;
@@ -421,6 +541,7 @@ void hud_post_render_cb(void)
     if (!s->last_step_ms || now - s->last_step_ms >= 50u) {
         s->last_step_ms = now ? now : 1u;
         hud_step(now);
+        if (ex_hfr(s)) perf_peak(&HP->step_max, cs_now_ms() - now);
     }
     s->pr_calls++;
     RH->tvis = 0u;                          /* h8: set again if the recording timer is drawn below */
@@ -430,7 +551,8 @@ void hud_post_render_cb(void)
         s->frame_shown = 0u;
         if (s->pend) {
             volatile uint8_t *pend = (volatile uint8_t *)(uintptr_t)s->pend;
-            if (*pend == 0u) *pend = 1u;   /* the next render repaints the whole screen (Sony's own count) */
+            if (*pend == 0u) *pend = 1u;   /* the next render repaints the whole screen */
+            if (!s->rec) s->clr_left = HUD_CLR_RENDERS - 1u; /* flush remaining swapchain backbuffers on REC end */
             s->clr_n++;
         } else {
             s->clr_left = HUD_CLR_RENDERS;
@@ -454,9 +576,21 @@ void hud_post_render_cb(void)
     }
     if (s->clr_left) {
         s->clr_left--;
-        if (s->redraw_ok) ((void (*)(void))hud_obj_api[7])();
+        if (s->pend) {
+            volatile uint8_t *pend = (volatile uint8_t *)(uintptr_t)s->pend;
+            if (*pend == 0u) *pend = 1u;
+        } else if (s->redraw_ok) {
+            ((void (*)(void))hud_obj_api[7])();
+        }
     }
-    if (!s->plane_pa || s->busy) return;
+    if (!s->plane_pa || s->busy) {
+        RH->want = 0u;
+        RH->sig = RH->sig_last;
+        RH->am = 0u;
+        RH->mm = 0u;
+        RH->tvis = 0u;
+        return;
+    }
     uint8_t ft = s->want.frame_t;
     uint32_t g = s->guide;                                  /* plane/menu gate from the step, guide read now */
     uint8_t soc = (uint8_t)(s->want.social && g < CG_SOCIAL_N ? g : 0u);
@@ -464,9 +598,10 @@ void hud_post_render_cb(void)
     uint8_t exo = (uint8_t)((s->want.social & HUD_ALLOW_EXPO) && CFG(CFG_EXPO) == 1u && (s->ex_fp & EX_NEED) == EX_NEED);
     RH->sig = RH_SEED;                      /* h8: what this render draws, for the render hook */
     if (!(ft | soc | grd | exo)) { rh_done(); return; }
-    if (exo && (!s->ex_ms || now - s->ex_ms >= EX_READ_MS)) {   /* Sony's getters, outside the scene */
+    uint32_t read_ms = ex_interval(s);
+    if (exo && (!s->ex_ms || now - s->ex_ms >= read_ms)) {   /* Sony's getters, outside the scene */
         s->ex_ms = now ? now : 1u;
-        ex_read(s);
+        ex_read(s, now);
     }
 
     void *(*get_canvas)(void) = (void *(*)(void))hud_obj_api[2];
@@ -492,13 +627,13 @@ void hud_post_render_cb(void)
          * comes out the same every time, like the guides and the red frame. */
         const hud_gpu_color_t grey = { 0xffu, 0xffu, 0xffu, 0xffu };
         cg_rect_t pr;
-        cg_picture_rect((int)s->og, &pr);
+        cg_anam_pic_rect((int)s->og, s->anam_top, s->anam_bot, &pr);
         for (int i = 1; i <= 2; i++) {
             gpu_fill_rect(canvas, pr.x + (pr.w * i) / 3, pr.y, 1, pr.h, &grey);
             gpu_fill_rect(canvas, pr.x, pr.y + (pr.h * i) / 3, pr.w, 1, &grey);
         }
     }
-    int m = soc ? cg_social_rects(soc, (int)s->og, &fr, &cr) : 0;
+    int m = soc ? cg_anam_social_rects(soc, (int)s->og, s->anam, s->anam_top, s->anam_bot, &fr, &cr) : 0;
     if (m & 1) {
         const hud_gpu_color_t cyan = { 0x00u, 0xe8u, 0xffu, 0xffu };
         gpu_outline(canvas, fr.x, fr.y, fr.w, fr.h, 2, &cyan);
@@ -506,6 +641,14 @@ void hud_post_render_cb(void)
     if (m & 2) {
         const hud_gpu_color_t yellow = { 0xffu, 0xe8u, 0x00u, 0xffu };
         gpu_outline(canvas, cr.x, cr.y, cr.w, cr.h, 2, &yellow);
+    }
+    if (m) {
+        const hud_gpu_color_t white = { 0xffu, 0xffu, 0xffu, 0xffu };
+        cg_rect_t pr;
+        cg_anam_pic_rect((int)s->og, s->anam_top, s->anam_bot, &pr);
+        int cx = pr.x + pr.w / 2, cy = pr.y + pr.h / 2;
+        gpu_fill_rect(canvas, cx - 8, cy, 16, 1, &white);
+        gpu_fill_rect(canvas, cx, cy - 8, 1, 16, &white);
     }
     if (exo) ex_draw(canvas, s);   /* below the picture; the red frame stays on top */
     if (ft) {
@@ -517,6 +660,14 @@ void hud_post_render_cb(void)
     if (!in_scene) end_scene();
     s->pr_drawn++;
     rh_done();
+}
+
+__attribute__((used)) void hud_post_render_cb(void)
+{
+    uint32_t measure = ex_hfr(S);
+    uint32_t start = measure ? cs_now_ms() : 0u;
+    hud_draw_frame();
+    if (measure && ex_hfr(S)) perf_peak(&HP->post_max, cs_now_ms() - start);
 }
 
 /* h8: GraphicsEngine render entry (loader hook, hud_render_entry; every UI frame tick on Sony's UI thread, before
@@ -532,32 +683,68 @@ __attribute__((used)) void hud_render_hook(void)
     volatile uint8_t *pend = (volatile uint8_t *)(uintptr_t)s->pend;
     rh->calls++;
     rh->total++;
-    if (SI->fresh) {                                            /* h9: a new screen: hidden before Sony draws it */
+    if (SI->fresh || FFC_UI->fresh) {                           /* h9/h13c: new screen / AF widget before Sony draws */
         uint32_t h = si_pre(s);
         rh->pre++;
         rh->pre_hid += h;
     }
+    if (!s->plane_pa || s->busy) {
+        rh->want = 0u;
+        rh->am = 0u;
+        rh->mm = 0u;
+        rh->tvis = 0u;
+    }
+    uint8_t exo_pre = (uint8_t)(s->ex_ms && s->plane_pa && !s->busy &&
+                                (s->want.social & HUD_ALLOW_EXPO) && CFG(CFG_EXPO) == 1u &&
+                                (s->ex_fp & EX_NEED) == EX_NEED);
     uint32_t tmr = tm->t0 && rh->tvis;
 #if HUD_DSCREEN
     uint32_t dsw = rh->ds;                                      /* h17c: Both Screens waiting */
 #else
     uint32_t dsw = 0u;
 #endif
-    if (rh->want || tmr || rh->live || dsw) {                   /* else nothing changes by itself: no clock read */
-        uint32_t now = cs_now_ms(), why = rh->want ? 1u : 0u;
-        if (!rh->full_ms || now - rh->full_ms >= RH_GAP_MS) {
+    if (rh->want || tmr || rh->live || dsw || exo_pre) {        /* else nothing changes by itself: no clock read */
+        uint32_t now = cs_now_ms(), why = 0u;
+        int fast = ex_hfr(s);
+        if (fast) {
+            if (HP->last_hook) perf_peak(&HP->hook_gap, now - HP->last_hook);
+            HP->last_hook = now;
+        }
+        uint32_t read_ms = ex_interval(s);
+        if (exo_pre && (now - s->ex_ms >= read_ms)) {           /* pre-read dial changes BEFORE Sony checks *pend */
+            s->ex_ms = now ? now : 1u;
+            if (ex_read(s, now)) rh->want = 1u;                 /* Frame-1 repaint: skip 2-render dial lag */
+        }
+        uint32_t dt = rh->full_ms ? (now - rh->full_ms) : 0xffffffffu;
+        uint32_t dial_gap = s->rec ? 100u : RH_DIAL_GAP_MS;
+        if (rh->want && dt >= dial_gap) why |= 1u;              /* dial/value changes repaint promptly (60 Hz standby, 10 Hz rec) */
+        if (dt >= RH_GAP_MS) {
+            /* Keep idle HFR overlays moving even with silent audio. Coalesce
+             * the timer, meter and audio requests into this same repaint. */
+            uint32_t beat_ms = fast ? 320u : s->rec ? 1000u : RH_BEAT_MS;
+            uint32_t mm_beat = s->rec ? 1000u : RH_MM_BEAT_MS;
+            uint32_t am_beat = fast ? 320u : s->rec ? 500u : RH_AM_BEAT_MS;
+            uint32_t ds_beat = s->rec ? 1000u : RH_DS_BEAT_MS;
             if (tmr && tm->drawn != (now - tm->t0) / 1000u + 1u) why |= 2u;
-            if (rh->live && now - s->last_step_ms >= RH_BEAT_MS) why |= 4u;
-            if (rh->live && rh->mm && now - s->last_step_ms >= RH_MM_BEAT_MS) why |= 8u;   /* h11: the meter */
-            if (rh->live && rh->am && now - s->last_step_ms >= RH_AM_BEAT_MS) why |= 16u;  /* h14: audio meter */
-            if (dsw && now - s->last_step_ms >= RH_DS_BEAT_MS) why |= 32u;                /* h17c: Both Screens */
-            if (why) {
-                if (*pend == 0u) *pend = 1u;
-                rh->full_ms = now ? now : 1u;
-                rh->forced++;
-                rh->why |= why;
-                if (why & 2u) tm->forced++;
-            }
+            /* Merge a heartbeat due just before the timer into that tick.
+             * Value changes, the timer itself and HDMI work retain priority. */
+            int imminent = fast && tmr && (now - tm->t0) % 1000u >= 940u && now - s->last_step_ms < 360u;
+            if (rh->live && !imminent && now - s->last_step_ms >= beat_ms) why |= 4u;
+            if (rh->live && rh->mm && now - s->last_step_ms >= mm_beat) why |= 8u;   /* h11: the meter */
+            if (rh->live && !imminent && (fast ? (HP->audio_dirty && now - HP->last_full >= am_beat)
+                                                : (rh->am && now - s->last_step_ms >= am_beat))) why |= 16u;  /* h14: audio meter */
+            if (dsw && now - s->last_step_ms >= ds_beat) why |= 32u;                 /* h17c: Both Screens */
+        }
+        if (fast && (why || *pend)) {
+            HP->last_full = now;
+            HP->audio_dirty = 0u;
+        }
+        if (why) {
+            if (*pend == 0u) *pend = 1u;
+            rh->full_ms = now ? now : 1u;
+            rh->forced++;
+            rh->why |= why;
+            if (why & 2u) tm->forced++;
         }
     }
     rh->full_now = *pend != 0u ? 1u : 0u;                       /* Sony repaints the whole screen this render */
@@ -618,23 +805,23 @@ static void pr_log(volatile struct hud_state *s, uint32_t now)
     if (now - s->win_ms < 10000u) return;
     uint32_t c = s->pr_calls > 0xffffu ? 0xffffu : s->pr_calls;
     uint32_t d = s->pr_drawn > 0xffffu ? 0xffffu : s->pr_drawn;
-    cs_log(HUD_LOG, s->rec ? "hud_pr_rec" : "hud_pr", (c << 16) | d);
-    cs_log(HUD_LOG, "hud_pr_sc", s->pr_in_scene);
+    perf_log(s->rec ? "hud_pr_rec" : "hud_pr", (c << 16) | d);
+    perf_log("hud_pr_sc", s->pr_in_scene);
     {   /* h8: render hook calls << 16 | whole-screen repaints it asked (max 255) << 8 | reasons (rh_state) */
         volatile struct rh_state *rh = RH;
         uint32_t rc = rh->calls > 0xffffu ? 0xffffu : rh->calls, rf = rh->forced > 0xffu ? 0xffu : rh->forced;
-        cs_log(HUD_LOG, "hud_rh", (rc << 16) | (rf << 8) | (rh->why & 0xffu));
+        perf_log("hud_rh", (rc << 16) | (rf << 8) | (rh->why & 0xffu));
         rh->calls = rh->forced = rh->why = 0u;
         if (rh->pre) {   /* h9: hide passes before Sony draws << 16 | items they hid */
             uint32_t pp = rh->pre > 0xffffu ? 0xffffu : rh->pre, ph = rh->pre_hid > 0xffffu ? 0xffffu : rh->pre_hid;
-            cs_log(HUD_LOG, "hud_rh_p", (pp << 16) | ph);
+            perf_log("hud_rh_p", (pp << 16) | ph);
             rh->pre = rh->pre_hid = 0u;
         }
     }
     am_log_window();     /* h14: audio meter reads and highest raw levels */
     if (s->ex_draws) {   /* Exposure Info cost: rectangles per strip, slowest strip (ms), strips drawn */
         uint32_t dn = s->ex_draws > 0xffu ? 0xffu : s->ex_draws;
-        cs_log(HUD_LOG, "hud_exp_cost", ((uint32_t)s->ex_rects << 16) | ((uint32_t)(s->ex_max_ms & 0xffu) << 8) | dn);
+        perf_log("hud_exp_cost", ((uint32_t)s->ex_rects << 16) | ((uint32_t)(s->ex_max_ms & 0xffu) << 8) | dn);
         s->ex_max_ms = 0u;
         s->ex_draws = 0u;
     }
@@ -654,6 +841,7 @@ __attribute__((used)) void hud_step(uint32_t now)
         s->last_scan_ms = now ? now : 1u;
         uint32_t pa = cs_find_movie_plane();
         if (pa != s->plane_pa) {
+            s->last_og_ms = 0u;
             s->plane_pa = pa;
             s->plane_va = pa ? own_map_ro(s, pa) : 0u;
             if (!pa) { s->want.frame_t = 0u; s->want.social = 0u; }
@@ -669,16 +857,24 @@ __attribute__((used)) void hud_step(uint32_t now)
         uint32_t r = is_rec(0u, 0u) ? 1u : 0u;
         if (r != s->rec) {
             s->rec = r;
+            s->last_og_ms = 0u;
             if (r) { s->win_left = 12u; s->win_ms = 0u; tm_start(now); }
             else tm_stop(now);                                  /* h7: our rec timer */
             cs_log(HUD_LOG, "hud_rec", r);
         }
     }
     pr_log(s, now);
+    int reuse = ex_hfr(s) && HP->last_pre && now - HP->last_pre <= 16u &&
+                !SI->fresh && !FFC_UI->fresh && !s->busy;
+    HP->last_pre = 0u;
     SI->fresh = 0u;                     /* h9: what the hooks recorded is handled right here */
-    si_walk(s, now, 0);                 /* h4: find Sony's items that never pass through setMode */
-    si_apply(s, 0);
-    si_flush(now);
+    FFC_UI->fresh = 0u;
+    if (!reuse) {
+        si_walk(s, now, 0);
+        si_apply(s, 0);
+        ffc_ui_apply(s, 0);
+    }
+    if (!ex_hfr(s)) si_flush(now);  /* defer widget diagnostics until standby */
 #if HUD_DPROBE
     dp_step(s, now);                    /* h15: read-only display probe (test build only) */
 #endif
@@ -687,15 +883,26 @@ __attribute__((used)) void hud_step(uint32_t now)
 #endif
     if (!fb) { RH->live = 0u; return; }
 
-    /* 2b. Guide geometry (Open Gate or not), once a second. A change comes with a mode switch or a MODS visit, which
-     * repaint the whole screen, so no redraw request here (never from inside a render). */
-    if (!s->last_og_ms || now - s->last_og_ms >= 1000u) og_update(s, now);
+    /* 2b. Guide geometry (Open Gate or not), once a second; zero-syscall 20 Hz anamorphic sync when guides/grid on. */
+    int geom_chg = 0;
+    if (!s->last_og_ms || ((!ex_hfr(s) || !HP->mode_valid) && now - s->last_og_ms >= 1000u))
+        geom_chg = og_update(s, now);
+    else if ((s->guide || s->grid) && !ex_hfr(s))
+        geom_chg = anam_fast_sync(s);
+    if (geom_chg && (s->guide || s->grid) && s->pend) {
+        volatile uint8_t *p = (volatile uint8_t *)(uintptr_t)s->pend;
+        if (!*p) *p = 1u;
+    }
 
     /* 3. Sony menu / playback on the plane: stop drawing until it goes away. */
     int busy = overlay_busy(fb);
     if (busy != (int)s->busy) { s->busy = (uint32_t)busy; cs_log(HUD_LOG, "hud_busy", (uint32_t)busy); }
     RH->live = (!busy && (s->si_ok & 1u) && si_wanted(s)) ? 1u : 0u;   /* h8: the render hook's heartbeat */
-    if (busy) { s->want.frame_t = 0u; s->want.social = 0u; return; }
+    if (busy) {
+        s->want.frame_t = 0u; s->want.social = 0u;
+        RH->want = 0u; RH->am = 0u; RH->mm = 0u; RH->tvis = 0u;
+        return;
+    }
 
     /* 4. Wanted picture (picked up atomically by hud_post_render_cb on every Sony GPU frame). */
     uint8_t ft = 0u;
@@ -794,16 +1001,21 @@ __attribute__((used)) void hud_life(int on)
 {
     volatile struct hud_state *s = S;
     if (!on) {
-#if HUD_DSCREEN
+#if HUD_HDINFO
+        if (s->magic == HUD_MAGIC && s->on) ds_off(s, cs_now_ms());      /* h17d: undo + unpatch Both Screens, only if ours */
+#elif HUD_DSCREEN
         if (s->magic == HUD_MAGIC && s->on) ds_undo(DS, cs_now_ms());   /* h16: Sony's Info On request, only if ours */
 #endif
         if (s->magic == HUD_MAGIC && s->on) si_apply(s, 1);   /* Sony's items we hid come back (Sony's setMode) */
+        if (s->magic == HUD_MAGIC && s->on) ffc_ui_apply(s, 1); /* h13c: Sony's widget filterColor back, only if ours */
         if (s->magic == HUD_MAGIC && s->hdmi == 1u) hdmi_set(s, 0);   /* h12: stock bytes back, only if ours */
         s->hdmi_seen = 0u;
         if (s->magic == HUD_MAGIC && s->ffc == 1u) ffc_set(s, 0);     /* h13: Sony's grey back, only if ours */
         s->ffc_seen = 0u;
+#if HUD_FNTILES
+        if (s->magic == HUD_MAGIC && s->on) fnt_life(0);
+#endif
         if (s->tile_ge) {   /* tiles grey out first */
-            fnt_unpublish((uint8_t *)(uintptr_t)s->tile_ge, FNT_TILE_GRID);
             fnt_unpublish((uint8_t *)(uintptr_t)s->tile_ge, FNT_TILE_GUIDES);
         }
         s->tile_ge = 0u;
@@ -814,6 +1026,7 @@ __attribute__((used)) void hud_life(int on)
         s->rec = 0u;
         __sync_synchronize();
         if (s->gfxeng) pr_hub_unregister((uint8_t *)(uintptr_t)s->gfxeng, PR_HUB_SLOT_HUD);
+        if (s->anam_va) { cs_sc3(CS_NR_MUNMAP, s->anam_va, 4096u, 0); s->anam_va = 0u; }
         s->pr_in_chain = 0u;
         cs_log(HUD_LOG, "hud_off", 0u);
         return;
@@ -844,7 +1057,7 @@ __attribute__((used)) void hud_life(int on)
     s->blink_vis = s->blink_ms = 0u;
 #endif
     s->ex_fp = ex_check_fp();
-    s->ex_ms = s->ex_shown = s->ex_logs = s->ex_draws = s->ex_pn = 0u;
+    s->ex_ms = s->ex_aux_ms = s->ex_am_ms = s->ex_shown = s->ex_logs = s->ex_draws = s->ex_pn = s->ex_aux_n = 0u;
     s->ex_rects = s->ex_max_ms = 0u;
     s->ex_wb_mode = -1;
     s->ex_wb_t = 0u;
@@ -854,6 +1067,10 @@ __attribute__((used)) void hud_life(int on)
     s->ex_bat_bad = 0u;
     s->ex_mm_v = 0;
     s->ex_mm_st = s->ex_mm_logs = 0u;
+    s->ex_p422 = 0u;
+    s->ex_slot = 0u;
+    s->ex_slot_raw = 0xffffu;
+    s->ex_rem_s[0] = s->ex_rem_s[1] = -1;
     tm_reset();
     rh_reset();
     am_on(s);                                  /* h14: audio meter parts (logs hud_am_fp) */
@@ -865,6 +1082,7 @@ __attribute__((used)) void hud_life(int on)
 #endif
     si_on();
     s->si_ok = si_check_fp();
+    ffc_ui_on(s);
     cs_log(HUD_LOG, "hud_si_fp", s->si_ok);    /* 7 = Sony Info can hide (bit 0), log ancestors (bit 1), walk (bit 2) */
     cs_log(HUD_LOG, "hud_si_ob", hud_si_api[2]);  /* Sony's getParent this boot: libObj's place (names its vtables) */
     cs_log(HUD_LOG, "hud_exp_fp", s->ex_fp);   /* 0x3ffffe = all 21 parts hold the 4.04 bytes (0xfe: the 7 getters) */
@@ -882,6 +1100,9 @@ __attribute__((used)) void hud_life(int on)
     s->clr_n = 0u;
     s->hdmi_seen = CFG(CFG_HDMI) == 1u ? 1u : 0u;
     if (s->hdmi_seen) hdmi_set(s, 1);                     /* h12: HDMI 4K Info+Face was left On */
+#if HUD_HDINFO
+    else if (CFG(CFG_HDMI) == 2u) ds_patch_set(s, 1);     /* h17d: Both Screens was left selected */
+#endif
     s->ffc_seen = CFG(CFG_FOCUS) == 1u ? 1u : 0u;
     if (s->ffc_seen) ffc_set(s, 1);                       /* h13: Focus Frame was left Yellow */
     s->on = 1u;
@@ -890,9 +1111,10 @@ __attribute__((used)) void hud_life(int on)
     if (s->gfxeng && fnt_publish((uint8_t *)(uintptr_t)s->gfxeng, FNT_TILE_GUIDES,
                                  (uint32_t)(uintptr_t)&hud_tile_get, (uint32_t)(uintptr_t)&hud_tile_set)) {
         s->tile_ge = s->gfxeng;
-        fnt_publish((uint8_t *)(uintptr_t)s->gfxeng, FNT_TILE_GRID,
-                    (uint32_t)(uintptr_t)&hud_grid_get, (uint32_t)(uintptr_t)&hud_grid_set);
     }
+#if HUD_FNTILES
+    fnt_life(1);
+#endif
     cs_log(HUD_LOG, "hud_on", ((uint32_t)CFG(CFG_FOCUS) << 28) | ((uint32_t)CFG(CFG_HDMI) << 24) | ((uint32_t)CFG(CFG_SONY) << 20) | ((uint32_t)CFG(CFG_EXPO) << 16) | ((uint32_t)CFG(CFG_AREA) << 12) | ((uint32_t)CFG(CFG_FRAME) << 8) |
                               ((uint32_t)CFG(CFG_BLINK) << 4) | CFG(CFG_SOCIAL));
 }
@@ -908,17 +1130,24 @@ __attribute__((used)) void hud_cfg(int reason)
                                ((uint32_t)reason << 16) | ((uint32_t)CFG(CFG_AREA) << 12) |
                                ((uint32_t)CFG(CFG_FRAME) << 8) | ((uint32_t)CFG(CFG_BLINK) << 4) | c);
     if (s->magic != HUD_MAGIC || !s->on) return;
+#if HUD_HDINFO
+    if (CFG(CFG_HDMI) != 2u) ds_off(s, cs_now_ms());      /* h17d: restore Both Screens before h12 may patch +0x2d2b80 */
+#endif
     uint8_t hw = CFG(CFG_HDMI) == 1u ? 1u : 0u;           /* h12: HDMI 4K Info+Face, acted on only when it changes */
     if (hw != s->hdmi_seen) {
         s->hdmi_seen = hw;
         hdmi_set(s, hw);
     }
+#if HUD_HDINFO
+    if (CFG(CFG_HDMI) == 2u) ds_patch_set(s, 1);          /* h17d: apply Both Screens after h12 unpatches */
+#endif
     uint8_t fw = CFG(CFG_FOCUS) == 1u ? 1u : 0u;          /* h13: Focus Frame, acted on only when it changes */
     if (fw != s->ffc_seen) {
         s->ffc_seen = fw;
         ffc_set(s, fw);
     }
     si_apply(s, 0);                                       /* Sony Info / Exposure Info may have changed */
+    ffc_ui_apply(s, 0);
     int redraw = og_update(s, cs_now_ms()) && s->guide;   /* Guide Area may have changed */
     if (c != s->social_seen) {
         s->social_seen = c;

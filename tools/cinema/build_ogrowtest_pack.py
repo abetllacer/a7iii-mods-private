@@ -791,6 +791,96 @@ if "--dprobe" in sys.argv[1:]:
             " data. At most 900 probe lines per ON. 113 emulator tests (8 probe). Not camera-tested.",
             "Every other entry, and the launcher, are hud_audio's own bytes."]
 
+if "--focus-d" in sys.argv[1:]:
+    # Test pack 2026-12-24 (hud_focus_d): hud_audio with Cinema HUD h13c (256-slot AF + quad overdrive) + h17d + h18.
+    # Private: never pushed.
+    OUT = ROOT / "experimental" / "hud_focus_d"
+    VERSION = "hud-focus-d-20261224"
+    BASE = ROOT / "experimental" / "hud_audio"
+    BASE_TAR_SHA = "5d54b59d13eb9907c117f8a278685bed3c51cce3110e0c068b06944527405b25"
+    NAME = "CinemaHUD.mod"
+    NEW = ROOT / "src" / "cinema_hud" / "build_hdinfo" / NAME
+    NEW_SHA = "e60a1cb4a7675d0e8733a1349f7156e29107a49393a56fade071dbe1ef15296e"     # h13c v2 + h17d + h18 test build
+    SHIPPED_SHA = "1077b6516a2250f89c428b445bf2c38a12d409f853ec44d2adad11e685fea188"  # h14 in hud_audio
+    SCAN_LOGS = False
+    RECEIPT_FIX = False
+    STALE_CHECK = False
+    QUIET_USB = True          # already in hud_audio's launcher (idempotent)
+    KEEP = KEEP + ["opengate_hdfront", "opengate_hd60", "opengate_hd", "final_update_v3", "opengate_hd120",
+                   "opengate_hd120b", "opengate_hd120c", "opengate_hd120d", "hud_redframe", "hud_blink",
+                   "opengate_hd120e", "opengate_hd120f", "final_update_v4", "opengate_f120", "final_update_v5",
+                   "hud_pendfix", "expo_info", "final_update_v6", "hud_noscan", "hud_meter", "hud_hdmi4k",
+                   "hud_focus", "hud_focus_b", "hud_audio", "hud_dispprobe", "hud_dispprobe_b", "hud_keepscreen",
+                   "hud_hdinfo", "hud_hdinfo_b", "hud_hdinfo_c", "hud_hdinfo_d", "hud_focus_c"]
+    INFO = ["Test pack 2026-12-24 (hud_focus_d, 12 mods) = test pack hud_audio with CinemaHUD.mod 1077b651 ->"
+            " e60a1cb4 (h13c v2 + h17d + h18, TEST BUILD ONLY).",
+            "h13c v2 Focus Frame Yellow: bumps FFC_UI_MAX 48 -> 256 (0 slot overflow), excludes parent container"
+            " PAS_AfWindowFlex_C (+0x8d8600) so dynamic Flexible Spot PAS_AfWindow_C (+0x8dc020) children tint"
+            " once without double-multiply, adds PAS_AssistFrame_C (+0x8d9fa8), PAS_IconMario (+0x8dced0) and"
+            " PAS_IconRosario (+0x8d9c10), and hooks libObj +0x80aa40/+0x80a758 on sentinel {0xff,0xee,0x01} to"
+            " boost vertex RGB floats to (2.75, 2.55, 0.0) so Sony's ~45% grey bitmaps render vivid neon yellow"
+            " while black 1px outlines and pure green in-focus frames remain intact.",
+            "Preserves all verified h17d Fixes 1/2/3 (quick DISP, 1080p HDMI Face Box, zero-dropout Both Screens),"
+            " h13b av-cam MapGen recolour and h18 see-through Exposure Info. Every other entry, and the launcher,"
+            " are hud_audio's own bytes."]
+
+if "--og-label" in sys.argv[1:]:
+    # Test pack 2026-12-24 (hud_oglabel): hud_audio with Cinema HUD (OPENGATE label on Centred & Top LV Desqueeze).
+    # Private: never pushed.
+    OUT = ROOT / "experimental" / "hud_oglabel"
+    VERSION = "hud-oglabel-20261224"
+    BASE = ROOT / "experimental" / "hud_audio"
+    BASE_TAR_SHA = "5d54b59d13eb9907c117f8a278685bed3c51cce3110e0c068b06944527405b25"
+    NAME = "CinemaHUD.mod"
+    NEW = ROOT / "src" / "cinema_hud" / "build_hdinfo" / NAME
+    NEW_SHA = "ec6b238788a0901072b2aab153b2a595363323efeea68c6d96e549a746098aae"     # OPENGATE readout + h13c v2 + h17d + h18
+    SHIPPED_SHA = "1077b6516a2250f89c428b445bf2c38a12d409f853ec44d2adad11e685fea188"  # h14 in hud_audio
+    SCAN_LOGS = False
+    RECEIPT_FIX = False
+    STALE_CHECK = False
+    QUIET_USB = True          # already in hud_audio's launcher (idempotent)
+    KEEP = KEEP + ["opengate_hdfront", "opengate_hd60", "opengate_hd", "final_update_v3", "opengate_hd120",
+                   "opengate_hd120b", "opengate_hd120c", "opengate_hd120d", "hud_redframe", "hud_blink",
+                   "opengate_hd120e", "opengate_hd120f", "final_update_v4", "opengate_f120", "final_update_v5",
+                   "hud_pendfix", "expo_info", "final_update_v6", "hud_noscan", "hud_meter", "hud_hdmi4k",
+                   "hud_focus", "hud_focus_b", "hud_audio", "hud_dispprobe", "hud_dispprobe_b", "hud_keepscreen",
+                   "hud_hdinfo", "hud_hdinfo_b", "hud_hdinfo_c", "hud_hdinfo_d", "hud_focus_c", "hud_focus_d"]
+    INFO = ["Test pack 2026-12-24 (hud_oglabel, 12 mods) = test pack hud_audio with CinemaHUD.mod 1077b651 ->"
+            " ec6b2387 (OPENGATE readout + h13c v2 + h17d + h18, TEST BUILD ONLY).",
+            "Exposure Info top bar prefixes 'OPENGATE ' beside the record format ('OPENGATE HD 24P',"
+            " 'OPENGATE HD 30P', 'OPENGATE 4K 24P', 'OPENGATE HD 120P', etc.) whenever Open Gate is active,"
+            " across squeezed (16:9), Centred LV Desqueeze, and Top LV Desqueeze (timer moved cleanly to bottom-left"
+            " under shutter/iris in Top LV Desqueeze so it never collides with the EV scale).",
+            "Preserves h17d Fixes 1/2/3, h13c Focus Frame Yellow, h13b av-cam MapGen, and h18 see-through Exposure Info."]
+
+if "--og-label-b" in sys.argv[1:]:
+    # Test pack 2026-12-25 (hud_oglabel_b): hud_audio with Cinema HUD (OPENGATE label + top-centre timer in LV Top).
+    # Private: never pushed.
+    OUT = ROOT / "experimental" / "hud_oglabel_b"
+    VERSION = "hud-oglabel-b-20261225"
+    BASE = ROOT / "experimental" / "hud_audio"
+    BASE_TAR_SHA = "5d54b59d13eb9907c117f8a278685bed3c51cce3110e0c068b06944527405b25"
+    NAME = "CinemaHUD.mod"
+    NEW = ROOT / "src" / "cinema_hud" / "build_hdinfo" / NAME
+    NEW_SHA = "99fedf1948455cb0ee3869b3e229d9af3e199ebb5446addf2a3b664eaa9e167f"     # OPENGATE + floating top timer in LV Top
+    SHIPPED_SHA = "1077b6516a2250f89c428b445bf2c38a12d409f853ec44d2adad11e685fea188"  # h14 in hud_audio
+    SCAN_LOGS = False
+    RECEIPT_FIX = False
+    STALE_CHECK = False
+    QUIET_USB = True          # already in hud_audio's launcher (idempotent)
+    KEEP = KEEP + ["opengate_hdfront", "opengate_hd60", "opengate_hd", "final_update_v3", "opengate_hd120",
+                   "opengate_hd120b", "opengate_hd120c", "opengate_hd120d", "hud_redframe", "hud_blink",
+                   "opengate_hd120e", "opengate_hd120f", "final_update_v4", "opengate_f120", "final_update_v5",
+                   "hud_pendfix", "expo_info", "final_update_v6", "hud_noscan", "hud_meter", "hud_hdmi4k",
+                   "hud_focus", "hud_focus_b", "hud_audio", "hud_dispprobe", "hud_dispprobe_b", "hud_keepscreen",
+                   "hud_hdinfo", "hud_hdinfo_b", "hud_hdinfo_c", "hud_hdinfo_d", "hud_focus_c", "hud_focus_d",
+                   "hud_oglabel"]
+    INFO = ["Test pack 2026-12-25 (hud_oglabel_b, 12 mods) = test pack hud_audio with CinemaHUD.mod 1077b651 ->"
+            " 99fedf19 (OPENGATE readout + floating top-centre timer in LV Top, TEST BUILD ONLY).",
+            "In Top LV Desqueeze (Sony Info: Hide), floats STBY 0:00:00 / REC timer centred at y=12 (clears"
+            " Thick Red Frame and keeps the bottom strip clear for OPENGATE HD 24P / shutter / iris / EV / ISO).",
+            "Preserves Centred LV Desqueeze OPENGATE readout, h17d Fixes 1/2/3, h13c Focus Frame Yellow, and h18."]
+
 if "--dprobeb" in sys.argv[1:]:
     # Test pack 2026-12-24 (hud_dispprobe_b): hud_audio with Cinema HUD h15b. Camera run of hud_dispprobe: h15 took the
     # table's type bytes (0x2a0023, 14 bytes) for its size, so it dumped entry 0 only. h15b reads the size from 0x2a0024
@@ -823,6 +913,96 @@ if "--dprobeb" in sys.argv[1:]:
             " 11 parts fingerprinted (hud_dp_fp 000087ff), else no reads. Nothing written to Sony's memory, settings"
             " or backup data. At most 900 probe lines per ON. 115 emulator tests (10 probe). Not camera-tested.",
             "Every other entry, and the launcher, are hud_audio's own bytes."]
+
+if "--focus-d" in sys.argv[1:]:
+    # Test pack 2026-12-24 (hud_focus_d): hud_audio with Cinema HUD h13c (256-slot AF + quad overdrive) + h17d + h18.
+    # Private: never pushed.
+    OUT = ROOT / "experimental" / "hud_focus_d"
+    VERSION = "hud-focus-d-20261224"
+    BASE = ROOT / "experimental" / "hud_audio"
+    BASE_TAR_SHA = "5d54b59d13eb9907c117f8a278685bed3c51cce3110e0c068b06944527405b25"
+    NAME = "CinemaHUD.mod"
+    NEW = ROOT / "src" / "cinema_hud" / "build_hdinfo" / NAME
+    NEW_SHA = "e60a1cb4a7675d0e8733a1349f7156e29107a49393a56fade071dbe1ef15296e"     # h13c v2 + h17d + h18 test build
+    SHIPPED_SHA = "1077b6516a2250f89c428b445bf2c38a12d409f853ec44d2adad11e685fea188"  # h14 in hud_audio
+    SCAN_LOGS = False
+    RECEIPT_FIX = False
+    STALE_CHECK = False
+    QUIET_USB = True          # already in hud_audio's launcher (idempotent)
+    KEEP = KEEP + ["opengate_hdfront", "opengate_hd60", "opengate_hd", "final_update_v3", "opengate_hd120",
+                   "opengate_hd120b", "opengate_hd120c", "opengate_hd120d", "hud_redframe", "hud_blink",
+                   "opengate_hd120e", "opengate_hd120f", "final_update_v4", "opengate_f120", "final_update_v5",
+                   "hud_pendfix", "expo_info", "final_update_v6", "hud_noscan", "hud_meter", "hud_hdmi4k",
+                   "hud_focus", "hud_focus_b", "hud_audio", "hud_dispprobe", "hud_dispprobe_b", "hud_keepscreen",
+                   "hud_hdinfo", "hud_hdinfo_b", "hud_hdinfo_c", "hud_hdinfo_d", "hud_focus_c"]
+    INFO = ["Test pack 2026-12-24 (hud_focus_d, 12 mods) = test pack hud_audio with CinemaHUD.mod 1077b651 ->"
+            " e60a1cb4 (h13c v2 + h17d + h18, TEST BUILD ONLY).",
+            "h13c v2 Focus Frame Yellow: bumps FFC_UI_MAX 48 -> 256 (0 slot overflow), excludes parent container"
+            " PAS_AfWindowFlex_C (+0x8d8600) so dynamic Flexible Spot PAS_AfWindow_C (+0x8dc020) children tint"
+            " once without double-multiply, adds PAS_AssistFrame_C (+0x8d9fa8), PAS_IconMario (+0x8dced0) and"
+            " PAS_IconRosario (+0x8d9c10), and hooks libObj +0x80aa40/+0x80a758 on sentinel {0xff,0xee,0x01} to"
+            " boost vertex RGB floats to (2.75, 2.55, 0.0) so Sony's ~45% grey bitmaps render vivid neon yellow"
+            " while black 1px outlines and pure green in-focus frames remain intact.",
+            "Preserves all verified h17d Fixes 1/2/3 (quick DISP, 1080p HDMI Face Box, zero-dropout Both Screens),"
+            " h13b av-cam MapGen recolour and h18 see-through Exposure Info. Every other entry, and the launcher,"
+            " are hud_audio's own bytes."]
+
+if "--og-label" in sys.argv[1:]:
+    # Test pack 2026-12-24 (hud_oglabel): hud_audio with Cinema HUD (OPENGATE label on Centred & Top LV Desqueeze).
+    # Private: never pushed.
+    OUT = ROOT / "experimental" / "hud_oglabel"
+    VERSION = "hud-oglabel-20261224"
+    BASE = ROOT / "experimental" / "hud_audio"
+    BASE_TAR_SHA = "5d54b59d13eb9907c117f8a278685bed3c51cce3110e0c068b06944527405b25"
+    NAME = "CinemaHUD.mod"
+    NEW = ROOT / "src" / "cinema_hud" / "build_hdinfo" / NAME
+    NEW_SHA = "ec6b238788a0901072b2aab153b2a595363323efeea68c6d96e549a746098aae"     # OPENGATE readout + h13c v2 + h17d + h18
+    SHIPPED_SHA = "1077b6516a2250f89c428b445bf2c38a12d409f853ec44d2adad11e685fea188"  # h14 in hud_audio
+    SCAN_LOGS = False
+    RECEIPT_FIX = False
+    STALE_CHECK = False
+    QUIET_USB = True          # already in hud_audio's launcher (idempotent)
+    KEEP = KEEP + ["opengate_hdfront", "opengate_hd60", "opengate_hd", "final_update_v3", "opengate_hd120",
+                   "opengate_hd120b", "opengate_hd120c", "opengate_hd120d", "hud_redframe", "hud_blink",
+                   "opengate_hd120e", "opengate_hd120f", "final_update_v4", "opengate_f120", "final_update_v5",
+                   "hud_pendfix", "expo_info", "final_update_v6", "hud_noscan", "hud_meter", "hud_hdmi4k",
+                   "hud_focus", "hud_focus_b", "hud_audio", "hud_dispprobe", "hud_dispprobe_b", "hud_keepscreen",
+                   "hud_hdinfo", "hud_hdinfo_b", "hud_hdinfo_c", "hud_hdinfo_d", "hud_focus_c", "hud_focus_d"]
+    INFO = ["Test pack 2026-12-24 (hud_oglabel, 12 mods) = test pack hud_audio with CinemaHUD.mod 1077b651 ->"
+            " ec6b2387 (OPENGATE readout + h13c v2 + h17d + h18, TEST BUILD ONLY).",
+            "Exposure Info top bar prefixes 'OPENGATE ' beside the record format ('OPENGATE HD 24P',"
+            " 'OPENGATE HD 30P', 'OPENGATE 4K 24P', 'OPENGATE HD 120P', etc.) whenever Open Gate is active,"
+            " across squeezed (16:9), Centred LV Desqueeze, and Top LV Desqueeze (timer moved cleanly to bottom-left"
+            " under shutter/iris in Top LV Desqueeze so it never collides with the EV scale).",
+            "Preserves h17d Fixes 1/2/3, h13c Focus Frame Yellow, h13b av-cam MapGen, and h18 see-through Exposure Info."]
+
+if "--og-label-b" in sys.argv[1:]:
+    # Test pack 2026-12-25 (hud_oglabel_b): hud_audio with Cinema HUD (OPENGATE label + top-centre timer in LV Top).
+    # Private: never pushed.
+    OUT = ROOT / "experimental" / "hud_oglabel_b"
+    VERSION = "hud-oglabel-b-20261225"
+    BASE = ROOT / "experimental" / "hud_audio"
+    BASE_TAR_SHA = "5d54b59d13eb9907c117f8a278685bed3c51cce3110e0c068b06944527405b25"
+    NAME = "CinemaHUD.mod"
+    NEW = ROOT / "src" / "cinema_hud" / "build_hdinfo" / NAME
+    NEW_SHA = "99fedf1948455cb0ee3869b3e229d9af3e199ebb5446addf2a3b664eaa9e167f"     # OPENGATE + floating top timer in LV Top
+    SHIPPED_SHA = "1077b6516a2250f89c428b445bf2c38a12d409f853ec44d2adad11e685fea188"  # h14 in hud_audio
+    SCAN_LOGS = False
+    RECEIPT_FIX = False
+    STALE_CHECK = False
+    QUIET_USB = True          # already in hud_audio's launcher (idempotent)
+    KEEP = KEEP + ["opengate_hdfront", "opengate_hd60", "opengate_hd", "final_update_v3", "opengate_hd120",
+                   "opengate_hd120b", "opengate_hd120c", "opengate_hd120d", "hud_redframe", "hud_blink",
+                   "opengate_hd120e", "opengate_hd120f", "final_update_v4", "opengate_f120", "final_update_v5",
+                   "hud_pendfix", "expo_info", "final_update_v6", "hud_noscan", "hud_meter", "hud_hdmi4k",
+                   "hud_focus", "hud_focus_b", "hud_audio", "hud_dispprobe", "hud_dispprobe_b", "hud_keepscreen",
+                   "hud_hdinfo", "hud_hdinfo_b", "hud_hdinfo_c", "hud_hdinfo_d", "hud_focus_c", "hud_focus_d",
+                   "hud_oglabel"]
+    INFO = ["Test pack 2026-12-25 (hud_oglabel_b, 12 mods) = test pack hud_audio with CinemaHUD.mod 1077b651 ->"
+            " 99fedf19 (OPENGATE readout + floating top-centre timer in LV Top, TEST BUILD ONLY).",
+            "In Top LV Desqueeze (Sony Info: Hide), floats STBY 0:00:00 / REC timer centred at y=12 (clears"
+            " Thick Red Frame and keeps the bottom strip clear for OPENGATE HD 24P / shutter / iris / EV / ISO).",
+            "Preserves Centred LV Desqueeze OPENGATE readout, h17d Fixes 1/2/3, h13c Focus Frame Yellow, and h18."]
 
 if "--dscreen" in sys.argv[1:]:
     # Test pack 2026-12-24 (hud_keepscreen): hud_audio with Cinema HUD h16 = h15b probe + Keep Screen (build_cinema_hud.py
@@ -859,6 +1039,96 @@ if "--dscreen" in sys.argv[1:]:
             " the Bkup_Read stub and the model reader must hold the 4.04 bytes (hud_ds_fp 0000071f). No /dev/mem, no"
             " code patch, no backup write. 123 emulator tests (8 Keep Screen). Not camera-tested.",
             "Every other entry, and the launcher, are hud_audio's own bytes."]
+
+if "--focus-d" in sys.argv[1:]:
+    # Test pack 2026-12-24 (hud_focus_d): hud_audio with Cinema HUD h13c (256-slot AF + quad overdrive) + h17d + h18.
+    # Private: never pushed.
+    OUT = ROOT / "experimental" / "hud_focus_d"
+    VERSION = "hud-focus-d-20261224"
+    BASE = ROOT / "experimental" / "hud_audio"
+    BASE_TAR_SHA = "5d54b59d13eb9907c117f8a278685bed3c51cce3110e0c068b06944527405b25"
+    NAME = "CinemaHUD.mod"
+    NEW = ROOT / "src" / "cinema_hud" / "build_hdinfo" / NAME
+    NEW_SHA = "e60a1cb4a7675d0e8733a1349f7156e29107a49393a56fade071dbe1ef15296e"     # h13c v2 + h17d + h18 test build
+    SHIPPED_SHA = "1077b6516a2250f89c428b445bf2c38a12d409f853ec44d2adad11e685fea188"  # h14 in hud_audio
+    SCAN_LOGS = False
+    RECEIPT_FIX = False
+    STALE_CHECK = False
+    QUIET_USB = True          # already in hud_audio's launcher (idempotent)
+    KEEP = KEEP + ["opengate_hdfront", "opengate_hd60", "opengate_hd", "final_update_v3", "opengate_hd120",
+                   "opengate_hd120b", "opengate_hd120c", "opengate_hd120d", "hud_redframe", "hud_blink",
+                   "opengate_hd120e", "opengate_hd120f", "final_update_v4", "opengate_f120", "final_update_v5",
+                   "hud_pendfix", "expo_info", "final_update_v6", "hud_noscan", "hud_meter", "hud_hdmi4k",
+                   "hud_focus", "hud_focus_b", "hud_audio", "hud_dispprobe", "hud_dispprobe_b", "hud_keepscreen",
+                   "hud_hdinfo", "hud_hdinfo_b", "hud_hdinfo_c", "hud_hdinfo_d", "hud_focus_c"]
+    INFO = ["Test pack 2026-12-24 (hud_focus_d, 12 mods) = test pack hud_audio with CinemaHUD.mod 1077b651 ->"
+            " e60a1cb4 (h13c v2 + h17d + h18, TEST BUILD ONLY).",
+            "h13c v2 Focus Frame Yellow: bumps FFC_UI_MAX 48 -> 256 (0 slot overflow), excludes parent container"
+            " PAS_AfWindowFlex_C (+0x8d8600) so dynamic Flexible Spot PAS_AfWindow_C (+0x8dc020) children tint"
+            " once without double-multiply, adds PAS_AssistFrame_C (+0x8d9fa8), PAS_IconMario (+0x8dced0) and"
+            " PAS_IconRosario (+0x8d9c10), and hooks libObj +0x80aa40/+0x80a758 on sentinel {0xff,0xee,0x01} to"
+            " boost vertex RGB floats to (2.75, 2.55, 0.0) so Sony's ~45% grey bitmaps render vivid neon yellow"
+            " while black 1px outlines and pure green in-focus frames remain intact.",
+            "Preserves all verified h17d Fixes 1/2/3 (quick DISP, 1080p HDMI Face Box, zero-dropout Both Screens),"
+            " h13b av-cam MapGen recolour and h18 see-through Exposure Info. Every other entry, and the launcher,"
+            " are hud_audio's own bytes."]
+
+if "--og-label" in sys.argv[1:]:
+    # Test pack 2026-12-24 (hud_oglabel): hud_audio with Cinema HUD (OPENGATE label on Centred & Top LV Desqueeze).
+    # Private: never pushed.
+    OUT = ROOT / "experimental" / "hud_oglabel"
+    VERSION = "hud-oglabel-20261224"
+    BASE = ROOT / "experimental" / "hud_audio"
+    BASE_TAR_SHA = "5d54b59d13eb9907c117f8a278685bed3c51cce3110e0c068b06944527405b25"
+    NAME = "CinemaHUD.mod"
+    NEW = ROOT / "src" / "cinema_hud" / "build_hdinfo" / NAME
+    NEW_SHA = "ec6b238788a0901072b2aab153b2a595363323efeea68c6d96e549a746098aae"     # OPENGATE readout + h13c v2 + h17d + h18
+    SHIPPED_SHA = "1077b6516a2250f89c428b445bf2c38a12d409f853ec44d2adad11e685fea188"  # h14 in hud_audio
+    SCAN_LOGS = False
+    RECEIPT_FIX = False
+    STALE_CHECK = False
+    QUIET_USB = True          # already in hud_audio's launcher (idempotent)
+    KEEP = KEEP + ["opengate_hdfront", "opengate_hd60", "opengate_hd", "final_update_v3", "opengate_hd120",
+                   "opengate_hd120b", "opengate_hd120c", "opengate_hd120d", "hud_redframe", "hud_blink",
+                   "opengate_hd120e", "opengate_hd120f", "final_update_v4", "opengate_f120", "final_update_v5",
+                   "hud_pendfix", "expo_info", "final_update_v6", "hud_noscan", "hud_meter", "hud_hdmi4k",
+                   "hud_focus", "hud_focus_b", "hud_audio", "hud_dispprobe", "hud_dispprobe_b", "hud_keepscreen",
+                   "hud_hdinfo", "hud_hdinfo_b", "hud_hdinfo_c", "hud_hdinfo_d", "hud_focus_c", "hud_focus_d"]
+    INFO = ["Test pack 2026-12-24 (hud_oglabel, 12 mods) = test pack hud_audio with CinemaHUD.mod 1077b651 ->"
+            " ec6b2387 (OPENGATE readout + h13c v2 + h17d + h18, TEST BUILD ONLY).",
+            "Exposure Info top bar prefixes 'OPENGATE ' beside the record format ('OPENGATE HD 24P',"
+            " 'OPENGATE HD 30P', 'OPENGATE 4K 24P', 'OPENGATE HD 120P', etc.) whenever Open Gate is active,"
+            " across squeezed (16:9), Centred LV Desqueeze, and Top LV Desqueeze (timer moved cleanly to bottom-left"
+            " under shutter/iris in Top LV Desqueeze so it never collides with the EV scale).",
+            "Preserves h17d Fixes 1/2/3, h13c Focus Frame Yellow, h13b av-cam MapGen, and h18 see-through Exposure Info."]
+
+if "--og-label-b" in sys.argv[1:]:
+    # Test pack 2026-12-25 (hud_oglabel_b): hud_audio with Cinema HUD (OPENGATE label + top-centre timer in LV Top).
+    # Private: never pushed.
+    OUT = ROOT / "experimental" / "hud_oglabel_b"
+    VERSION = "hud-oglabel-b-20261225"
+    BASE = ROOT / "experimental" / "hud_audio"
+    BASE_TAR_SHA = "5d54b59d13eb9907c117f8a278685bed3c51cce3110e0c068b06944527405b25"
+    NAME = "CinemaHUD.mod"
+    NEW = ROOT / "src" / "cinema_hud" / "build_hdinfo" / NAME
+    NEW_SHA = "99fedf1948455cb0ee3869b3e229d9af3e199ebb5446addf2a3b664eaa9e167f"     # OPENGATE + floating top timer in LV Top
+    SHIPPED_SHA = "1077b6516a2250f89c428b445bf2c38a12d409f853ec44d2adad11e685fea188"  # h14 in hud_audio
+    SCAN_LOGS = False
+    RECEIPT_FIX = False
+    STALE_CHECK = False
+    QUIET_USB = True          # already in hud_audio's launcher (idempotent)
+    KEEP = KEEP + ["opengate_hdfront", "opengate_hd60", "opengate_hd", "final_update_v3", "opengate_hd120",
+                   "opengate_hd120b", "opengate_hd120c", "opengate_hd120d", "hud_redframe", "hud_blink",
+                   "opengate_hd120e", "opengate_hd120f", "final_update_v4", "opengate_f120", "final_update_v5",
+                   "hud_pendfix", "expo_info", "final_update_v6", "hud_noscan", "hud_meter", "hud_hdmi4k",
+                   "hud_focus", "hud_focus_b", "hud_audio", "hud_dispprobe", "hud_dispprobe_b", "hud_keepscreen",
+                   "hud_hdinfo", "hud_hdinfo_b", "hud_hdinfo_c", "hud_hdinfo_d", "hud_focus_c", "hud_focus_d",
+                   "hud_oglabel"]
+    INFO = ["Test pack 2026-12-25 (hud_oglabel_b, 12 mods) = test pack hud_audio with CinemaHUD.mod 1077b651 ->"
+            " 99fedf19 (OPENGATE readout + floating top-centre timer in LV Top, TEST BUILD ONLY).",
+            "In Top LV Desqueeze (Sony Info: Hide), floats STBY 0:00:00 / REC timer centred at y=12 (clears"
+            " Thick Red Frame and keeps the bottom strip clear for OPENGATE HD 24P / shutter / iris / EV / ISO).",
+            "Preserves Centred LV Desqueeze OPENGATE readout, h17d Fixes 1/2/3, h13c Focus Frame Yellow, and h18."]
 
 if "--hdinfo" in sys.argv[1:]:
     # Test pack 2026-12-24 (hud_hdinfo): hud_audio with Cinema HUD h17 = h15b probe + Both Screens (build_cinema_hud.py
@@ -897,6 +1167,96 @@ if "--hdinfo" in sys.argv[1:]:
             " model name, the Bkup_Read stub and the model reader must hold the 4.04 bytes (hud_ds_fp 0000071f). No"
             " /dev/mem, no code patch, no backup write. 131 emulator tests (8 Both Screens). Not camera-tested.",
             "Every other entry, and the launcher, are hud_audio's own bytes."]
+
+if "--focus-d" in sys.argv[1:]:
+    # Test pack 2026-12-24 (hud_focus_d): hud_audio with Cinema HUD h13c (256-slot AF + quad overdrive) + h17d + h18.
+    # Private: never pushed.
+    OUT = ROOT / "experimental" / "hud_focus_d"
+    VERSION = "hud-focus-d-20261224"
+    BASE = ROOT / "experimental" / "hud_audio"
+    BASE_TAR_SHA = "5d54b59d13eb9907c117f8a278685bed3c51cce3110e0c068b06944527405b25"
+    NAME = "CinemaHUD.mod"
+    NEW = ROOT / "src" / "cinema_hud" / "build_hdinfo" / NAME
+    NEW_SHA = "e60a1cb4a7675d0e8733a1349f7156e29107a49393a56fade071dbe1ef15296e"     # h13c v2 + h17d + h18 test build
+    SHIPPED_SHA = "1077b6516a2250f89c428b445bf2c38a12d409f853ec44d2adad11e685fea188"  # h14 in hud_audio
+    SCAN_LOGS = False
+    RECEIPT_FIX = False
+    STALE_CHECK = False
+    QUIET_USB = True          # already in hud_audio's launcher (idempotent)
+    KEEP = KEEP + ["opengate_hdfront", "opengate_hd60", "opengate_hd", "final_update_v3", "opengate_hd120",
+                   "opengate_hd120b", "opengate_hd120c", "opengate_hd120d", "hud_redframe", "hud_blink",
+                   "opengate_hd120e", "opengate_hd120f", "final_update_v4", "opengate_f120", "final_update_v5",
+                   "hud_pendfix", "expo_info", "final_update_v6", "hud_noscan", "hud_meter", "hud_hdmi4k",
+                   "hud_focus", "hud_focus_b", "hud_audio", "hud_dispprobe", "hud_dispprobe_b", "hud_keepscreen",
+                   "hud_hdinfo", "hud_hdinfo_b", "hud_hdinfo_c", "hud_hdinfo_d", "hud_focus_c"]
+    INFO = ["Test pack 2026-12-24 (hud_focus_d, 12 mods) = test pack hud_audio with CinemaHUD.mod 1077b651 ->"
+            " e60a1cb4 (h13c v2 + h17d + h18, TEST BUILD ONLY).",
+            "h13c v2 Focus Frame Yellow: bumps FFC_UI_MAX 48 -> 256 (0 slot overflow), excludes parent container"
+            " PAS_AfWindowFlex_C (+0x8d8600) so dynamic Flexible Spot PAS_AfWindow_C (+0x8dc020) children tint"
+            " once without double-multiply, adds PAS_AssistFrame_C (+0x8d9fa8), PAS_IconMario (+0x8dced0) and"
+            " PAS_IconRosario (+0x8d9c10), and hooks libObj +0x80aa40/+0x80a758 on sentinel {0xff,0xee,0x01} to"
+            " boost vertex RGB floats to (2.75, 2.55, 0.0) so Sony's ~45% grey bitmaps render vivid neon yellow"
+            " while black 1px outlines and pure green in-focus frames remain intact.",
+            "Preserves all verified h17d Fixes 1/2/3 (quick DISP, 1080p HDMI Face Box, zero-dropout Both Screens),"
+            " h13b av-cam MapGen recolour and h18 see-through Exposure Info. Every other entry, and the launcher,"
+            " are hud_audio's own bytes."]
+
+if "--og-label" in sys.argv[1:]:
+    # Test pack 2026-12-24 (hud_oglabel): hud_audio with Cinema HUD (OPENGATE label on Centred & Top LV Desqueeze).
+    # Private: never pushed.
+    OUT = ROOT / "experimental" / "hud_oglabel"
+    VERSION = "hud-oglabel-20261224"
+    BASE = ROOT / "experimental" / "hud_audio"
+    BASE_TAR_SHA = "5d54b59d13eb9907c117f8a278685bed3c51cce3110e0c068b06944527405b25"
+    NAME = "CinemaHUD.mod"
+    NEW = ROOT / "src" / "cinema_hud" / "build_hdinfo" / NAME
+    NEW_SHA = "ec6b238788a0901072b2aab153b2a595363323efeea68c6d96e549a746098aae"     # OPENGATE readout + h13c v2 + h17d + h18
+    SHIPPED_SHA = "1077b6516a2250f89c428b445bf2c38a12d409f853ec44d2adad11e685fea188"  # h14 in hud_audio
+    SCAN_LOGS = False
+    RECEIPT_FIX = False
+    STALE_CHECK = False
+    QUIET_USB = True          # already in hud_audio's launcher (idempotent)
+    KEEP = KEEP + ["opengate_hdfront", "opengate_hd60", "opengate_hd", "final_update_v3", "opengate_hd120",
+                   "opengate_hd120b", "opengate_hd120c", "opengate_hd120d", "hud_redframe", "hud_blink",
+                   "opengate_hd120e", "opengate_hd120f", "final_update_v4", "opengate_f120", "final_update_v5",
+                   "hud_pendfix", "expo_info", "final_update_v6", "hud_noscan", "hud_meter", "hud_hdmi4k",
+                   "hud_focus", "hud_focus_b", "hud_audio", "hud_dispprobe", "hud_dispprobe_b", "hud_keepscreen",
+                   "hud_hdinfo", "hud_hdinfo_b", "hud_hdinfo_c", "hud_hdinfo_d", "hud_focus_c", "hud_focus_d"]
+    INFO = ["Test pack 2026-12-24 (hud_oglabel, 12 mods) = test pack hud_audio with CinemaHUD.mod 1077b651 ->"
+            " ec6b2387 (OPENGATE readout + h13c v2 + h17d + h18, TEST BUILD ONLY).",
+            "Exposure Info top bar prefixes 'OPENGATE ' beside the record format ('OPENGATE HD 24P',"
+            " 'OPENGATE HD 30P', 'OPENGATE 4K 24P', 'OPENGATE HD 120P', etc.) whenever Open Gate is active,"
+            " across squeezed (16:9), Centred LV Desqueeze, and Top LV Desqueeze (timer moved cleanly to bottom-left"
+            " under shutter/iris in Top LV Desqueeze so it never collides with the EV scale).",
+            "Preserves h17d Fixes 1/2/3, h13c Focus Frame Yellow, h13b av-cam MapGen, and h18 see-through Exposure Info."]
+
+if "--og-label-b" in sys.argv[1:]:
+    # Test pack 2026-12-25 (hud_oglabel_b): hud_audio with Cinema HUD (OPENGATE label + top-centre timer in LV Top).
+    # Private: never pushed.
+    OUT = ROOT / "experimental" / "hud_oglabel_b"
+    VERSION = "hud-oglabel-b-20261225"
+    BASE = ROOT / "experimental" / "hud_audio"
+    BASE_TAR_SHA = "5d54b59d13eb9907c117f8a278685bed3c51cce3110e0c068b06944527405b25"
+    NAME = "CinemaHUD.mod"
+    NEW = ROOT / "src" / "cinema_hud" / "build_hdinfo" / NAME
+    NEW_SHA = "99fedf1948455cb0ee3869b3e229d9af3e199ebb5446addf2a3b664eaa9e167f"     # OPENGATE + floating top timer in LV Top
+    SHIPPED_SHA = "1077b6516a2250f89c428b445bf2c38a12d409f853ec44d2adad11e685fea188"  # h14 in hud_audio
+    SCAN_LOGS = False
+    RECEIPT_FIX = False
+    STALE_CHECK = False
+    QUIET_USB = True          # already in hud_audio's launcher (idempotent)
+    KEEP = KEEP + ["opengate_hdfront", "opengate_hd60", "opengate_hd", "final_update_v3", "opengate_hd120",
+                   "opengate_hd120b", "opengate_hd120c", "opengate_hd120d", "hud_redframe", "hud_blink",
+                   "opengate_hd120e", "opengate_hd120f", "final_update_v4", "opengate_f120", "final_update_v5",
+                   "hud_pendfix", "expo_info", "final_update_v6", "hud_noscan", "hud_meter", "hud_hdmi4k",
+                   "hud_focus", "hud_focus_b", "hud_audio", "hud_dispprobe", "hud_dispprobe_b", "hud_keepscreen",
+                   "hud_hdinfo", "hud_hdinfo_b", "hud_hdinfo_c", "hud_hdinfo_d", "hud_focus_c", "hud_focus_d",
+                   "hud_oglabel"]
+    INFO = ["Test pack 2026-12-25 (hud_oglabel_b, 12 mods) = test pack hud_audio with CinemaHUD.mod 1077b651 ->"
+            " 99fedf19 (OPENGATE readout + floating top-centre timer in LV Top, TEST BUILD ONLY).",
+            "In Top LV Desqueeze (Sony Info: Hide), floats STBY 0:00:00 / REC timer centred at y=12 (clears"
+            " Thick Red Frame and keeps the bottom strip clear for OPENGATE HD 24P / shutter / iris / EV / ISO).",
+            "Preserves Centred LV Desqueeze OPENGATE readout, h17d Fixes 1/2/3, h13c Focus Frame Yellow, and h18."]
 
 if "--hdinfo-b" in sys.argv[1:]:
     # Test pack 2026-12-24 (hud_hdinfo_b): hud_audio with Cinema HUD h17b. Camera run of hud_hdinfo: both screens on
@@ -937,6 +1297,96 @@ if "--hdinfo-b" in sys.argv[1:]:
             " write. 134 emulator tests (11 Both Screens). Not camera-tested.",
             "Every other entry, and the launcher, are hud_audio's own bytes."]
 
+if "--focus-d" in sys.argv[1:]:
+    # Test pack 2026-12-24 (hud_focus_d): hud_audio with Cinema HUD h13c (256-slot AF + quad overdrive) + h17d + h18.
+    # Private: never pushed.
+    OUT = ROOT / "experimental" / "hud_focus_d"
+    VERSION = "hud-focus-d-20261224"
+    BASE = ROOT / "experimental" / "hud_audio"
+    BASE_TAR_SHA = "5d54b59d13eb9907c117f8a278685bed3c51cce3110e0c068b06944527405b25"
+    NAME = "CinemaHUD.mod"
+    NEW = ROOT / "src" / "cinema_hud" / "build_hdinfo" / NAME
+    NEW_SHA = "e60a1cb4a7675d0e8733a1349f7156e29107a49393a56fade071dbe1ef15296e"     # h13c v2 + h17d + h18 test build
+    SHIPPED_SHA = "1077b6516a2250f89c428b445bf2c38a12d409f853ec44d2adad11e685fea188"  # h14 in hud_audio
+    SCAN_LOGS = False
+    RECEIPT_FIX = False
+    STALE_CHECK = False
+    QUIET_USB = True          # already in hud_audio's launcher (idempotent)
+    KEEP = KEEP + ["opengate_hdfront", "opengate_hd60", "opengate_hd", "final_update_v3", "opengate_hd120",
+                   "opengate_hd120b", "opengate_hd120c", "opengate_hd120d", "hud_redframe", "hud_blink",
+                   "opengate_hd120e", "opengate_hd120f", "final_update_v4", "opengate_f120", "final_update_v5",
+                   "hud_pendfix", "expo_info", "final_update_v6", "hud_noscan", "hud_meter", "hud_hdmi4k",
+                   "hud_focus", "hud_focus_b", "hud_audio", "hud_dispprobe", "hud_dispprobe_b", "hud_keepscreen",
+                   "hud_hdinfo", "hud_hdinfo_b", "hud_hdinfo_c", "hud_hdinfo_d", "hud_focus_c"]
+    INFO = ["Test pack 2026-12-24 (hud_focus_d, 12 mods) = test pack hud_audio with CinemaHUD.mod 1077b651 ->"
+            " e60a1cb4 (h13c v2 + h17d + h18, TEST BUILD ONLY).",
+            "h13c v2 Focus Frame Yellow: bumps FFC_UI_MAX 48 -> 256 (0 slot overflow), excludes parent container"
+            " PAS_AfWindowFlex_C (+0x8d8600) so dynamic Flexible Spot PAS_AfWindow_C (+0x8dc020) children tint"
+            " once without double-multiply, adds PAS_AssistFrame_C (+0x8d9fa8), PAS_IconMario (+0x8dced0) and"
+            " PAS_IconRosario (+0x8d9c10), and hooks libObj +0x80aa40/+0x80a758 on sentinel {0xff,0xee,0x01} to"
+            " boost vertex RGB floats to (2.75, 2.55, 0.0) so Sony's ~45% grey bitmaps render vivid neon yellow"
+            " while black 1px outlines and pure green in-focus frames remain intact.",
+            "Preserves all verified h17d Fixes 1/2/3 (quick DISP, 1080p HDMI Face Box, zero-dropout Both Screens),"
+            " h13b av-cam MapGen recolour and h18 see-through Exposure Info. Every other entry, and the launcher,"
+            " are hud_audio's own bytes."]
+
+if "--og-label" in sys.argv[1:]:
+    # Test pack 2026-12-24 (hud_oglabel): hud_audio with Cinema HUD (OPENGATE label on Centred & Top LV Desqueeze).
+    # Private: never pushed.
+    OUT = ROOT / "experimental" / "hud_oglabel"
+    VERSION = "hud-oglabel-20261224"
+    BASE = ROOT / "experimental" / "hud_audio"
+    BASE_TAR_SHA = "5d54b59d13eb9907c117f8a278685bed3c51cce3110e0c068b06944527405b25"
+    NAME = "CinemaHUD.mod"
+    NEW = ROOT / "src" / "cinema_hud" / "build_hdinfo" / NAME
+    NEW_SHA = "ec6b238788a0901072b2aab153b2a595363323efeea68c6d96e549a746098aae"     # OPENGATE readout + h13c v2 + h17d + h18
+    SHIPPED_SHA = "1077b6516a2250f89c428b445bf2c38a12d409f853ec44d2adad11e685fea188"  # h14 in hud_audio
+    SCAN_LOGS = False
+    RECEIPT_FIX = False
+    STALE_CHECK = False
+    QUIET_USB = True          # already in hud_audio's launcher (idempotent)
+    KEEP = KEEP + ["opengate_hdfront", "opengate_hd60", "opengate_hd", "final_update_v3", "opengate_hd120",
+                   "opengate_hd120b", "opengate_hd120c", "opengate_hd120d", "hud_redframe", "hud_blink",
+                   "opengate_hd120e", "opengate_hd120f", "final_update_v4", "opengate_f120", "final_update_v5",
+                   "hud_pendfix", "expo_info", "final_update_v6", "hud_noscan", "hud_meter", "hud_hdmi4k",
+                   "hud_focus", "hud_focus_b", "hud_audio", "hud_dispprobe", "hud_dispprobe_b", "hud_keepscreen",
+                   "hud_hdinfo", "hud_hdinfo_b", "hud_hdinfo_c", "hud_hdinfo_d", "hud_focus_c", "hud_focus_d"]
+    INFO = ["Test pack 2026-12-24 (hud_oglabel, 12 mods) = test pack hud_audio with CinemaHUD.mod 1077b651 ->"
+            " ec6b2387 (OPENGATE readout + h13c v2 + h17d + h18, TEST BUILD ONLY).",
+            "Exposure Info top bar prefixes 'OPENGATE ' beside the record format ('OPENGATE HD 24P',"
+            " 'OPENGATE HD 30P', 'OPENGATE 4K 24P', 'OPENGATE HD 120P', etc.) whenever Open Gate is active,"
+            " across squeezed (16:9), Centred LV Desqueeze, and Top LV Desqueeze (timer moved cleanly to bottom-left"
+            " under shutter/iris in Top LV Desqueeze so it never collides with the EV scale).",
+            "Preserves h17d Fixes 1/2/3, h13c Focus Frame Yellow, h13b av-cam MapGen, and h18 see-through Exposure Info."]
+
+if "--og-label-b" in sys.argv[1:]:
+    # Test pack 2026-12-25 (hud_oglabel_b): hud_audio with Cinema HUD (OPENGATE label + top-centre timer in LV Top).
+    # Private: never pushed.
+    OUT = ROOT / "experimental" / "hud_oglabel_b"
+    VERSION = "hud-oglabel-b-20261225"
+    BASE = ROOT / "experimental" / "hud_audio"
+    BASE_TAR_SHA = "5d54b59d13eb9907c117f8a278685bed3c51cce3110e0c068b06944527405b25"
+    NAME = "CinemaHUD.mod"
+    NEW = ROOT / "src" / "cinema_hud" / "build_hdinfo" / NAME
+    NEW_SHA = "99fedf1948455cb0ee3869b3e229d9af3e199ebb5446addf2a3b664eaa9e167f"     # OPENGATE + floating top timer in LV Top
+    SHIPPED_SHA = "1077b6516a2250f89c428b445bf2c38a12d409f853ec44d2adad11e685fea188"  # h14 in hud_audio
+    SCAN_LOGS = False
+    RECEIPT_FIX = False
+    STALE_CHECK = False
+    QUIET_USB = True          # already in hud_audio's launcher (idempotent)
+    KEEP = KEEP + ["opengate_hdfront", "opengate_hd60", "opengate_hd", "final_update_v3", "opengate_hd120",
+                   "opengate_hd120b", "opengate_hd120c", "opengate_hd120d", "hud_redframe", "hud_blink",
+                   "opengate_hd120e", "opengate_hd120f", "final_update_v4", "opengate_f120", "final_update_v5",
+                   "hud_pendfix", "expo_info", "final_update_v6", "hud_noscan", "hud_meter", "hud_hdmi4k",
+                   "hud_focus", "hud_focus_b", "hud_audio", "hud_dispprobe", "hud_dispprobe_b", "hud_keepscreen",
+                   "hud_hdinfo", "hud_hdinfo_b", "hud_hdinfo_c", "hud_hdinfo_d", "hud_focus_c", "hud_focus_d",
+                   "hud_oglabel"]
+    INFO = ["Test pack 2026-12-25 (hud_oglabel_b, 12 mods) = test pack hud_audio with CinemaHUD.mod 1077b651 ->"
+            " 99fedf19 (OPENGATE readout + floating top-centre timer in LV Top, TEST BUILD ONLY).",
+            "In Top LV Desqueeze (Sony Info: Hide), floats STBY 0:00:00 / REC timer centred at y=12 (clears"
+            " Thick Red Frame and keeps the bottom strip clear for OPENGATE HD 24P / shutter / iris / EV / ISO).",
+            "Preserves Centred LV Desqueeze OPENGATE readout, h17d Fixes 1/2/3, h13c Focus Frame Yellow, and h18."]
+
 if "--hdinfo-c" in sys.argv[1:]:
     # Test pack 2026-12-24 (hud_hdinfo_c): hud_audio with Cinema HUD h17c + h18. Camera run of hud_hdinfo_b: the info
     # came back after DISP and menus (no fails) but 4-5 s later and not while recording; our own Exposure Info showed on
@@ -975,7 +1425,405 @@ if "--hdinfo-c" in sys.argv[1:]:
             " camera-tested.",
             "Every other entry, and the launcher, are hud_audio's own bytes."]
 
+if "--focus-d" in sys.argv[1:]:
+    # Test pack 2026-12-24 (hud_focus_d): hud_audio with Cinema HUD h13c (256-slot AF + quad overdrive) + h17d + h18.
+    # Private: never pushed.
+    OUT = ROOT / "experimental" / "hud_focus_d"
+    VERSION = "hud-focus-d-20261224"
+    BASE = ROOT / "experimental" / "hud_audio"
+    BASE_TAR_SHA = "5d54b59d13eb9907c117f8a278685bed3c51cce3110e0c068b06944527405b25"
+    NAME = "CinemaHUD.mod"
+    NEW = ROOT / "src" / "cinema_hud" / "build_hdinfo" / NAME
+    NEW_SHA = "e60a1cb4a7675d0e8733a1349f7156e29107a49393a56fade071dbe1ef15296e"     # h13c v2 + h17d + h18 test build
+    SHIPPED_SHA = "1077b6516a2250f89c428b445bf2c38a12d409f853ec44d2adad11e685fea188"  # h14 in hud_audio
+    SCAN_LOGS = False
+    RECEIPT_FIX = False
+    STALE_CHECK = False
+    QUIET_USB = True          # already in hud_audio's launcher (idempotent)
+    KEEP = KEEP + ["opengate_hdfront", "opengate_hd60", "opengate_hd", "final_update_v3", "opengate_hd120",
+                   "opengate_hd120b", "opengate_hd120c", "opengate_hd120d", "hud_redframe", "hud_blink",
+                   "opengate_hd120e", "opengate_hd120f", "final_update_v4", "opengate_f120", "final_update_v5",
+                   "hud_pendfix", "expo_info", "final_update_v6", "hud_noscan", "hud_meter", "hud_hdmi4k",
+                   "hud_focus", "hud_focus_b", "hud_audio", "hud_dispprobe", "hud_dispprobe_b", "hud_keepscreen",
+                   "hud_hdinfo", "hud_hdinfo_b", "hud_hdinfo_c", "hud_hdinfo_d", "hud_focus_c"]
+    INFO = ["Test pack 2026-12-24 (hud_focus_d, 12 mods) = test pack hud_audio with CinemaHUD.mod 1077b651 ->"
+            " e60a1cb4 (h13c v2 + h17d + h18, TEST BUILD ONLY).",
+            "h13c v2 Focus Frame Yellow: bumps FFC_UI_MAX 48 -> 256 (0 slot overflow), excludes parent container"
+            " PAS_AfWindowFlex_C (+0x8d8600) so dynamic Flexible Spot PAS_AfWindow_C (+0x8dc020) children tint"
+            " once without double-multiply, adds PAS_AssistFrame_C (+0x8d9fa8), PAS_IconMario (+0x8dced0) and"
+            " PAS_IconRosario (+0x8d9c10), and hooks libObj +0x80aa40/+0x80a758 on sentinel {0xff,0xee,0x01} to"
+            " boost vertex RGB floats to (2.75, 2.55, 0.0) so Sony's ~45% grey bitmaps render vivid neon yellow"
+            " while black 1px outlines and pure green in-focus frames remain intact.",
+            "Preserves all verified h17d Fixes 1/2/3 (quick DISP, 1080p HDMI Face Box, zero-dropout Both Screens),"
+            " h13b av-cam MapGen recolour and h18 see-through Exposure Info. Every other entry, and the launcher,"
+            " are hud_audio's own bytes."]
+
+if "--og-label" in sys.argv[1:]:
+    # Test pack 2026-12-24 (hud_oglabel): hud_audio with Cinema HUD (OPENGATE label on Centred & Top LV Desqueeze).
+    # Private: never pushed.
+    OUT = ROOT / "experimental" / "hud_oglabel"
+    VERSION = "hud-oglabel-20261224"
+    BASE = ROOT / "experimental" / "hud_audio"
+    BASE_TAR_SHA = "5d54b59d13eb9907c117f8a278685bed3c51cce3110e0c068b06944527405b25"
+    NAME = "CinemaHUD.mod"
+    NEW = ROOT / "src" / "cinema_hud" / "build_hdinfo" / NAME
+    NEW_SHA = "ec6b238788a0901072b2aab153b2a595363323efeea68c6d96e549a746098aae"     # OPENGATE readout + h13c v2 + h17d + h18
+    SHIPPED_SHA = "1077b6516a2250f89c428b445bf2c38a12d409f853ec44d2adad11e685fea188"  # h14 in hud_audio
+    SCAN_LOGS = False
+    RECEIPT_FIX = False
+    STALE_CHECK = False
+    QUIET_USB = True          # already in hud_audio's launcher (idempotent)
+    KEEP = KEEP + ["opengate_hdfront", "opengate_hd60", "opengate_hd", "final_update_v3", "opengate_hd120",
+                   "opengate_hd120b", "opengate_hd120c", "opengate_hd120d", "hud_redframe", "hud_blink",
+                   "opengate_hd120e", "opengate_hd120f", "final_update_v4", "opengate_f120", "final_update_v5",
+                   "hud_pendfix", "expo_info", "final_update_v6", "hud_noscan", "hud_meter", "hud_hdmi4k",
+                   "hud_focus", "hud_focus_b", "hud_audio", "hud_dispprobe", "hud_dispprobe_b", "hud_keepscreen",
+                   "hud_hdinfo", "hud_hdinfo_b", "hud_hdinfo_c", "hud_hdinfo_d", "hud_focus_c", "hud_focus_d"]
+    INFO = ["Test pack 2026-12-24 (hud_oglabel, 12 mods) = test pack hud_audio with CinemaHUD.mod 1077b651 ->"
+            " ec6b2387 (OPENGATE readout + h13c v2 + h17d + h18, TEST BUILD ONLY).",
+            "Exposure Info top bar prefixes 'OPENGATE ' beside the record format ('OPENGATE HD 24P',"
+            " 'OPENGATE HD 30P', 'OPENGATE 4K 24P', 'OPENGATE HD 120P', etc.) whenever Open Gate is active,"
+            " across squeezed (16:9), Centred LV Desqueeze, and Top LV Desqueeze (timer moved cleanly to bottom-left"
+            " under shutter/iris in Top LV Desqueeze so it never collides with the EV scale).",
+            "Preserves h17d Fixes 1/2/3, h13c Focus Frame Yellow, h13b av-cam MapGen, and h18 see-through Exposure Info."]
+
+if "--og-label-b" in sys.argv[1:]:
+    # Test pack 2026-12-25 (hud_oglabel_b): hud_audio with Cinema HUD (OPENGATE label + top-centre timer in LV Top).
+    # Private: never pushed.
+    OUT = ROOT / "experimental" / "hud_oglabel_b"
+    VERSION = "hud-oglabel-b-20261225"
+    BASE = ROOT / "experimental" / "hud_audio"
+    BASE_TAR_SHA = "5d54b59d13eb9907c117f8a278685bed3c51cce3110e0c068b06944527405b25"
+    NAME = "CinemaHUD.mod"
+    NEW = ROOT / "src" / "cinema_hud" / "build_hdinfo" / NAME
+    NEW_SHA = "99fedf1948455cb0ee3869b3e229d9af3e199ebb5446addf2a3b664eaa9e167f"     # OPENGATE + floating top timer in LV Top
+    SHIPPED_SHA = "1077b6516a2250f89c428b445bf2c38a12d409f853ec44d2adad11e685fea188"  # h14 in hud_audio
+    SCAN_LOGS = False
+    RECEIPT_FIX = False
+    STALE_CHECK = False
+    QUIET_USB = True          # already in hud_audio's launcher (idempotent)
+    KEEP = KEEP + ["opengate_hdfront", "opengate_hd60", "opengate_hd", "final_update_v3", "opengate_hd120",
+                   "opengate_hd120b", "opengate_hd120c", "opengate_hd120d", "hud_redframe", "hud_blink",
+                   "opengate_hd120e", "opengate_hd120f", "final_update_v4", "opengate_f120", "final_update_v5",
+                   "hud_pendfix", "expo_info", "final_update_v6", "hud_noscan", "hud_meter", "hud_hdmi4k",
+                   "hud_focus", "hud_focus_b", "hud_audio", "hud_dispprobe", "hud_dispprobe_b", "hud_keepscreen",
+                   "hud_hdinfo", "hud_hdinfo_b", "hud_hdinfo_c", "hud_hdinfo_d", "hud_focus_c", "hud_focus_d",
+                   "hud_oglabel"]
+    INFO = ["Test pack 2026-12-25 (hud_oglabel_b, 12 mods) = test pack hud_audio with CinemaHUD.mod 1077b651 ->"
+            " 99fedf19 (OPENGATE readout + floating top-centre timer in LV Top, TEST BUILD ONLY).",
+            "In Top LV Desqueeze (Sony Info: Hide), floats STBY 0:00:00 / REC timer centred at y=12 (clears"
+            " Thick Red Frame and keeps the bottom strip clear for OPENGATE HD 24P / shutter / iris / EV / ISO).",
+            "Preserves Centred LV Desqueeze OPENGATE readout, h17d Fixes 1/2/3, h13c Focus Frame Yellow, and h18."]
+
+if "--hdinfo-d" in sys.argv[1:]:
+    # Test pack 2026-12-24 (hud_hdinfo_d): hud_audio with Cinema HUD h17d + h18.
+    # Fix 1: ds_sig hashes hides + shows + ds_chg so quick DISP presses with equal trk_n skip rather than fail.
+    # Fix 2: send/undo {"@M00B", 0x78, {0x36f: 7 / 3}} (+0x2d1a5c / +0x2d19bc) for Face Box on HDMI in 1080p.
+    # Fix 3: zero-dropout Both Screens patches enterConcurrentHdmiMode (+0x2d2b80..+0x2d2b91, 18 B) mutually
+    # exclusive with h12 (CFG_HDMI == 1), fail-closed on non-stock bytes, with full rollback and R-X restore.
+    # Private: never pushed.
+    OUT = ROOT / "experimental" / "hud_hdinfo_d"
+    VERSION = "hud-hdinfo-d-20261224"
+    BASE = ROOT / "experimental" / "hud_audio"
+    BASE_TAR_SHA = "5d54b59d13eb9907c117f8a278685bed3c51cce3110e0c068b06944527405b25"
+    NAME = "CinemaHUD.mod"
+    NEW = ROOT / "src" / "cinema_hud" / "build_hdinfo" / NAME
+    NEW_SHA = "35d0aa7c4c5bc89bc5b3d0e4f15048fba548d03fd64c72eb6728d30ac6ea9c41"     # h17d + h18 Both Screens test build
+    SHIPPED_SHA = "1077b6516a2250f89c428b445bf2c38a12d409f853ec44d2adad11e685fea188"  # h14 in hud_audio
+    SCAN_LOGS = False
+    RECEIPT_FIX = False
+    STALE_CHECK = False
+    QUIET_USB = True          # already in hud_audio's launcher (idempotent)
+    KEEP = KEEP + ["opengate_hdfront", "opengate_hd60", "opengate_hd", "final_update_v3", "opengate_hd120",
+                   "opengate_hd120b", "opengate_hd120c", "opengate_hd120d", "hud_redframe", "hud_blink",
+                   "opengate_hd120e", "opengate_hd120f", "final_update_v4", "opengate_f120", "final_update_v5",
+                   "hud_pendfix", "expo_info", "final_update_v6", "hud_noscan", "hud_meter", "hud_hdmi4k",
+                   "hud_focus", "hud_focus_b", "hud_audio", "hud_dispprobe", "hud_dispprobe_b", "hud_keepscreen",
+                   "hud_hdinfo", "hud_hdinfo_b", "hud_hdinfo_c"]
+    INFO = ["Test pack 2026-12-24 (hud_hdinfo_d, 12 mods) = test pack hud_audio with CinemaHUD.mod 1077b651 ->"
+            " 35d0aa7c (h17d + h18, TEST BUILD ONLY). Menu as hud_hdinfo_c: MODS > Cinema HUD > HDMI 4K Info+Face >"
+            " Both Screens.",
+            "h17d Fix 1 (quick DISP): ds_sig hashes si->hides + si->shows + si->ds_chg (tracked add/drop churn) in"
+            " non-overlapping bits, so quick DISP presses that leave si->trk_n equal still count as hud_ds_skip,"
+            " not hud_ds_fail (both Sony Info = Hide and Show).",
+            "h17d Fix 2 (HDMI Face Box in 1080p): sends viewUnified2 +0x2d1a5c (@M00B 0x78 {0x36f: 7}) alongside"
+            " {0x12006010: 1}, and restores +0x2d19bc ({0x36f: 3}) on undo. Both 76-byte helpers fingerprinted"
+            " (hud_ds_fp 0000077f).",
+            "h17d Fix 3 (zero-dropout Both Screens): patches viewUnified2 +0x2d2b80..+0x2d2b91 inside"
+            " enterConcurrentHdmiMode (bl +0x2d196c + bl +0x2d1a5c) so Sony keeps both the info layer and Face Box"
+            " on at HDMI plug, DISP and REC without waiting for a resend (resend loop stays as fallback). Mutually"
+            " exclusive with h12 (CFG_HDMI == 1), fail-closed on non-stock/foreign bytes, with readback, rollback"
+            " and R-X restore.",
+            "h18 see-through Exposure Info preserved unchanged. Levels audit: PAS_WaterLeveling is a standard OSD"
+            " widget in the same mirrored GLES canvas (no separate LCD-only hide path in viewUnified2.so/libObj.so;"
+            " dropped earlier when DISP reset {0x12006010: 0}).",
+            "139 emulator tests pass on all four builds. Not camera-tested.",
+            "Every other entry, and the launcher, are hud_audio's own bytes."]
+
+if "--focus-d" in sys.argv[1:]:
+    # Test pack 2026-12-24 (hud_focus_d): hud_audio with Cinema HUD h13c (256-slot AF + quad overdrive) + h17d + h18.
+    # Private: never pushed.
+    OUT = ROOT / "experimental" / "hud_focus_d"
+    VERSION = "hud-focus-d-20261224"
+    BASE = ROOT / "experimental" / "hud_audio"
+    BASE_TAR_SHA = "5d54b59d13eb9907c117f8a278685bed3c51cce3110e0c068b06944527405b25"
+    NAME = "CinemaHUD.mod"
+    NEW = ROOT / "src" / "cinema_hud" / "build_hdinfo" / NAME
+    NEW_SHA = "e60a1cb4a7675d0e8733a1349f7156e29107a49393a56fade071dbe1ef15296e"     # h13c v2 + h17d + h18 test build
+    SHIPPED_SHA = "1077b6516a2250f89c428b445bf2c38a12d409f853ec44d2adad11e685fea188"  # h14 in hud_audio
+    SCAN_LOGS = False
+    RECEIPT_FIX = False
+    STALE_CHECK = False
+    QUIET_USB = True          # already in hud_audio's launcher (idempotent)
+    KEEP = KEEP + ["opengate_hdfront", "opengate_hd60", "opengate_hd", "final_update_v3", "opengate_hd120",
+                   "opengate_hd120b", "opengate_hd120c", "opengate_hd120d", "hud_redframe", "hud_blink",
+                   "opengate_hd120e", "opengate_hd120f", "final_update_v4", "opengate_f120", "final_update_v5",
+                   "hud_pendfix", "expo_info", "final_update_v6", "hud_noscan", "hud_meter", "hud_hdmi4k",
+                   "hud_focus", "hud_focus_b", "hud_audio", "hud_dispprobe", "hud_dispprobe_b", "hud_keepscreen",
+                   "hud_hdinfo", "hud_hdinfo_b", "hud_hdinfo_c", "hud_hdinfo_d", "hud_focus_c"]
+    INFO = ["Test pack 2026-12-24 (hud_focus_d, 12 mods) = test pack hud_audio with CinemaHUD.mod 1077b651 ->"
+            " e60a1cb4 (h13c v2 + h17d + h18, TEST BUILD ONLY).",
+            "h13c v2 Focus Frame Yellow: bumps FFC_UI_MAX 48 -> 256 (0 slot overflow), excludes parent container"
+            " PAS_AfWindowFlex_C (+0x8d8600) so dynamic Flexible Spot PAS_AfWindow_C (+0x8dc020) children tint"
+            " once without double-multiply, adds PAS_AssistFrame_C (+0x8d9fa8), PAS_IconMario (+0x8dced0) and"
+            " PAS_IconRosario (+0x8d9c10), and hooks libObj +0x80aa40/+0x80a758 on sentinel {0xff,0xee,0x01} to"
+            " boost vertex RGB floats to (2.75, 2.55, 0.0) so Sony's ~45% grey bitmaps render vivid neon yellow"
+            " while black 1px outlines and pure green in-focus frames remain intact.",
+            "Preserves all verified h17d Fixes 1/2/3 (quick DISP, 1080p HDMI Face Box, zero-dropout Both Screens),"
+            " h13b av-cam MapGen recolour and h18 see-through Exposure Info. Every other entry, and the launcher,"
+            " are hud_audio's own bytes."]
+
+if "--og-label" in sys.argv[1:]:
+    # Test pack 2026-12-24 (hud_oglabel): hud_audio with Cinema HUD (OPENGATE label on Centred & Top LV Desqueeze).
+    # Private: never pushed.
+    OUT = ROOT / "experimental" / "hud_oglabel"
+    VERSION = "hud-oglabel-20261224"
+    BASE = ROOT / "experimental" / "hud_audio"
+    BASE_TAR_SHA = "5d54b59d13eb9907c117f8a278685bed3c51cce3110e0c068b06944527405b25"
+    NAME = "CinemaHUD.mod"
+    NEW = ROOT / "src" / "cinema_hud" / "build_hdinfo" / NAME
+    NEW_SHA = "ec6b238788a0901072b2aab153b2a595363323efeea68c6d96e549a746098aae"     # OPENGATE readout + h13c v2 + h17d + h18
+    SHIPPED_SHA = "1077b6516a2250f89c428b445bf2c38a12d409f853ec44d2adad11e685fea188"  # h14 in hud_audio
+    SCAN_LOGS = False
+    RECEIPT_FIX = False
+    STALE_CHECK = False
+    QUIET_USB = True          # already in hud_audio's launcher (idempotent)
+    KEEP = KEEP + ["opengate_hdfront", "opengate_hd60", "opengate_hd", "final_update_v3", "opengate_hd120",
+                   "opengate_hd120b", "opengate_hd120c", "opengate_hd120d", "hud_redframe", "hud_blink",
+                   "opengate_hd120e", "opengate_hd120f", "final_update_v4", "opengate_f120", "final_update_v5",
+                   "hud_pendfix", "expo_info", "final_update_v6", "hud_noscan", "hud_meter", "hud_hdmi4k",
+                   "hud_focus", "hud_focus_b", "hud_audio", "hud_dispprobe", "hud_dispprobe_b", "hud_keepscreen",
+                   "hud_hdinfo", "hud_hdinfo_b", "hud_hdinfo_c", "hud_hdinfo_d", "hud_focus_c", "hud_focus_d"]
+    INFO = ["Test pack 2026-12-24 (hud_oglabel, 12 mods) = test pack hud_audio with CinemaHUD.mod 1077b651 ->"
+            " ec6b2387 (OPENGATE readout + h13c v2 + h17d + h18, TEST BUILD ONLY).",
+            "Exposure Info top bar prefixes 'OPENGATE ' beside the record format ('OPENGATE HD 24P',"
+            " 'OPENGATE HD 30P', 'OPENGATE 4K 24P', 'OPENGATE HD 120P', etc.) whenever Open Gate is active,"
+            " across squeezed (16:9), Centred LV Desqueeze, and Top LV Desqueeze (timer moved cleanly to bottom-left"
+            " under shutter/iris in Top LV Desqueeze so it never collides with the EV scale).",
+            "Preserves h17d Fixes 1/2/3, h13c Focus Frame Yellow, h13b av-cam MapGen, and h18 see-through Exposure Info."]
+
+if "--og-label-b" in sys.argv[1:]:
+    # Test pack 2026-12-25 (hud_oglabel_b): hud_audio with Cinema HUD (OPENGATE label + top-centre timer in LV Top).
+    # Private: never pushed.
+    OUT = ROOT / "experimental" / "hud_oglabel_b"
+    VERSION = "hud-oglabel-b-20261225"
+    BASE = ROOT / "experimental" / "hud_audio"
+    BASE_TAR_SHA = "5d54b59d13eb9907c117f8a278685bed3c51cce3110e0c068b06944527405b25"
+    NAME = "CinemaHUD.mod"
+    NEW = ROOT / "src" / "cinema_hud" / "build_hdinfo" / NAME
+    NEW_SHA = "99fedf1948455cb0ee3869b3e229d9af3e199ebb5446addf2a3b664eaa9e167f"     # OPENGATE + floating top timer in LV Top
+    SHIPPED_SHA = "1077b6516a2250f89c428b445bf2c38a12d409f853ec44d2adad11e685fea188"  # h14 in hud_audio
+    SCAN_LOGS = False
+    RECEIPT_FIX = False
+    STALE_CHECK = False
+    QUIET_USB = True          # already in hud_audio's launcher (idempotent)
+    KEEP = KEEP + ["opengate_hdfront", "opengate_hd60", "opengate_hd", "final_update_v3", "opengate_hd120",
+                   "opengate_hd120b", "opengate_hd120c", "opengate_hd120d", "hud_redframe", "hud_blink",
+                   "opengate_hd120e", "opengate_hd120f", "final_update_v4", "opengate_f120", "final_update_v5",
+                   "hud_pendfix", "expo_info", "final_update_v6", "hud_noscan", "hud_meter", "hud_hdmi4k",
+                   "hud_focus", "hud_focus_b", "hud_audio", "hud_dispprobe", "hud_dispprobe_b", "hud_keepscreen",
+                   "hud_hdinfo", "hud_hdinfo_b", "hud_hdinfo_c", "hud_hdinfo_d", "hud_focus_c", "hud_focus_d",
+                   "hud_oglabel"]
+    INFO = ["Test pack 2026-12-25 (hud_oglabel_b, 12 mods) = test pack hud_audio with CinemaHUD.mod 1077b651 ->"
+            " 99fedf19 (OPENGATE readout + floating top-centre timer in LV Top, TEST BUILD ONLY).",
+            "In Top LV Desqueeze (Sony Info: Hide), floats STBY 0:00:00 / REC timer centred at y=12 (clears"
+            " Thick Red Frame and keeps the bottom strip clear for OPENGATE HD 24P / shutter / iris / EV / ISO).",
+            "Preserves Centred LV Desqueeze OPENGATE readout, h17d Fixes 1/2/3, h13c Focus Frame Yellow, and h18."]
+
+if "--focus-c" in sys.argv[1:]:
+    # Test pack 2026-12-24 (hud_focus_c): hud_audio with Cinema HUD h13c (AF UI Yellow) + h17d + h18.
+    # Private: never pushed.
+    OUT = ROOT / "experimental" / "hud_focus_c"
+    VERSION = "hud-focus-c-20261224"
+    BASE = ROOT / "experimental" / "hud_audio"
+    BASE_TAR_SHA = "5d54b59d13eb9907c117f8a278685bed3c51cce3110e0c068b06944527405b25"
+    NAME = "CinemaHUD.mod"
+    NEW = ROOT / "src" / "cinema_hud" / "build_hdinfo" / NAME
+    NEW_SHA = "d7196ce4193d7413d3eee0ac0011b8cd2505317ab4fa23b657b3ea00f45aafbb"     # h13c + h17d + h18 test build
+    SHIPPED_SHA = "1077b6516a2250f89c428b445bf2c38a12d409f853ec44d2adad11e685fea188"  # h14 in hud_audio
+    SCAN_LOGS = False
+    RECEIPT_FIX = False
+    STALE_CHECK = False
+    QUIET_USB = True          # already in hud_audio's launcher (idempotent)
+    KEEP = KEEP + ["opengate_hdfront", "opengate_hd60", "opengate_hd", "final_update_v3", "opengate_hd120",
+                   "opengate_hd120b", "opengate_hd120c", "opengate_hd120d", "hud_redframe", "hud_blink",
+                   "opengate_hd120e", "opengate_hd120f", "final_update_v4", "opengate_f120", "final_update_v5",
+                   "hud_pendfix", "expo_info", "final_update_v6", "hud_noscan", "hud_meter", "hud_hdmi4k",
+                   "hud_focus", "hud_focus_b", "hud_audio", "hud_dispprobe", "hud_dispprobe_b", "hud_keepscreen",
+                   "hud_hdinfo", "hud_hdinfo_b", "hud_hdinfo_c", "hud_hdinfo_d"]
+    INFO = ["Test pack 2026-12-24 (hud_focus_c, 12 mods) = test pack hud_audio with CinemaHUD.mod 1077b651 ->"
+            " d7196ce4 (h13c + h17d + h18, TEST BUILD ONLY).",
+            "h13c Focus Frame Yellow on Linux UI GLES AF widgets (PAS_AfWindow_C / Flex / Square / SemiWide,"
+            " PAS_ZoneArea_C, PAS_FocusWindow, ACT_IconPinpointAF; never ACT_IconAfArea badge) via"
+            " Widget::setFilterColor (libObj +0x5e2524 -> RenderAttr::setFilterColor +0x5f6bf4) + h13b av-cam"
+            " MapGen table recolour. Works with Sony Info = Show or Hide and in Movie or Stills, preserves"
+            " green/orange states and alpha, and restores exact prior filterColor on Stock / OFF / Playback.",
+            "Preserves all verified h17d Fixes 1/2/3 (quick DISP, 1080p HDMI Face Box, zero-dropout Both Screens)"
+            " and h18 see-through Exposure Info. Built with Zig 4.04 Unicorn suite (144 total tests across all"
+            " 4 builds, including 5 new h13c tests; build_hdinfo runs 136 with 8 dscreen-only skipped).",
+            "Every other entry, and the launcher, are hud_audio's own bytes."]
+
+if "--focus-d" in sys.argv[1:]:
+    # Test pack 2026-12-24 (hud_focus_d): hud_audio with Cinema HUD h13c (256-slot AF + quad overdrive) + h17d + h18.
+    # Private: never pushed.
+    OUT = ROOT / "experimental" / "hud_focus_d"
+    VERSION = "hud-focus-d-20261224"
+    BASE = ROOT / "experimental" / "hud_audio"
+    BASE_TAR_SHA = "5d54b59d13eb9907c117f8a278685bed3c51cce3110e0c068b06944527405b25"
+    NAME = "CinemaHUD.mod"
+    NEW = ROOT / "src" / "cinema_hud" / "build_hdinfo" / NAME
+    NEW_SHA = "e60a1cb4a7675d0e8733a1349f7156e29107a49393a56fade071dbe1ef15296e"     # h13c v2 + h17d + h18 test build
+    SHIPPED_SHA = "1077b6516a2250f89c428b445bf2c38a12d409f853ec44d2adad11e685fea188"  # h14 in hud_audio
+    SCAN_LOGS = False
+    RECEIPT_FIX = False
+    STALE_CHECK = False
+    QUIET_USB = True          # already in hud_audio's launcher (idempotent)
+    KEEP = KEEP + ["opengate_hdfront", "opengate_hd60", "opengate_hd", "final_update_v3", "opengate_hd120",
+                   "opengate_hd120b", "opengate_hd120c", "opengate_hd120d", "hud_redframe", "hud_blink",
+                   "opengate_hd120e", "opengate_hd120f", "final_update_v4", "opengate_f120", "final_update_v5",
+                   "hud_pendfix", "expo_info", "final_update_v6", "hud_noscan", "hud_meter", "hud_hdmi4k",
+                   "hud_focus", "hud_focus_b", "hud_audio", "hud_dispprobe", "hud_dispprobe_b", "hud_keepscreen",
+                   "hud_hdinfo", "hud_hdinfo_b", "hud_hdinfo_c", "hud_hdinfo_d", "hud_focus_c"]
+    INFO = ["Test pack 2026-12-24 (hud_focus_d, 12 mods) = test pack hud_audio with CinemaHUD.mod 1077b651 ->"
+            " e60a1cb4 (h13c v2 + h17d + h18, TEST BUILD ONLY).",
+            "h13c v2 Focus Frame Yellow: bumps FFC_UI_MAX 48 -> 256 (0 slot overflow), excludes parent container"
+            " PAS_AfWindowFlex_C (+0x8d8600) so dynamic Flexible Spot PAS_AfWindow_C (+0x8dc020) children tint"
+            " once without double-multiply, adds PAS_AssistFrame_C (+0x8d9fa8), PAS_IconMario (+0x8dced0) and"
+            " PAS_IconRosario (+0x8d9c10), and hooks libObj +0x80aa40/+0x80a758 on sentinel {0xff,0xee,0x01} to"
+            " boost vertex RGB floats to (2.75, 2.55, 0.0) so Sony's ~45% grey bitmaps render vivid neon yellow"
+            " while black 1px outlines and pure green in-focus frames remain intact.",
+            "Preserves all verified h17d Fixes 1/2/3 (quick DISP, 1080p HDMI Face Box, zero-dropout Both Screens),"
+            " h13b av-cam MapGen recolour and h18 see-through Exposure Info. Every other entry, and the launcher,"
+            " are hud_audio's own bytes."]
+
+if "--og-label" in sys.argv[1:]:
+    # Test pack 2026-12-24 (hud_oglabel): hud_audio with Cinema HUD (OPENGATE label on Centred & Top LV Desqueeze).
+    # Private: never pushed.
+    OUT = ROOT / "experimental" / "hud_oglabel"
+    VERSION = "hud-oglabel-20261224"
+    BASE = ROOT / "experimental" / "hud_audio"
+    BASE_TAR_SHA = "5d54b59d13eb9907c117f8a278685bed3c51cce3110e0c068b06944527405b25"
+    NAME = "CinemaHUD.mod"
+    NEW = ROOT / "src" / "cinema_hud" / "build_hdinfo" / NAME
+    NEW_SHA = "ec6b238788a0901072b2aab153b2a595363323efeea68c6d96e549a746098aae"     # OPENGATE readout + h13c v2 + h17d + h18
+    SHIPPED_SHA = "1077b6516a2250f89c428b445bf2c38a12d409f853ec44d2adad11e685fea188"  # h14 in hud_audio
+    SCAN_LOGS = False
+    RECEIPT_FIX = False
+    STALE_CHECK = False
+    QUIET_USB = True          # already in hud_audio's launcher (idempotent)
+    KEEP = KEEP + ["opengate_hdfront", "opengate_hd60", "opengate_hd", "final_update_v3", "opengate_hd120",
+                   "opengate_hd120b", "opengate_hd120c", "opengate_hd120d", "hud_redframe", "hud_blink",
+                   "opengate_hd120e", "opengate_hd120f", "final_update_v4", "opengate_f120", "final_update_v5",
+                   "hud_pendfix", "expo_info", "final_update_v6", "hud_noscan", "hud_meter", "hud_hdmi4k",
+                   "hud_focus", "hud_focus_b", "hud_audio", "hud_dispprobe", "hud_dispprobe_b", "hud_keepscreen",
+                   "hud_hdinfo", "hud_hdinfo_b", "hud_hdinfo_c", "hud_hdinfo_d", "hud_focus_c", "hud_focus_d"]
+    INFO = ["Test pack 2026-12-24 (hud_oglabel, 12 mods) = test pack hud_audio with CinemaHUD.mod 1077b651 ->"
+            " ec6b2387 (OPENGATE readout + h13c v2 + h17d + h18, TEST BUILD ONLY).",
+            "Exposure Info top bar prefixes 'OPENGATE ' beside the record format ('OPENGATE HD 24P',"
+            " 'OPENGATE HD 30P', 'OPENGATE 4K 24P', 'OPENGATE HD 120P', etc.) whenever Open Gate is active,"
+            " across squeezed (16:9), Centred LV Desqueeze, and Top LV Desqueeze (timer moved cleanly to bottom-left"
+            " under shutter/iris in Top LV Desqueeze so it never collides with the EV scale).",
+            "Preserves h17d Fixes 1/2/3, h13c Focus Frame Yellow, h13b av-cam MapGen, and h18 see-through Exposure Info."]
+
+if "--og-label-b" in sys.argv[1:]:
+    # Test pack 2026-12-25 (hud_oglabel_b): hud_audio with Cinema HUD (OPENGATE label + top-centre timer in LV Top).
+    # Private: never pushed.
+    OUT = ROOT / "experimental" / "hud_oglabel_b"
+    VERSION = "hud-oglabel-b-20261225"
+    BASE = ROOT / "experimental" / "hud_audio"
+    BASE_TAR_SHA = "5d54b59d13eb9907c117f8a278685bed3c51cce3110e0c068b06944527405b25"
+    NAME = "CinemaHUD.mod"
+    NEW = ROOT / "src" / "cinema_hud" / "build_hdinfo" / NAME
+    NEW_SHA = "99fedf1948455cb0ee3869b3e229d9af3e199ebb5446addf2a3b664eaa9e167f"     # OPENGATE + floating top timer in LV Top
+    SHIPPED_SHA = "1077b6516a2250f89c428b445bf2c38a12d409f853ec44d2adad11e685fea188"  # h14 in hud_audio
+    SCAN_LOGS = False
+    RECEIPT_FIX = False
+    STALE_CHECK = False
+    QUIET_USB = True          # already in hud_audio's launcher (idempotent)
+    KEEP = KEEP + ["opengate_hdfront", "opengate_hd60", "opengate_hd", "final_update_v3", "opengate_hd120",
+                   "opengate_hd120b", "opengate_hd120c", "opengate_hd120d", "hud_redframe", "hud_blink",
+                   "opengate_hd120e", "opengate_hd120f", "final_update_v4", "opengate_f120", "final_update_v5",
+                   "hud_pendfix", "expo_info", "final_update_v6", "hud_noscan", "hud_meter", "hud_hdmi4k",
+                   "hud_focus", "hud_focus_b", "hud_audio", "hud_dispprobe", "hud_dispprobe_b", "hud_keepscreen",
+                   "hud_hdinfo", "hud_hdinfo_b", "hud_hdinfo_c", "hud_hdinfo_d", "hud_focus_c", "hud_focus_d",
+                   "hud_oglabel"]
+    INFO = ["Test pack 2026-12-25 (hud_oglabel_b, 12 mods) = test pack hud_audio with CinemaHUD.mod 1077b651 ->"
+            " 99fedf19 (OPENGATE readout + floating top-centre timer in LV Top, TEST BUILD ONLY).",
+            "In Top LV Desqueeze (Sony Info: Hide), floats STBY 0:00:00 / REC timer centred at y=12 (clears"
+            " Thick Red Frame and keeps the bottom strip clear for OPENGATE HD 24P / shutter / iris / EV / ISO).",
+            "Preserves Centred LV Desqueeze OPENGATE readout, h17d Fixes 1/2/3, h13c Focus Frame Yellow, and h18."]
+
+if "--final7" in sys.argv[1:]:
+    # Final pack 2026-12-25 (v7, 12 mods): clean non-probe CinemaHUD (Both Screens default 2, FnTiles merged ->
+    # slot 12 filled with AboutCredits.mod), h18 always-transparent, h14 audio meter, OPENGATE + Pro 422 <RATE>, h13c.
+    # Private: never pushed.
+    OUT = ROOT / "experimental" / "final_update_v7"
+    VERSION = "final-update-20261225"
+    BASE = ROOT / "experimental" / "hud_audio"
+    BASE_TAR_SHA = "5d54b59d13eb9907c117f8a278685bed3c51cce3110e0c068b06944527405b25"
+    NAME = "CinemaHUD.mod"
+    NEW = ROOT / "src" / "cinema_hud" / "build" / NAME
+    NEW_SHA = "c91a202903444ccf3d66366b1660e4dcdd498f82e904bb8f5638bb4010041fcf"
+    SHIPPED_SHA = "1077b6516a2250f89c428b445bf2c38a12d409f853ec44d2adad11e685fea188"
+    DROP = ["FnTiles.mod"]
+    EXTRA = [("OpenGate7M3.mod", ROOT / "src" / "opengate_7m3" / "build" / "OpenGate7M3.mod",
+              "f92d860b216b8ede433de71749e1e2f5773f92f8b96bd3d9e65bfb2534e16e0b",
+              "636dce7fe660087a49677b8380f7b1d106340d7132d0549fd8b27eff1a6f3712")]
+    ADD = [("AboutCredits.mod", ROOT / "src" / "about_credits" / "build" / "AboutCredits.mod",
+            "0b615178b000e3fe8870f367dbacb8f1b1d62fb65bff5542587e7f82ab45cc4b")]
+    SCAN_LOGS = False
+    RECEIPT_FIX = False
+    STALE_CHECK = False
+    QUIET_USB = True          # already in hud_audio's launcher (idempotent)
+    KEEP = KEEP + ["opengate_hdfront", "opengate_hd60", "opengate_hd", "final_update_v3", "opengate_hd120",
+                   "opengate_hd120b", "opengate_hd120c", "opengate_hd120d", "hud_redframe", "hud_blink",
+                   "opengate_hd120e", "opengate_hd120f", "final_update_v4", "opengate_f120", "final_update_v5",
+                   "hud_pendfix", "expo_info", "final_update_v6", "hud_noscan", "hud_meter", "hud_hdmi4k",
+                   "hud_focus", "hud_focus_b", "hud_audio", "hud_dispprobe", "hud_dispprobe_b", "hud_keepscreen",
+                   "hud_hdinfo", "hud_hdinfo_b", "hud_hdinfo_c", "hud_hdinfo_d", "hud_focus_c", "hud_focus_d",
+                   "hud_oglabel", "hud_oglabel_b"]
+    INFO = ["Final build 2026-12-25 (v7, 12 mods) = hud_audio base with CinemaHUD.mod 1077b651 -> c91a2029"
+            " and OpenGate7M3.mod 636dce7f -> f92d860b (clean non-probe build with FnTiles merged, Cine View"
+            " renamed, FnTiles.mod dropped, AboutCredits.mod added, 3/2 File Tag pasp 27:32, and dial-lag fix).",
+            "Cine View & Dial Responsiveness: optimised geometric cinema OSD glyphs (~42% fewer GL fillRect"
+            " calls/frame to eliminate 35-67 ms VBO stalls), Frame-1 dial pre-read in hud_render_hook at 16 ms / 60 Hz"
+            " (1 render per dial click instead of 2), trimmed fast-tick IPCs, and 500 ms Both Screens check when HDMI unplugged.",
+            "Open Gate 3/2 File Tag (libmpr +0x80D270 og_avc1_c + libmpr +0x817914 og_tkhd_c): alongside"
+            " tkhd display size (3840x2560 / 1920x1280 / 1280x853.33), now writes the ISO-14496-12 / QuickTime"
+            " 'pasp' PixelAspectRatioBox (hSpacing=27, vSpacing=32, 27:32 = 3:2 exact) inside 'avc1' for"
+            " active 3:2 Open Gate modes (4K 24p R726, HD 24p/30p/60p/120p, HD 24p via 6K, and 720p proxy),"
+            " with Pass 1/Pass 2 moov box-size consistency and real FW 4.04 libmpr.so Unicorn + ffprobe verification.",
+            "Cinema HUD: clean build (--dprobe removed); Both Screens (h17d Fixes 1/2/3) promoted as default (2)"
+            " under HDMI 4K Info+Face: Off|On|Both Screens; Fn Tiles merged inside (7/8 hooks: Drive->False Color,"
+            " Flash->Guides, Wireless Flash->Grid, turning Cinema HUD OFF disables Fn tiles too).",
+            "Cine View (Exposure Info): always-transparent 1 px outlined rendering (no black top/bottom bars on"
+            " HDMI Out in Sony Info Show or Hide), h14 Audio Meter, OPENGATE <MODE> + Pro 422 Advanced live bitrate"
+            " (422 100M / 150M / 194M / 200M; 3-column LV Top row at y=12), and h13c Focus Frame Yellow.",
+            "Replaced separate FnTiles.mod (now inside CinemaHUD.mod) with AboutCredits.mod (Privacy-Notice-style 5-page full-screen About & Credits modal, PRH1 slot 4, 12/12 mods)."]
+
 EXTRA = globals().get("EXTRA", [])
+ADD = globals().get("ADD", [])
+DROP = globals().get("DROP", [])
 RECEIPT_FIX = globals().get("RECEIPT_FIX", False)
 
 
@@ -1027,6 +1875,18 @@ def main():
         if sha(xraw) != xnew:
             raise SystemExit(f"{xname} {sha(xraw)} is not the pinned build {xnew}")
         entries[xi[0]] = (xname, xraw, entries[xi[0]][2])
+    for dname in DROP:
+        di = [i for i, e in enumerate(entries) if e[0] == dname]
+        if len(di) != 1:
+            raise SystemExit(f"{dname} not in the base pack")
+        del entries[di[0]]
+    for aname, apath, asha in ADD:
+        if any(e[0] == aname for e in entries):
+            raise SystemExit(f"{aname} already in the base pack")
+        araw = apath.read_bytes()
+        if sha(araw) != asha:
+            raise SystemExit(f"{aname} {sha(araw)} is not the pinned build {asha}")
+        entries.append((aname, araw, 0o644))
 
     infos, spans = [], []
     tmp = OUT / ".verify"
@@ -1071,6 +1931,8 @@ def main():
     assert runner.count(anchor) == 1
     if '"/tmp_bt/mods/og_camlog.txt"' not in runner:          # a11b/a12: the camera-log copy (diagnostic)
         runner = runner.replace(anchor, anchor + '    "/tmp_bt/mods/og_camlog.txt",\n')
+    if '"/tmp_bt/mods/about_credits.log"' not in runner:
+        runner = runner.replace(anchor, anchor + '    "/tmp_bt/mods/about_credits.log",\n')
     if globals().get("SCAN_LOGS"):                           # Exposure Info test c: the settings scan files
         hud = '    "/tmp_bt/mods/cinema_hud.log",\n'
         assert runner.count(hud) == 1

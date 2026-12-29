@@ -23,7 +23,8 @@ from launcher_quiet_usb import stop_on_usb_gone, READ_NEW, CLEAN_NEW  # noqa: E4
 
 V5 = ROOT / "experimental" / "final_update_v5"
 PACKS = ("hud_hdmi4k", "final_update_v6", "hud_focus", "hud_focus_b", "hud_audio", "hud_dispprobe", "hud_dispprobe_b",
-         "hud_keepscreen", "hud_hdinfo", "hud_hdinfo_b", "hud_hdinfo_c")      # packs built with QUIET_USB
+         "hud_keepscreen", "hud_hdinfo", "hud_hdinfo_b", "hud_hdinfo_c", "hud_hdinfo_d", "hud_focus_c",
+         "hud_focus_d", "hud_oglabel", "hud_oglabel_b", "final_update_v7")      # packs built with QUIET_USB
 EARLY = b"A7M3_RAM_LAUNCH_START pid=765 kit=/tmp_bt/kit\nA7M3_RAM_PRE preload=absent\n"
 # The launcher's own waits with poll_sleep=0.5: service-mode poll, settle after it, before the upload, after usb_ready.
 BASE_SLEEPS = [0.5, 2.0, 1.5, 3.0]

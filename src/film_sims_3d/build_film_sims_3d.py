@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Build and pack FilmSims3D.mod (SMOD v2 + ACTION + RLC1) for Sony A7 III (ILCE-7M3 FW 4.04)."""
+import os
 import json
 import pathlib
 import re
@@ -13,10 +14,10 @@ CUSTOM_ROOT = HERE.parents[1]
 OUT_DIR = HERE / "build"
 OUT_MOD = CUSTOM_ROOT / "components" / "FilmSims3D.mod"
 
-RE_PYTHON = "/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/research/tools/re_venv/bin/python"
-ZVP_BUILTINS = pathlib.Path("/Users/lovewaveph/.gemini/antigravity/scratch/ZVE10-Plugin/include/zvp_zplook_builtins.h")
+RE_PYTHON = os.environ.get("RE_PYTHON", sys.executable)
+ZVP_BUILTINS = pathlib.Path(os.environ.get("ZVP_BUILTINS_H", "include/zvp_zplook_builtins.h"))
 BIONZ_ROOT = pathlib.Path(
-    "/Users/lovewaveph/.gemini/antigravity/brain/9ae097a2-c108-466b-8b59-cff87720e01c/scratch/bionz-x-research"
+    str(pathlib.Path(__file__).resolve().parents[2] / "tools" / "mlv2_build")
 )
 MOD_LD = BIONZ_ROOT / "tools/native_camera/mlv2/mod_v2.ld"
 REF_LAYOUT = BIONZ_ROOT / "tools/native_camera/mlv2/reference_layout_ilce7m3.txt"

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Unicorn tests for EyeAFMovie.mod against the real FW 4.04 libObj.so bytes (sha256 1117453a...)."""
+import os
 import hashlib
 import pathlib
 import struct
@@ -10,7 +11,7 @@ from unicorn.arm_const import UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_AR
 
 HERE = pathlib.Path(__file__).resolve().parent
 MOD = HERE / "build" / "EyeAFMovie.mod"
-LIBOBJ = pathlib.Path("/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/emulator/a7m3_extracted_404/usr/lib/libObj.so")
+LIBOBJ = pathlib.Path(os.environ.get("A7M3_FW_LIB", "emulator/a7m3_extracted_404/usr/lib") + "/libObj.so")
 OBJ_SHA = "1117453a969c9ded"
 
 MOD_BASE, STACK_TOP, LR_SENT = 0x50000000, 0x50200000, 0x501ff000
@@ -20,7 +21,7 @@ SITE = 0xa83f18
 STOCK = bytes.fromhex("40f2e140d9f12eff05465046")
 PATCH = bytes.fromhex("40f2e14000200 0bf05465046".replace(" ", ""))
 DATA_PG, GUARD, STAT = 0x1329000, 0x13294c0, 0x13294c4   # libObj .bss pages holding the status object
-AVCAM = pathlib.Path("/Users/lovewaveph/Movies/Sony-A7III-10bit-Research/emulator/a7m3_inputs/av-cam.bin")
+AVCAM = pathlib.Path(os.environ.get("A7M3_AVCAM", "emulator/a7m3_inputs/av-cam.bin"))
 AV_PA, AV_LO, AV_HI, MAP_VA = 0x035c6000, 0x02e68000, 0x048c6000, 0x60000000
 CORE_WORDS = {0x045fffec: 1, 0x045fffe4: 0, 0x043b6e68: 0x63b33a9f, 0x043b6e6c: 0x63dad781, 0x043b6e74: 0x10}
 CORE_TAGS = ("ea_guard", "ea_last", "ea_c13f", "ea_ceye", "ea_ctgt", "ea_cown20", "ea_cown10", "ea_cmask",

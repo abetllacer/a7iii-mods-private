@@ -44,9 +44,17 @@
  * hud_ds_stop <count>, hud_ds_max, hud_ds_undo <1 sent, 0 not needed>. */
 extern const uint32_t hud_ds_api[] __attribute__((visibility("hidden")));
 
+#if HUD_DPROBE
 #define DS_OFF        (DP_OFF + DP_BYTES)
+#define DS_DISPLAY_STR (hud_dp_api[10])
+#else
+#define DS_OFF        (FFC_UI_OFF + FFC_UI_BYTES)
+static const char DS_S_DISPLAY[14] = { 'm', 'o', 'd', 'e', 'l', '/', 'D', 'I', 'S', 'P', 'L', 'A', 'Y', 0 };
+#define DS_DISPLAY_STR (hud_ds_api[8])
+#endif
 #define DS_BYTES      64u
-#define DS_POLL_MS    150u                /* h17c: was 500 (the render hook steps the HUD this often while we wait) */
+#define DS_POLL_MS         150u           /* h17c: when HDMI is connected (the render hook steps this often while waiting) */
+#define DS_UNPLUG_POLL_MS  500u           /* while HDMI is unplugged: cheap single line-out check every 500 ms */
 #define DS_SETTLE_MS  300u                /* h17c (h17b 1000): the layer must read 0 this long before we ask */
 #define DS_QUIET_MS   500u                /* h17c (h17b 2000): and Sony's screen must be still this long */
 #define DS_CHECK_MS   1500u               /* a request is judged this long after it (h17b 3000) */
@@ -65,7 +73,8 @@ extern const uint32_t hud_ds_api[] __attribute__((visibility("hidden")));
 #define DS_G_SCR      0x20u
 #define DS_G_LY       0x0cu               /* h17: group 0x0c id 0x1200600b follows the HDMI info layer (camera runs) */
 #define DS_ID_OSS     0x01070ee6u         /* h17: Bkup 4K Output Sel. (klauckter: 0 = memory card + HDMI) */
-#define DS_NEED       0x71fu              /* 5 parts + probe name (0x100) + Bkup_Read stub (0x200) + model reader (0x400) */
+#define DS_NEED       0x77fu              /* 7 parts (0..4 + FB_ON/FB_OFF) + probe name (0x100) + Bkup_Read stub (0x200) + model reader (0x400) */
+#define DS_PATCH_LEN  18u                 /* viewUnified2 +0x2d2b80..+0x2d2b91 inside enterConcurrentHdmiMode */
 
 struct ds_state {
     uint32_t fp, t0, logs, tms;
@@ -75,7 +84,7 @@ struct ds_state {
     uint32_t back_ms;       /* h17b: pause start (0 = none) */
     uint8_t sends, sent, check, stopped;
     uint8_t maxed, fails, flaps, rounds;   /* h17b: fails in a row; resets with no screen change; flap pauses */
-    uint8_t seen_on, was_on, pad[2];       /* h17b: layer read on since the request; layer read on last poll */
+    uint8_t seen_on, was_on, patched, patch_st;   /* h17b layer flags; h17d zero-dropout patch owner + settled flag */
 };
 _Static_assert(sizeof(struct ds_state) <= DS_BYTES, "Both Screens state must fit its BSS part");
 #define DS ((volatile struct ds_state *)(__smod_bss + DS_OFF))
@@ -98,6 +107,24 @@ static const uint8_t DS_FP_OFF[80] = {
 static const uint8_t DS_FP_INFO[4] = { 0x47, 0x0a, 0x07, 0x01 };   /* +0x2d1968 */
 static const uint8_t DS_FP_B63[4]  = { 0x63, 0x0b, 0x07, 0x01 };   /* +0x2d1938 */
 static const uint8_t DS_FP_LOT[4]  = { 0x07, 0x60, 0x00, 0x12 };   /* +0x2d1280 */
+/* viewUnified2 4.04 +0x2d1a5c (@M00B 0x78 {0x36f: 7}, Face Box on) and +0x2d19bc (@M00B 0x78 {0x36f: 3}, stock). */
+static const uint8_t DS_FP_FB_ON[76] = {
+    0xb0,0xb5,0x14,0x20,0x00,0xaf,0x86,0xf6,0x0c,0xee,0x00,0x21,0x04,0x46,0x8b,0xf6,0xe2,0xeb,0xcc,0xb1,
+    0x14,0x20,0x86,0xf6,0x04,0xee,0x07,0x21,0x05,0x46,0x8f,0xf6,0xa7,0xfe,0x20,0x46,0x2a,0x46,0x40,0xf2,
+    0x6f,0x31,0x8a,0xf6,0x98,0xee,0x07,0x48,0x78,0x21,0x22,0x46,0x78,0x44,0xbd,0xe8,0xb0,0x40,0x88,0xf6,
+    0xdd,0xbf,0x20,0x46,0x88,0xf6,0xe2,0xe8,0x88,0xf6,0x82,0xe8,0xb0,0xbd,0x00,0xbf };
+static const uint8_t DS_FP_FB_OFF[76] = {
+    0xb0,0xb5,0x14,0x20,0x00,0xaf,0x86,0xf6,0x5c,0xee,0x00,0x21,0x04,0x46,0x8b,0xf6,0x32,0xec,0xcc,0xb1,
+    0x14,0x20,0x86,0xf6,0x54,0xee,0x03,0x21,0x05,0x46,0x8f,0xf6,0xf7,0xfe,0x20,0x46,0x2a,0x46,0x40,0xf2,
+    0x6f,0x31,0x8a,0xf6,0xe8,0xee,0x07,0x48,0x78,0x21,0x22,0x46,0x78,0x44,0xbd,0xe8,0xb0,0x40,0x89,0xf6,
+    0x2d,0xb8,0x20,0x46,0x88,0xf6,0x32,0xe9,0x88,0xf6,0xd2,0xe8,0xb0,0xbd,0x00,0xbf };
+/* viewUnified2 4.04 +0x2d2b80..+0x2d2b91 inside enterConcurrentHdmiMode:
+ * stock  = bne +0x2d2b88; mov r0,r4; bl +0x2d1a0c ({0x12006010:0}); mov r0,r4; bl +0x2d19bc ({0x36f:3}); add.w r0,r7,#0x10
+ * target = bne +0x2d2b88; mov r0,r4; bl +0x2d196c ({0x12006010:1}); mov r0,r4; bl +0x2d1a5c ({0x36f:7}); add.w r0,r7,#0x10 */
+static const uint8_t DS_PATCH_STOCK[DS_PATCH_LEN] = {
+    0x02,0xd1,0x20,0x46,0xfe,0xf7,0x42,0xff,0x20,0x46,0xfe,0xf7,0x17,0xff,0x07,0xf1,0x10,0x00 };
+static const uint8_t DS_PATCH_TARGET[DS_PATCH_LEN] = {
+    0x02,0xd1,0x20,0x46,0xfe,0xf7,0xf2,0xfe,0x20,0x46,0xfe,0xf7,0x67,0xff,0x07,0xf1,0x10,0x00 };
 
 /* h17b: ordinary lines stop DS_LOG_KEEP short of DS_LOG_MAX, which stay for the key ones (stop, max, undo). */
 #define DS_LOG_KEEP   16u
@@ -120,9 +147,15 @@ static void ds_on(volatile struct hud_state *s)
     if (fp_match_n(hud_ds_api[0], DS_FP_ON, (int)sizeof(DS_FP_ON)))     b |= 1u << 0;
     if (fp_match_n(hud_ds_api[1], DS_FP_OFF, (int)sizeof(DS_FP_OFF)))   b |= 1u << 1;
     if (fp_match_n(hud_ds_api[2], DS_FP_INFO, (int)sizeof(DS_FP_INFO))) b |= 1u << 2;
-    if (fp_match_n(hud_ds_api[3], DS_FP_B63, (int)sizeof(DS_FP_B63)))   b |= 1u << 3;
-    if (fp_match_n(hud_ds_api[4], DS_FP_LOT, (int)sizeof(DS_FP_LOT)))   b |= 1u << 4;
+    if (fp_match_n(hud_ds_api[3], DS_FP_B63, (int)sizeof(DS_FP_B63)))       b |= 1u << 3;
+    if (fp_match_n(hud_ds_api[4], DS_FP_LOT, (int)sizeof(DS_FP_LOT)))       b |= 1u << 4;
+    if (fp_match_n(hud_ds_api[5], DS_FP_FB_ON, (int)sizeof(DS_FP_FB_ON)))   b |= 1u << 5;
+    if (fp_match_n(hud_ds_api[6], DS_FP_FB_OFF, (int)sizeof(DS_FP_FB_OFF))) b |= 1u << 6;
+#if HUD_DPROBE
     if (DP->fp & (1u << 10)) b |= 0x100u;                    /* "model/DISPLAY" (the probe's part 10) */
+#else
+    if (ex_str_match(hud_ds_api[8], DS_S_DISPLAY, (int)sizeof(DS_S_DISPLAY))) b |= 0x100u;
+#endif
     if (AM->fp & 4u) b |= 0x200u;                            /* BackupManager::Bkup_Read's PLT stub */
     if ((s->ex_fp & MR_NEED) == MR_NEED) b |= 0x400u;        /* getModelInfo + ParamList */
     d->fp = b;
@@ -144,7 +177,7 @@ static uint32_t ds_model(uint32_t group, uint32_t id)
 {
     struct mr_list pl;
     uint32_t v = 0xffffffffu;
-    if (mr_open(&pl, (const char *)(uintptr_t)hud_dp_api[10], group)) {
+    if (mr_open(&pl, (const char *)(uintptr_t)DS_DISPLAY_STR, group)) {
         const uint32_t *e = mr_find(&pl, id);
         if (e) v = e[4];
     }
@@ -188,10 +221,121 @@ static void ds_note(volatile struct ds_state *d, uint32_t now, uint32_t st, uint
     if (l != d->ly) { d->ly = l; ds_log(d, now, "hud_ds_ly", l); }
 }
 
-/* Option left Both Screens, or Cinema HUD OFF: Sony's own Info Off request, only if ours is still in place. */
+/* h17d: enterConcurrentHdmiMode 18-byte code patch (+0x2d2b80). Returns 1 stock, 2 target, 0 foreign. */
+static uint32_t ds_patch_state(void)
+{
+    const volatile uint8_t *p = (const volatile uint8_t *)(uintptr_t)hud_ds_api[7];
+    uint32_t s_ok = 1u, t_ok = 1u;
+    for (uint32_t k = 0; k < DS_PATCH_LEN; k++) {
+        uint8_t b = p[k];
+        if (b != DS_PATCH_STOCK[k]) s_ok = 0u;
+        if (b != DS_PATCH_TARGET[k]) t_ok = 0u;
+    }
+    return t_ok ? 2u : (s_ok ? 1u : 0u);
+}
+
+static void ds_patch_pages(uint32_t *lo, uint32_t *len)
+{
+    uint32_t a = hud_ds_api[7];
+    *lo = a & ~0xfffu;
+    *len = ((a + DS_PATCH_LEN + 0xfffu) & ~0xfffu) - *lo;
+}
+
+static void ds_patch_write(int target)
+{
+    uint32_t a = hud_ds_api[7];
+    const uint8_t *src = target ? DS_PATCH_TARGET : DS_PATCH_STOCK;
+    for (uint32_t k = 0; k < DS_PATCH_LEN; k += 2u) {
+        volatile uint16_t *p = (volatile uint16_t *)(uintptr_t)(a + k);
+        uint16_t v = (uint16_t)(src[k] | ((uint16_t)src[k + 1u] << 8));
+        if (*p != v) *p = v;
+    }
+    cs_sc3(HDMI_NR_CACHEFLUSH, (long)a, (long)(a + DS_PATCH_LEN), 0);
+}
+
+static void ds_patch_set(volatile struct hud_state *s, int on)
+{
+    volatile struct ds_state *d = DS;
+    if ((d->fp & DS_NEED) != DS_NEED) return;
+    if (!on) {
+        d->patch_st = 0u;
+        if (d->patched != 1u) return;
+        uint32_t st = ds_patch_state();
+        if (st == 1u) {
+            d->patched = 0u;
+            return;
+        }
+        if (st != 2u) {
+            d->patched = 0u;
+            cs_log(HUD_LOG, "hud_dsp_bad", st);
+            return;
+        }
+        uint32_t lo, len;
+        ds_patch_pages(&lo, &len);
+        if (cs_sc3(HDMI_NR_MPROTECT, (long)lo, (long)len, HDMI_PROT_RWX) != 0) {
+            d->patched = 0u;
+            cs_log(HUD_LOG, "hud_dsp_mprot", 1u);
+            return;
+        }
+        ds_patch_write(0);
+        uint32_t got = ds_patch_state();
+        if (got != 1u) {
+            ds_patch_write(1);
+            uint32_t back = ds_patch_state();
+            cs_sc3(HDMI_NR_MPROTECT, (long)lo, (long)len, HDMI_PROT_RX);
+            cs_log(HUD_LOG, "hud_dsp_rollback", (got << 8) | back);
+            d->patched = 0u;
+            return;
+        }
+        cs_sc3(HDMI_NR_MPROTECT, (long)lo, (long)len, HDMI_PROT_RX);
+        d->patched = 0u;
+        cs_log(HUD_LOG, "hud_dsp_off", got);
+        return;
+    }
+    if (d->patched == 1u || d->patch_st) return;
+    if (s->hdmi == 1u) {
+        d->patch_st = 1u;
+        cs_log(HUD_LOG, "hud_dsp_busy", s->hdmi);
+        return;
+    }
+    uint32_t st = ds_patch_state();
+    if (st == 2u) {
+        d->patch_st = 1u;
+        cs_log(HUD_LOG, "hud_dsp_other", st);
+        return;
+    }
+    if (st != 1u) {
+        d->patch_st = 1u;
+        cs_log(HUD_LOG, "hud_dsp_bad", st);
+        return;
+    }
+    uint32_t lo, len;
+    ds_patch_pages(&lo, &len);
+    if (cs_sc3(HDMI_NR_MPROTECT, (long)lo, (long)len, HDMI_PROT_RWX) != 0) {
+        d->patch_st = 1u;
+        cs_log(HUD_LOG, "hud_dsp_mprot", 0u);
+        return;
+    }
+    ds_patch_write(1);
+    uint32_t got = ds_patch_state();
+    if (got != 2u) {
+        ds_patch_write(0);
+        uint32_t back = ds_patch_state();
+        cs_sc3(HDMI_NR_MPROTECT, (long)lo, (long)len, HDMI_PROT_RX);
+        cs_log(HUD_LOG, "hud_dsp_rollback", (got << 8) | back);
+        d->patch_st = 1u;
+        return;
+    }
+    cs_sc3(HDMI_NR_MPROTECT, (long)lo, (long)len, HDMI_PROT_RX);
+    d->patched = 1u;
+    d->patch_st = 1u;
+    cs_log(HUD_LOG, "hud_dsp_on", got);
+}
+
+/* Option left Both Screens, or Cinema HUD OFF: Sony's own Info Off + stock Face Box request, only if ours was active. */
 static void ds_undo(volatile struct ds_state *d, uint32_t now)
 {
-    if (!d->sent || (d->fp & DS_NEED) != DS_NEED) return;
+    if ((!d->sent && d->patched != 1u) || (d->fp & DS_NEED) != DS_NEED) return;
     d->sent = 0u;
     d->check = 0u;
     uint32_t lot, scr, info, b63, ly, oss;
@@ -200,18 +344,27 @@ static void ds_undo(volatile struct ds_state *d, uint32_t now)
     ds_note(d, now, st, l);
     if (ds_cond(lot, scr, info, b63, oss) && ly == 1u) {
         ((ds_req_t)(uintptr_t)hud_ds_api[0])();
+        ((ds_req_t)(uintptr_t)hud_ds_api[6])();
         ds_logk(d, now, "hud_ds_undo", 1u);
     } else {
         ds_logk(d, now, "hud_ds_undo", 0u);
     }
 }
 
-/* h17b: Sony's screen signature: live-view items Sony Info tracks (they change with each DISP press and menu; the
- * camera run showed them still between presses), Cinema HUD's menu flag, recording, and the HDMI / Info / screen state. */
+static void ds_off(volatile struct hud_state *s, uint32_t now)
+{
+    volatile struct ds_state *d = DS;
+    ds_undo(d, now);
+    ds_patch_set(s, 0);
+}
+
+/* h17b + h17d: Sony's screen signature (bit 31 always 0 so 0xffffffff sentinel forces the first poll as a screen change). */
 static uint32_t ds_sig(volatile struct hud_state *s, uint32_t lot, uint32_t scr, uint32_t info)
 {
     volatile struct si_state *si = SI;
-    return (si->trk_n & 0xffffu) | ((si->full & 0xffu) << 16) | ((s->busy & 1u) << 24) | ((s->rec & 1u) << 25) |
+    uint32_t chg = (si->hides + si->shows + si->ds_chg) & 0x7ffu;
+    return (si->trk_n & 0x7fu) | (chg << 7) | ((si->full & 0x3fu) << 18) |
+           ((s->busy & 1u) << 24) | ((s->rec & 1u) << 25) |
            ((lot == 4u) << 26) | ((scr == 1u) << 27) | ((info == 0u) << 28);
 }
 
@@ -229,17 +382,23 @@ static void ds_step(volatile struct hud_state *s, uint32_t now)
 {
     volatile struct ds_state *d = DS;
     if ((d->fp & DS_NEED) != DS_NEED) return;
-    if (CFG(CFG_HDMI) != 2u) {                               /* not Both Screens: undo ours once, then stay idle */
-        if (d->sent) ds_undo(d, now);
+    if (CFG(CFG_HDMI) != 2u) {                               /* not Both Screens: undo + unpatch once, then stay idle */
+        ds_off(s, now);
         ds_rest(d);
         RH->ds = 0u;
         return;
     }
-    if (d->poll_ms && now - d->poll_ms < DS_POLL_MS) return;
+    if (!d->patch_st) ds_patch_set(s, 1);                    /* h17d: apply zero-dropout patch once per selection */
+    uint32_t hdmi_up = (d->st != 0xffffffffu && (d->st >> 24) == 4u) ? 1u : 0u;
+    if (d->poll_ms && now - d->poll_ms < (hdmi_up ? DS_POLL_MS : DS_UNPLUG_POLL_MS)) return;
     d->poll_ms = now;
     RH->ds = 0u;                                             /* h17c: set again below only while we wait to send */
     if (!now) now = 1u;                                      /* 0 marks "no time" below */
-    uint32_t lot, scr, info, b63, ly, oss;
+    uint32_t lot = 0xffffffffu, scr, info, b63, ly, oss;
+    if (!hdmi_up && d->st != 0xffffffffu) {
+        lot = ds_m1(ds_model(DS_G_LOT, DS_ID_LOT));
+        if (lot != 4u) { ds_rest(d); return; }               /* HDMI still unplugged: skip scr/info/b63/ly/oss IPCs */
+    }
     uint32_t st = ds_read(&lot, &scr, &info, &b63);
     uint32_t l = ds_ly(&ly, &oss);
     ds_note(d, now, st, l);
@@ -294,6 +453,7 @@ static void ds_step(volatile struct hud_state *s, uint32_t now)
     if (d->ev_ms && now - d->ev_ms < DS_QUIET_MS) return;
     if (d->send_ms && now - d->send_ms < DS_GAP_MS) return;
     ((ds_req_t)(uintptr_t)hud_ds_api[1])();
+    ((ds_req_t)(uintptr_t)hud_ds_api[5])();                  /* h17d: Face Box on HDMI monitor ({0x36f: 7}) */
     d->sends++;
     d->sent = 1u;
     d->check = 1u;
