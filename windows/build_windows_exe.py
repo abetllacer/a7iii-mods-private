@@ -9,9 +9,9 @@ import sys
 
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent
-PACK = ROOT / "pack"
+PACK = (ROOT / "pack") if (ROOT / "pack").is_dir() else ROOT
 RE_PYTHON = os.environ.get("RE_PYTHON", sys.executable)
-OUT_EXE = ROOT / "A7III-Cinema-Mods-v0.9.7-Windows.exe"
+OUT_EXE = (ROOT / "downloads" / "A7III-Cinema-Mods-v0.9.7-Windows.exe") if (ROOT / "downloads").is_dir() else (ROOT / "A7III-Cinema-Mods-v0.9.7-Windows.exe")
 
 
 def run(cmd):

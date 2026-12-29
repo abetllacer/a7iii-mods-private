@@ -1,10 +1,10 @@
 """Verify and package the private FX3 Final v8 bundle for Android."""
 import argparse, ast, hashlib, io, json, pathlib, shutil, tarfile
 
-PACK_DIR = pathlib.Path(__file__).resolve().parent.parent / "pack"
+PACK_DIR = (pathlib.Path(__file__).resolve().parent.parent / "pack") if (pathlib.Path(__file__).resolve().parent.parent / "pack").is_dir() else pathlib.Path(__file__).resolve().parent.parent
 CINEMA_PINS = {
-    "MLV2.TAR": (512000, "2d7bb994cde6565a00b103bf3bf5322f3e0071cc6d30aba072768cbd300f3cac"),
-    "libJit.so": (17116, "5c489c7d146a69b425feff7cfbcb0a2bd07b66f4025814f02caaee944d8210f7"),
+    "MLV2.TAR": (512000, "2fbba06bb6e99319d50dc58723e82d3890dfd047964235f28fa36494448c4834"),
+    "libJit.so": (17116, "a6c8a4e5d1ef2e1be3fb2f98a2206349b88f8f2f13e7fa50e43ed3c14b163ac6"),
 }
 MOD_INVENTORY = {
     "Pro422Advanced.mod",
@@ -45,7 +45,7 @@ def prepare(out, variant):
     manifest = json.loads((bundle / "manifest.json").read_text())
     if (manifest.get("target"), manifest.get("firmware")) != ("ILCE-7M3", "4.04"):
         raise ValueError("Wrong camera or firmware")
-    if manifest.get("stable") is not False or manifest.get("version") != "fx3-final-v8-0.9.7":
+    if manifest.get("stable") is not False or manifest.get("version") not in ("fx3-final-v8-0.9.7", "v0.9.7-2026"):
         raise ValueError("Unexpected pack manifest version")
     pins = literal_assignment(bundle / "run_a7m3_ram_test.py", "PINNED_FILES")
     payload = {}
