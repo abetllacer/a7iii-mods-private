@@ -167,3 +167,17 @@ Next step (proposed, not built): **test d, read-only**. Same mod as test c plus 
 off) and movie (stock, patched). If byte +0xa1 is 1 in photo and 0 in movie, that is the gate and its writer is the
 next target. If it is 1 in movie too, the eye detector likely runs in movie and the missing part is only the eye frame
 (the lead's claim), which moves the work to the display side.
+
+## 10. PARKED (2026-12-29)
+
+Stopped by the owner after test d was built (commit 67e083f, pack `experimental/eyeaf_movie_d`, MLV2 92160 B
+`4acd9180…`, 17 emulator tests pass). Test d has **not** been camera-run.
+
+Resume order:
+1. Run test d (steps in `experimental/eyeaf_movie_d/README.md`), fetch the log, compare byte +0xa1 of `ea_bA` / `ea_bB`
+   across the six snapshots (movie stock, movie eye-on, photo eye on x2, photo eye off x2).
+2. If +0xa1 is 1 in photo and 0 in movie: find the module that fills the block (IDT YC table 0x64727274 owner) and
+   where it decides the byte. If 1 in movie too: move to the eye frame display side (core VDF face frame / Linux
+   PAS_FaceFrame), and/or run the optical test from section 8.
+3. Any patch that comes out of it must still fit the MODS 12-mod limit (v6 is full) and the RAM-only rules; an RTOS
+   code patch needs the power-switch OFF/ON I-cache reload.
