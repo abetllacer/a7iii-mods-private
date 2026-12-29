@@ -111,7 +111,7 @@ Cinema Mods loads into **volatile camera RAM** over USB (pulling the battery res
 ## Installation
 
 ### macOS (`macOS 13.0+`, Apple Silicon)
-1. Open `A7III-Cinema-Mods-v0.9.7-macOS.dmg` and drag **A7 III Cinema Mods.app** to **Applications**.
+1. Download and open [**A7III-Cinema-Mods-v0.9.7-macOS.dmg**](downloads/A7III-Cinema-Mods-v0.9.7-macOS.dmg) and drag **A7 III Cinema Mods.app** to **Applications**.
 2. On first launch, if macOS Gatekeeper warns about an unverified developer, go to **System Settings → Privacy & Security → Open Anyway** (or run `xattr -cr "/Applications/A7 III Cinema Mods.app"`).
 3. Connect the A7 III via USB, click **Install Cinema Mods**, accept the requirements checklist, and enter your Mac administrator password when prompted.
 
@@ -119,13 +119,13 @@ Cinema Mods loads into **volatile camera RAM** over USB (pulling the battery res
 > [!WARNING]
 > The Windows `.exe` installer is currently **`BETA-TESTING`** and has not yet been verified on a live Windows machine.
 
-1. Run `A7III-Cinema-Mods-v0.9.7-Windows.exe`.
+1. Download and run [**A7III-Cinema-Mods-v0.9.7-Windows.exe**](downloads/A7III-Cinema-Mods-v0.9.7-Windows.exe).
 2. Connect the A7 III via USB.
    - If the app shows **Bind WinUSB Driver (Zadig)**, download [Zadig](https://zadig.akeo.ie), enable **Options → List All Devices**, select **ILCE-7M3** (`054C:0C02` / `054C:0336`), and install **WinUSB** (one-time setup).
 3. Click **Install Cinema Mods** and accept the requirements checklist.
 
 ### Android
-1. Install `A7IIIModsInstaller-v8-fx3-final-v0.9.7-debug.apk`.
+1. Download and install [**A7IIIModsInstaller-v8-fx3-final-v0.9.7-debug.apk**](downloads/A7IIIModsInstaller-v8-fx3-final-v0.9.7-debug.apk).
 2. Connect the camera via USB OTG in **Mass Storage** mode (with **Bluetooth OFF**) and tap **Install**.
 
 ---
@@ -134,11 +134,11 @@ Cinema Mods loads into **volatile camera RAM** over USB (pulling the battery res
 
 | File | SHA-256 |
 |---|---|
-| `A7III-Cinema-Mods-v0.9.7-macOS.dmg` | `0faa99255cee889c80664cede47f112dfd22fe4ec5d86a070c9738095cc94cfb` |
-| `A7III-Cinema-Mods-v0.9.7-Windows.exe` | `e0345f72adbbcddbdb95ca7627a2cda11d7d9129faf7a52f7a6d050f266eb601` |
-| `A7IIIModsInstaller-v8-fx3-final-v0.9.7-debug.apk` | `8b921e20369e057753b9648b11d0351e4310aba91de0b74d565c61cb40ca2b52` |
-| `pack/MLV2.TAR` (`512000` B) | `4bf8106daeabeca32992952e0c458f86157aa2e1b6c0731b0d78d7f927d49152` |
-| `pack/libJit.so` (`17116` B) | `8cf5b355abcdb3fdb2182d17781dc001c3a651a8cf47479b71e000f97a3efbe1` |
+| [`downloads/A7III-Cinema-Mods-v0.9.7-macOS.dmg`](downloads/A7III-Cinema-Mods-v0.9.7-macOS.dmg) | `0faa99255cee889c80664cede47f112dfd22fe4ec5d86a070c9738095cc94cfb` |
+| [`downloads/A7III-Cinema-Mods-v0.9.7-Windows.exe`](downloads/A7III-Cinema-Mods-v0.9.7-Windows.exe) | `e0345f72adbbcddbdb95ca7627a2cda11d7d9129faf7a52f7a6d050f266eb601` |
+| [`downloads/A7IIIModsInstaller-v8-fx3-final-v0.9.7-debug.apk`](downloads/A7IIIModsInstaller-v8-fx3-final-v0.9.7-debug.apk) | `8b921e20369e057753b9648b11d0351e4310aba91de0b74d565c61cb40ca2b52` |
+| [`MLV2.TAR`](MLV2.TAR) (`512000` B) | `4bf8106daeabeca32992952e0c458f86157aa2e1b6c0731b0d78d7f927d49152` |
+| [`libJit.so`](libJit.so) (`17116` B) | `8cf5b355abcdb3fdb2182d17781dc001c3a651a8cf47479b71e000f97a3efbe1` |
 
 ---
 
