@@ -87,3 +87,72 @@ A wrong DMA target address can still overwrite memory in use, which offline work
    which packing they use.
 4. **Writing anything** (arming W0, buffers, a copy thread) needs the owner to relax the register, RAM and thread
    rules first.
+
+## Trace: how Sony asks for a RAW frame (2026-12-29, offline, A7 III 4.04 `av-cam.bin` e1b0f84e…)
+
+**1. The RAW method is one call; Sony's own code does all the register work.**
+- CamCore controller slot 17, `0x6377A428`, is effectively `SetRawOut(Image *rawOut, descriptor, source, mode)`. The
+  fifth argument (a byte) says what encoding to expect.
+- It accepts a `Camera::CamCore::Image` and branches on its type (Sony's own type information): `TanzOutImage`, or
+  `RdcImage` (the RAW one). Anything else logs "typeof(rawOut) must be RdcImage.".
+- For an `RdcImage` it sets `encType` (`+0x60`): 1 for plain RAW, 4 when RAW is "precompressed in the imager". In the
+  precompressed case the width must be a multiple of 48. It also fills `+0x68`/`+0x70` from the source and `+0x78`
+  (a float, 1.0 by default).
+- It programs the W0 port only through Sony's port functions: `0x63CCD1A8` (set the target image), `0x6377D870` (set
+  up) and `0x63CCD128` (arm). There is no direct register write in the method itself.
+
+**2. The owners.** Sony's class names for the 13 class tables holding it: `CapController`, `CdetController`,
+`CompDecompController`, `CoreController`, `DevelopController`, `EEController`, `NRController`,
+`SplitCapSubController`, `SplitCapController`, `SplitEEController`, `SplitEESubController`, `StripCapController`
+(all slot 17 = `0x6377A428`), and `SuperSlowCapController` (its own version, `0x6377D1F8`). `EE` is the live-view path.
+
+**3. Who calls it.** No direct calls. The shared slot 16 (`0x63CCAE1C`, the same in every controller) sets up the
+input side, then calls slot 17 on itself with mode 1. Sony builds the controllers in a factory (`0x6377A01C`, 25
+modes); four stills-side functions ask it for mode 5.
+
+**4. The RAW image object.** `RdcImage` = Sony's `Image` (`0x60` bytes: geometry at `+0x04..+0x2B`, a buffer descriptor
+at `+0x2C..+0x5F`) plus `encType` (`+0x60`), two 64-bit values (`+0x68`, `+0x70`) and a float (`+0x78`): `0x7C` bytes.
+Sony builds them in 13 places:
+- the RAW-file loader (`DCIM/100MSDCF/DSC%05d.ARW`);
+- the decompress stage (`Stage_Decomp.cpp`);
+- `DevOPDAfterCap` and `MiniRawAfterCap`;
+- the shared capture sequence (`Sequence_Common.cpp`: `Sync_SetCamCore` and `Sync_EndExpose`);
+- a global `RdcImage` at `0x640DC0F8`;
+- `SplitRdcImage` (striped);
+- `SuperSlowManagerBase`, which holds one at `+0x20`.
+
+**5. The big one: Sony's super-slow-motion RAW buffering is in the A7 III firmware.**
+- `Sequence_ShsMovie.cpp` ("SHS", super high speed), `SuperSlowManagerBase/Dfe/MainLsi.cpp`. It records sensor frames
+  as RAW into a ring in memory: "SHS prepareBuf addr, 1frame, max, rate, time", "SHS BUF index addr", "SHS wrap around".
+  Then a `[Transfer]` stage develops them into a movie. This is the RX-series high-frame-rate design.
+- **Our 12-24 movie `RawOut`/`IsRawOut`/`RawSize`/`ShsFr` fields are this feature's controls.** The check
+  `0x63933CDE` reads `tgt+0x48` (IsRawOut), `+0x4C` (RawSize) and `+0x60` (ShsFr). IsRawOut 1 + RawSize 1 + ShsFr 1 is
+  "4KSuperSlowMotion[Buffering]"; with IsRawOut 0 it chooses the front-end-chip ("DFE") variant. The 12-24 feature-flag
+  bit (`tgt+0x68F` & `0x20`) that gates RawOut, 0 in 49 of 51 dumps, fits a model without this feature.
+- **The A7 III has no memory set aside for it.** The front-end-chip manager allocates its ring as unit type `0x344`
+  (`0x6394AC92`; on failure "SHS AllocNew err"). Stock `DmmConfig.bin` (sha 3de50aea…) maps `0x344` to internal type
+  `0x486`, but no memory region provides `0x486` (checked against `0x484` and `0x489`, which appear in both the map
+  and a region). The stock super-slow path would fail at its first allocation.
+
+## What the trace means
+
+- "Ask for a RAW copy of every movie frame" is realistic as **one Sony call** on a running CamCore controller, given an
+  `RdcImage` that points at a buffer. Sony's code does the W0/RdcW0 register programming. That is much cleaner than the
+  ZV-E10 method (writing the registers directly).
+- That call still has to come from RTOS-side code (av-cam runs on the RTOS core, our mods run in Linux). It also needs
+  a buffer the RAW port may write, and a way to move about 200–300 MB/s out for S35 4K 24p. Those are the same three
+  walls as before: new RTOS code next to the movie sequence, memory, and a copy thread.
+- Sony's own super-slow buffering is a ready-made "RAW frames into a memory ring during a movie" design in the same
+  firmware, but on the A7 III it's switched off by a model flag and has no memory. Waking it would mean changing
+  Sony's movie settings (AGENTS.md rule 3) and carving memory. Not proposed.
+- Whether `SetRawOut` re-arms every frame or runs once with W0 looping (W0 has a loop field at `+0x2C`) isn't known yet.
+  `SuperSlowCapController`'s own version (`0x6377D1F8`) is the place to check, since super-slow buffering needs a ring.
+
+## Updated next steps (each the owner's call)
+
+1. **Offline:** read `SuperSlowCapController`'s RAW method (`0x6377D1F8`) and the main-chip super-slow manager, to see
+   how Sony writes a continuous ring (one arm with looping, or a per-frame call).
+2. **Read-only on the camera:** read the global `RdcImage` at `0x640DC0F8` and the W0 fields in movie standby, REC and
+   after a photo, to see whether stills capture leaves a filled RAW descriptor we could learn from.
+3. **Ask the lead** whether they call Sony's method or write W0 directly, and where their `slotA`/`slotB` memory comes
+   from.
