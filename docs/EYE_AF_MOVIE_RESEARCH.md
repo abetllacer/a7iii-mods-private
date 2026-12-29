@@ -1,0 +1,50 @@
+# Eye AF in movie mode: offline research (2026-12-29)
+
+Owner's request: enable Eye AF (eye tracking) in movie mode; stock A7 III 4.04 detects faces only in movie mode.
+All findings below are offline, from our own 4.04 libraries (`emulator/a7m3_extracted_404/usr/lib`, libObj sha256
+`1117453a…`). Not camera-verified.
+
+## 1. How Linux tells the camera core about eye AF
+
+- **PARAMID_INTERNAL_EYE_AF_MODE = 0xc17d** (not in libObj's PARAMID name table, which ends at 0xa0f0; found through
+  the converter below). Values: **0x2c16 = OFF**, **0x2c17 = ON**.
+- **Converter** `SetEyeAfModeForLiro` libObj **+0xab3530**: accepts message **0xa0a9**, builds the camera-core message
+  bytes `[0]=5, [2]=0x34, [3]=0x41` and `[8]` = 0 (OFF) / 1 (ON).
+- **Decision** libObj **+0xa83f18** (inside an inhibit-update handler that recomputes several internal AF params,
+  e.g. 0xc13f just before it):
+  ```
+  +0xa83f18  movw r0, #0x4e1
+  +0xa83f1c  bl   +0xc5dd7c        ; MWF::InhInfo::GetInhInfo(feature 0x4e1, msg, 1) -> param 0x1000 (bool "inhibited")
+  +0xa83f20  mov  r5, r0
+  +0xa83f22  ... bl +0xb10b70      ; last value sent; equal -> nothing sent
+             r5 == 0 -> 0xc17d = 0x2c17 (ON) ; r5 == 1 -> 0xc17d = 0x2c16 (OFF) ; message 0xa0a9
+  ```
+  `movw #0xc17d` appears only here (+0xa83f58, +0xa83f78) and in the converter (+0xab3566).
+- So the eye-AF setting the camera core gets is decided by **one inhibit check: DefInh feature 0x4e1**.
+
+## 2. The inhibit table (libSysDef `DefInh::sm_refTbl`)
+
+- VA +0x20794, **0xcc6 features × 0x304 bytes** (0xc1 words; `GetFeatureIdMax` 0xcc6, `GetFactorTblMax` 0xc1,
+  `GetFactorIdMax` 0x180f). Row of feature f at `0x20794 + f × 0x304`; factor id = word × 32 + bit. File offset =
+  VA − 0x8000 (second PT_LOAD). Checked against Face Track 120p's stock words.
+- **Feature 0x4e1** has 114 factors. 48 of them are not in the row of 0x798 (Face/Eye Prty in AF, which stays usable
+  in movie mode): `91d 921 922 969–971 9c2–9c4 9ca 9cb ae1 ae2 b18 b4e b4f b88 b8e b92 b94 b97–b9b ca1–ca3 ca6–ca8
+  df1–df5 1138 113a 113c 113d 113f 1140`. The movie-mode block should be one of these.
+- **Their names are not known offline.** None of them is set by libObj with a constant (602
+  `MWF::InhMgr::ChangeInhFactorStatus` calls scanned, 177 constant ids). They come from elsewhere (libBizFw2
+  `UInhMgr`, `MprIf::GetInhFactors`, tables). Dead end checked: the switch at +0x476a92 that lists 0x94f..0x99a in
+  order maps **ISO values**, not camera modes (its caller pushes `PARAMID_PUSH_MR_2_ISO_SPEED_RATE`).
+
+## 3. Test a (built, not camera-run)
+
+- `src/eyeaf_movie/` → **EyeAFMovie.mod** "Eye AF Movie test" (1504 B, sha256 `2876f6f8…`, 0 hooks, RLC1: one entry,
+  viewUnified2 +0x2eddb3 `isMovieRecording`). Patch: libObj +0xa83f1c `d9 f1 2e ff` (bl) → `00 20 00 bf`
+  (`movs r0,#0 ; nop`). 12 bytes checked (stock or patched, else nothing written), RWX only for the write, I-cache
+  flush, read back, rollback, skipped while recording, OFF restores only its own patch.
+- Emulator: `test_eyeaf_movie_unicorn.py` 9/9 OK on the real libObj bytes.
+- Pack: `experimental/eyeaf_movie/` (loader core + this mod only; v6 is at the 12-mod limit). Steps in its README.
+- **Effect if it works:** the change applies in every mode, not just movie (photo mode normally sends ON already).
+  A final version should limit it to movie mode, e.g. clear only the movie factor bit(s) in row 0x4e1 once the
+  camera shows which one is active.
+- **Unknown:** whether the camera core's movie AF uses eye detection when told ON. If not, the block is in av-cam
+  (Face Track 120p needed camera-core changes in `GetPrcRequest` for its face case), a much larger job.
