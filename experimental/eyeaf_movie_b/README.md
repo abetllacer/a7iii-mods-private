@@ -1,5 +1,9 @@
 # Eye AF Movie: test b (EXPERIMENTAL, private, 2026-12-29)
 
+**Result (camera, 2026-12-29):** step 7 `ea_last 1` (movie, stock: OFF sent), step 8 `ea_last 0` (ON sent in movie
+with the patch), but still **face box only**. Sony's Linux side now sends "eye AF on"; the camera core ignores it in
+movie mode. Details: `docs/EYE_AF_MOVIE_RESEARCH.md` §5.
+
 **Test a result (camera, 12-29):** the patch went in and came out cleanly (`ea_on 2`, `ea_off 1`), but movie mode
 still showed only the face box (eye box in photo on the same face). What we don't know yet: whether Sony actually
 re-ran its eye-AF decision and sent "on" to the camera core.

@@ -61,3 +61,21 @@ All findings below are offline, from our own 4.04 libraries (`emulator/a7m3_extr
   (and +0x1530, the 0xc13f value) read-only at every switch, before any change. The value logged when the switch goes
   OFF in movie mode after the mode-dial round trip answers it: 0 = ON reached the camera core (block in av-cam),
   1 = not sent (block still on the Linux side).
+
+## 5. Test b camera result (2026-12-29, log `experimental/eyeaf_movie_b/camera_logs/20261229_144250`)
+
+| Step | Mode | Switch | `ea_last` (before the change) | Meaning |
+|---|---|---|---|---|
+| 6 | P (photo) | ON | 0 | photo: Sony last sent eye AF **ON** (stock) |
+| 6 | P | OFF | 0 | unchanged |
+| 7 | Movie | ON | **1** | movie, stock: Sony last sent **OFF** (confirms the field and the movie block) |
+| 8 | Movie, after P → Movie with the patch | OFF | **0** | Sony re-ran the decision and **sent ON in movie mode** |
+
+`ea_guard 1` every time (object built), `ea_c13f 0` every time, patch on/off clean (`ea_on 2`, `ea_off 1`).
+Owner: step 8 showed **the face box only** (photo finds the eye on the same face).
+
+**Conclusion:** the Linux-side block is gone with the patch (Sony sends `PARAMID_INTERNAL_EYE_AF_MODE` = ON in movie
+mode), but the camera core (av-cam) still does not track eyes in movie mode. The remaining block is in the camera
+core: either a movie-mode gate in its face/eye processing (Face Track 120p needed such gates in `GetPrcRequest` for
+faces in 120p) or no eye path in its movie AF at all. Not traced. Test packs a and b stay as research tools; neither
+is for the final pack.
