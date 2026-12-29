@@ -97,3 +97,25 @@ is for the final pack.
   first). Movie first after power-on; the step-8 `ea_cown20` says whether the eye detector ever ran in movie with
   "eye on" sent. Strings worth following next: `[TRK]: [EDTSA] CORE3 RESOURCE CONTENTION`, `CPafStateEyeStart`,
   `LcEyeData`/`EyeDataObserver` (AF side), `CheckSetEyeStartAF`.
+
+## 7. Test c camera result (2026-12-29, log `experimental/eyeaf_movie_c/camera_logs/20261229_150001`)
+
+| Step | Mode | `ea_last` | `ea_ceye` (core) | `ea_cown20` (last lock taker) | `ea_cmask` |
+|---|---|---|---|---|---|
+| 5 | Movie, stock | 1 | **0** | 63dad89b (DetSA) | 0 |
+| 8 | Movie, patch, after cap-on P → Movie | 0 | **1** | 63dad89b (DetSA) | 0 |
+| 10 ON | Photo after half-press | 0 | 1 | 63dadd45 (iro2g) | 0x200 |
+| 10 OFF | Photo | 0 | 1 | 63dad89b (DetSA) | 0 |
+
+Owner: no eye AF in movie (face box only). Core fingerprints all matched (no `ea_core_bad`).
+
+- Confirmed: the camera core **receives and stores** eye AF ON in movie with the patch (`ea_ceye` 0 → 1).
+- The lock (bit 0x20) is **shared by three users**: face detection (DetSA, `fc_drv_detsa.cpp`, taker 0x63dad89b),
+  eye detection (EDT, 0x63dad781) and `fc_drv_iro2g.cpp` (0x63dadd45). Face detection takes it every frame and the
+  switch reads happen with the menu open (live view paused), so "last taker" never showed EDT, **not even in photo,
+  where eye AF works**. Test c therefore **cannot tell** whether the eye detector runs in movie: inconclusive.
+- `idt_edt_start` (0x63789270) only posts a message (type 1, command 9) to the IDT task; no persistent counter found.
+- Next possible probe: sample the lock taker repeatedly **during live view** (e.g. from Sony's UI render callback,
+  as Cinema HUD draws) and count EDT vs DetSA in movie vs photo. Not built; owner's call. Odds note: Sony never shipped
+  movie eye AF on the A7 III, and the core logs `[EDTSA] CORE3 RESOURCE CONTENTION`, a hint that the eye detector shares
+  an engine that movie mode may keep busy.

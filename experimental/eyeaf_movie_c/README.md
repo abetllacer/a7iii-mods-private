@@ -1,5 +1,9 @@
 # Eye AF Movie: test c (EXPERIMENTAL, private, 2026-12-29)
 
+**Result (camera, 2026-12-29): inconclusive.** The core got eye AF ON in movie (`ea_ceye` 0 → 1), still face box only.
+The lock turned out to be shared with face detection (taker 63dad89b every frame), so "last taker" never showed the
+eye detector, not even in photo. Details: `docs/EYE_AF_MOVIE_RESEARCH.md` §7.
+
 **Where we are:** test b showed Sony's Linux side now sends "eye AF on" in movie mode, but the camera core still
 shows the face box only. Offline (av-cam 4.04): the core stores the setting (`PID_SET_EYE_AF_MODE`, settings block
 +0x878), and it has an eye detector (`Camera::FC::Drv::ProcessEdt::StartEdt`, `fc_drv_edt.cpp`). Before each start the
