@@ -36,7 +36,8 @@ final class InstallerModel: ObservableObject {
     • Native macOS installer with pre-install checklist & GitHub auto-update
     """
     static let githubReleasesURL = "https://api.github.com/repos/abetllacer/a7iii-mods-private/releases/latest"
-    static let githubRawBaseURL = "https://raw.githubusercontent.com/abetllacer/a7iii-mods-private/main"
+    static let githubMainCommitURL = "https://api.github.com/repos/abetllacer/a7iii-mods-private/commits/main"
+    static let githubRawRepoBase = "https://raw.githubusercontent.com/abetllacer/a7iii-mods-private"
 
     @Published var cameraStatus: CameraStatus = .waiting
     @Published var activeVersion: String = InstallerModel.bundledVersion
@@ -49,6 +50,7 @@ final class InstallerModel: ObservableObject {
     @Published var updateAvailableTag: String? = nil
     @Published var updateReleaseName: String? = nil
     @Published var updateChangelog: String? = nil
+    @Published var updateError: String? = nil
     @Published var isCheckingUpdate: Bool = false
     @Published var isBusy: Bool = false
     @Published var progress: Double = 0.0
@@ -248,13 +250,24 @@ final class InstallerModel: ObservableObject {
             }
         }
 
-        // 2. Check main branch raw manifest.json & SHA256SUMS by exact pack SHA-256
-        guard let manifestURL = URL(string: "\(Self.githubRawBaseURL)/manifest.json"),
-              let tarURL = URL(string: "\(Self.githubRawBaseURL)/MLV2.TAR"),
-              let jitURL = URL(string: "\(Self.githubRawBaseURL)/libJit.so"),
-              let sumsURL = URL(string: "\(Self.githubRawBaseURL)/SHA256SUMS") else { return }
+        // 2. Resolve immutable commit SHA of main so all files come from the exact same commit (zero CDN skew)
+        guard let commitApiURL = URL(string: Self.githubMainCommitURL) else { return }
 
         do {
+            let (cData, cCode) = try await fetchUncached(commitApiURL, accept: "application/vnd.github+json", timeout: 10)
+            guard cCode == 200,
+                  let cJson = try? JSONSerialization.jsonObject(with: cData) as? [String: Any],
+                  let commitSha = cJson["sha"] as? String, !commitSha.isEmpty else {
+                updateStatus = silent ? "Up to date" : "Offline"
+                return
+            }
+
+            let rawBase = "\(Self.githubRawRepoBase)/\(commitSha)"
+            guard let manifestURL = URL(string: "\(rawBase)/manifest.json"),
+                  let tarURL = URL(string: "\(rawBase)/MLV2.TAR"),
+                  let jitURL = URL(string: "\(rawBase)/libJit.so"),
+                  let sumsURL = URL(string: "\(rawBase)/SHA256SUMS") else { return }
+
             let (mData, mCode) = try await fetchUncached(manifestURL, timeout: 10)
             guard mCode == 200 else {
                 updateStatus = silent ? "Up to date" : "Offline"
@@ -275,9 +288,10 @@ final class InstallerModel: ObservableObject {
                 pendingDownloadURLs = (tarURL, jitURL, sumsURL, manifestURL)
                 updateAvailableTag = remoteVer
                 updateReleaseName = "GitHub main (\(remoteVer))"
-                updateChangelog = "New verified pack on GitHub main:\n• MLV2.TAR: \(remoteTarSha.prefix(12))…\n• libJit.so: \(remoteJitSha.prefix(12))…"
+                updateChangelog = "New verified pack on GitHub main (\(commitSha.prefix(7))):\n• MLV2.TAR: \(remoteTarSha.prefix(12))…\n• libJit.so: \(remoteJitSha.prefix(12))…"
+                updateError = nil
                 updateStatus = "Update Available"
-                appendLog("GitHub main update found (\(remoteVer)): MLV2.TAR=\(remoteTarSha.prefix(12))…")
+                appendLog("GitHub main update found (\(remoteVer) @ \(commitSha.prefix(7))): MLV2.TAR=\(remoteTarSha.prefix(12))…")
             } else {
                 updateStatus = "Up to date"
             }
@@ -289,6 +303,7 @@ final class InstallerModel: ObservableObject {
     func downloadPendingUpdate() async {
         guard let urls = pendingDownloadURLs, let tag = updateAvailableTag, !isBusy else { return }
         isBusy = true
+        updateError = nil
         statusText = "Downloading \(tag)…"
         progress = 0.2
         defer { isBusy = false }
@@ -322,7 +337,9 @@ final class InstallerModel: ObservableObject {
                    let mTar = (files["MLV2.TAR"] as? [String: Any])?["sha256"] as? String,
                    let mJit = (files["libJit.so"] as? [String: Any])?["sha256"] as? String {
                     guard mTar.lowercased() == tarHash, mJit.lowercased() == jitHash else {
-                        appendLog("Update aborted: SHA-256 mismatch against manifest.json")
+                        let msg = "SHA-256 mismatch against manifest.json"
+                        updateError = msg
+                        appendLog("Update aborted: \(msg)")
                         statusText = "Update verification failed"
                         progress = 0
                         return
@@ -337,7 +354,9 @@ final class InstallerModel: ObservableObject {
                     let sums = parseSha256Sums(sumsText)
                     if let expTar = sums["MLV2.TAR"], let expJit = sums["libJit.so"] {
                         guard expTar == tarHash, expJit == jitHash else {
-                            appendLog("Update aborted: SHA-256 mismatch against SHA256SUMS")
+                            let msg = "SHA-256 mismatch against SHA256SUMS"
+                            updateError = msg
+                            appendLog("Update aborted: \(msg)")
                             statusText = "Update verification failed"
                             progress = 0
                             return
@@ -355,7 +374,9 @@ final class InstallerModel: ObservableObject {
 
             let inspected = ModPackInspector.inspect(packDir: stagingDir, tarData: tarData)
             guard !inspected.isEmpty else {
-                appendLog("Update aborted: downloaded MLV2.TAR contains no valid mods")
+                let msg = "Downloaded MLV2.TAR contains no valid mods"
+                updateError = msg
+                appendLog("Update aborted: \(msg)")
                 statusText = "Update verification failed"
                 progress = 0
                 return
@@ -392,6 +413,7 @@ final class InstallerModel: ObservableObject {
             statusText = "Updated to \(tag) — Ready"
             progress = 0
         } catch {
+            updateError = error.localizedDescription
             appendLog("Update failed: \(error.localizedDescription)")
             statusText = "Update failed"
             progress = 0
@@ -1000,6 +1022,13 @@ struct UpdateSheetView: View {
                 .background(Color.cardBg)
                 .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.cardBdr, lineWidth: 1))
                 .cornerRadius(10)
+            }
+
+            if let err = model.updateError {
+                Text(err)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(.red)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
 
             HStack {
