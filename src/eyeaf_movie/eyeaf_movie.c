@@ -1,5 +1,6 @@
 /* eyeaf_movie.c -> EyeAFMovie.mod ("Eye AF Movie test"). Sony A7 III (ILCE-7M3 FW 4.04), SMOD v2, 0 hooks.
- * EXPERIMENTAL TEST (2026-12-29), private. RAM only inside the camera process: no /dev/mem, no flash, no camera-core
+ * EXPERIMENTAL TEST (2026-12-29), private. Test b: test a + a read-only log of what Sony last sent.
+ * Test a on the camera (12-29): patch on/off clean, no eye box in movie mode; unknown whether Sony re-ran the decision. RAM only inside the camera process: no /dev/mem, no flash, no camera-core
  * (av-cam) change.
  *
  * What it changes (offline trace, docs/EYE_AF_MOVIE_RESEARCH.md):
@@ -14,6 +15,10 @@
  *   the page is opened RWX only for the write, the I-cache is flushed, the bytes are read back, a mismatch puts the
  *   stock bytes back; skipped while recording; Off puts the stock bytes back only if this mod patched them.
  *   Battery pull = stock.
+ * Read-only (test b), logged at every switch before anything changes: ea_last <v>, the value Sony stored after it last
+ *   sent the eye-AF setting (status object libObj +0x13294c4, field +0x18a4, written by +0xb10b8e right after the
+ *   send at +0xa83fca): 0 = last sent ON (or never sent since power-on), 1 = last sent OFF; ea_c13f <v> = the same
+ *   object's +0x1530 (the 0xc13f decision just before); ea_guard <v> = the object's init guard (bit 0 = built).
  * Log /tmp_bt/mods/eyeaf_movie.log: ea_on / ea_off <state>, ea_nolib, ea_bad <first 4 bytes at the call>,
  *   ea_other (patched by someone else: left alone), ea_mprot, ea_rollback <after write << 8 | after rollback>,
  *   ea_rec_skip <on>. <state>: 1 = stock, 2 = patched.
@@ -35,6 +40,10 @@
 #define SITE_LEN  12u
 #define CHG_OFF   4u           /* only bytes 4..7 (the bl) change */
 #define CHG_LEN   4u
+#define OBJ_GUARD 0x13294c0u   /* libObj .bss: init guard of the status object (GOT +0x126e524) */
+#define OBJ_STAT  0x13294c4u   /* libObj .bss: the status object (GOT +0x1272838), returned by +0x9fc92c */
+#define F_EYE     0x18a4u      /* last eye-AF value sent (getter +0xb10b70, setter +0xb10b8e) */
+#define F_C13F    0x1530u      /* last 0xc13f value sent (getter +0xb0ee90, setter +0xb0eeae) */
 
 struct ea_site { uint8_t stock[SITE_LEN]; uint8_t patch[SITE_LEN]; };
 static const struct ea_site EA_SITE __attribute__((aligned(4))) = {
@@ -185,6 +194,22 @@ static int recording_now(void)
     return is_rec(0u, 0u) ? 1 : 0;
 }
 
+static uint32_t rd32(uint32_t a)
+{
+    return *(const volatile uint32_t *)(uintptr_t)a;
+}
+
+/* Read-only: what Sony last sent (see header). Only plain word reads of libObj's own .bss. */
+static void log_sent(uint32_t base)
+{
+    uint32_t g = rd32(base + OBJ_GUARD);
+    log_line("ea_guard", g);
+    if (g & 1u) {
+        log_line("ea_last", rd32(base + OBJ_STAT + F_EYE));
+        log_line("ea_c13f", rd32(base + OBJ_STAT + F_C13F));
+    }
+}
+
 __attribute__((used)) void ea_life(int on)
 {
     volatile struct ea_state *s = S;
@@ -198,6 +223,7 @@ __attribute__((used)) void ea_life(int on)
         return;
     }
     uint32_t base = s->obj_base;
+    log_sent(base);
     uint32_t st = site_state(base);
     if (st == 0u) {
         const volatile uint8_t *p = (const volatile uint8_t *)(uintptr_t)(base + SITE_OFF + CHG_OFF);

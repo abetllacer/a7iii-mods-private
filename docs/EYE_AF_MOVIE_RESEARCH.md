@@ -48,3 +48,16 @@ All findings below are offline, from our own 4.04 libraries (`emulator/a7m3_extr
   camera shows which one is active.
 - **Unknown:** whether the camera core's movie AF uses eye detection when told ON. If not, the block is in av-cam
   (Face Track 120p needed camera-core changes in `GetPrcRequest` for its face case), a much larger job.
+
+## 4. Test a camera result (2026-12-29) and test b
+
+- Owner: movie mode with the mod ON (after mode dial P → Movie) showed **only the face box**; photo mode on the same
+  face showed the eye box. Log `ea_on 00000002`, `ea_off 00000001`: the patch went in and came out cleanly.
+- Not known from that: whether Sony re-ran the decision and sent ON. The decision is reached unconditionally in its
+  handler (+0xa83c00; both 0xc13f branches end at +0xa83f18), and after sending Sony stores the value with
+  +0xb10b8e into its status object (getter +0x9fc92c = function-local static at libObj .bss **+0x13294c4**, guard
+  +0x13294c0) at field **+0x18a4** (0 = ON, 1 = OFF; .bss starts at 0, so 0 also means "never sent").
+- **Test b** (`experimental/eyeaf_movie_b/`, EyeAFMovie.mod 1600 B `038c08fd…`, 12/12 emulator tests): logs that field
+  (and +0x1530, the 0xc13f value) read-only at every switch, before any change. The value logged when the switch goes
+  OFF in movie mode after the mode-dial round trip answers it: 0 = ON reached the camera core (block in av-cam),
+  1 = not sent (block still on the Linux side).
