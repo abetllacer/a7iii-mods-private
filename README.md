@@ -79,6 +79,9 @@ Everything here is free and will stay free — no donations needed or expected. 
   - **Zero-syscall 20 Hz guide sync** for lag-free real-time guide updates.
   - **Standby black-bar fix** preventing bottom black bars baked into footage after power-off/on.
   - **Switching to 120p Open Gate:** When switching from any other mode to **120p Open Gate**, enter **Playback** first (`Any Mode → Playback → Open Gate 120p`) so the sensor pipeline reconfigures cleanly.
+- **XAVC S-I Hotfix (`XavcSI` + `OpenGate7M3`):**
+  - Fixed HD recording restart by capping `All-I` mode to hardware-safe GOP limits on high frame rates (`N=2` on HD 60p, `N=4` on HD 120p; true `N=1` on 4K 24/30p & HD 24/30p) and setting the default bitrate to `200M/194M (Safe)` (`200M` on 4K & HD 120p, `194M` on HD 24/30/60p).
+  - Coordinated `4k30_gop` and `4k24_gop` in `OpenGate7M3` (`og_coord.h`) so **Open Gate 3:2** can be toggled ON even when **XAVC S-I** is already enabled.
 - **30-Minute Recording Limit Removed:**
   - Silently and permanently unlocked in NVRAM during installation (shown in `MODS Control` as `"30min Limit Removed"`).
 - **MODS Control UI & Navigation:**
@@ -91,7 +94,7 @@ Everything here is free and will stay free — no donations needed or expected. 
 ### `1 REC` — Recording & Codec
 - **Open Gate 3:2** (`OpenGate7M3.mod`) — Full 3:2 open-gate (4K + Full HD 24/30/60/120p), `1.0x`–`2.0x` centered anamorphic desqueeze, and **HDMI Both Screens (LCD + external 4K HDMI)**
 - **6K 24p/30p** (`Sixk2430.mod`) — Oversampled 1080p 4:2:2
-- **XAVC S-I** (`XavcSI.mod`) — All-I / Short GOP 200–300M 4:2:2
+- **XAVC S-I** (`XavcSI.mod`) — All-I / Short GOP 200–300M 4:2:2 *(Note: the A7 III's in-camera playback decoder only supports 4:2:0 8-bit — playing back 4:2:2 10-bit clips in-camera, especially `Short GOP`, can glitch or freeze the camera and require a battery pull; review footage on a computer in VLC or your NLE instead)*
 - **Pro 422 Advanced** (`Pro422Advanced.mod`) — 4K/HD 4:2:2 Long GOP bitrates
 - **Cine Clean NR (BETA)** (`CineCleanNR.mod`) — Clean low-light noise reduction *(currently in BETA testing)*
 

@@ -52,8 +52,9 @@ def build(avcam):
     lo = int(re.search(r"#define OG_AV_MEMRSV_LO 0x([0-9a-f]+)u", h).group(1), 16)
     hi = int(re.search(r"#define OG_AV_MEMRSV_HI 0x([0-9a-f]+)u", h).group(1), 16)
     p4a = fp.blocks_from_table(SRC / "pro_422_advanced" / "p422a_table.h", "P4A_BLK[")
+    xsi = fp.blocks_from_table(SRC / "xavc_si" / "xavc_si_table.h", "XSI_BLK[")
     owned = set()
-    for pa, ln in p4a:
+    for pa, ln in p4a + xsi:
         owned.update(range(pa, pa + ln))
     nonb_units = set()
     for u in units:

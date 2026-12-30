@@ -45,9 +45,9 @@ GOP_VARIANTS = [
 
 # Menu Bitrate options: (label, is_4k_300, is_hd_300)
 RATE_MENU = [
-    ("4K300M / HD200M", True,  False),  # default 0
-    ("200M (Safe)",     False, False),  # 1
-    ("300M (All V90)",  True,  True),   # 2
+    ("200M/194M (Safe)", False, False),  # default 0: 4K/HD120=200M, HD24/30/60=194M
+    ("4K300M / HD200M",  True,  False),  # 1
+    ("300M (All V90)",   True,  True),   # 2
 ]
 
 R194 = ("d1402e00", "08", "06")
@@ -72,8 +72,10 @@ if AVCAM.is_file():
 blocks = []  # (name, va, role, [variant hex...])
 
 # First 6: GOP blocks (role=0)
+# Hardware encoder limit on A7 III FW 4.04: N=1 aborts on 50/60p (max I every 2) and 100/120p (max I every 4).
 for key, row_va, sgop, *_ in ROWS:
-    vs = [sgop if hx is None else hx for _, hx in GOP_VARIANTS]
+    all_i = "010002000200" if key == "hd60" else ("010004000400" if key == "hd120" else "010001000100")
+    vs = [sgop, all_i, "010004000400"]
     blocks.append((f"{key}_gop", row_va + 0x1c, 0, vs))
 
 # Next 15: non-6K (role=1), then 15: 6K-shared HD (role=2)

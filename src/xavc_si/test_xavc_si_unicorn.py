@@ -187,27 +187,33 @@ class XavcSITests(unittest.TestCase):
                     self.assertNotIn(x, p4a_spans, f"{name} overlaps Pro422Advanced at 0x{x:08x}")
 
     def test_default_all_i_auto_422_and_rates(self):
-        c = Cam(opts=[0, 0, 0, 0])  # All-I + 4K300M / HD200M
+        c = Cam(opts=[0, 0, 0, 0])  # All-I (N=2 on HD60, N=4 on HD120) + 200M/194M (Safe)
         self.assertEqual(c.on(), 0)
-        # All 6 GOP blocks = All-I (1, 1, 1)
+        # All 6 GOP blocks = All-I variant (1)
         for b in range(6):
             va, _off, ln, _nv, _r, _name = BLKS[b]
             self.assertEqual(c.mem_at(va, ln), variant(b, 1))
+        self.assertEqual(c.mem_at(BLKS[1][0], 6).hex(), "010001000100")  # 4K24 N=1
+        self.assertEqual(c.mem_at(BLKS[2][0], 6).hex(), "010004000400")  # HD120 N=4
+        self.assertEqual(c.mem_at(BLKS[3][0], 6).hex(), "010002000200")  # HD60 N=2
+        self.assertEqual(c.mem_at(BLKS[5][0], 6).hex(), "010001000100")  # HD24 N=1
         # High 4:2:2 active on both 4K24 and HD24 (+ ch descriptors)
         self.assertEqual(c.mem_at(0x63e34209, 6).hex(), "7a3302010406")
         self.assertEqual(c.mem_at(0x63e38a94, 6).hex(), "010201030406")
         self.assertEqual(c.mem_at(0x63e345f1, 6).hex(), "7a2902010406")
         self.assertEqual(c.mem_at(0x63e38c24, 6).hex(), "010201030406")
-        # Default bitrates: 4K30/4K24 = 300M, HD120/60/30/24 = 200M
+        # Default bitrates: 4K30/4K24/HD120 = 200M, HD60/30/24 = 194M
+        for va in (0x63e3408c, 0x63e3421c, 0x63e342e4):
+            self.assertEqual(c.mem_at(va, 4).hex(), "08af2f00")
+        for va in (0x63e34474, 0x63e3453c, 0x63e34604):
+            self.assertEqual(c.mem_at(va, 4).hex(), "d1402e00")
+
+        # Live switch to 4K300M / HD200M
+        c.set_opts([0, 1, 0, 0])
+        c.cfg(2)
         for va in (0x63e3408c, 0x63e3421c):
             self.assertEqual(c.mem_at(va, 4).hex(), "8b864700")
         for va in (0x63e342e4, 0x63e34474, 0x63e3453c, 0x63e34604):
-            self.assertEqual(c.mem_at(va, 4).hex(), "08af2f00")
-
-        # Live switch to 200M (Safe)
-        c.set_opts([0, 1, 0, 0])
-        c.cfg(2)
-        for va in (0x63e3408c, 0x63e3421c, 0x63e342e4, 0x63e34474, 0x63e3453c, 0x63e34604):
             self.assertEqual(c.mem_at(va, 4).hex(), "08af2f00")
 
         # Live switch to Short GOP (N=4) + 300M (All V90)
@@ -245,7 +251,7 @@ class XavcSITests(unittest.TestCase):
             orig[(va - PHYS_DELTA) - AVCAM_PHYS : (va - PHYS_DELTA) - AVCAM_PHYS + len(b)] = b
 
         # Order 1: 6K ON -> XavcSI ON -> XavcSI OFF -> 6K OFF
-        c1 = Cam(opts=[0, 0, 0, 0], img=orig)
+        c1 = Cam(opts=[0, 1, 0, 0], img=orig)  # 4K300M / HD200M
         self.assertEqual(tsixk.run_life(sixk_code, sixk_on, 1, c1.mem)[0], 0)
         self.assertEqual(c1.on(), 0)
         self.assertEqual(c1.mem_at(0x63e3421c, 4).hex(), "8b864700")  # 4K24 = 300M
@@ -255,7 +261,7 @@ class XavcSITests(unittest.TestCase):
         self.assertEqual(bytes(c1.mem), bytes(orig))
 
         # Order 2: XavcSI ON -> 6K ON -> 6K OFF -> XavcSI OFF
-        c2 = Cam(opts=[0, 0, 0, 0], img=orig)
+        c2 = Cam(opts=[0, 1, 0, 0], img=orig)  # 4K300M / HD200M
         self.assertEqual(c2.on(), 0)
         self.assertEqual(tsixk.run_life(sixk_code, sixk_on, 1, c2.mem)[0], 0)
         self.assertEqual(c2.mem_at(0x63e34604, 4).hex(), "08af2f00")  # 6K preserved XavcSI HD24 200M
@@ -283,11 +289,11 @@ class XavcSITests(unittest.TestCase):
         self.assertEqual(bytes(c4.mem), bytes(orig))
 
     def test_sony_imola_firmware_exec_all_options(self):
-        c = Cam(opts=[0, 0, 0, 0])  # All-I (N=1) + 4K300M / HD200M
+        c = Cam(opts=[0, 0, 0, 0])  # All-I (N=1 on 4K24/HD24) + 200M/194M (Safe)
         self.assertEqual(c.on(), 0)
         # Run Sony's real GOP param setup (0x639f28c8) + row copier (0x639f15d8..0x639f182c) on patched memory!
         STK, RET, OBJ, OUT = 0x70000000, 0x71000000, 0x72000000, 0x73000000
-        for row_va, exp_bps in ((0x63e341e4, 300_000_000), (0x63e345cc, 200_000_064)):
+        for row_va, exp_bps in ((0x63e341e4, 200_000_064), (0x63e345cc, 194_000_000)):
             mu = Uc(UC_ARCH_ARM, UC_MODE_THUMB)
             mu.mem_map(AVCAM_PHYS + PHYS_DELTA, (len(c.mem) + 0xfffff) & ~0xfffff)
             mu.mem_write(AVCAM_PHYS + PHYS_DELTA, bytes(c.mem))
