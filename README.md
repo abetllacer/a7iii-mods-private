@@ -19,7 +19,7 @@ Everything here is free and will stay free — no donations needed or expected. 
 | Platform | Installer | Status |
 |---|---|---|
 | **macOS** (`macOS 13.0+`, Apple Silicon) | [**Download `A7III-Cinema-Mods-v0.9.7-macOS.dmg`**](https://github.com/abetllacer/a7iii-mods-private/raw/main/downloads/A7III-Cinema-Mods-v0.9.7-macOS.dmg) | Verified |
-| **Windows** (`Windows 10 / 11 x64`) | [**Download `A7III-Cinema-Mods-v0.9.7-Windows.exe`**](https://github.com/abetllacer/a7iii-mods-private/raw/main/downloads/A7III-Cinema-Mods-v0.9.7-Windows.exe) | `BETA-TESTING` (Untested) |
+| **Windows** (`Windows 10 / 11 x64`) | ~~[**Download `A7III-Cinema-Mods-v0.9.7-Windows.exe`**](https://github.com/abetllacer/a7iii-mods-private/raw/main/downloads/A7III-Cinema-Mods-v0.9.7-Windows.exe)~~ | **Not working at the moment** (use macOS / Android / Python CLI) |
 | **Android** (`USB OTG`) | [**Download `A7III-Final-Pack-v0.9.7.apk`**](https://github.com/abetllacer/a7iii-mods-private/raw/main/downloads/A7III-Final-Pack-v0.9.7.apk) | Verified |
 
 ---
@@ -63,11 +63,11 @@ Everything here is free and will stay free — no donations needed or expected. 
   - Native SwiftUI app (`arm64`, **macOS 13.0+**) with bundled `libusb-1.0.dylib` and native C USB helper (no Python, Homebrew, or Xcode required).
   - Pre-install **Requirements & Disclaimer** checklist (including **Bluetooth OFF**), tactile dark UI, scrollable **Logs** viewer, dedicated **Credits** window, and **Mods (`16`) & Changelog** window dynamically parsed from `MLV2.TAR`.
   - Built-in **GitHub Releases auto-updater** with `SHA256SUMS` verification and release changelog preview.
-- **Windows (`A7III-Cinema-Mods-v0.9.7-Windows.exe`) — `BETA-TESTING` (Not Yet Tested on Live Hardware):**
+- ~~**Windows (`A7III-Cinema-Mods-v0.9.7-Windows.exe`)**~~ — **Not working at the moment:**
   - Standalone **single-file Win32 x64 `.exe`** (no Python or external DLLs required) using built-in `winusb.dll`, `setupapi.dll`, `bcrypt.dll`, and `winhttp.dll`.
   - Dark UI matching macOS: live USB detection (`054C:0C02` / `054C:0336`), automatic **Zadig / WinUSB** detection & guide, pre-install checklist, dynamic **Mods & Changelog**, **Credits**, scrollable **Logs**, and **GitHub Releases auto-updater**.
   - > [!WARNING]
-    > **Windows Installer is `BETA-TESTING`:** Cross-compiled cleanly for Windows x64, but **not yet tested on a physical Windows PC with a camera**. Use macOS `.dmg` or Android `.apk` for verified installs, or report Windows test results!
+    > **Windows Installer is currently NOT working:** Reported broken on Windows. Please use the **macOS `.dmg`**, **Android `.apk`**, or the **Python CLI** (`run_a7m3_ram_test.py`) until the Windows installer is fixed.
 - **Android (`A7III-Final-Pack-v0.9.7.apk`):**
   - Updated with the latest `v0.9.7` pack and automatic permanent 30-minute recording limit unlock.
 
@@ -133,14 +133,9 @@ Everything here is free and will stay free — no donations needed or expected. 
 2. On first launch, if macOS Gatekeeper warns about an unverified developer, go to **System Settings → Privacy & Security → Open Anyway** (or run `xattr -cr "/Applications/A7 III Cinema Mods.app"`).
 3. Connect the A7 III via USB, click **Install Cinema Mods**, accept the requirements checklist, and enter your Mac administrator password when prompted.
 
-### Windows (`Windows 10 / 11 x64`) — `BETA-TESTING` (Untested)
+### ~~Windows (`Windows 10 / 11 x64`)~~ — Not Working at the Moment
 > [!WARNING]
-> The Windows `.exe` installer is currently **`BETA-TESTING`** and has not yet been verified on a live Windows machine.
-
-1. Download and run [**A7III-Cinema-Mods-v0.9.7-Windows.exe**](https://github.com/abetllacer/a7iii-mods-private/raw/main/downloads/A7III-Cinema-Mods-v0.9.7-Windows.exe).
-2. Connect the A7 III via USB.
-   - If the app shows **Bind WinUSB Driver (Zadig)**, download [Zadig](https://zadig.akeo.ie), enable **Options → List All Devices**, select **ILCE-7M3** (`054C:0C02` / `054C:0336`), and install **WinUSB** (one-time setup).
-3. Click **Install Cinema Mods** and accept the requirements checklist.
+> The Windows `.exe` installer (`A7III-Cinema-Mods-v0.9.7-Windows.exe`) is **currently not working** on Windows. Please use the **macOS `.dmg`**, **Android `.apk`**, or the **Python CLI** (`run_a7m3_ram_test.py`) instead.
 
 ### Android
 1. Download and install [**A7III-Final-Pack-v0.9.7.apk**](https://github.com/abetllacer/a7iii-mods-private/raw/main/downloads/A7III-Final-Pack-v0.9.7.apk).
