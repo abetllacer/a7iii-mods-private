@@ -79,6 +79,9 @@ Everything here is free and will stay free — no donations needed or expected. 
   - **Zero-syscall 20 Hz guide sync** for lag-free real-time guide updates.
   - **Standby black-bar fix** preventing bottom black bars baked into footage after power-off/on.
   - **Switching to 120p Open Gate:** When switching from any other mode to **120p Open Gate**, enter **Playback** first (`Any Mode → Playback → Open Gate 120p`) so the sensor pipeline reconfigures cleanly.
+- **XAVC S-I Hotfix (`XavcSI` + `OpenGate7M3`):**
+  - Fixed HD recording restart by capping `All-I` mode to hardware-safe GOP limits on high frame rates (`N=2` on HD 60p, `N=4` on HD 120p; true `N=1` on 4K 24/30p & HD 24/30p) and setting the default bitrate to `200M/194M (Safe)` (`200M` on 4K & HD 120p, `194M` on HD 24/30/60p).
+  - Coordinated `4k30_gop` and `4k24_gop` in `OpenGate7M3` (`og_coord.h`) so **Open Gate 3:2** can be toggled ON even when **XAVC S-I** is already enabled.
 - **30-Minute Recording Limit Removed:**
   - Silently and permanently unlocked in NVRAM during installation (shown in `MODS Control` as `"30min Limit Removed"`).
 - **MODS Control UI & Navigation:**
