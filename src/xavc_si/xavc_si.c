@@ -114,14 +114,14 @@ static int recording_now(void)
     return is_rec(0u, 0u) ? 1 : 0;
 }
 
-/* rate_o: 0 = 4K300M / HD200M, 1 = 200M (Safe), 2 = 300M (All V90) */
+/* rate_o: 0 = 200M/194M (Safe), 1 = 4K300M / HD200M, 2 = 300M (All V90) */
 static uint8_t rate_var_for(int b, uint8_t rate_o)
 {
     int sub = (b - XSI_ROLE1_FIRST) % 5; /* 0:avc, 1:br, 2:c1, 3:c2, 4:ch */
     if (sub == 0 || sub == 4) return 1u;
-    int is_4k = (b < 16); /* role1: 6..10 = 4k30, 11..15 = 4k24, 16..20 = hd120 */
-    int use_300 = is_4k ? (rate_o == 0u || rate_o == 2u) : (rate_o == 2u);
-    return use_300 ? 2u : 1u;
+    if (rate_o == 0u) return (b >= XSI_ROLE2_FIRST) ? 3u : 1u;
+    if (rate_o == 1u) return (b < 16) ? 2u : 1u; /* role1: 6..10=4k30, 11..15=4k24 */
+    return 2u;
 }
 
 static uint8_t sixk_hd_var(int b)
