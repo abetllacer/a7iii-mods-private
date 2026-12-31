@@ -26,8 +26,11 @@ enum CameraStatus {
 
 @MainActor
 final class InstallerModel: ObservableObject {
-    static let bundledVersion = "v0.9.7"
+    static let bundledVersion = "v0.9.8"
     static let bundledChangelog = """
+    v0.9.8 — Pink photo fix
+    • Cine Clean NR removed (it could leave photos pink, even after a battery pull)
+    • New Photo Color Fix: repairs affected cameras automatically at the first MENU open
     v0.9.7 — Cinema Pack & macOS Installer
     • Centered anamorphic desqueeze (1.0x–2.0x) + anamorphic-aware CinemaHUD guides & Center Cross
     • Zero-syscall 20 Hz guide sync & standby black-bar fix in OpenGate
@@ -855,7 +858,6 @@ enum ModPackInspector {
         "Sixk2430.mod": ("6K 24p/30p", "Oversampled 1080p 4:2:2", .rec),
         "XavcSI.mod": ("XAVC S-I", "All-I / Short GOP 200–300M 4:2:2", .rec),
         "Pro422Advanced.mod": ("Pro 422 Advanced", "4K/HD 4:2:2 Long GOP bitrates", .rec),
-        "CineCleanNR.mod": ("Cine Clean NR (BETA)", "Clean low-light noise reduction (BETA)", .rec),
         "CinemaHUD.mod": ("Cinema HUD", "Cine View, guides, center cross, audio, SD", .mon),
         "FalseColor.mod": ("False Color", "IRE exposure false color overlay", .mon),
         "Face120p.mod": ("Face Track 120p", "Enables face tracking at 120fps", .mon),
@@ -865,7 +867,8 @@ enum ModPackInspector {
         "ModsControl.mod": ("MODS Control", "Custom full-screen Cinema MODS UI", .sys),
         "MenuTouchFull.mod": ("Full Touch Menu", "Touch navigation across Sony menus", .sys),
         "ModsTabLook.mod": ("Mods Tab Look", "Custom MODS tab icon & styling", .sys),
-        "AboutCredits.mod": ("About & Credits", "In-camera credits viewer", .sys)
+        "AboutCredits.mod": ("About & Credits", "In-camera credits viewer", .sys),
+        "PhotoColorFix.mod": ("Photo Color Fix", "Repairs pink photos left by Cine Clean NR (runs once)", .sys)
     ]
 
     static func inspect(packDir: URL, tarData: Data) -> [ModEntry] {

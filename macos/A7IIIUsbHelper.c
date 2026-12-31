@@ -692,7 +692,7 @@ static int cmd_fetch_logs(libusb_context *ctx, const char *out_dir) {
     static const char *LOGS[] = {
         "mlv2/receipt", "mods/mod_loader.log", "mods/cinema_hud.log",
         "mods/opengate_7m3.log", "mods/og_camlog.txt", "mods/mods_control.log",
-        "mods/xavc_si.log", "mods/cine_clean_nr.log", "mods/false_color.log",
+        "mods/xavc_si.log", "mods/cine_clean_nr.log", "mods/photo_color_fix.log", "mods/false_color.log",
         "mods/face_120p.log", "mods/fn_tiles.log"
     };
     mkdir(out_dir, 0755);

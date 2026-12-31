@@ -1,13 +1,10 @@
 {
   "target": "ILCE-7M3",
   "firmware": "4.04",
-  "version": "v0.9.7-2026",
+  "version": "v0.9.8",
   "stable": false,
   "base": "final_update_v7 MLV2.TAR f58a18864c76dddefc2feef2120014af55b9c7daab2243ee79709c005638b35f",
   "mem_conflict_audit": {
-    "ccnr_vs_p4a": 0,
-    "ccnr_vs_sixk": 0,
-    "ccnr_vs_xsi": 0,
     "xsi_gop_vs_p4a": 0,
     "xsi_gop_vs_sixk": 0,
     "xsi_role1_vs_sixk": 0,
@@ -63,12 +60,12 @@
   },
   "files": {
     "MLV2.TAR": {
-      "bytes": 512000,
-      "sha256": "3fc5753f643856090b1cdd81e2164f7335c9587da103a9d5fbf5d2a512612f29"
+      "bytes": 501760,
+      "sha256": "bd6f973e14cdd22322c3fa5a611ab749339858e85514b2672867dd916a13be04"
     },
     "libJit.so": {
       "bytes": 17116,
-      "sha256": "ac4a2408640ac4e3b222f1c96bea761e558c45ae61c9ce1a71822c69bf21fc1f"
+      "sha256": "7c2308d6e770637e393b16dec81c680d3fab9e31c79306ddf8ffd71deffd377c"
     },
     "Pro422Advanced.mod": {
       "display_name": "Pro 422 Advanced",
@@ -135,18 +132,22 @@
       "bytes": 3316,
       "sha256": "644a4acf74d45190e6ed2f044ee52b23730bfbaa5f83099031e5276a950cc3e6"
     },
-    "CineCleanNR.mod": {
-      "display_name": "Cine Clean NR",
-      "bytes": 5600,
-      "sha256": "9932c322a8784ba85bf9748a7b4c89926d9a1354f349c7cf92122848e04272dd"
-    },
     "ModsControl.mod": {
       "display_name": "  MODS Control",
       "bytes": 17448,
       "sha256": "98f9e834b9d4a5ccc6b6e727d3c3b69a7bd3d1a5f5e0c18c10fce18b50a9985b"
+    },
+    "PhotoColorFix.mod": {
+      "display_name": "Photo Color Fix",
+      "description": "Repairs pink photos left by Cine Clean NR (runs once, automatically)",
+      "category": "sys",
+      "bytes": 992,
+      "sha256": "980e1ca1a054362704c50dc308f2db9d9e09b1996bde8f7a5412cfc176327b04"
     }
   },
   "changelog": [
+    "Cine Clean NR removed: its Shadow Detail byte (0x64340d14) is part of a saved camera setting and could leave every photo pink/magenta, even after a battery pull",
+    "New Photo Color Fix (auto-on, runs once at the first MENU open): resets that byte to stock if it is 0x10/0x20, so affected cameras are repaired automatically",
     "6K 24p/30p: fix OFF entry signature (int on in r0) so toggling 6K OFF restores stock bytes properly",
     "CinemaHUD: reset 1s poll timer on menu exit so 4:2:2 & Open Gate badges refresh immediately"
   ]

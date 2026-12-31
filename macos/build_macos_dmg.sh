@@ -7,7 +7,7 @@ if [ -d "$ROOT/pack" ]; then PACK="$ROOT/pack"; else PACK="$ROOT"; fi
 LIBUSB="${LIBUSB:-$(python3 -c 'import libusb_package, pathlib; print(next(pathlib.Path(libusb_package.__file__).parent.glob("libusb-1.0*.dylib")))' 2>/dev/null || echo /opt/homebrew/opt/libusb/lib/libusb-1.0.dylib)}"
 
 APP="$HERE/A7 III Cinema Mods.app"
-if [ -d "$ROOT/downloads" ]; then DMG="$ROOT/downloads/A7III-Cinema-Mods-v0.9.7-macOS.dmg"; else DMG="$ROOT/A7III-Cinema-Mods-v0.9.7-macOS.dmg"; fi
+if [ -d "$ROOT/downloads" ]; then DMG="$ROOT/downloads/A7III-Cinema-Mods-v0.9.8-macOS.dmg"; else DMG="$ROOT/A7III-Cinema-Mods-v0.9.8-macOS.dmg"; fi
 STAGE="$HERE/dmg_stage"
 
 rm -rf "$APP" "$STAGE" "$DMG"
@@ -41,8 +41,8 @@ cat > "$APP/Contents/Info.plist" << 'EOF'
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
   <key>CFBundleName</key><string>A7 III Cinema Mods</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.9.7</string>
-  <key>CFBundleVersion</key><string>0.9.7</string>
+  <key>CFBundleShortVersionString</key><string>0.9.8</string>
+  <key>CFBundleVersion</key><string>0.9.8</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSAppleEventsUsageDescription</key><string>A7 III Cinema Mods needs administrator permission to access the Sony A7 III USB interface.</string>
@@ -57,7 +57,7 @@ echo "[5/5] Creating DMG..."
 mkdir -p "$STAGE"
 cp -R "$APP" "$STAGE/"
 ln -s /Applications "$STAGE/Applications"
-hdiutil create -volname "A7 III Cinema Mods v0.9.7" -srcfolder "$STAGE" -ov -format UDZO "$DMG"
+hdiutil create -volname "A7 III Cinema Mods v0.9.8" -srcfolder "$STAGE" -ov -format UDZO "$DMG"
 rm -rf "$STAGE"
 
 shasum -a 256 "$DMG"

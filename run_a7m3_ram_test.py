@@ -27,12 +27,12 @@ import time
 
 PINNED_FILES = {
     "MLV2.TAR": (
-        512000,
-        "3fc5753f643856090b1cdd81e2164f7335c9587da103a9d5fbf5d2a512612f29",
+        501760,
+        "bd6f973e14cdd22322c3fa5a611ab749339858e85514b2672867dd916a13be04",
     ),
     "libJit.so": (
         17116,
-        "ac4a2408640ac4e3b222f1c96bea761e558c45ae61c9ce1a71822c69bf21fc1f",
+        "7c2308d6e770637e393b16dec81c680d3fab9e31c79306ddf8ffd71deffd377c",
     ),
 }
 
@@ -370,6 +370,7 @@ FETCH_LOG_PATHS = (
     "/tmp_bt/mods/pro_422_advanced.log",
     "/tmp_bt/mods/xavc_si.log",
     "/tmp_bt/mods/cine_clean_nr.log",
+    "/tmp_bt/mods/photo_color_fix.log",
     "/tmp_bt/mods/mods_control.log",
     "/tmp_bt/mods/face_120p.log",
 )

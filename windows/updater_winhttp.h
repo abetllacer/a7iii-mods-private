@@ -11,8 +11,11 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define BUNDLED_VERSION "v0.9.7"
+#define BUNDLED_VERSION "v0.9.8"
 #define BUNDLED_CHANGELOG \
+    "v0.9.8 - Pink photo fix\r\n" \
+    "• Cine Clean NR removed (it could leave photos pink, even after a battery pull)\r\n" \
+    "• New Photo Color Fix: repairs affected cameras automatically at the first MENU open\r\n" \
     "v0.9.7 - Cinema Pack & Windows Installer\r\n" \
     "• Centered anamorphic desqueeze (1.0x-2.0x) + anamorphic-aware CinemaHUD guides & Center Cross\r\n" \
     "• Zero-syscall 20 Hz guide sync & standby black-bar fix in OpenGate\r\n" \
@@ -121,7 +124,7 @@ static void lookup_known_mod(const char *base, mod_entry_t *e) {
         { "Sixk2430.mod",      "6K 24p/30p",       "Oversampled 1080p 4:2:2",                    MOD_CAT_REC },
         { "XavcSI.mod",        "XAVC S-I",         "All-I / Short GOP 200-300M 4:2:2",           MOD_CAT_REC },
         { "Pro422Advanced.mod","Pro 422 Advanced", "4K/HD 4:2:2 Long GOP bitrates",              MOD_CAT_REC },
-        { "CineCleanNR.mod",   "Cine Clean NR (BETA)", "Clean low-light noise reduction (BETA)", MOD_CAT_REC },
+        { "PhotoColorFix.mod", "Photo Color Fix", "Repairs pink photos left by Cine Clean NR", MOD_CAT_SYS },
         { "CinemaHUD.mod",     "Cinema HUD",       "Cine View, guides, center cross, audio, SD", MOD_CAT_MON },
         { "FalseColor.mod",    "False Color",      "IRE exposure false color overlay",           MOD_CAT_MON },
         { "Face120p.mod",      "Face Track 120p",  "Enables face tracking at 120fps",            MOD_CAT_MON },
@@ -202,7 +205,7 @@ static uint8_t *winhttp_get_url(const char *url_utf8, uint32_t *out_len) {
     uc.lpszUrlPath = path; uc.dwUrlPathLength = 1024;
     if (!WinHttpCrackUrl(wurl, 0, 0, &uc)) return NULL;
 
-    HINTERNET hSess = WinHttpOpen(L"A7IIICinemaMods/0.9.7", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, NULL, NULL, 0);
+    HINTERNET hSess = WinHttpOpen(L"A7IIICinemaMods/0.9.8", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, NULL, NULL, 0);
     if (!hSess) return NULL;
     WinHttpSetTimeouts(hSess, 8000, 8000, 15000, 30000);
 

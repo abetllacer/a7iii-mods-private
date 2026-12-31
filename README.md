@@ -1,7 +1,11 @@
-# 🎬 FULL HD OPEN GATE UNLOCKED — A7 III Cinema Mods (`v0.9.7`)
+# 🎬 FULL HD OPEN GATE UNLOCKED — A7 III Cinema Mods (`v0.9.8`)
+
+> [!WARNING]
+> **Pink / magenta photos after using Cine Clean NR?** In `v0.9.7`, Cine Clean NR could leave every photo (JPG and RAW) pink, even after a battery pull and with no mods loaded. **Fix: install `v0.9.8`.** It removes Cine Clean NR, and the new **Photo Color Fix** repairs the camera automatically the first time you press **MENU** after installing. Take one photo to check; the repair stays after a battery pull.  
+> *Still on `v0.9.7` and no battery pull since you used Cine Clean NR?* Turning **Cine Clean NR OFF** in MODS and switching the camera off and on also fixes it. After a battery pull this no longer works, so install `v0.9.8`.
 
 > [!IMPORTANT]
-> **MAJOR RELEASE (`v0.9.7` Private Build):** Full HD **1080p 3:2 Open Gate** is now unlocked at **24p, 30p, 60p, and 120p** (with **Face Track 120p**, **4:2:2**, **HDMI Both Screens**, and **centered `1.0x`–`2.0x` anamorphic desqueeze**) — alongside **XAVC S-I**, **Cine Clean NR**, **Cinema HUD**, **MODS Control**, and **permanent 30-min recording limit removal**.
+> **MAJOR RELEASE (`v0.9.7` Private Build):** Full HD **1080p 3:2 Open Gate** is now unlocked at **24p, 30p, 60p, and 120p** (with **Face Track 120p**, **4:2:2**, **HDMI Both Screens**, and **centered `1.0x`–`2.0x` anamorphic desqueeze**) — alongside **XAVC S-I**, **Cinema HUD**, **MODS Control**, and **permanent 30-min recording limit removal**.
 
 **Target:** Sony A7 III (`ILCE-7M3`) — **Firmware 4.04**  
 **By:** `abetllacer`  
@@ -14,13 +18,13 @@ Everything here is free and will stay free — no donations needed or expected. 
 
 ---
 
-## Downloads (`v0.9.7`)
+## Downloads (`v0.9.8`)
 
 | Platform | Installer | Status |
 |---|---|---|
-| **macOS** (`macOS 13.0+`, Apple Silicon) | [**Download `A7III-Cinema-Mods-v0.9.7-macOS.dmg`**](https://github.com/abetllacer/a7iii-mods-private/raw/main/downloads/A7III-Cinema-Mods-v0.9.7-macOS.dmg) | Verified |
+| **macOS** (`macOS 13.0+`, Apple Silicon) | [**Download `A7III-Cinema-Mods-v0.9.8-macOS.dmg`**](https://github.com/abetllacer/a7iii-mods-private/raw/main/downloads/A7III-Cinema-Mods-v0.9.8-macOS.dmg) | Verified |
 | **Windows** (`Windows 10 / 11 x64`) | ~~[**Download `A7III-Cinema-Mods-v0.9.7-Windows.exe`**](https://github.com/abetllacer/a7iii-mods-private/raw/main/downloads/A7III-Cinema-Mods-v0.9.7-Windows.exe)~~ | **Not working at the moment** (use macOS / Android / Python CLI) |
-| **Android** (`USB OTG`) | [**Download `A7III-Final-Pack-v0.9.7.apk`**](https://github.com/abetllacer/a7iii-mods-private/raw/main/downloads/A7III-Final-Pack-v0.9.7.apk) | Verified |
+| **Android** (`USB OTG`) | [**Download `A7III-Final-Pack-v0.9.8.apk`**](https://github.com/abetllacer/a7iii-mods-private/raw/main/downloads/A7III-Final-Pack-v0.9.8.apk) | Verified |
 
 ---
 
@@ -45,7 +49,7 @@ Everything here is free and will stay free — no donations needed or expected. 
 | Area | Public `main` (`Final Update v2`) | Private `v0.9.7` (`fx3-final-v8`) |
 |---|---|---|
 | **Mod Count & Slots** | 12 mods (`MLV2.TAR` `86d2715f…`) | **16 mods** (`MLV2.TAR` `4bf8106d…`) |
-| **New Recording / IQ Mods** | — | **XAVC S-I** (All-I / Short GOP 200–300M 4:2:2) & **Cine Clean NR (BETA)** |
+| **New Recording / IQ Mods** | — | **XAVC S-I** (All-I / Short GOP 200–300M 4:2:2) *(Cine Clean NR removed in `v0.9.8`)* |
 | **Open Gate 3:2** | 4K 24p only, Top/Centred/Off desqueeze, Fn Tiles | **Full HD Open Gate (24/30/60/120p)**, **centered anamorphic desqueeze (`1.0x`–`2.0x`)**, **standby black-bar fix** |
 | **HDMI Output** | Stock HDMI (LCD blanks on 4K/1080p HDMI) | **HDMI Both Screens** (simultaneous rear LCD + external 4K & 1080p HDMI) |
 | **Cinema HUD** | Red REC frame, 14 guides, grid | **+ Cine View, Audio/SD status, Center Cross, anamorphic-aware guides, zero-syscall 20 Hz sync** |
@@ -55,6 +59,13 @@ Everything here is free and will stay free — no donations needed or expected. 
 | **Installers** | Python CLI scripts + Android `v0.9.2` APK | **Native macOS `.dmg`**, **standalone Windows `.exe`**, **Android `v0.9.7` APK** (all with auto-updater & 30-min unlock) |
 
 ---
+
+## What's New in `v0.9.8` (Jan 1, 2027)
+
+- **Cine Clean NR removed.** Its *Shadow Detail* setting wrote a byte that the camera stores with its saved settings (av-cam `0x64340d14`, backup value `0x0003002d` +`0x1434`). If the camera powered off while Cine Clean NR was on, every photo stayed pink, even after a battery pull.
+- **New: Photo Color Fix** (`PhotoColorFix.mod`, `4 SYS`). It runs once on its own at the first MENU open. It only touches that one byte, and only if it holds Cine Clean NR's value (`0x10`/`0x20`), resetting it to stock `0`. Camera-tested: a stuck camera went back to normal photos and stayed normal after a battery pull. Log: `/tmp_bt/mods/photo_color_fix.log` (`pcf_fixed 00000020` = repaired, `pcf_ok` = nothing to do).
+- All other mods are byte-identical to `v0.9.7`. Source: [`src/photo_color_fix/`](src/photo_color_fix/); bundle script: [`tools/pack_v098_photo_fix.py`](tools/pack_v098_photo_fix.py).
+- macOS app users on `v0.9.7` are offered this update in the app.
 
 ## What's New & Improved in `v0.9.7`
 
@@ -96,7 +107,6 @@ Everything here is free and will stay free — no donations needed or expected. 
 - **6K 24p/30p** (`Sixk2430.mod`) — Oversampled 1080p 4:2:2
 - **XAVC S-I** (`XavcSI.mod`) — All-I / Short GOP 200–300M 4:2:2 *(Note: the A7 III's in-camera playback decoder only supports 4:2:0 8-bit — playing back 4:2:2 10-bit clips in-camera, especially `Short GOP`, can glitch or freeze the camera and require a battery pull; review footage on a computer in VLC or your NLE instead)*
 - **Pro 422 Advanced** (`Pro422Advanced.mod`) — 4K/HD 4:2:2 Long GOP bitrates
-- **Cine Clean NR (BETA)** (`CineCleanNR.mod`) — Clean low-light noise reduction *(currently in BETA testing)*
 
 ### `2 MON` — Monitoring & AF
 - **Cinema HUD** (`CinemaHUD.mod`) — Cine View, anamorphic-aware guides, center cross, audio meters, SD status
@@ -113,6 +123,7 @@ Everything here is free and will stay free — no donations needed or expected. 
 - **Full Touch Menu** (`MenuTouchFull.mod`) — Touch navigation across Sony menus
 - **Mods Tab Look** (`ModsTabLook.mod`) — Custom MODS tab icon & styling
 - **About & Credits** (`AboutCredits.mod`) — In-camera credits viewer
+- **Photo Color Fix** (`PhotoColorFix.mod`) — Repairs pink photos left by Cine Clean NR (runs once, automatically)
 - **30-Min Limit Unlock** (`NVRAM`) — Permanent NVRAM recording limit removal on install
 
 ---
@@ -129,7 +140,7 @@ Everything here is free and will stay free — no donations needed or expected. 
 ## Installation
 
 ### macOS (`macOS 13.0+`, Apple Silicon)
-1. Download and open [**A7III-Cinema-Mods-v0.9.7-macOS.dmg**](https://github.com/abetllacer/a7iii-mods-private/raw/main/downloads/A7III-Cinema-Mods-v0.9.7-macOS.dmg) and drag **A7 III Cinema Mods.app** to **Applications**.
+1. Download and open [**A7III-Cinema-Mods-v0.9.8-macOS.dmg**](https://github.com/abetllacer/a7iii-mods-private/raw/main/downloads/A7III-Cinema-Mods-v0.9.8-macOS.dmg) and drag **A7 III Cinema Mods.app** to **Applications**.
 2. On first launch, if macOS Gatekeeper warns about an unverified developer, go to **System Settings → Privacy & Security → Open Anyway** (or run `xattr -cr "/Applications/A7 III Cinema Mods.app"`).
 3. Connect the A7 III via USB, click **Install Cinema Mods**, accept the requirements checklist, and enter your Mac administrator password when prompted.
 
@@ -138,7 +149,7 @@ Everything here is free and will stay free — no donations needed or expected. 
 > The Windows `.exe` installer (`A7III-Cinema-Mods-v0.9.7-Windows.exe`) is **currently not working** on Windows. Please use the **macOS `.dmg`**, **Android `.apk`**, or the **Python CLI** (`run_a7m3_ram_test.py`) instead.
 
 ### Android
-1. Download and install [**A7III-Final-Pack-v0.9.7.apk**](https://github.com/abetllacer/a7iii-mods-private/raw/main/downloads/A7III-Final-Pack-v0.9.7.apk).
+1. Download and install [**A7III-Final-Pack-v0.9.8.apk**](https://github.com/abetllacer/a7iii-mods-private/raw/main/downloads/A7III-Final-Pack-v0.9.8.apk).
 2. Connect the camera via USB OTG in **Mass Storage** mode (with **Bluetooth OFF**) and tap **Install**.
 
 ---
@@ -147,11 +158,11 @@ Everything here is free and will stay free — no donations needed or expected. 
 
 | File | SHA-256 |
 |---|---|
-| [`downloads/A7III-Cinema-Mods-v0.9.7-macOS.dmg`](downloads/A7III-Cinema-Mods-v0.9.7-macOS.dmg) | `3a589a04a2b8c6e1f90e7acc366520884c14c51f5d987dc54faea6ebac5d04a7` |
+| [`downloads/A7III-Cinema-Mods-v0.9.8-macOS.dmg`](downloads/A7III-Cinema-Mods-v0.9.8-macOS.dmg) | `13c5e59e9909c1de80e54c2e1b7e71a9644da6c1afe96bec915d5c0dc5513d44` |
 | [`downloads/A7III-Cinema-Mods-v0.9.7-Windows.exe`](downloads/A7III-Cinema-Mods-v0.9.7-Windows.exe) | `3e8770f1a7221d468f6e99b673378378cf3263c677a458867cb491bea8e451ca` |
-| [`downloads/A7III-Final-Pack-v0.9.7.apk`](downloads/A7III-Final-Pack-v0.9.7.apk) | `b82b940c4f55d21e8b8c0a95f1599257840dbc58f1a9b7aa8f69c98abdc2bc88` |
-| [`MLV2.TAR`](MLV2.TAR) (`512000` B) | `aa7d526dee405a9863d6c8d5a0072670d7e3779f8c408d72889a8a00779213b5` |
-| [`libJit.so`](libJit.so) (`17116` B) | `1551c20b211c1d1f8ceb407b4637c4441ed98f11289915efa163cd662a3a7d87` |
+| [`downloads/A7III-Final-Pack-v0.9.8.apk`](downloads/A7III-Final-Pack-v0.9.8.apk) | `894f8294f13482e674c1623577506369728ced6e5d2e2a0d7c90d874348a3071` |
+| [`MLV2.TAR`](MLV2.TAR) (`501760` B) | `bd6f973e14cdd22322c3fa5a611ab749339858e85514b2672867dd916a13be04` |
+| [`libJit.so`](libJit.so) (`17116` B) | `7c2308d6e770637e393b16dec81c680d3fab9e31c79306ddf8ffd71deffd377c` |
 
 ---
 

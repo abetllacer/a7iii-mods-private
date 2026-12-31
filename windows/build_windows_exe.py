@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build single-file Windows x64 installer A7III-Cinema-Mods-v0.9.7-Windows.exe from macOS."""
+"""Build single-file Windows x64 installer A7III-Cinema-Mods-v0.9.8-Windows.exe from macOS."""
 import os
 import hashlib
 import pathlib
@@ -11,7 +11,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent
 PACK = (ROOT / "pack") if (ROOT / "pack").is_dir() else ROOT
 RE_PYTHON = os.environ.get("RE_PYTHON", sys.executable)
-OUT_EXE = (ROOT / "downloads" / "A7III-Cinema-Mods-v0.9.7-Windows.exe") if (ROOT / "downloads").is_dir() else (ROOT / "A7III-Cinema-Mods-v0.9.7-Windows.exe")
+OUT_EXE = (ROOT / "downloads" / "A7III-Cinema-Mods-v0.9.8-Windows.exe") if (ROOT / "downloads").is_dir() else (ROOT / "A7III-Cinema-Mods-v0.9.8-Windows.exe")
 
 
 def run(cmd):

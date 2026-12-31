@@ -26,11 +26,11 @@ All MLV2 linker scripts and packers are vendored under `tools/mlv2_build/`. Each
 # Example: rebuild core.bin + ModsControl.mod
 python3 src/mods_control/build_mods_control.py
 
-# Example: rebuild OpenGate7M3.mod, CinemaHUD.mod, XavcSI.mod, CineCleanNR.mod, FnTiles.mod
+# Example: rebuild OpenGate7M3.mod, CinemaHUD.mod, XavcSI.mod, PhotoColorFix.mod, FnTiles.mod
 python3 src/opengate_7m3/build_opengate_7m3.py
 python3 src/cinema_hud/build_cinema_hud.py
 python3 src/xavc_si/build_xavc_si.py
-python3 src/cine_clean_nr/build_cine_clean_nr.py
+python3 src/photo_color_fix/build_photo_color_fix.py
 python3 src/fn_tiles/build_fn_tiles.py
 ```
 
