@@ -1,8 +1,22 @@
 # 🎬 FULL HD OPEN GATE UNLOCKED — A7 III Cinema Mods (`v0.9.8`)
 
-> [!WARNING]
-> **Pink / magenta photos after using Cine Clean NR?** In `v0.9.7`, Cine Clean NR could leave every photo (JPG and RAW) pink, even after a battery pull and with no mods loaded. **Fix: install `v0.9.8`.** It removes Cine Clean NR, and the new **Photo Color Fix** repairs the camera automatically the first time you press **MENU** after installing. Take one photo to check; the repair stays after a battery pull.  
-> *Still on `v0.9.7` and no battery pull since you used Cine Clean NR?* Turning **Cine Clean NR OFF** in MODS and switching the camera off and on also fixes it. After a battery pull this no longer works, so install `v0.9.8`.
+> [!CAUTION]
+> ## 🚨 PINK / PURPLE / BLUE PHOTOS AFTER USING `v0.9.7` CINE CLEAN NR? READ THIS FIRST!
+>
+> In `v0.9.7`, **Cine Clean NR** saved a setting that made JPGs (and RAW previews) look pink/purple/blue even after a battery pull with no mods loaded. Your actual RAW data is untouched — **do NOT reinstall Sony firmware** (it won't clear this setting).
+>
+> **`v0.9.8` fixes this permanently with `Photo Color Fix` — BUT YOU MUST FOLLOW EVERY STEP IN ORDER (ESPECIALLY STEP 6!) SO THE CAMERA SAVES THE FIX:**
+>
+> 1. **Start clean:** Remove the battery for **10 seconds**, put it back in, and turn the camera **ON**.
+> 2. On the camera: **`MENU → Setup → USB Connection → Mass Storage`** *(Android users: turn Bluetooth **OFF**)*.
+> 3. **Install `v0.9.8`** using the macOS app, Android APK, or Python CLI. Keep USB plugged in until it says finished, then **unplug USB**.
+> 4. **Press `MENU` once, then close the menu.** *(Photo Color Fix runs automatically on this first MENU press.)*
+> 5. **Take one test photo** — colors should look normal now.
+> 6. **⚠️ CRITICAL — SAVE THE FIX (DO NOT PULL THE BATTERY YET!):** Switch the camera **OFF using the physical power switch** and **wait 10 full seconds** until the screen is completely black and the card access lamp is off. *(Do NOT pull the battery and do NOT plug USB back in during these 10 seconds — the camera only copies the repaired setting from RAM to permanent memory during a normal power-switch shutdown!)*
+> 7. **Now verify stock boot:** Remove the battery for **10 seconds** (unloads all mods), put it back in, and turn the camera **ON** (stock, no mods loaded).
+> 8. **Take one test photo** — colors will now stay permanently normal even with no mods loaded and across battery pulls.
+>
+> *(Tip: works with or without an SD card inserted during steps 1–6 — just insert a card for your test photo in step 8.)*
 
 > [!IMPORTANT]
 > **MAJOR RELEASE (`v0.9.7` Private Build):** Full HD **1080p 3:2 Open Gate** is now unlocked at **24p, 30p, 60p, and 120p** (with **Face Track 120p**, **4:2:2**, **HDMI Both Screens**, and **centered `1.0x`–`2.0x` anamorphic desqueeze**) — alongside **XAVC S-I**, **Cinema HUD**, **MODS Control**, and **permanent 30-min recording limit removal**.
